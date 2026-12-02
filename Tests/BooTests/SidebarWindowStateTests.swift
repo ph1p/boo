@@ -63,7 +63,7 @@ final class SidebarWindowStateTests: XCTestCase {
     }
 
     func testRememberingDefaultsPostsNoSettingsChange() {
-        var posted = 0
+        nonisolated(unsafe) var posted = 0
         let observer = NotificationCenter.default.addObserver(
             forName: .settingsChanged, object: nil, queue: nil
         ) { _ in posted += 1 }

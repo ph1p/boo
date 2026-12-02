@@ -6,19 +6,19 @@ import XCTest
 final class VerticalTabsTests: XCTestCase {
     private var savedMode: Any?
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedMode = UserDefaults.standard.object(forKey: "tabOverflowMode")
         UserDefaults.standard.set(TabOverflowMode.vertical.rawValue, forKey: "tabOverflowMode")
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         if let savedMode {
             UserDefaults.standard.set(savedMode, forKey: "tabOverflowMode")
         } else {
             UserDefaults.standard.removeObject(forKey: "tabOverflowMode")
         }
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func paneView(_ count: Int, width: CGFloat = 900) -> (Pane, PaneView) {

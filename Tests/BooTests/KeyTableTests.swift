@@ -158,7 +158,9 @@ final class KeyTableTests: XCTestCase {
         XCTAssertTrue(tables.swallowsRelease(leader))
         XCTAssertFalse(tables.swallowsRelease(leader), "only once")
 
-        let ended = expectation(forNotification: .keyTableChanged, object: tables) { _ in !tables.isActive }
+        let ended = expectation(forNotification: .keyTableChanged, object: tables) { _ in
+            MainActor.assumeIsolated { !tables.isActive }
+        }
         wait(for: [ended], timeout: 3)
         XCTAssertNil(tables.indicator)
     }

@@ -116,7 +116,7 @@ struct WorkspaceSettingsView: View {
         _ keyPath: WritableKeyPath<WorkspaceSettings, Int?>
     ) -> Binding<E?> where E.RawValue == Int {
         Binding(
-            get: { settings[keyPath: keyPath].flatMap(E.init(rawValue:)) },
+            get: { settings[keyPath: keyPath].flatMap { E(rawValue: $0) } },
             set: { settings[keyPath: keyPath] = $0?.rawValue })
     }
 

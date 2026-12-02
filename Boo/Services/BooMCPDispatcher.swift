@@ -75,9 +75,10 @@ final class BooMCPDispatcher: @unchecked Sendable {
         let cancel = BooMCPCancel()
         lock.withLock { running[key] = cancel }
         calls.enter()
+        nonisolated(unsafe) let call = message
         queue.async { [self] in
             defer { calls.leave() }
-            let response = handle(message, cancel)
+            let response = handle(call, cancel)
             lock.withLock {
                 if running[key] === cancel { running[key] = nil }
             }

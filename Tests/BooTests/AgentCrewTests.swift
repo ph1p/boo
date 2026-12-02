@@ -14,8 +14,8 @@ final class AgentCrewTests: XCTestCase {
     private var orchestrator: UUID?
     private var closed: [UUID] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         inbox = AgentInbox()
         inbox.locate = { _ in nil }
         crew = AgentCrew()

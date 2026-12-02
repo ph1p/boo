@@ -164,7 +164,7 @@ final class LocalFileTreePluginTests: XCTestCase {
         let other = tmpDir.appendingPathComponent("other")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        try withPluginSettings("file-tree-local", ["followTerminal": true]) {
+        withPluginSettings("file-tree-local", ["followTerminal": true]) {
             let plugin = LocalFileTreePlugin()
             let tab = UUID()
             let ctx = makeContext(cwd: tmpDir.path, tabID: tab)
@@ -182,7 +182,7 @@ final class LocalFileTreePluginTests: XCTestCase {
         let other = tmpDir.appendingPathComponent("other")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        try withPluginSettings("file-tree-local", ["followTerminal": false]) {
+        withPluginSettings("file-tree-local", ["followTerminal": false]) {
             let plugin = LocalFileTreePlugin()
             let tab = UUID()
             let ctx = makeContext(cwd: tmpDir.path, tabID: tab)
@@ -246,7 +246,7 @@ final class LocalFileTreePluginTests: XCTestCase {
         let other = tmpDir.appendingPathComponent("other")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
-        try withPluginSettings("file-tree-local", ["followTerminal": true]) {
+        withPluginSettings("file-tree-local", ["followTerminal": true]) {
             let plugin = LocalFileTreePlugin()
             let tab = UUID()
             let ctx = makeContext(cwd: tmpDir.path, tabID: tab)
@@ -267,7 +267,7 @@ final class LocalFileTreePluginTests: XCTestCase {
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: other) }
-        try withPluginSettings("file-tree-local", ["followTerminal": false]) {
+        withPluginSettings("file-tree-local", ["followTerminal": false]) {
             let plugin = LocalFileTreePlugin()
             let tab = UUID()
             let ctx = makeContext(cwd: tmpDir.path, tabID: tab)
@@ -293,7 +293,7 @@ final class LocalFileTreePluginTests: XCTestCase {
     func testTerminalModeTypesCd() throws {
         let sub = tmpDir.appendingPathComponent("sub")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
-        try withPluginSettings("file-tree-local", ["navigationMode": "terminal"]) {
+        withPluginSettings("file-tree-local", ["navigationMode": "terminal"]) {
             let plugin = LocalFileTreePlugin()
             var sent: [String] = []
             let actions = PluginActions()

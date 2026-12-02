@@ -202,7 +202,7 @@ final class FileTreeSelectionTests: XCTestCase {
 final class FileTreeNodeNavigationTests: XCTestCase {
     private var tmpDir: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         tmpDir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("FileTreeNodeNavigationTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
@@ -210,7 +210,7 @@ final class FileTreeNodeNavigationTests: XCTestCase {
         try Data().write(to: tmpDir.appendingPathComponent("a/b/file.txt"))
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: tmpDir)
     }
 

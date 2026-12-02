@@ -2,20 +2,21 @@ import XCTest
 
 @testable import Boo
 
+@MainActor
 final class BrowserViewportTests: XCTestCase {
     private func requested(_ json: [String: Any]) throws -> BrowserViewport?? {
         try BrowserViewport.requested(in: json)
     }
 
     func testNoKeysMeansNoChange() throws {
-        XCTAssertNil(try requested([:]))
-        XCTAssertNil(try requested(["viewport": "  "]))
+        XCTAssertNil(try requested([:]) as Any?)
+        XCTAssertNil(try requested(["viewport": "  "]) as Any?)
     }
 
     func testFillClearsTheViewport() throws {
         for name in ["fill", "none", "Auto"] {
             let result = try requested(["viewport": name])
-            XCTAssertNotNil(result)
+            XCTAssertNotNil(result as Any?)
             XCTAssertNil(result!)
         }
     }

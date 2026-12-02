@@ -153,7 +153,7 @@ final class AgentInboxTests: XCTestCase {
         XCTAssertTrue(inbox.items.isEmpty)
         XCTAssertEqual(inbox.attentionCount, 0)
 
-        inbox.handleSocketEvent(["pane_id": orchestratorPane.uuidString, "event": "tool", "tool": "Bash"])
+        _ = inbox.handleSocketEvent(["pane_id": orchestratorPane.uuidString, "event": "tool", "tool": "Bash"])
         XCTAssertEqual(inbox.orchestrator?.state, .working)
         XCTAssertEqual(inbox.orchestrator?.tool, "Bash")
 
@@ -161,7 +161,7 @@ final class AgentInboxTests: XCTestCase {
         XCTAssertEqual((listed?["items"] as? [[String: Any]])?.count, 0)
         XCTAssertFalse(inbox.jumpToNextAttention())
 
-        inbox.handleSocketEvent(["tab_id": orchestratorTab.uuidString, "event": "end"])
+        _ = inbox.handleSocketEvent(["tab_id": orchestratorTab.uuidString, "event": "end"])
         XCTAssertNil(inbox.orchestrator)
     }
 

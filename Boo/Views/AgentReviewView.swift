@@ -389,7 +389,7 @@ struct AgentReviewView: View {
 
     // MARK: Diff
 
-    private static let markerWidth: CGFloat = 18
+    nonisolated private static let markerWidth: CGFloat = 18
 
     /// Line-number columns: an added file has no old side, a deleted one no new side.
     private struct Columns {

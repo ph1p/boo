@@ -83,6 +83,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(GhosttyView.isMenuCtrlKey(try event("a", 0, .control)))
     }
 
+    @MainActor
     func testPanePickerLabels() {
         XCTAssertEqual(PanePickerOverlay.paneIndex(for: "1"), 0)
         XCTAssertEqual(PanePickerOverlay.paneIndex(for: "9"), 8)

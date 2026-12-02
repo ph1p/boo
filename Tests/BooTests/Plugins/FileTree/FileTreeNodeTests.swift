@@ -177,12 +177,7 @@ final class FileTreeNodeTests: XCTestCase {
 
         try Data().write(to: nested.appendingPathComponent("new.txt"))
         a.expand()
-        let landed = expectation(description: "descendant reloaded")
-        func poll() {
-            if b.children?.count == 1 { return landed.fulfill() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: poll)
-        }
-        poll()
+        let landed = expectation(for: NSPredicate { _, _ in b.children?.count == 1 }, evaluatedWith: nil)
         wait(for: [landed], timeout: 5)
         XCTAssertEqual(b.children?.map(\.name), ["new.txt"])
     }

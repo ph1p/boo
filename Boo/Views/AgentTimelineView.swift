@@ -62,10 +62,10 @@ final class AgentTimelineModel: ObservableObject {
         isLoading = true
         let sessionID = sessionID
         let known = transcript
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let url = known ?? AgentTimeline.transcriptURL(sessionID: sessionID)
             let timeline = url.flatMap { AgentTimelineStore.shared.load($0) }
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async {
                 guard let self else { return }
                 self.isLoading = false
                 self.transcript = url

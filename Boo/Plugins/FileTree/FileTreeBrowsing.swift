@@ -52,8 +52,9 @@ extension FileTreeBrowsing {
         terminalID tid: UUID, displayPath: String, canSendToTerminal canSend: Bool
     ) -> FileTreeNavigation {
         let state = browseStates[tid] ?? FileTreeBrowseState()
-        let step: (@escaping (inout FileTreeBrowseState, String) -> Void) -> @MainActor () -> Void = { change in
-            { [weak self] in self?.withLiveCwd(tid) { $0.updateBrowseState(tid, terminalCwd: $1, change) } }
+        let step: (@escaping (inout FileTreeBrowseState, String) -> Void) -> @MainActor () -> Void = {
+            [weak self] change in
+            { self?.withLiveCwd(tid) { $0.updateBrowseState(tid, terminalCwd: $1, change) } }
         }
         return FileTreeNavigation(
             mode: AppSettings.shared.explorerNavigationMode,

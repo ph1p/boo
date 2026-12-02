@@ -44,8 +44,9 @@ enum TmuxSessions {
     static func local() -> [Session] {
         if !fetchingLocal, let tmux = RemoteExplorer.findBinary("tmux") {
             fetchingLocal = true
+            let format = listFormat
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = Subprocess.run(tmux, ["list-sessions", "-F", listFormat], timeout: 0.5)
+                let result = Subprocess.run(tmux, ["list-sessions", "-F", format], timeout: 0.5)
                 let sessions = result.map { $0.status == 0 ? parse($0.stdout) : [] } ?? []
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {

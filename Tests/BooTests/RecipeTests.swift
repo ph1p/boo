@@ -6,15 +6,15 @@ import XCTest
 final class RecipeTests: XCTestCase {
     private var dir: String!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("boo-recipes-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(atPath: dir + "/api", withIntermediateDirectories: true)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(atPath: dir)
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func decode(_ json: String) throws -> Recipe {

@@ -452,12 +452,14 @@ enum SettingsBindings {
     /// The same mapping for a family stored elsewhere (plugin settings).
     static func systemFont(get: @escaping () -> String, set: @escaping (String) -> Void) -> Binding<String> {
         let label = AppSettings.systemDefaultFontLabel
+        nonisolated(unsafe) let read = get
+        nonisolated(unsafe) let write = set
         return Binding(
             get: {
-                let name = get()
+                let name = read()
                 return name.isEmpty ? label : name
             },
-            set: { set($0 == label ? "" : $0) }
+            set: { write($0 == label ? "" : $0) }
         )
     }
 }

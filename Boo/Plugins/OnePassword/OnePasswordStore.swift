@@ -300,8 +300,9 @@ final class OnePasswordStore: ObservableObject {
         if !item.vaultID.isEmpty { args += ["--vault", item.vaultID] }
         if reveal { args.append("--reveal") }
         let account = accountID
+        let opArgs = args
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Self.run(op, args, account: account)
+            let result = Self.run(op, opArgs, account: account)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     done()

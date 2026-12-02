@@ -62,7 +62,7 @@ final class TabGroupTests: XCTestCase {
 
     func testGroupGoesAwayWithItsLastTab() throws {
         let p = pane(3)
-        try XCTUnwrap(p.groupTab(at: 1, with: 0))
+        _ = try XCTUnwrap(p.groupTab(at: 1, with: 0))
         _ = p.extractTab(at: 1)
         XCTAssertEqual(p.groups.count, 1, "one tab is still a group")
         _ = p.extractTab(at: 0)
@@ -96,7 +96,7 @@ final class TabGroupTests: XCTestCase {
 
     func testTabFromAnotherPaneArrivesUngrouped() throws {
         let source = pane(2)
-        try XCTUnwrap(source.groupTab(at: 1, with: 0))
+        _ = try XCTUnwrap(source.groupTab(at: 1, with: 0))
         let tab = try XCTUnwrap(source.extractTab(at: 0))
         let target = pane(2)
         target.insertTab(tab, at: 2)

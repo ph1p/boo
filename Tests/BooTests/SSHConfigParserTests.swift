@@ -110,6 +110,7 @@ final class SSHConfigParserTests: XCTestCase {
         XCTAssertEqual(SSHCommandLine.host(of: "ssh://me@web:2222"), "web")
     }
 
+    @MainActor
     func testGroupingAndFilter() {
         let hosts = [
             SSHHost(alias: "a", file: "", line: 1),
