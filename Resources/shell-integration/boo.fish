@@ -24,8 +24,6 @@ __boo_path
 
 set -g _BOO_AGENT_CMDS claude codex opencode copilot pi hermes aider
 set -g _BOO_LAST_WAS_AGENT 0
-# Read by bash only; keep it out of the commands this shell starts.
-set -e _BOO_LAUNCH
 
 function __boo_osc
     printf '\033]2;BOO_CMD:%s\a' $argv[1]

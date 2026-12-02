@@ -46,17 +46,9 @@ __boo_hist() {
     fi
 }
 # History entry number at the last prompt: a command that leaves it unchanged
-# never reached history (leading space).
+# never reached history (leading space: Boo's typed commands, a tab's launch
+# command). Such a line is reported from BASH_COMMAND instead.
 _BOO_PROMPT_HIST=""
-# Boo types a tab's launch command (an agent, an editor) with a leading space, so
-# it never reaches history either; Boo puts the line in _BOO_LAUNCH instead.
-# Stores that line in the variable named $1 when the command about to run is
-# it. Run from the DEBUG trap, so BASH_COMMAND is the command about to run.
-__boo_launch_line() {
-    [[ -n "$_BOO_LAUNCH" && "${BASH_COMMAND%% *}" == "${_BOO_LAUNCH%% *}" ]] || return 1
-    printf -v "$1" %s "$_BOO_LAUNCH"
-    unset _BOO_LAUNCH
-}
 _BOO_INTEGRATION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Command tracking via OSC 2 (SET_TITLE) with BOO_CMD: prefix.
@@ -78,8 +70,7 @@ __boo_preexec() {
     if [[ -z "$2" && -n "$_BOO_PROMPT_HIST" ]]; then
         __boo_hist
         if [[ "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]]; then
-            line=""
-            __boo_launch_line line
+            line=${BASH_COMMAND//$'\n'/ }
         fi
     fi
     rest="$line"
@@ -153,14 +144,16 @@ if declare -f __bp_install >/dev/null 2>&1; then
 else
     # Fallback: DEBUG trap fires before each command; PROMPT_COMMAND fires before each prompt.
     # The trap fires for every simple command, PROMPT_COMMAND's included.
-    # Report a line's first command once (precmd re-arms); a history entry
-    # number unchanged since the prompt means nothing new reached history.
+    # Report a line's first command once (precmd re-arms). A history entry
+    # number unchanged since the prompt means the line never reached history:
+    # report the command about to run, unless PROMPT_COMMAND runs it.
     _BOO_REPORTED=""
     __boo_debug_trap() {
         [[ -n "$_BOO_REPORTED" ]] && return
         __boo_hist
         if [[ -z "$_BOO_HIST_NUM" || "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]]; then
-            __boo_launch_line _BOO_HIST_CMD || return
+            [[ " ${PROMPT_COMMAND//;/ } " == *" ${BASH_COMMAND%% *} "* ]] && return
+            _BOO_HIST_CMD=${BASH_COMMAND//$'\n'/ }
         fi
         _BOO_REPORTED=1
         __boo_preexec "$_BOO_HIST_CMD" checked

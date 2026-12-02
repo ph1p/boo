@@ -19,8 +19,6 @@ __boo_path
 # Boo types some commands for you (cd from the file tree, bookmarks, editor
 # opens) with a leading space; this keeps them out of shell history.
 setopt HIST_IGNORE_SPACE
-# Read by bash only; keep it out of the commands this shell starts.
-unset _BOO_LAUNCH
 
 # Capture integration dir at source time (expands correctly for sourced files).
 _BOO_INTEGRATION_DIR="${${(%):-%x}:h}"

@@ -19,8 +19,8 @@ func shellQuoted(_ text: String) -> String {
 /// of shell history: Boo's shell integration turns on ignore-space in zsh and
 /// bash, and fish skips such lines on its own.
 enum ShellCommand {
-    /// `command` hidden from history and submitted.
-    static func hidden(_ command: String) -> String { " " + command + "\r" }
+    /// `command` hidden from history and submitted with `enter`.
+    static func hidden(_ command: String, enter: String = "\r") -> String { " " + command + enter }
 
     /// `cd` to a path the caller already escaped for its shell.
     static func cd(_ escapedPath: String) -> String { hidden("cd \(escapedPath)") }
