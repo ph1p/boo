@@ -49,11 +49,17 @@ enum BooCLI {
           discard <agent>              Close it and delete its worktree and branch
 
         The built-in browser (on in Settings › Browser), to check a web app you build:
-          browser open <url> [--show]  Open a page in a tab behind this one and wait for it
+          browser open <url> [--show] [--viewport V] [--mobile]
+                                       Open a page in a tab behind this one and wait for it
           browser go <url>|back|forward|reload
           browser read [selector] [--html] [--max N]
                                        The page's text (or HTML)
-          browser shot [file.png]      Save a screenshot; prints its path
+          browser shot [file.png] [--full]
+                                       Save a screenshot (--full: the whole page); prints its path
+          browser viewport [V] [--mobile]
+                                       Simulate a screen size: mobile, tablet, laptop, desktop,
+                                       WIDTHxHEIGHT or fill (default for open: 1280x800);
+                                       --mobile sends a phone user agent. No V prints it
           browser console [--clear]    Console output and uncaught errors since the page loaded
           browser click <selector>     Click an element; --text <label> clicks a link or button
           browser type [--selector S] [--submit] <text>
@@ -275,7 +281,9 @@ enum BooCLI {
         guard !args.isEmpty else { return Output(text: usage, status: 2) }
         let action = args.removeFirst()
         var message: [String: Any] = [:]
-        for (option, key) in [("--tab", "tab_id"), ("--selector", "selector"), ("--text", "text")] {
+        for (option, key) in [
+            ("--tab", "tab_id"), ("--selector", "selector"), ("--text", "text"), ("--viewport", "viewport")
+        ] {
             guard let value = takeValue(option, from: &args) else {
                 return Output(text: "\(option) needs a value", status: 2)
             }
@@ -292,11 +300,12 @@ enum BooCLI {
             return true
         }
         func usageError(_ text: String) -> Output { Output(text: "usage: boo browser \(text)", status: 2) }
+        if flag("--mobile") { message["mobile"] = true }
 
         switch action {
         case "open":
             message["show"] = flag("--show")
-            guard let url = args.first else { return usageError("open <url> [--show]") }
+            guard let url = args.first else { return usageError("open <url> [--show] [--viewport V] [--mobile]") }
             message["cmd"] = "browser_open"
             message["url"] = url
         case "go", "back", "forward", "reload":
@@ -313,6 +322,7 @@ enum BooCLI {
             if let selector = args.first { message["selector"] = selector }
         case "shot", "screenshot":
             message["cmd"] = "browser_screenshot"
+            if flag("--full") { message["full_page"] = true }
             if let path = args.first {
                 message["path"] =
                     (path as NSString).isAbsolutePath
@@ -338,6 +348,9 @@ enum BooCLI {
             guard !args.isEmpty else { return usageError("eval <js>") }
             message["cmd"] = "browser_eval"
             message["js"] = args.joined(separator: " ")
+        case "viewport", "size":
+            message["cmd"] = "browser_viewport"
+            if let viewport = args.first { message["viewport"] = viewport }
         case "ls", "list":
             message["cmd"] = "browser_list"
         case "close":
@@ -355,7 +368,9 @@ enum BooCLI {
         func page() -> String {
             let id = shortID(reply)
             let title = reply["title"] as? String ?? ""
-            return [id, title.isEmpty ? nil : title, reply["url"] as? String].compactMap { $0 }.joined(separator: "  ")
+            let viewport = (reply["viewport"] as? [String: Any])?["label"] as? String
+            return [id, title.isEmpty ? nil : title, reply["url"] as? String, viewport.map { "[\($0)]" }]
+                .compactMap { $0 }.joined(separator: "  ")
         }
         switch message["cmd"] as? String {
         case "browser_read":

@@ -361,6 +361,23 @@ final class BooCLITests: XCTestCase {
 
         (output, _) = run(["browser", "eval", "1+1"], reply: ["ok": true, "status": "pending", "approval_id": "x"])
         XCTAssertEqual(output.text, BooCLI.browserPending)
+
+        (output, sent) = run(
+            ["browser", "viewport", "mobile", "--mobile"],
+            reply: [
+                "ok": true, "tab_id": "ABCDEF12-0000-0000-0000-000000000000", "url": "http://x/", "title": "",
+                "viewport": ["width": 390, "height": 844, "mobile": true, "label": "390×844 mobile"]
+            ])
+        XCTAssertEqual(sent.first?["cmd"] as? String, "browser_viewport")
+        XCTAssertEqual(sent.first?["viewport"] as? String, "mobile")
+        XCTAssertEqual(sent.first?["mobile"] as? Bool, true)
+        XCTAssertEqual(output.text, "abcdef12  http://x/  [390×844 mobile]")
+
+        (_, sent) = run(["browser", "open", "x.dev", "--viewport", "800x600"])
+        XCTAssertEqual(sent.first?["viewport"] as? String, "800x600")
+        (_, sent) = run(["browser", "shot", "--full"], reply: ["ok": true, "path": "/p.png"])
+        XCTAssertEqual(sent.first?["full_page"] as? Bool, true)
+        XCTAssertNil(sent.first?["path"])
     }
 
     func testBrowserUsageErrors() {

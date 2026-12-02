@@ -139,8 +139,10 @@ final class AgentBrowser {
         case "browser_open":
             guard let caller else { throw Failure(message: "needs the BOO_TOKEN of a Boo terminal") }
             let url = try Self.url(string("url") ?? "about:blank")
+            let viewport = try Self.viewport(in: json) ?? BrowserViewport.desktop
             let id = try open(url, beside: caller, show: json["show"] as? Bool ?? false)
             let view = try browserView(id)
+            view.viewport = viewport
             if !BrowserContentView.isBlank(url) { await whileStaged(view) { await self.waitForLoad(view) } }
             return page(id, view)
         default:
@@ -179,8 +181,22 @@ final class AgentBrowser {
                 return result
             case "browser_screenshot":
                 var result = self.page(id, view)
-                result["path"] = try await self.screenshot(view, to: string("path"))
+                let fullPage = json["full_page"] as? Bool ?? false
+                result["path"] = try await self.screenshot(view, to: string("path"), fullPage: fullPage)
                 return result
+            case "browser_viewport":
+                if let viewport = try Self.viewport(in: json) {
+                    let mobile = view.viewport?.mobile ?? false
+                    view.viewport = viewport
+                    self.fitStage(to: view)
+                    // A new user agent reloads the page.
+                    if (viewport?.mobile ?? false) != mobile {
+                        await self.waitForLoad(view)
+                    } else {
+                        await self.settle(view)
+                    }
+                }
+                return self.page(id, view)
             case "browser_console":
                 let entries =
                     try await self.evaluate(Self.consoleScript, ["clear": json["clear"] as? Bool ?? false], in: view)
@@ -227,7 +243,8 @@ final class AgentBrowser {
     private func page(_ id: UUID, _ view: BrowserContentView) -> [String: Any] {
         [
             "tab_id": id.uuidString, "url": view.webView?.url?.absoluteString ?? view.url.absoluteString,
-            "title": view.webView?.title ?? ""
+            "title": view.webView?.title ?? "",
+            "viewport": view.viewport.map { $0.json.merging(["label": $0.label]) { a, _ in a } } ?? "fill"
         ]
     }
 
@@ -300,12 +317,29 @@ final class AgentBrowser {
     // MARK: - Page
 
     /// Runs `body` with the view in a window: its own, or the offscreen stage.
+    /// The viewport a command asks for (see `BrowserViewport.requested`).
+    private static func viewport(in json: [String: Any]) throws -> BrowserViewport?? {
+        do { return try BrowserViewport.requested(in: json) } catch let failure as BrowserViewport.Failure {
+            throw Failure(message: failure.message)
+        }
+    }
+
+    /// Sizes the stage to a staged tab's viewport, so it renders unscaled.
+    private func fitStage(to view: BrowserContentView) {
+        guard view.window === stage else { return }
+        let size = (view.viewport ?? .desktop).size
+        let content = NSSize(width: size.width, height: size.height + BrowserContentView.toolbarHeight)
+        if stage.contentView?.frame.size != content { stage.setContentSize(content) }
+        view.layoutSubtreeIfNeeded()
+    }
+
     private func whileStaged<T>(_ view: BrowserContentView, _ body: () async throws -> T) async rethrows -> T {
         guard view.window == nil else { return try await body() }
         let host = stage.contentView!
         view.frame = host.bounds
         view.autoresizingMask = [.width, .height]
         host.addSubview(view)
+        fitStage(to: view)
         stage.setFrameOrigin(Self.stageOrigin)
         stage.orderBack(nil)
         stagedCommands += 1
@@ -380,8 +414,24 @@ final class AgentBrowser {
         var value: Any?
     }
 
-    private func screenshot(_ view: BrowserContentView, to path: String?) async throws -> String {
+    private func screenshot(_ view: BrowserContentView, to path: String?, fullPage: Bool = false) async throws -> String
+    {
         guard let webView = view.webView else { throw Failure(message: "the tab has no page") }
+        if fullPage {
+            // Grow the viewport to the document height for the shot, then restore it.
+            let saved = view.viewport
+            let height = (try await evaluate(Self.pageHeightScript, [:], in: view) as? NSNumber)?.intValue ?? 0
+            var tall = saved ?? BrowserViewport(width: Int(webView.frame.width), height: Int(webView.frame.height))
+            tall.height = min(BrowserViewport.limits.upperBound, max(tall.height, height))
+            view.viewport = tall
+            fitStage(to: view)
+            defer {
+                view.viewport = saved
+                fitStage(to: view)
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            return try await screenshot(view, to: path)
+        }
         view.layoutSubtreeIfNeeded()
         let shot: ScriptResult = try await answer(within: Self.snapshotTimeout, "the screenshot") { finish in
             webView.takeSnapshot(with: nil) { image, error in
@@ -453,6 +503,11 @@ final class AgentBrowser {
           addEventListener('error', (e) => push('error', [e.error || `${e.message} at ${e.filename}:${e.lineno}`]));
           addEventListener('unhandledrejection', (e) => push('error', ['Unhandled rejection:', e.reason]));
         })();
+        """
+
+    static let pageHeightScript = """
+        const d = document.documentElement, b = document.body;
+        return Math.ceil(Math.max(d.scrollHeight, b ? b.scrollHeight : 0));
         """
 
     static let readScript = """

@@ -183,6 +183,7 @@ final class ApprovalCenter {
         case "browser_click": return "Click in browser tab"
         case "browser_type": return "Type in browser tab"
         case "browser_eval": return "Run JavaScript in browser tab"
+        case "browser_viewport": return "Resize browser tab viewport"
         default: return cmd
         }
     }
@@ -199,6 +200,7 @@ final class ApprovalCenter {
         case "browser_navigate": return json["url"] as? String ?? json["action"] as? String ?? ""
         case "browser_read", "browser_click": return json["selector"] as? String ?? json["text"] as? String ?? ""
         case "browser_eval": return json["js"] as? String ?? ""
+        case "browser_viewport": return json["viewport"] as? String ?? ""
         default: return ""
         }
     }

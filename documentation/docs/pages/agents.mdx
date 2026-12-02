@@ -99,10 +99,11 @@ Every Boo terminal has `boo` on its `PATH` (`~/.boo/bin/boo`, which runs `Boo --
 
 | Command                                              | What it does                                                    |
 | ---------------------------------------------------- | --------------------------------------------------------------- |
-| `boo browser open <url> [--show]`                    | Opens a page in a tab behind yours and waits for it to load     |
+| `boo browser open <url> [--show] [--viewport V]`     | Opens a page in a tab behind yours and waits for it to load     |
 | `boo browser go <url>\|back\|forward\|reload`        | Navigates the tab                                               |
 | `boo browser read [selector] [--html] [--max N]`     | Prints the page's text, or its HTML                             |
-| `boo browser shot [file.png]`                        | Saves a screenshot and prints its path                          |
+| `boo browser shot [file.png] [--full]`               | Saves a screenshot and prints its path. `--full`: the whole page |
+| `boo browser viewport [V] [--mobile]`                | Sets the simulated screen size (see below)                      |
 | `boo browser console [--clear]`                      | Prints console output and uncaught errors since the page loaded |
 | `boo browser click <selector>`                       | Clicks an element. `--text <label>` clicks a link or button     |
 | `boo browser type [--selector S] [--submit] <text>`  | Fills an input (default: the focused one)                       |
@@ -111,6 +112,8 @@ Every Boo terminal has `boo` on its `PATH` (`~/.boo/bin/boo`, which runs `Boo --
 | `boo browser close`                                  | Closes a tab you opened                                         |
 
 Each browser command takes `--tab <id>`. The default is the tab you used last. A tab you did not open needs your approval in Boo.
+
+Agent tabs open behind yours, often in a narrow pane, so they render at a simulated viewport of 1280×800 instead of the pane size. A smaller pane shows the page scaled down. `V` is a preset (`mobile`, `mobile-small`, `mobile-large`, `tablet`, `tablet-landscape`, `laptop`, `desktop`, `desktop-hd`), `WIDTHxHEIGHT`, or `fill` for the pane size. The phone and tablet presets, and `--mobile`, send a mobile Safari user agent. The zoom badge in the address bar shows the viewport; click it to reset.
 
 `boo` talks to the [socket](/ipc-socket) and reads `BOO_SOCK`, `BOO_PANE_ID`, `BOO_TAB_ID` and `BOO_TOKEN` from the environment Boo sets in each terminal.
 

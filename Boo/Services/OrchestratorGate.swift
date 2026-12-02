@@ -70,7 +70,7 @@ enum OrchestratorGate {
     /// `boo browser`: agents drive the built-in browser.
     static let browserCommands: Set<String> = [
         "browser_open", "browser_navigate", "browser_read", "browser_screenshot", "browser_console",
-        "browser_click", "browser_type", "browser_eval", "browser_list", "browser_close"
+        "browser_click", "browser_type", "browser_eval", "browser_list", "browser_close", "browser_viewport"
     ]
     /// Act on no existing tab.
     static let browserFreeCommands: Set<String> = ["browser_open", "browser_list"]

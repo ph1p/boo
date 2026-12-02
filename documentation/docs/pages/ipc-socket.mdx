@@ -37,7 +37,7 @@ Most commands act on the frontmost Boo window. With a `pane_id` they go to the w
 | **Panes**      | `split_pane`, `close_pane`, `focus_pane`, `resize_pane`, `swap_pane`, `zoom_pane`, `equalize_splits`, `get_layout` |
 | **Windows**    | `new_window`, `move_workspace_to_new_window`, `merge_all_windows` |
 | **Agents**     | `agent_event`, `agent_idle`, `agent_inbox`, `agent_jump`, `agent_respond`, `agent_send`, `agent_messages`, `agent_collected`, `agent_close`, `agent_timeline`, `wait_for_events` |
-| **Browser**    | `browser_open`, `browser_navigate`, `browser_read`, `browser_screenshot`, `browser_console`, `browser_click`, `browser_type`, `browser_eval`, `browser_list`, `browser_close` |
+| **Browser**    | `browser_open`, `browser_viewport`, `browser_navigate`, `browser_read`, `browser_screenshot`, `browser_console`, `browser_click`, `browser_type`, `browser_eval`, `browser_list`, `browser_close` |
 | **Tasks**      | `new_agent_task`, `review_changes`, `task_status`, `task_diff`, `merge_task`, `discard_task` |
 | **Recipes**    | `run_recipe`, `list_recipes` |
 | **Process**    | `set_status`, `clear_status`, `list_status` |
@@ -267,7 +267,9 @@ An agent started outside Boo (another terminal or an IDE) still loads the server
 | `task_diff`       | A task's changes (`stat_only` for the summary) |
 | `merge_task`      | Merge a task into its main checkout (`cleanup` removes the worktree; `summary` is one line for the approval card) |
 | `discard_task`    | Delete a task's worktree and branch |
-| `browser_open`, `browser_navigate`, `browser_read`, `browser_screenshot`, `browser_console`, `browser_click`, `browser_type`, `browser_eval`, `browser_list`, `browser_close` | Drive a Boo [browser tab](/multi-content-tabs#browser), for example to check a dev server |
+| `browser_open`, `browser_viewport`, `browser_navigate`, `browser_read`, `browser_screenshot`, `browser_console`, `browser_click`, `browser_type`, `browser_eval`, `browser_list`, `browser_close` | Drive a Boo [browser tab](/multi-content-tabs#browser), for example to check a dev server |
+
+The browser tools are opt-in: the server lists them only when **Settings › Browser › Browser tools over MCP** is on (it also needs **Let agents use the browser**). Restart the agent after you change it. `browser_open` and `browser_viewport` take `viewport` (a preset, `WIDTHxHEIGHT` or `fill`), `width`, `height` and `mobile`; tabs open at 1280×800. `browser_screenshot` takes `full_page`.
 
 ## Status Bar Segments
 

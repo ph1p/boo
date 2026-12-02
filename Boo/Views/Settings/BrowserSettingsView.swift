@@ -8,6 +8,7 @@ struct BrowserSettingsView: View {
     @State private var historyLimit = AppSettings.shared.browserHistoryLimit
     @State private var confirmClose = AppSettings.shared.browserConfirmClose
     @State private var agentAccess = AppSettings.shared.agentBrowserAccessEnabled
+    @State private var agentMCP = AppSettings.shared.agentBrowserMCPEnabled
     @State private var showClearConfirm = false
     @State private var historyEntries: [BrowserHistoryEntry] = []
     @State private var searchText = ""
@@ -69,6 +70,16 @@ struct BrowserSettingsView: View {
                 )
                 .onChange(of: agentAccess) { _, value in
                     AppSettings.shared.agentBrowserAccessEnabled = value
+                }
+                ToggleRow(
+                    label: "Browser tools over MCP",
+                    help:
+                        "Agents connected through `boo mcp` also get the browser tools (open, read, screenshot, click, viewport). Off by default, so agents that never test web pages do not carry their schemas. Restart the agent after changing it.",
+                    isOn: $agentMCP
+                )
+                .disabled(!agentAccess)
+                .onChange(of: agentMCP) { _, value in
+                    AppSettings.shared.agentBrowserMCPEnabled = value
                 }
             }
 

@@ -95,6 +95,13 @@ extension AppSettings {
         set { set(newValue, forKey: K.agentBrowserAccessEnabled, topic: .layout) }
     }
 
+    /// When true, the `boo mcp` server also offers the browser tools. Off by
+    /// default: their schemas cost every MCP agent context even when unused.
+    var agentBrowserMCPEnabled: Bool {
+        get { bool(K.agentBrowserMCPEnabled, default: false) }
+        set { set(newValue, forKey: K.agentBrowserMCPEnabled, topic: .layout) }
+    }
+
     /// When true, closing a browser tab asks first (a page can hold unsent form input).
     var browserConfirmClose: Bool {
         get { bool(K.browserConfirmClose, default: true) }

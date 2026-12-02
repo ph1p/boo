@@ -45,7 +45,44 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
     /// needle can't overwrite the current match count.
     var findGeneration = 0
 
-    private let toolbarHeight: CGFloat = 44
+    static let toolbarHeight: CGFloat = 44
+    private var toolbarHeight: CGFloat { Self.toolbarHeight }
+
+    /// A simulated viewport (agents set it), or nil to fill the pane.
+    var viewport: BrowserViewport? {
+        didSet {
+            guard viewport != oldValue else { return }
+            viewportHost?.viewport = viewport
+            updateZoomButton()
+            // The user agent decides which page a site serves: reload on change.
+            if (viewport?.mobile ?? false) != (oldValue?.mobile ?? false), let webView {
+                webView.customUserAgent = viewport?.mobile == true ? BrowserViewport.mobileUserAgent : nil
+                if webView.url != nil {
+                    webView.reload()
+                } else if !Self.isBlank(currentURL) {
+                    load(currentURL)
+                }
+            }
+        }
+    }
+    private var viewportHost: BrowserViewportHost?
+
+    /// The view that holds the web view, made once under the toolbar.
+    private func viewportHostView() -> BrowserViewportHost {
+        if let viewportHost { return viewportHost }
+        let host = BrowserViewportHost()
+        host.translatesAutoresizingMaskIntoConstraints = false
+        host.viewport = viewport
+        addSubview(host)
+        NSLayoutConstraint.activate([
+            host.topAnchor.constraint(equalTo: topAnchor, constant: toolbarHeight),
+            host.leadingAnchor.constraint(equalTo: leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: trailingAnchor),
+            host.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        viewportHost = host
+        return host
+    }
 
     /// Safari's zoom ladder.
     static let zoomSteps: [CGFloat] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
@@ -219,10 +256,10 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
         urlBar = bar
 
         // Page zoom badge inside the pill; hidden at 100%, click resets.
-        let zoom = NSButton(title: "", target: self, action: #selector(resetFontSizeAction(_:)))
+        let zoom = NSButton(title: "", target: self, action: #selector(resetZoomAndViewport(_:)))
         zoom.translatesAutoresizingMaskIntoConstraints = false
         zoom.isBordered = false
-        zoom.toolTip = "Reset Zoom"
+        zoom.toolTip = "Reset Zoom and Viewport"
         zoom.setContentCompressionResistancePriority(.required, for: .horizontal)
         zoom.setContentHuggingPriority(.required, for: .horizontal)
         toolbar.addSubview(zoom)
@@ -298,17 +335,11 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
         wv.uiDelegate = self
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
-        wv.translatesAutoresizingMaskIntoConstraints = false
+        wv.customUserAgent = viewport?.mobile == true ? BrowserViewport.mobileUserAgent : nil
         // Hidden until the first commit: an unpainted WKWebView is white, which
         // flashes on dark themes. The view's own background shows meanwhile.
         wv.isHidden = true
-        addSubview(wv)
-        NSLayoutConstraint.activate([
-            wv.topAnchor.constraint(equalTo: topAnchor, constant: toolbarHeight),
-            wv.leadingAnchor.constraint(equalTo: leadingAnchor),
-            wv.trailingAnchor.constraint(equalTo: trailingAnchor),
-            wv.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
+        viewportHostView().addSubview(wv)
         webView = wv
 
         // SPA route changes, document.title updates and history pushes never
@@ -500,6 +531,12 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
     @objc func decreaseFontSizeAction(_ sender: Any?) { setPageZoom(Self.nextZoom(from: pageZoom, zoomIn: false)) }
     @objc func resetFontSizeAction(_ sender: Any?) { setPageZoom(1) }
 
+    /// The zoom badge also shows a simulated viewport; a click resets both.
+    @objc private func resetZoomAndViewport(_ sender: Any?) {
+        viewport = nil
+        setPageZoom(1)
+    }
+
     var pageZoom: CGFloat { suspended?.zoom ?? webView?.pageZoom ?? 1 }
 
     func setPageZoom(_ zoom: CGFloat) {
@@ -510,13 +547,15 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
     func updateZoomButton() {
         guard let zoomButton else { return }
         let zoom = pageZoom
-        let isDefault = abs(zoom - 1) < 0.001
+        let isDefaultZoom = abs(zoom - 1) < 0.001
+        let isDefault = isDefaultZoom && viewport == nil
         zoomButton.isHidden = isDefault
         urlBarToZoom?.isActive = false
         urlBarToPill?.isActive = false
         (isDefault ? urlBarToPill : urlBarToZoom)?.isActive = true
         zoomButton.attributedTitle = NSAttributedString(
-            string: "\(Int((zoom * 100).rounded()))%",
+            string: [viewport?.label, isDefaultZoom ? nil : "\(Int((zoom * 100).rounded()))%"]
+                .compactMap { $0 }.joined(separator: " · "),
             attributes: [
                 .foregroundColor: AppSettings.shared.theme.textSecondary,
                 .font: AppFont.digits(ofSize: 10.5, weight: .medium)

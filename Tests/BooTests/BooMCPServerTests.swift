@@ -52,15 +52,52 @@ final class BooMCPServerTests: XCTestCase {
                 "send_message", "read_messages", "run_recipe", "open_review", "wait_for_events", "agent_respond",
                 "focus_pane", "task_status",
                 "task_diff",
-                "merge_task", "discard_task", "browser_open", "browser_navigate", "browser_read",
-                "browser_screenshot", "browser_console", "browser_click", "browser_type", "browser_eval",
-                "browser_list", "browser_close"
-            ])
+                "merge_task", "discard_task"
+            ], "browser tools are opt-in")
+        XCTAssertFalse((result["instructions"] as? String ?? "").contains("browser_open"))
         for tool in tools {
             XCTAssertEqual((tool["inputSchema"] as? [String: Any])?["type"] as? String, "object")
             XCTAssertTrue(JSONSerialization.isValidJSONObject(tool))
         }
         XCTAssertTrue(sent().isEmpty, "no socket traffic for protocol messages")
+    }
+
+    func testBrowserToolsAreOptIn() throws {
+        var sent: [[String: Any]] = []
+        let off = BooMCPServer(
+            send: {
+                sent.append($0)
+                return ["ok": true]
+            }, ownPaneID: ownPane, cwd: "/work")
+        let refused = call(off, "browser_open", ["url": "http://localhost:3000"])
+        XCTAssertEqual(refused["isError"] as? Bool, true)
+        XCTAssertEqual(text(refused), BooMCPServer.browserOff)
+        XCTAssertTrue(sent.isEmpty)
+
+        let on = BooMCPServer(
+            send: {
+                sent.append($0)
+                return ["ok": true, "tab_id": "t"]
+            }, ownPaneID: ownPane, cwd: "/work", browserEnabled: { true })
+        let list = try XCTUnwrap(on.handle(["jsonrpc": "2.0", "id": 1, "method": "tools/list"]))
+        let names = ((list["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap {
+            $0["name"] as? String
+        }
+        XCTAssertEqual(
+            Array(names.drop { !$0.hasPrefix("browser_") }),
+            [
+                "browser_open", "browser_viewport", "browser_navigate", "browser_read", "browser_screenshot",
+                "browser_console", "browser_click", "browser_type", "browser_eval", "browser_list", "browser_close"
+            ])
+        let initialize = try XCTUnwrap(on.handle(["jsonrpc": "2.0", "id": 2, "method": "initialize"]))
+        XCTAssertTrue(
+            ((initialize["result"] as? [String: Any])?["instructions"] as? String ?? "").contains("browser_open"))
+
+        _ = call(on, "browser_viewport", ["tab_id": "t", "viewport": "mobile", "width": 400])
+        XCTAssertEqual(sent.last?["cmd"] as? String, "browser_viewport")
+        XCTAssertEqual(sent.last?["via"] as? String, "mcp")
+        XCTAssertEqual(sent.last?["viewport"] as? String, "mobile")
+        XCTAssertEqual(sent.last?["width"] as? Int, 400)
     }
 
     func testSendsTokenWithEveryCommand() {

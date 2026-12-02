@@ -113,7 +113,10 @@ extension BooSocketServer {
                     "status_bar_show_ports": s.statusBarShowPorts,
                     "status_bar_left_order": s.statusBarLeftOrder,
                     "status_bar_right_order": s.statusBarRightOrder,
-                    "status_bar_hidden_segments": s.statusBarHiddenSegments
+                    "status_bar_hidden_segments": s.statusBarHiddenSegments,
+                    "agent_browser": s.agentBrowserAccessEnabled,
+                    // `boo mcp` lists the browser tools only when this is on.
+                    "agent_browser_mcp": s.agentBrowserAccessEnabled && s.agentBrowserMCPEnabled
                 ] as [String: Any]
             ])
     }

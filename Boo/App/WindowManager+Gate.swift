@@ -64,6 +64,10 @@ extension WindowManager {
         cmd: String, json: [String: Any], caller: CapabilityTokens.Caller?,
         reply: @escaping ([String: Any]) -> Void
     ) {
+        if json["via"] as? String == "mcp", !AppSettings.shared.agentBrowserMCPEnabled {
+            reply(["ok": false, "error": BooMCPServer.browserOff])
+            return
+        }
         var json = json
         let reference = json["tab_id"] as? String
         let tab = AgentBrowser.shared.tab(matching: reference, caller: caller?.tabID)

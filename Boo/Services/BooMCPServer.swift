@@ -24,6 +24,9 @@ struct BooMCPServer {
     /// server then lists no tools and its instructions say so, so the agent
     /// does not drive Boo windows the user is not looking at.
     var insideBoo = true
+    /// Whether the browser_* tools are offered. Opt-in (Settings › Browser ›
+    /// "Browser tools over MCP"), asked from Boo on `initialize` and `tools/list`.
+    var browserEnabled: () -> Bool = { false }
 
     static let protocolVersion = "2025-06-18"
 
@@ -54,7 +57,11 @@ struct BooMCPServer {
             ownPaneID: env["BOO_PANE_ID"].flatMap { $0.isEmpty ? nil : $0 },
             cwd: FileManager.default.currentDirectoryPath,
             token: env["BOO_TOKEN"].flatMap { $0.isEmpty ? nil : $0 },
-            insideBoo: env["BOO_PANE_ID"].map { !$0.isEmpty } == true || ProcessTree.hasBooAncestor(getpid()))
+            insideBoo: env["BOO_PANE_ID"].map { !$0.isEmpty } == true || ProcessTree.hasBooAncestor(getpid()),
+            browserEnabled: {
+                let reply = try? BooSocketClient.request(["cmd": "get_settings"], socketPath: socketPath, timeout: 3)
+                return (reply?["settings"] as? [String: Any])?["agent_browser_mcp"] as? Bool == true
+            })
         let dispatcher = BooMCPDispatcher(
             handle: { message, cancel in
                 var server = server
@@ -88,20 +95,28 @@ struct BooMCPServer {
                     "protocolVersion": requested ?? Self.protocolVersion,
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "boo", "version": Self.version],
-                    "instructions": insideBoo ? Self.instructions : Self.outsideInstructions
+                    "instructions": insideBoo
+                        ? Self.instructions + (browserEnabled() ? " " + Self.browserInstructions : "")
+                        : Self.outsideInstructions
                 ])
         case "ping":
             return Self.result(id: id, [:])
         case "tools/list":
-            return Self.result(id: id, ["tools": insideBoo ? Self.tools : []])
+            return Self.result(id: id, ["tools": insideBoo ? Self.tools(browser: browserEnabled()) : []])
         case "tools/call":
             guard insideBoo else {
                 return Self.result(
                     id: id, ["content": [["type": "text", "text": Self.outsideInstructions]], "isError": true])
             }
-            guard let name = params["name"] as? String, Self.tools.contains(where: { $0["name"] as? String == name })
+            guard let name = params["name"] as? String,
+                Self.tools(browser: true).contains(where: { $0["name"] as? String == name })
             else {
                 return Self.errorResponse(id: id, code: -32602, message: "unknown tool: \(params["name"] ?? "")")
+            }
+            // Boo refuses these too (`via: mcp`); answering here saves the round trip.
+            if OrchestratorGate.browserCommands.contains(name), !browserEnabled() {
+                return Self.result(
+                    id: id, ["content": [["type": "text", "text": Self.browserOff]], "isError": true])
             }
             let arguments = params["arguments"] as? [String: Any] ?? [:]
             do {
@@ -229,7 +244,7 @@ struct BooMCPServer {
             ]
             return Self.json(try boo(message, pane: nil))
         case _ where OrchestratorGate.browserCommands.contains(name):
-            var message: [String: Any] = ["cmd": name]
+            var message: [String: Any] = ["cmd": name, "via": "mcp"]
             for key in Self.browserKeys where args[key] != nil { message[key] = args[key] }
             let reply = try boo(message, pane: ownPaneID)
             return Self.pending(reply) ?? Self.json(reply)
@@ -316,14 +331,24 @@ struct BooMCPServer {
         reports still arrive in your prompt, so do not act on one twice. task_status says whether a task can \
         merge and why not; merge_task and discard_task always wait for the user's approval. \
         run_recipe opens one of the user's saved workspace layouts. \
+        Clean up after yourself: once a helper from new_agent_task with worktree false is done and \
+        you have its answer, close it with close_agent.
+        """
+
+    /// Appended to `instructions` when the browser tools are on.
+    static let browserInstructions = """
         browser_open opens a page (your dev server: localhost:3000) in a Boo browser tab behind \
         yours; browser_read, browser_screenshot, browser_console, browser_click, browser_type and \
-        browser_eval then act on it, so you can check the web app you build. Tabs you did not open \
-        need the user's approval. \
-        Clean up after yourself: once a helper from new_agent_task with worktree false is done and \
-        you have its answer, close it with close_agent; close browser tabs you opened with \
-        browser_close when you no longer need them.
+        browser_eval then act on it, so you can check the web app you build. Pages render at a \
+        simulated viewport (default desktop, 1280x800) whatever the size of the pane: pick another \
+        with browser_viewport (mobile, tablet, laptop, desktop, or width and height) to test \
+        responsive layouts, and screenshot with full_page for the whole page. Tabs you did not open \
+        need the user's approval. Close browser tabs you opened with browser_close when you no \
+        longer need them.
         """
+
+    static let browserOff =
+        "Boo's browser tools are off for MCP. The user can turn them on in Boo › Settings › Browser › Browser tools over MCP."
 
     /// Instructions when the agent does not run in a Boo terminal.
     static let outsideInstructions = """
@@ -343,16 +368,35 @@ struct BooMCPServer {
             "type": "string",
             "description": "Browser tab id or its first characters, from browser_list (default: the tab you used last)"
         ]
+        let viewport: [String: Any] = [
+            "viewport": [
+                "type": "string",
+                "description":
+                    "A preset (\(BrowserViewport.presetNames.joined(separator: ", "))), WIDTHxHEIGHT like 390x844, or fill for the pane's own size"
+            ],
+            "width": ["type": "integer", "description": "Viewport width in CSS pixels, instead of viewport"],
+            "height": ["type": "integer", "description": "Viewport height in CSS pixels (default: from width)"],
+            "mobile": [
+                "type": "boolean",
+                "description": "Send a mobile Safari user agent (default: true for phone and tablet presets)"
+            ]
+        ]
         return [
             [
                 "name": "browser_open",
                 "description":
-                    "Opens a page in a new Boo browser tab behind your terminal tab (show: true brings it to the front) and waits for it to load. Returns tab_id, url and title. You control tabs you open without asking.",
+                    "Opens a page in a new Boo browser tab behind your terminal tab (show: true brings it to the front) and waits for it to load. The page renders at a simulated viewport (default desktop, 1280x800) however small the pane is. Returns tab_id, url, title and viewport. You control tabs you open without asking.",
                 "inputSchema": object(
-                    [
+                    ([
                         "url": ["type": "string", "description": "http://localhost:3000, example.com, or a file path"],
                         "show": ["type": "boolean", "description": "Show the tab to the user (default false)"]
-                    ], required: ["url"])
+                    ] as [String: Any]).merging(viewport) { a, _ in a }, required: ["url"])
+            ],
+            [
+                "name": "browser_viewport",
+                "description":
+                    "Sets the simulated viewport of a browser tab, like a browser's responsive design mode: the page lays out at that size (scaled down in a smaller pane) until you change it. Use it to test mobile and tablet layouts. Without arguments it returns the current viewport.",
+                "inputSchema": object((["tab_id": tab] as [String: Any]).merging(viewport) { a, _ in a })
             ],
             [
                 "name": "browser_navigate",
@@ -379,9 +423,13 @@ struct BooMCPServer {
             [
                 "name": "browser_screenshot",
                 "description":
-                    "Saves a PNG of the browser tab's viewport and returns its path; read the file to see it.",
+                    "Saves a PNG of the browser tab's viewport (or the whole page with full_page) and returns its path; read the file to see it.",
                 "inputSchema": object([
-                    "tab_id": tab, "path": ["type": "string", "description": "Where to save (default: a temp file)"]
+                    "tab_id": tab, "path": ["type": "string", "description": "Where to save (default: a temp file)"],
+                    "full_page": [
+                        "type": "boolean",
+                        "description": "Capture the whole scrollable page, not just the viewport (default false)"
+                    ]
                 ]),
                 "annotations": ["readOnlyHint": true]
             ],
@@ -448,7 +496,12 @@ struct BooMCPServer {
         ]
     }
 
-    static var tools: [[String: Any]] {
+    /// Every tool, the browser ones only when `browser` is on.
+    static func tools(browser: Bool) -> [[String: Any]] {
+        coreTools + (browser ? browserTools : [])
+    }
+
+    private static var coreTools: [[String: Any]] {
         [
             [
                 "name": "get_layout",
@@ -649,7 +702,7 @@ struct BooMCPServer {
                 "inputSchema": object(["tab_id": tabProperty], required: ["tab_id"]),
                 "annotations": ["destructiveHint": true]
             ]
-        ] + browserTools
+        ]
     }
 }
 
