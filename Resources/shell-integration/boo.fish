@@ -24,13 +24,17 @@ __boo_path
 
 set -g _BOO_AGENT_CMDS claude codex opencode copilot pi hermes aider
 set -g _BOO_LAST_WAS_AGENT 0
+# Read by bash only; keep it out of the commands this shell starts.
+set -e _BOO_LAUNCH
 
 function __boo_osc
     printf '\033]2;BOO_CMD:%s\a' $argv[1]
 end
 
 function __boo_preexec --on-event fish_preexec
-    set -l words (string split ' ' -- $argv[1])
+    # Boo types its own commands with a leading space (kept out of history).
+    set -l line (string trim -l -- $argv[1] | string collect)
+    set -l words (string split ' ' -- $line)
     # Skip leading VAR=value words (`_BOO_FIRST_PROMPT=... hermes chat`).
     while test (count $words) -gt 1; and string match -qr '^[A-Za-z_][A-Za-z0-9_]*=' -- $words[1]
         set -e words[1]
@@ -42,7 +46,7 @@ function __boo_preexec --on-event fish_preexec
     else
         set -g _BOO_LAST_WAS_AGENT 0
     end
-    __boo_osc "cmd_start;$argv[1]"
+    __boo_osc "cmd_start;$line"
 end
 
 function __boo_precmd --on-event fish_postexec

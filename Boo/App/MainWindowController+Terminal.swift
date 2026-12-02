@@ -278,11 +278,10 @@ extension MainWindowController {
         let lineArg = line.map { " +\($0)" } ?? ""
 
         // Typed as the shell's initial input, into the new tab itself: no timer
-        // racing the shell start or a tab switch. The leading space keeps it out
-        // of the shell history, as `ShellCommand.hidden` does.
+        // racing the shell start or a tab switch (and kept out of shell history).
         pv.addNewTab(
             workingDirectory: parentDir,
-            launch: LaunchSpec(command: " \(editorCmd)\(lineArg) \(shellEscape(path))"))
+            launch: LaunchSpec(command: "\(editorCmd)\(lineArg) \(shellEscape(path))"))
         refreshStatusBar()
     }
 

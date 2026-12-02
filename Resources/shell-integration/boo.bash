@@ -48,6 +48,15 @@ __boo_hist() {
 # History entry number at the last prompt: a command that leaves it unchanged
 # never reached history (leading space).
 _BOO_PROMPT_HIST=""
+# Boo types a tab's launch command (an agent, an editor) with a leading space, so
+# it never reaches history either; Boo puts the line in _BOO_LAUNCH instead.
+# Stores that line in the variable named $1 when the command about to run is
+# it. Run from the DEBUG trap, so BASH_COMMAND is the command about to run.
+__boo_launch_line() {
+    [[ -n "$_BOO_LAUNCH" && "${BASH_COMMAND%% *}" == "${_BOO_LAUNCH%% *}" ]] || return 1
+    printf -v "$1" %s "$_BOO_LAUNCH"
+    unset _BOO_LAUNCH
+}
 _BOO_INTEGRATION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Command tracking via OSC 2 (SET_TITLE) with BOO_CMD: prefix.
@@ -68,7 +77,10 @@ __boo_preexec() {
     # command, which bash-preexec then passes here: report no command instead.
     if [[ -z "$2" && -n "$_BOO_PROMPT_HIST" ]]; then
         __boo_hist
-        [[ "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]] && line=""
+        if [[ "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]]; then
+            line=""
+            __boo_launch_line line
+        fi
     fi
     rest="$line"
     cmd="${rest%% *}"
@@ -147,7 +159,9 @@ else
     __boo_debug_trap() {
         [[ -n "$_BOO_REPORTED" ]] && return
         __boo_hist
-        [[ -z "$_BOO_HIST_NUM" || "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]] && return
+        if [[ -z "$_BOO_HIST_NUM" || "$_BOO_HIST_NUM" == "$_BOO_PROMPT_HIST" ]]; then
+            __boo_launch_line _BOO_HIST_CMD || return
+        fi
         _BOO_REPORTED=1
         __boo_preexec "$_BOO_HIST_CMD" checked
     }

@@ -195,6 +195,8 @@ import Cocoa
             addEnv(key, value)
         }
         addEnv("BOO_TERM", "1")
+        // The line bash reports for the hidden launch command (see `initialInput`).
+        if let command = launch?.command { addEnv("_BOO_LAUNCH", command) }
         if let paneID { addEnv("BOO_PANE_ID", paneID.uuidString) }
         if let tabID {
             addEnv("BOO_TAB_ID", tabID.uuidString)
@@ -207,8 +209,9 @@ import Cocoa
                 value: pair.value.withUnsafeBufferPointer { $0.baseAddress! })
         }
 
-        // Typed as Ghostty's `initial_input`: no race with shell startup.
-        let initialInput = launch?.command.map { $0 + "\n" }
+        // Typed as Ghostty's `initial_input`: no race with shell startup. The
+        // leading space keeps it out of shell history, like `ShellCommand.hidden`.
+        let initialInput = launch?.command.map { " " + $0 + "\n" }
         let program = launch?.program.map { Array($0.utf8CString) }
         withExtendedLifetime((envPairs, program)) {
             (launch?.cwd ?? workingDirectory).withCString { cwd in

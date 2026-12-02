@@ -4,7 +4,8 @@ import Foundation
 /// directory and extra environment. Handed to `GhosttyView.pendingLaunch`
 /// before the tab's surface is created.
 struct LaunchSpec: Equatable {
-    /// Typed into the shell as soon as it starts (no trailing newline).
+    /// Typed into the shell as soon as it starts (no trailing newline), with a
+    /// leading space that keeps it out of shell history.
     var command: String?
     /// Overrides the tab's working directory.
     var cwd: String?

@@ -19,6 +19,8 @@ __boo_path
 # Boo types some commands for you (cd from the file tree, bookmarks, editor
 # opens) with a leading space; this keeps them out of shell history.
 setopt HIST_IGNORE_SPACE
+# Read by bash only; keep it out of the commands this shell starts.
+unset _BOO_LAUNCH
 
 # Capture integration dir at source time (expands correctly for sourced files).
 _BOO_INTEGRATION_DIR="${${(%):-%x}:h}"
@@ -33,7 +35,9 @@ _BOO_AGENT_CMDS=(claude codex opencode copilot pi hermes aider)
 _BOO_LAST_WAS_AGENT=0
 
 __boo_preexec() {
-    local rest="$1" cmd="${1%% *}"
+    # Boo types its own commands with a leading space (kept out of history).
+    local line="${1# }"
+    local rest="$line" cmd="${line%% *}"
     # Skip leading VAR=value words (`_BOO_FIRST_PROMPT=... hermes chat`).
     while [[ "$cmd" == [A-Za-z_]*=* && "$rest" == *" "* ]]; do
         rest="${rest#* }"
@@ -45,7 +49,7 @@ __boo_preexec() {
     else
         _BOO_LAST_WAS_AGENT=0
     fi
-    __boo_osc "cmd_start;$1"
+    __boo_osc "cmd_start;$line"
 }
 
 __boo_precmd() {
