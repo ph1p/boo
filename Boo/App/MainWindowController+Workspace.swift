@@ -478,9 +478,8 @@ extension MainWindowController {
             )
         case .pluginView:
             _ = pane.addTab(workingDirectory: workspace.folderPath)
-        default:
-            // A file type (editor, viewers, players). An empty main page opens
-            // an empty tab of that type.
+        case _ where defaultType.showsFile:
+            // An empty main page opens an empty tab of that type.
             let idx = pane.addTab(
                 contentType: defaultType,
                 workingDirectory: workingDirectoryForMainPage(mainPage, workspacePath: workspace.folderPath),
@@ -489,6 +488,8 @@ extension MainWindowController {
             if !mainPage.isEmpty, let state = ContentState.forFile(mainPage, as: defaultType) {
                 pane.updateContentState(at: idx, state)
             }
+        default:
+            assertionFailure("No first tab for \(defaultType)")
         }
     }
 

@@ -43,8 +43,7 @@ struct GeneralSettingsView: View {
                 SettingRow(label: "First tab") {
                     ThemedMenuPicker(
                         selection: $defaultTabType,
-                        // Every type but plugin panels, which need their plugin.
-                        options: ContentType.allCases.filter(\.isPersistable)
+                        options: ContentType.firstTabTypes
                     ) { $0.displayName }
                     .onChange(of: defaultTabType) { _, v in
                         AppSettings.shared.defaultTabType = v

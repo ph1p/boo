@@ -283,12 +283,7 @@ struct FileTreeRowView: View {
 
     // MARK: Context Menu
 
-    private enum FileOpenCapability {
-        case image, markdown, editor, browser, pdf, video, externalOnly
-
-        /// Binary media: no point printing it in a terminal.
-        var isMedia: Bool { self == .image || self == .pdf || self == .video }
-    }
+    private enum FileOpenCapability { case image, markdown, editor, browser, pdf, video, externalOnly }
 
     private func resolveCapability() -> FileOpenCapability {
         guard !node.isDirectory else { return .externalOnly }
@@ -346,7 +341,7 @@ struct FileTreeRowView: View {
             Divider()
         }
         contextMenuOpen(cap: cap)
-        contextMenuTerminal(cap: cap)
+        contextMenuTerminal()
         contextMenuFinderClipboard
         contextMenuEdit
     }
@@ -404,10 +399,10 @@ struct FileTreeRowView: View {
     }
 
     @ViewBuilder
-    private func contextMenuTerminal(cap: FileOpenCapability) -> some View {
+    private func contextMenuTerminal() -> some View {
         Divider()
         Button("Paste Path to Terminal") { actions.onPastePath?(node.path) }
-        if !node.isDirectory && !cap.isMedia {
+        if !node.isDirectory, ContentType.forFile(node.path)?.isBinaryMedia != true {
             Button("cat in Terminal") { actions.onRunCommand?("cat \(RemoteExplorer.shellEscPath(node.path))\r") }
         }
     }

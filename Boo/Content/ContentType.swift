@@ -57,6 +57,30 @@ enum ContentType: String, Codable, CaseIterable {
         }
     }
 
+    /// Shows one local file: the editor, viewers and players. A tab of such a
+    /// type opens empty without one.
+    var showsFile: Bool {
+        switch self {
+        case .terminal, .browser, .pluginView: return false
+        case .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer, .videoPlayer: return true
+        }
+    }
+
+    /// Needs a file to show anything: an empty player has nothing to play.
+    var needsFile: Bool { self == .castPlayer || self == .videoPlayer }
+
+    /// Shows binary media, which is no use printed as text.
+    var isBinaryMedia: Bool {
+        switch self {
+        case .imageViewer, .pdfViewer, .videoPlayer: return true
+        case .terminal, .browser, .editor, .markdownPreview, .pluginView, .castPlayer: return false
+        }
+    }
+
+    /// Types the "First tab" setting offers: all but plugin panels, which need
+    /// their plugin.
+    static var firstTabTypes: [ContentType] { allCases.filter { $0 != .pluginView } }
+
     /// Default title for new tabs of this type.
     var defaultTabTitle: String {
         switch self {

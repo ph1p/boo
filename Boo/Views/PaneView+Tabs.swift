@@ -84,9 +84,11 @@ extension PaneView {
             _ = pane.addTab(contentType: .browser, workingDirectory: workingDirectory, title: url?.host ?? "New Tab")
         case .pluginView:
             _ = pane.addTab(contentType: .pluginView, workingDirectory: workingDirectory, title: "Panel")
-        default:
-            // A file type (editor, viewers, players) opens empty.
+        case _ where contentType.showsFile:
+            // Opens empty.
             _ = pane.addTab(contentType: contentType, workingDirectory: workingDirectory)
+        default:
+            assertionFailure("No new tab for \(contentType)")
         }
         if let group, pane.group(id: group) != nil {
             pane.addTab(at: pane.tabs.count - 1, toGroup: group)
