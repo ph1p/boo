@@ -191,7 +191,13 @@ final class AgentInbox {
             if existing.state == .error, event == "stop" || event == "done" { return nil }
             // A background subagent's tools run after the turn ended; the agent
             // stays held until that work ends.
-            if existing.holdsForBackground, subagentID != nil, event == "tool" { return nil }
+            // After an interrupt it runs on with the agent at its prompt: the
+            // agent is not working again.
+            if subagentID != nil, event == "tool",
+                existing.holdsForBackground || existing.state == .done || existing.state == .error
+            {
+                return nil
+            }
         }
         if event == "end" {
             remove(tabID: tabID)
@@ -332,11 +338,14 @@ final class AgentInbox {
 
     /// The user interrupted the agent's turn (Esc), which sends no Stop: it is
     /// done and seen, without a notification. Its foreground subagents died
-    /// with the turn and sent no SubagentStop either.
-    func interrupted(tabID: UUID) {
+    /// with the turn and sent no SubagentStop either. `at` is when the turn
+    /// stopped: hooks the agent ran before it land late and are dropped, so
+    /// they cannot list the agent as working again.
+    func interrupted(tabID: UUID, at: Date? = nil) {
         guard let item = items[tabID], item.state == .working else { return }
         items[tabID]?.subagents = []
         apply(event: "stop", tabID: tabID, agent: item.agent)
+        if let at, item.reportedAt.map({ $0 < at }) ?? true { items[tabID]?.reportedAt = at }
         markSeen(tabID: tabID)
     }
 

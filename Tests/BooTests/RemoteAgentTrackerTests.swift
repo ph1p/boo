@@ -65,12 +65,13 @@ final class RemoteAgentTrackerTests: XCTestCase {
         XCTAssertEqual(inbox.items[tab]?.state, .needsInput, "hook-fed items are left alone")
     }
 
-    private func makeHookTracker() -> (RemoteAgentTracker, AgentInbox, () -> Void) {
+    private func makeHookTracker(now: Date = Date()) -> (RemoteAgentTracker, AgentInbox, () -> Void) {
         let inbox = AgentInbox()
         inbox.locate = { _ in nil }
         var pending: [@MainActor () -> Void] = []
         let tracker = RemoteAgentTracker(
-            inbox: inbox, isRemoteShell: { _ in false }, schedule: { _, work in pending.append(work) })
+            inbox: inbox, isRemoteShell: { _ in false }, schedule: { _, work in pending.append(work) },
+            now: { now })
         return (
             tracker, inbox,
             {
@@ -141,5 +142,28 @@ final class RemoteAgentTrackerTests: XCTestCase {
         tracker.titleChanged(tabID: tab, title: "✳ Task", shellPID: 1)
         fire()
         XCTAssertEqual(inbox.items[tab]?.state, .working, "only a spinner-to-idle flip is an interrupt")
+    }
+
+    /// ctrl+c: the interrupted tool and dying subagents still report during
+    /// the grace, and their hooks can land after it. Neither keeps the agent
+    /// listed as working.
+    func testInterruptSurvivesHooksThatLandLate() {
+        let stop = Date(timeIntervalSince1970: 100)
+        let (tracker, inbox, fire) = makeHookTracker(now: stop)
+        let tab = UUID()
+        inbox.apply(event: "prompt", tabID: tab, reportedAt: Date(timeIntervalSince1970: 90))
+        tracker.titleChanged(tabID: tab, title: "⠂ Task", shellPID: 1)
+        tracker.titleChanged(tabID: tab, title: "✳ Task", shellPID: 1)
+        inbox.apply(event: "tool", tabID: tab, tool: "Bash", reportedAt: Date(timeIntervalSince1970: 99))
+        inbox.apply(event: "tool", tabID: tab, tool: "Read", subagentID: "fg")
+        fire()
+        XCTAssertEqual(inbox.items[tab]?.state, .done, "hooks in the grace do not cancel the interrupt")
+        inbox.apply(event: "tool", tabID: tab, tool: "Bash", reportedAt: Date(timeIntervalSince1970: 99.5))
+        XCTAssertEqual(inbox.items[tab]?.state, .done, "a hook from before the interrupt is stale")
+        inbox.apply(
+            event: "tool", tabID: tab, tool: "Grep", reportedAt: Date(timeIntervalSince1970: 101), subagentID: "bg")
+        XCTAssertEqual(inbox.items[tab]?.state, .done, "a subagent left running does not revive the agent")
+        inbox.apply(event: "prompt", tabID: tab, reportedAt: Date(timeIntervalSince1970: 102))
+        XCTAssertEqual(inbox.items[tab]?.state, .working, "the next prompt starts a turn")
     }
 }
