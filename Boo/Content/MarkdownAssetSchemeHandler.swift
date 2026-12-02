@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import UniformTypeIdentifiers
 import WebKit
 
@@ -53,9 +54,18 @@ final class MarkdownAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         return (start, endText.isEmpty ? nil : UInt64(endText))
     }
 
-    /// Tasks WebKit stopped while their file was still being read; they must
-    /// not be answered.
-    private var stoppedTasks = Set<ObjectIdentifier>()
+    /// Tasks WebKit stopped before they were answered: they must not be, and
+    /// their file need not be read. Read off the main thread too.
+    private let stoppedTasks = Mutex(Set<ObjectIdentifier>())
+
+    /// Videos mapped for range requests, so each chunk is a copy out of memory
+    /// instead of opening, seeking and reading the file again.
+    private let mappedFiles = MappedFiles()
+
+    /// Whether WebKit stopped `task`; forgets it, as a task is answered once.
+    private nonisolated func takeStopped(_ task: ObjectIdentifier) -> Bool {
+        stoppedTasks.withLock { $0.remove(task) != nil }
+    }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
@@ -69,11 +79,13 @@ final class MarkdownAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         // Read off the main thread: a README with many large images would
         // otherwise stall the UI while the page loads.
         nonisolated(unsafe) let task = urlSchemeTask
+        let id = ObjectIdentifier(urlSchemeTask)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Self.read(path: path, range: range)
+            if self.takeStopped(id) { return }
+            let result = self.read(path: path, range: range)
             let mime = UTType(filenameExtension: (path as NSString).pathExtension)?.preferredMIMEType
             DispatchQueue.main.async {
-                guard self.stoppedTasks.remove(ObjectIdentifier(task)) == nil else { return }
+                guard !self.takeStopped(id) else { return }
                 guard let result else {
                     task.didFailWithError(URLError(.fileDoesNotExist))
                     return
@@ -97,11 +109,11 @@ final class MarkdownAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        stoppedTasks.insert(ObjectIdentifier(urlSchemeTask))
+        _ = stoppedTasks.withLock { $0.insert(ObjectIdentifier(urlSchemeTask)) }
     }
 
     /// The whole file, or the requested range of it capped at `maxChunk`.
-    private nonisolated static func read(
+    private nonisolated func read(
         path: String, range: (start: UInt64, end: UInt64?)?
     ) -> (data: Data, range: ClosedRange<UInt64>?, size: UInt64)? {
         guard let range else {
@@ -110,14 +122,50 @@ final class MarkdownAssetSchemeHandler: NSObject, WKURLSchemeHandler {
             }
             return (data, nil, UInt64(data.count))
         }
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd(), range.start < size else { return nil }
-        let end = min(range.end ?? (size - 1), size - 1, range.start + maxChunk - 1)
-        try? handle.seek(toOffset: range.start)
-        guard let data = try? handle.read(upToCount: Int(end - range.start + 1)), !data.isEmpty else {
+        guard let file = mappedFiles.data(forPath: path) else { return nil }
+        let size = UInt64(file.count)
+        guard range.start < size else { return nil }
+        let end = min(range.end ?? (size - 1), size - 1, range.start + Self.maxChunk - 1)
+        guard end >= range.start else { return nil }
+        // A copy: WebKit may hold on to the chunk after the mapping is gone.
+        let data = file.subdata(in: Int(range.start)..<Int(end + 1))
+        return (data, range.start...end, size)
+    }
+}
+
+/// Files mapped into memory for range requests, mapped again once the file
+/// changes. Keeps a few: a page seldom plays more videos at once.
+nonisolated private final class MappedFiles: Sendable {
+    private struct Entry {
+        let path: String
+        let modified: Date?
+        let data: Data
+    }
+
+    private static let limit = 4
+    /// Least recently mapped first.
+    private let entries = Mutex([Entry]())
+
+    func data(forPath path: String) -> Data? {
+        let (modified, size) = WatchedFile.signature(of: path)
+        guard let size else { return nil }
+        let cached = entries.withLock { list -> Entry? in
+            guard let index = list.firstIndex(where: { $0.path == path }) else { return nil }
+            if list[index].modified == modified, list[index].data.count == size { return list[index] }
+            // Changed: unmap the old file now, not once newer ones push it out.
+            list.remove(at: index)
             return nil
         }
-        return (data, range.start...(range.start + UInt64(data.count) - 1), size)
+        if let cached { return cached.data }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else {
+            return nil
+        }
+        let entry = Entry(path: path, modified: modified, data: data)
+        entries.withLock { list in
+            list.removeAll { $0.path == path }
+            list.append(entry)
+            if list.count > Self.limit { list.removeFirst() }
+        }
+        return data
     }
 }

@@ -43,10 +43,8 @@ struct GeneralSettingsView: View {
                 SettingRow(label: "First tab") {
                     ThemedMenuPicker(
                         selection: $defaultTabType,
-                        options: [
-                            .terminal, .browser, .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer,
-                            .videoPlayer
-                        ]
+                        // Every type but plugin panels, which need their plugin.
+                        options: ContentType.allCases.filter(\.isPersistable)
                     ) { $0.displayName }
                     .onChange(of: defaultTabType) { _, v in
                         AppSettings.shared.defaultTabType = v

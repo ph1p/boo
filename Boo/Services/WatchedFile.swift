@@ -44,7 +44,8 @@ final class WatchedFile {
         signature = Self.signature(of: path)
     }
 
-    private static func signature(of path: String) -> (Date?, Int?) {
+    /// Modification date and size: what changes when the file is written.
+    nonisolated static func signature(of path: String) -> (Date?, Int?) {
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         return (attrs?[.modificationDate] as? Date, (attrs?[.size] as? NSNumber)?.intValue)
     }

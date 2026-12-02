@@ -41,6 +41,15 @@ extension ContentViewProtocol {
     func save(completion: ((Bool) -> Void)?) {
         completion?(true)
     }
+
+    /// Hands focus on to `target` once this view became first responder, for
+    /// a `becomeFirstResponder` override (which must not change it itself).
+    func forwardFocus(to target: NSView) {
+        DispatchQueue.main.async { [weak self, weak target] in
+            guard let self, let target, self.window?.firstResponder === self else { return }
+            self.window?.makeFirstResponder(target)
+        }
+    }
 }
 
 /// Key for `ContentViewProtocol.tabID`'s associated-object storage.

@@ -84,8 +84,12 @@ final class VideoPlayerContentView: NSView, ContentViewProtocol {
             let status = item.status
             DispatchQueue.main.async { self?.itemStatusChanged(status, path: path) }
         }
-        playerView.player?.pause()
-        playerView.player = AVPlayer(playerItem: item)
+        if let player = playerView.player {
+            player.pause()
+            player.replaceCurrentItem(with: item)
+        } else {
+            playerView.player = AVPlayer(playerItem: item)
+        }
     }
 
     private func itemStatusChanged(_ status: AVPlayerItem.Status, path: String) {
@@ -171,10 +175,7 @@ final class VideoPlayerContentView: NSView, ContentViewProtocol {
 
     /// Hands focus to the player, so space and the arrow keys control playback.
     override func becomeFirstResponder() -> Bool {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.window?.firstResponder === self else { return }
-            self.window?.makeFirstResponder(self.playerView)
-        }
+        forwardFocus(to: playerView)
         return true
     }
 }

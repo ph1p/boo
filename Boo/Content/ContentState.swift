@@ -304,14 +304,4 @@ struct VideoPlayerContentState: ContentStateProtocol, Codable, Sendable {
     var filePath: String
     /// Playback position in seconds.
     var position: Double = 0
-
-    enum CodingKeys: String, CodingKey {
-        case title, filePath, position
-    }
-
-    init(title: String, filePath: String, position: Double = 0) {
-        self.title = title
-        self.filePath = filePath
-        self.position = position
-    }
 }

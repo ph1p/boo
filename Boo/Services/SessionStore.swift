@@ -512,10 +512,9 @@ enum SessionStore {
     private static func isContentStateRestorable(_ state: ContentState) -> Bool {
         switch state {
         case .browser: return true
-        // A recording tab without a file has nothing to play.
-        case .castPlayer(let s) where s.filePath.isEmpty: return false
-        case .videoPlayer(let s) where s.filePath.isEmpty: return false
-        default: return state.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? true
+        // A player tab without a file has nothing to play.
+        case .castPlayer, .videoPlayer: return state.filePath.map(FileManager.default.fileExists(atPath:)) ?? false
+        default: return state.filePath.map(FileManager.default.fileExists(atPath:)) ?? true
         }
     }
 

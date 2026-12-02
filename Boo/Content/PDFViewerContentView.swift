@@ -353,10 +353,7 @@ final class PDFViewerContentView: NSView, ContentViewProtocol, PageFindable {
 
     /// Hands focus on to the PDF, so arrow keys, text selection and ⌘C work.
     override func becomeFirstResponder() -> Bool {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.window?.firstResponder === self else { return }
-            self.window?.makeFirstResponder(self.pdfView)
-        }
+        forwardFocus(to: pdfView)
         return true
     }
 
