@@ -15,6 +15,7 @@ enum MarkdownPreviewPage {
         var scrollY: Double = 0
         var fragment: String?
         var canGoBack = false
+        var showsSource = false
     }
 
     /// Name of the script message handler the page posts to.
@@ -75,6 +76,59 @@ enum MarkdownPreviewPage {
         <body><p>No markdown file loaded</p></body>
         </html>
         """
+    }
+
+    /// The markdown source as numbered, read-only lines. Headings, code
+    /// fences and quotes get a class so the page can tint them.
+    static func sourceBody(_ content: String) -> String {
+        var html = "<pre class=\"boo-source\"><code>"
+        html.reserveCapacity(content.utf8.count * 2)
+        var fence: Substring?
+        // enumerateLines handles CRLF and does not yield a line after a final newline.
+        content.enumerateLines { line, _ in
+            let trimmed = line.drop { $0 == " " }
+            var kind = ""
+            if let open = fence {
+                kind = "boo-src-code"
+                if trimmed.hasPrefix(open) && trimmed.drop(while: { $0 == open.first }).allSatisfy(\.isWhitespace) {
+                    kind = "boo-src-fence"
+                    fence = nil
+                }
+            } else if let marker = fenceMarker(trimmed) {
+                kind = "boo-src-fence"
+                fence = marker
+            } else if trimmed.hasPrefix("#") && trimmed.drop(while: { $0 == "#" }).first.map({ $0 == " " }) ?? true {
+                kind = "boo-src-heading"
+            } else if trimmed.hasPrefix(">") {
+                kind = "boo-src-quote"
+            }
+            html += kind.isEmpty ? "<span class=\"boo-line\">" : "<span class=\"boo-line \(kind)\">"
+            html += escapeHTML(line)
+            html += "</span>"
+        }
+        return html + "</code></pre>"
+    }
+
+    /// The opening run of a code fence (three or more ` or ~), or nil.
+    private static func fenceMarker(_ line: Substring) -> Substring? {
+        guard let first = line.first, first == "`" || first == "~" else { return nil }
+        let run = line.prefix { $0 == first }
+        return run.count >= 3 ? run : nil
+    }
+
+    static func escapeHTML<S: StringProtocol>(_ text: S) -> String {
+        var out = ""
+        out.reserveCapacity(text.utf8.count)
+        for ch in text {
+            switch ch {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            default: out.append(ch)
+            }
+        }
+        return out
     }
 
     // MARK: - CSS
@@ -157,6 +211,43 @@ enum MarkdownPreviewPage {
             color: var(--fg); font: 12px -apple-system, sans-serif; cursor: pointer;
         }
         #boo-back:hover { background: rgba(128, 128, 128, 0.2); }
+        #boo-mode {
+            position: fixed; top: 10px; right: 10px; z-index: 10;
+            padding: 4px 10px; border-radius: 14px;
+            border: 1px solid rgba(128, 128, 128, 0.35);
+            background: color-mix(in srgb, var(--bg) 85%, transparent);
+            -webkit-backdrop-filter: blur(8px);
+            color: var(--muted); font: 12px -apple-system, sans-serif; cursor: pointer;
+            opacity: 0.6; transition: opacity .15s;
+        }
+        #boo-mode:hover { opacity: 1; color: var(--fg); background: rgba(128, 128, 128, 0.2); }
+
+        body.boo-source-mode #boo-content { max-width: none; padding: 16px 0; }
+        pre.boo-source {
+            margin: 0; padding: 0; background: none; border-radius: 0;
+            counter-reset: boo-line; font-size: 12.5px; line-height: 1.55; overflow: visible;
+        }
+        pre.boo-source code { font-size: inherit; }
+        .boo-line {
+            display: block; counter-increment: boo-line;
+            padding: 0 24px 0 calc(4.5em + 16px); text-indent: calc(-4.5em - 16px);
+            white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.55em;
+        }
+        .boo-line::before {
+            content: counter(boo-line); display: inline-block; width: 4.5em; margin-right: 16px;
+            text-align: right; text-indent: 0; color: var(--muted); opacity: 0.55;
+            user-select: none; -webkit-user-select: none;
+        }
+        .boo-line:hover { background: rgba(128, 128, 128, 0.07); }
+        .boo-src-heading { font-weight: 600; color: #58a6ff; }
+        .boo-src-fence { color: var(--muted); }
+        .boo-src-code { background: rgba(128, 128, 128, 0.07); }
+        .boo-src-quote { color: var(--muted); }
+
+        video.boo-video {
+            display: block; max-width: 100%; max-height: 80vh; margin: 8px 0;
+            border-radius: 6px; background: #000;
+        }
         #boo-toast {
             position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
             z-index: 30; padding: 6px 14px; border-radius: 8px;
@@ -306,26 +397,47 @@ enum MarkdownPreviewPage {
         document.body.appendChild(back);
         if (opts.canGoBack) back.style.display = 'block';
 
-        // ---- Broken images -----------------------------------------------
-        const shortSrc = (img) => {
-            const src = img.getAttribute('src') || '';
-            return src.length > 120 ? '…' + src.slice(-117) : src;
+        // ---- Source / preview toggle -------------------------------------
+        if (opts.showsSource) document.body.classList.add('boo-source-mode');
+        const mode = document.createElement('button');
+        mode.id = 'boo-mode';
+        mode.textContent = opts.showsSource ? 'Preview' : 'Source';
+        mode.title = (opts.showsSource ? 'Show preview' : 'Show markdown source') + ' (⌥⌘U)';
+        mode.addEventListener('click', () => post({ type: 'toggleSource' }));
+        document.body.appendChild(mode);
+
+        // ---- Local media -------------------------------------------------
+        // The page origin may not read file: URLs; route them through our scheme.
+        const localURL = (raw) =>
+            raw.startsWith('file://') ? '\#(MarkdownAssetSchemeHandler.scheme)://local' + raw.slice(7) : raw;
+        const toLocal = (el) => {
+            const raw = el.getAttribute('src') || '';
+            if (raw.startsWith('file://')) el.setAttribute('src', localURL(raw));
         };
-        const markBroken = (img) => {
-            if (!img.isConnected || img.dataset.booBroken) return;
-            img.dataset.booBroken = '1';
+        // Replaces `el` with a box saying `message`; returns the box.
+        const markBroken = (el, icon, message) => {
+            if (!el.isConnected || el.dataset.booBroken) return null;
+            el.dataset.booBroken = '1';
             const box = document.createElement('span');
             box.className = 'boo-img-broken';
+            box.innerHTML = '<span>' + icon + '</span><span></span>';
+            box.lastChild.append(message);
+            el.replaceWith(box);
+            return box;
+        };
+        const shortSrc = (src) => src.length > 120 ? '…' + src.slice(-117) : src;
+
+        // ---- Broken images -----------------------------------------------
+        const markImageBroken = (img) => {
+            const box = markBroken(img, '🖼︎', 'Image failed to load: ' + shortSrc(img.getAttribute('src') || ''));
+            if (!box) return;
             box.title = 'Click to retry';
             const alt = img.getAttribute('alt');
-            box.innerHTML = '<span>🖼︎</span><span></span>';
-            const label = box.lastChild;
             if (alt) {
                 const b = document.createElement('b');
                 b.textContent = alt;
-                label.append(b, document.createElement('br'));
+                box.lastChild.prepend(b, document.createElement('br'));
             }
-            label.append('Image failed to load: ' + shortSrc(img));
             box.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -335,16 +447,57 @@ enum MarkdownPreviewPage {
                 img.src = src;
                 box.replaceWith(img);
             });
-            img.replaceWith(box);
         };
         const watchImage = (img) => {
-            // The page origin may not read file: URLs; route them through our scheme.
-            const raw = img.getAttribute('src') || '';
-            if (raw.startsWith('file://')) img.src = '\#(MarkdownAssetSchemeHandler.scheme)://local' + raw.slice(7);
+            toLocal(img);
             if (!img.closest('a')) img.classList.add('boo-zoomable');
-            img.addEventListener('error', () => markBroken(img));
-            if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) markBroken(img);
+            img.addEventListener('error', () => markImageBroken(img));
+            if (img.complete && img.naturalWidth === 0 && img.getAttribute('src')) markImageBroken(img);
         };
+        // ---- Videos ------------------------------------------------------
+        // Markdown has no video syntax, so `![](clip.mp4)` and a link alone in
+        // its paragraph become players.
+        const videoExt = /\.(\#(MarkdownAssetSchemeHandler.videoExtensions.sorted().joined(separator: "|")))(?:[?#].*)?$/i;
+        const isVideo = (url) => {
+            try { return videoExt.test(new URL(url, document.baseURI).pathname); } catch (_) { return false; }
+        };
+        const markVideoBroken = (video) => {
+            const src = video.currentSrc || video.getAttribute('src')
+                || video.querySelector('source')?.getAttribute('src') || '';
+            markBroken(video, '🎞︎', 'Video failed to load: ' + shortSrc(src));
+        };
+        const watchVideo = (video) => {
+            [video, ...video.querySelectorAll('source')].forEach(toLocal);
+            video.classList.add('boo-video');
+            if (!video.hasAttribute('preload')) video.preload = 'metadata';
+            video.addEventListener('error', () => markVideoBroken(video));
+            // Without a src attribute the error fires on the last <source>.
+            video.querySelector('source:last-of-type')?.addEventListener('error', () => markVideoBroken(video));
+        };
+        const makeVideo = (src, label) => {
+            const v = document.createElement('video');
+            v.controls = true;
+            v.setAttribute('src', src);
+            if (label) v.title = label;
+            return v;
+        };
+        content.querySelectorAll('img').forEach((img) => {
+            const raw = img.getAttribute('src') || '';
+            if (!raw || !isVideo(raw)) return;
+            // A linked "image" would turn every click on the controls into navigation.
+            const link = img.closest('a');
+            const target = link && link.textContent.trim() === '' && link.querySelectorAll('img').length === 1 ? link : img;
+            target.replaceWith(makeVideo(raw, img.getAttribute('alt') || img.title));
+        });
+        content.querySelectorAll('p > a[href]').forEach((a) => {
+            const p = a.parentElement;
+            if (p.children.length !== 1 || p.textContent.trim() !== a.textContent.trim()) return;
+            const raw = a.getAttribute('href') || '';
+            if (raw.startsWith('#') || !isVideo(raw)) return;
+            p.replaceWith(makeVideo(raw, a.textContent.trim()));
+        });
+        content.querySelectorAll('video').forEach(watchVideo);
+
         content.querySelectorAll('img').forEach(watchImage);
 
         // ---- Find --------------------------------------------------------
@@ -611,6 +764,12 @@ enum MarkdownPreviewPage {
 
         // ---- Keyboard ----------------------------------------------------
         document.addEventListener('keydown', (e) => {
+            // ⌥⌘U, by physical key so it works on every layout.
+            if (e.metaKey && e.altKey && !e.ctrlKey && e.code === 'KeyU') {
+                e.preventDefault();
+                post({ type: 'toggleSource' });
+                return;
+            }
             if (lb.classList.contains('open')) {
                 if (e.metaKey) return;
                 const act = acts[keys[e.key]];

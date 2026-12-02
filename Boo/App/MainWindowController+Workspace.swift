@@ -478,7 +478,7 @@ extension MainWindowController {
             )
         case .pluginView:
             _ = pane.addTab(workingDirectory: workspace.folderPath)
-        case .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer:
+        case .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer, .videoPlayer:
             // An empty main page opens an empty tab of that type.
             let idx = pane.addTab(
                 contentType: defaultType,

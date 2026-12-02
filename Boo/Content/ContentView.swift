@@ -86,9 +86,14 @@ enum ContentViewFactory {
         case .pdfViewer(let pdfState):
             return PDFViewerContentView(filePath: pdfState.filePath.isEmpty ? nil : pdfState.filePath)
         case .markdownPreview(let markdownState):
-            return MarkdownPreviewContentView(filePath: markdownState.filePath)
+            return MarkdownPreviewContentView(
+                filePath: markdownState.filePath, scrollPosition: markdownState.scrollPosition,
+                showsSource: markdownState.showsSource)
         case .castPlayer(let castState):
             return CastPlayerContentView(filePath: castState.filePath.isEmpty ? nil : castState.filePath)
+        case .videoPlayer(let videoState):
+            return VideoPlayerContentView(
+                filePath: videoState.filePath.isEmpty ? nil : videoState.filePath, position: videoState.position)
         case .pluginView(let pluginState):
             // Plugin views are ephemeral; restore shows a placeholder.
             return PluginTabContentView(

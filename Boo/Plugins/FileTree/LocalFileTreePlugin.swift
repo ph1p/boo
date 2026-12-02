@@ -298,6 +298,7 @@ final class LocalFileTreePlugin: BooPluginProtocol, FileTreeBrowsing {
         let isMarkdown = ContentType.markdownExtensions.contains(ext)
         let isHTML = ContentType.htmlExtensions.contains(ext)
         let isPDF = ContentType.pdfExtensions.contains(ext)
+        let isVideo = ContentType.videoExtensions.contains(ext)
         let isEditorFile = ContentType.opensInEditor(path: path)
 
         let htmlOpenInBrowser = AppSettings.shared.pluginBool(
@@ -323,7 +324,7 @@ final class LocalFileTreePlugin: BooPluginProtocol, FileTreeBrowsing {
             case .multiContent, .imageViewer:
                 actions?.openTab?(.file(path: path))
             }
-        } else if isMarkdown {
+        } else if isVideo || isMarkdown {
             actions?.openTab?(.file(path: path))
         } else if isEditorFile {
             let textModeRaw = AppSettings.shared.pluginString(

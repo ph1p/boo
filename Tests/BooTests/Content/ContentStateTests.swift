@@ -128,4 +128,41 @@ final class ContentStateTests: XCTestCase {
         XCTAssertEqual(state.pageIndex, 0)
         XCTAssertEqual(state.zoom, 0)
     }
+
+    func testVideoPlayerStateRoundtrip() throws {
+        let state = ContentState.videoPlayer(
+            VideoPlayerContentState(title: "clip.mp4", filePath: "/path/clip.mp4", position: 12.5))
+        XCTAssertEqual(state.contentType, .videoPlayer)
+        XCTAssertEqual(state.filePath, "/path/clip.mp4")
+
+        let decoded = try JSONDecoder().decode(ContentState.self, from: JSONEncoder().encode(state))
+        guard case .videoPlayer(let video) = decoded else { return XCTFail("Expected video state") }
+        XCTAssertEqual(video.title, "clip.mp4")
+        XCTAssertEqual(video.filePath, "/path/clip.mp4")
+        XCTAssertEqual(video.position, 12.5)
+    }
+
+    func testForFileVideo() {
+        guard case .videoPlayer(let video) = ContentState.forFile("/path/clip.mov", as: .videoPlayer) else {
+            return XCTFail("Expected video state")
+        }
+        XCTAssertEqual(video.title, "clip.mov")
+        XCTAssertEqual(video.position, 0)
+    }
+
+    func testMarkdownStateKeepsSourceMode() throws {
+        let state = MarkdownPreviewContentState(title: "a.md", filePath: "/a.md", scrollPosition: 40, showsSource: true)
+        let decoded = try JSONDecoder().decode(
+            MarkdownPreviewContentState.self, from: JSONEncoder().encode(state))
+        XCTAssertTrue(decoded.showsSource)
+        XCTAssertEqual(decoded.scrollPosition, 40)
+    }
+
+    func testMarkdownStateDecodesSessionsWithoutSourceMode() throws {
+        let json = Data(#"{"title":"a.md","filePath":"/a.md","scrollPosition":12}"#.utf8)
+        let decoded = try JSONDecoder().decode(MarkdownPreviewContentState.self, from: json)
+        XCTAssertFalse(decoded.showsSource)
+        XCTAssertEqual(decoded.filePath, "/a.md")
+        XCTAssertEqual(decoded.scrollPosition, 12)
+    }
 }

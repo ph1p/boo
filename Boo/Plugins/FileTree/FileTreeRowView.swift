@@ -283,7 +283,7 @@ struct FileTreeRowView: View {
 
     // MARK: Context Menu
 
-    private enum FileOpenCapability { case image, markdown, editor, browser, pdf, externalOnly }
+    private enum FileOpenCapability { case image, markdown, editor, browser, pdf, video, externalOnly }
 
     private func resolveCapability() -> FileOpenCapability {
         guard !node.isDirectory else { return .externalOnly }
@@ -293,6 +293,7 @@ struct FileTreeRowView: View {
         if ContentType.markdownExtensions.contains(ext) { return .markdown }
         if ContentType.htmlExtensions.contains(ext) { return .browser }
         if ContentType.pdfExtensions.contains(ext) { return .pdf }
+        if ContentType.videoExtensions.contains(ext) { return .video }
 
         // Local files are sniffed, so scripts and LICENSE files count as text.
         let isText =

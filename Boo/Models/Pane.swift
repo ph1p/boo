@@ -703,6 +703,8 @@ final class Pane {
             return .pluginView(PluginViewContentState(title: title))
         case .castPlayer:
             return .castPlayer(CastPlayerContentState(title: title, filePath: ""))
+        case .videoPlayer:
+            return .videoPlayer(VideoPlayerContentState(title: title, filePath: ""))
         }
     }
 }

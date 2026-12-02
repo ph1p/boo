@@ -19,6 +19,7 @@ enum ContentState: Codable, Sendable {
     /// Plugin-owned view tab. State is ephemeral — not persisted across sessions.
     case pluginView(PluginViewContentState)
     case castPlayer(CastPlayerContentState)
+    case videoPlayer(VideoPlayerContentState)
 
     var contentType: ContentType {
         switch self {
@@ -30,6 +31,7 @@ enum ContentState: Codable, Sendable {
         case .markdownPreview: return .markdownPreview
         case .pluginView: return .pluginView
         case .castPlayer: return .castPlayer
+        case .videoPlayer: return .videoPlayer
         }
     }
 
@@ -44,6 +46,7 @@ enum ContentState: Codable, Sendable {
             case .markdownPreview(let s): return s.title
             case .pluginView(let s): return s.title
             case .castPlayer(let s): return s.title
+            case .videoPlayer(let s): return s.title
             }
         }
         set {
@@ -72,6 +75,9 @@ enum ContentState: Codable, Sendable {
             case .castPlayer(var s):
                 s.title = newValue
                 self = .castPlayer(s)
+            case .videoPlayer(var s):
+                s.title = newValue
+                self = .videoPlayer(s)
             }
         }
     }
@@ -85,6 +91,7 @@ enum ContentState: Codable, Sendable {
         case .pdfViewer(let s): path = s.filePath
         case .markdownPreview(let s): path = s.filePath
         case .castPlayer(let s): path = s.filePath
+        case .videoPlayer(let s): path = s.filePath
         case .browser(let s): path = s.url.isFileURL ? s.url.path : nil
         case .terminal, .pluginView: path = nil
         }
@@ -107,6 +114,7 @@ enum ContentState: Codable, Sendable {
         case .pdfViewer: return .pdfViewer(PDFViewerContentState(title: title, filePath: path))
         case .markdownPreview: return .markdownPreview(MarkdownPreviewContentState(title: title, filePath: path))
         case .castPlayer: return .castPlayer(CastPlayerContentState(title: title, filePath: path))
+        case .videoPlayer: return .videoPlayer(VideoPlayerContentState(title: title, filePath: path))
         case .terminal, .browser, .pluginView: return nil
         }
     }
@@ -237,15 +245,27 @@ struct MarkdownPreviewContentState: ContentStateProtocol, Codable, Sendable {
     var title: String = ""
     var filePath: String
     var scrollPosition: CGFloat = 0
+    /// Shows the markdown source instead of the rendered page.
+    var showsSource = false
 
     enum CodingKeys: String, CodingKey {
-        case title, filePath, scrollPosition
+        case title, filePath, scrollPosition, showsSource
     }
 
-    init(title: String, filePath: String, scrollPosition: CGFloat = 0) {
+    init(title: String, filePath: String, scrollPosition: CGFloat = 0, showsSource: Bool = false) {
         self.title = title
         self.filePath = filePath
         self.scrollPosition = scrollPosition
+        self.showsSource = showsSource
+    }
+
+    // Sessions saved before `showsSource` existed lack the key.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        filePath = try c.decode(String.self, forKey: .filePath)
+        scrollPosition = try c.decodeIfPresent(CGFloat.self, forKey: .scrollPosition) ?? 0
+        showsSource = try c.decodeIfPresent(Bool.self, forKey: .showsSource) ?? false
     }
 }
 
@@ -276,4 +296,22 @@ struct PDFViewerContentState: ContentStateProtocol, Codable, Sendable {
     var pageIndex: Int = 0
     /// Scale factor; 0 means "fit to width".
     var zoom: CGFloat = 0
+}
+
+struct VideoPlayerContentState: ContentStateProtocol, Codable, Sendable {
+    var contentType: ContentType { .videoPlayer }
+    var title: String = ""
+    var filePath: String
+    /// Playback position in seconds.
+    var position: Double = 0
+
+    enum CodingKeys: String, CodingKey {
+        case title, filePath, position
+    }
+
+    init(title: String, filePath: String, position: Double = 0) {
+        self.title = title
+        self.filePath = filePath
+        self.position = position
+    }
 }

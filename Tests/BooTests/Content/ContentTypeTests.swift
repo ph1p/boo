@@ -60,4 +60,14 @@ final class ContentTypeTests: XCTestCase {
         XCTAssertFalse(ContentType.isMarkdown("/path/to/script.swift"))
         XCTAssertFalse(ContentType.isMarkdown("/path/to/image.png"))
     }
+
+    func testForFileVideo() {
+        XCTAssertEqual(ContentType.forFile("/path/to/clip.mp4"), .videoPlayer)
+        XCTAssertEqual(ContentType.forFile("/path/to/CLIP.MOV"), .videoPlayer)
+        XCTAssertEqual(ContentType.forFile("/path/to/clip.m4v"), .videoPlayer)
+    }
+
+    func testForFileTypeScriptIsNotVideo() {
+        XCTAssertNotEqual(ContentType.forFile("/path/to/index.ts"), .videoPlayer)
+    }
 }

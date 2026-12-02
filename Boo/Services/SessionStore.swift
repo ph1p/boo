@@ -514,6 +514,7 @@ enum SessionStore {
         case .browser: return true
         // A recording tab without a file has nothing to play.
         case .castPlayer(let s) where s.filePath.isEmpty: return false
+        case .videoPlayer(let s) where s.filePath.isEmpty: return false
         default: return state.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? true
         }
     }

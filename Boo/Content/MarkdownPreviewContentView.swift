@@ -13,6 +13,12 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
     private var filePath: String?
     private var currentTitle: String = "Markdown"
     private var scrollPosition: CGFloat = 0
+    /// Shows the markdown source instead of the rendered page.
+    private var showsSource = false
+    /// Scroll position of the mode not shown, restored when toggling back.
+    private var otherModeScroll: CGFloat = 0
+    /// Reloads the page when another program changes the file.
+    private var fileWatcher: WatchedFile?
     /// Files visited before the current one, for the back button.
     private var backStack: [(path: String, scrollY: CGFloat)] = []
 
@@ -25,8 +31,10 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
 
     // MARK: - Init
 
-    init(filePath: String?) {
+    init(filePath: String?, scrollPosition: CGFloat = 0, showsSource: Bool = false) {
         self.filePath = filePath
+        self.scrollPosition = scrollPosition
+        self.showsSource = showsSource
         if let path = filePath {
             self.currentTitle = (path as NSString).lastPathComponent
         }
@@ -86,17 +94,56 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
     }
 
     private func loadMarkdown(at path: String, fragment: String? = nil) {
+        watch(path)
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
             showPlaceholder()
             return
         }
         var options = MarkdownPreviewPage.Options()
         options.scrollY = Double(scrollPosition)
-        options.fragment = fragment
+        options.fragment = showsSource ? nil : fragment
         options.canGoBack = !backStack.isEmpty
-        let html = MarkdownPreviewPage.document(
-            body: MarkdownRenderer.renderHTML(from: content), colors: colors, options: options)
+        options.showsSource = showsSource
+        let body =
+            showsSource
+            ? MarkdownPreviewPage.sourceBody(content) : MarkdownRenderer.renderHTML(from: content)
+        let html = MarkdownPreviewPage.document(body: body, colors: colors, options: options)
         webView?.loadHTMLString(html, baseURL: MarkdownAssetSchemeHandler.url(forPath: path))
+    }
+
+    // MARK: - Live Reload
+
+    /// Watches `path`, replacing the watcher of the previous file.
+    private func watch(_ path: String) {
+        let target = (path as NSString).resolvingSymlinksInPath
+        guard fileWatcher?.path != target else { return }
+        fileWatcher?.stop()
+        // Watch the link's target: that's the folder its writes land in.
+        let watcher = WatchedFile(path: target)
+        watcher.start { [weak self] in self?.reload() }
+        fileWatcher = watcher
+    }
+
+    /// Re-renders the file at the current scroll position, applying `change`
+    /// once that position is known.
+    private func reload(_ change: (() -> Void)? = nil) {
+        guard let path = filePath, !path.isEmpty, let webView else { return }
+        webView.evaluateJavaScript("window.scrollY") { [weak self] value, _ in
+            guard let self, self.filePath == path else { return }
+            if let y = value as? Double { self.scrollPosition = CGFloat(y) }
+            change?()
+            self.endFind()
+            self.loadMarkdown(at: path)
+        }
+    }
+
+    /// Switches between the rendered page and the markdown source.
+    private func toggleSource() {
+        reload { [weak self] in
+            guard let self else { return }
+            self.showsSource.toggle()
+            swap(&self.scrollPosition, &self.otherModeScroll)
+        }
     }
 
     private func showPlaceholder() {
@@ -121,6 +168,7 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
     private func show(path: String, scrollY: CGFloat, fragment: String?) {
         filePath = path
         scrollPosition = scrollY
+        otherModeScroll = 0
         currentTitle = (path as NSString).lastPathComponent
         onTitleChanged?(currentTitle)
         endFind()
@@ -190,6 +238,8 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
             if let href = body["href"] as? String, let url = URL(string: href) { openLink(url) }
         case "back":
             goBack()
+        case "toggleSource":
+            toggleSource()
         case "scroll":
             if let y = body["y"] as? Double { scrollPosition = CGFloat(y) }
         default:
@@ -232,6 +282,8 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
     }
 
     func cleanup() {
+        fileWatcher?.stop()
+        fileWatcher = nil
         webView?.configuration.userContentController.removeScriptMessageHandler(
             forName: MarkdownPreviewPage.messageHandler)
         webView?.stopLoading()
@@ -244,7 +296,8 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
             MarkdownPreviewContentState(
                 title: currentTitle,
                 filePath: filePath ?? "",
-                scrollPosition: scrollPosition
+                scrollPosition: scrollPosition,
+                showsSource: showsSource
             ))
     }
 
@@ -253,6 +306,8 @@ final class MarkdownPreviewContentView: NSView, ContentViewProtocol, PageFindabl
         filePath = markdownState.filePath
         currentTitle = markdownState.title
         scrollPosition = markdownState.scrollPosition
+        showsSource = markdownState.showsSource
+        otherModeScroll = 0
         backStack = []
         if !markdownState.filePath.isEmpty {
             loadMarkdown(at: markdownState.filePath)

@@ -44,7 +44,8 @@ struct GeneralSettingsView: View {
                     ThemedMenuPicker(
                         selection: $defaultTabType,
                         options: [
-                            .terminal, .browser, .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer
+                            .terminal, .browser, .editor, .imageViewer, .pdfViewer, .markdownPreview, .castPlayer,
+                            .videoPlayer
                         ]
                     ) { $0.displayName }
                     .onChange(of: defaultTabType) { _, v in
@@ -55,7 +56,7 @@ struct GeneralSettingsView: View {
                 SettingRow(
                     label: "Main page",
                     help:
-                        "Used for the first tab in a new workspace. Terminal expects a folder path, browser expects a URL, and the file tabs (editor, image, PDF, markdown, recording) expect a file path."
+                        "Used for the first tab in a new workspace. Terminal expects a folder path, browser expects a URL, and the file tabs (editor, image, PDF, markdown, video, recording) expect a file path."
                 ) {
                     SettingTextField(
                         placeholder: "Path or URL",

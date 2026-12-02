@@ -11,6 +11,7 @@ enum ContentType: String, Codable, CaseIterable {
     case markdownPreview
     case pluginView
     case castPlayer
+    case videoPlayer
 
     /// SF Symbol name for this content type.
     var symbolName: String {
@@ -23,6 +24,7 @@ enum ContentType: String, Codable, CaseIterable {
         case .markdownPreview: return "doc.richtext"
         case .pluginView: return "puzzlepiece"
         case .castPlayer: return "play.rectangle"
+        case .videoPlayer: return "film"
         }
     }
 
@@ -43,6 +45,7 @@ enum ContentType: String, Codable, CaseIterable {
         case .markdownPreview: return "Markdown"
         case .pluginView: return "Panel"
         case .castPlayer: return "Recording"
+        case .videoPlayer: return "Video"
         }
     }
 
@@ -65,6 +68,7 @@ enum ContentType: String, Codable, CaseIterable {
         case .markdownPreview: return "Markdown"
         case .pluginView: return "Panel"
         case .castPlayer: return "Recording"
+        case .videoPlayer: return "Video"
         }
     }
 
@@ -106,6 +110,10 @@ enum ContentType: String, Codable, CaseIterable {
     /// asciicast recordings — open in the cast player.
     static let castExtensions: Set<String> = ["cast"]
 
+    /// Video files AVFoundation plays — open in the video player. An explicit
+    /// list: deriving it from AVFoundation would claim `.ts`, which is TypeScript.
+    static let videoExtensions: Set<String> = ["mp4", "m4v", "mov", "qt", "3gp", "3g2"]
+
     /// Resolve content type for a file path based on extension.
     /// Returns nil for files that should fall back to external/editor handling.
     static func forFile(_ path: String) -> ContentType? {
@@ -121,6 +129,9 @@ enum ContentType: String, Codable, CaseIterable {
         }
         if castExtensions.contains(ext) {
             return .castPlayer
+        }
+        if videoExtensions.contains(ext) {
+            return .videoPlayer
         }
         return nil
     }
