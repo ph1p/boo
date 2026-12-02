@@ -74,6 +74,8 @@ final class AgentInbox {
         /// sends no SubagentStop, so a subagent quiet for `subagentQuiet` no
         /// longer holds the agent.
         var subagentActivityAt: Date?
+        /// The user interrupted the turn; cleared by the next event that counts.
+        var interrupted = false
 
         var id: UUID { tabID }
 
@@ -191,13 +193,10 @@ final class AgentInbox {
             if existing.state == .error, event == "stop" || event == "done" { return nil }
             // A background subagent's tools run after the turn ended; the agent
             // stays held until that work ends.
-            // After an interrupt it runs on with the agent at its prompt: the
-            // agent is not working again.
-            if subagentID != nil, event == "tool",
-                existing.holdsForBackground || existing.state == .done || existing.state == .error
-            {
-                return nil
-            }
+            if existing.holdsForBackground, subagentID != nil, event == "tool" { return nil }
+            // After an interrupt only a new prompt starts work: tool hooks that
+            // land late, or a subagent left running, do not.
+            if existing.interrupted, event == "tool" { return nil }
         }
         if event == "end" {
             remove(tabID: tabID)
@@ -305,6 +304,7 @@ final class AgentInbox {
         item.state = state
         item.fresh = false
         item.updatedAt = now
+        item.interrupted = false
         item.heldSince = nil
         item.backgroundEndedAt = nil
         item.sessionID = sessionID ?? item.sessionID
@@ -338,14 +338,12 @@ final class AgentInbox {
 
     /// The user interrupted the agent's turn (Esc), which sends no Stop: it is
     /// done and seen, without a notification. Its foreground subagents died
-    /// with the turn and sent no SubagentStop either. `at` is when the turn
-    /// stopped: hooks the agent ran before it land late and are dropped, so
-    /// they cannot list the agent as working again.
-    func interrupted(tabID: UUID, at: Date? = nil) {
+    /// with the turn and sent no SubagentStop either.
+    func interrupted(tabID: UUID) {
         guard let item = items[tabID], item.state == .working else { return }
         items[tabID]?.subagents = []
         apply(event: "stop", tabID: tabID, agent: item.agent)
-        if let at, item.reportedAt.map({ $0 < at }) ?? true { items[tabID]?.reportedAt = at }
+        items[tabID]?.interrupted = true
         markSeen(tabID: tabID)
     }
 

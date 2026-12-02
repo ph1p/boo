@@ -186,15 +186,10 @@ final class AgentBrowser {
                 return result
             case "browser_viewport":
                 if let viewport = try Self.viewport(in: json) {
-                    let mobile = view.viewport?.mobile ?? false
                     view.viewport = viewport
                     self.fitStage(to: view)
-                    // A new user agent reloads the page.
-                    if (viewport?.mobile ?? false) != mobile {
-                        await self.waitForLoad(view)
-                    } else {
-                        await self.settle(view)
-                    }
+                    // Waits out the reload a new user agent starts.
+                    await self.settle(view)
                 }
                 return self.page(id, view)
             case "browser_console":
@@ -316,7 +311,6 @@ final class AgentBrowser {
 
     // MARK: - Page
 
-    /// Runs `body` with the view in a window: its own, or the offscreen stage.
     /// The viewport a command asks for (see `BrowserViewport.requested`).
     private static func viewport(in json: [String: Any]) throws -> BrowserViewport?? {
         do { return try BrowserViewport.requested(in: json) } catch let failure as BrowserViewport.Failure {
@@ -333,6 +327,7 @@ final class AgentBrowser {
         view.layoutSubtreeIfNeeded()
     }
 
+    /// Runs `body` with the view in a window: its own, or the offscreen stage.
     private func whileStaged<T>(_ view: BrowserContentView, _ body: () async throws -> T) async rethrows -> T {
         guard view.window == nil else { return try await body() }
         let host = stage.contentView!

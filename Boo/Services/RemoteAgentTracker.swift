@@ -45,8 +45,6 @@ final class RemoteAgentTracker {
     static let interruptGrace: TimeInterval = 2
     /// Runs the interrupt check after a delay; injectable for tests.
     let schedule: (TimeInterval, @escaping @MainActor () -> Void) -> Void
-    /// The clock; injectable for tests.
-    let now: () -> Date
 
     init(
         inbox: AgentInbox = .shared,
@@ -56,10 +54,8 @@ final class RemoteAgentTracker {
         },
         schedule: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
-        },
-        now: @escaping () -> Date = Date.init
+        }
     ) {
-        self.now = now
         self.inbox = inbox
         self.isRemoteShell = isRemoteShell
         self.schedule = schedule
@@ -142,12 +138,11 @@ final class RemoteAgentTracker {
         // Tool hooks still land during the grace (the interrupted tool, a dying
         // subagent): only a Stop or a spinning title (a new prompt) says the
         // turn goes on.
-        let stoppedAt = now()
         schedule(Self.interruptGrace) { [weak self] in
             guard let self, self.hookTitles[tabID] == .idle,
                 let current = self.inbox.items[tabID], current.state == .working, !current.holdsForBackground
             else { return }
-            self.inbox.interrupted(tabID: tabID, at: stoppedAt)
+            self.inbox.interrupted(tabID: tabID)
         }
     }
 }

@@ -52,16 +52,23 @@ struct BooMCPServer {
         let socketPath =
             env["BOO_SOCK"].flatMap { $0.isEmpty ? nil : $0 }
             ?? (NSHomeDirectory() as NSString).appendingPathComponent(".boo/boo.sock")
+        let send: ([String: Any]) throws -> [String: Any] = {
+            try BooSocketClient.request($0, socketPath: socketPath, timeout: clientTimeout(for: $0))
+        }
+        let insideBoo = env["BOO_PANE_ID"].map { !$0.isEmpty } == true || ProcessTree.hasBooAncestor(getpid())
+        // Read once: the setting takes effect when the agent restarts (Boo
+        // refuses browser calls from a server started before it went off).
+        let browserOn =
+            insideBoo
+            && ((try? send(["cmd": "get_settings"]))?["settings"] as? [String: Any])?["agent_browser_mcp"] as? Bool
+                == true
         let server = BooMCPServer(
-            send: { try BooSocketClient.request($0, socketPath: socketPath, timeout: clientTimeout(for: $0)) },
+            send: send,
             ownPaneID: env["BOO_PANE_ID"].flatMap { $0.isEmpty ? nil : $0 },
             cwd: FileManager.default.currentDirectoryPath,
             token: env["BOO_TOKEN"].flatMap { $0.isEmpty ? nil : $0 },
-            insideBoo: env["BOO_PANE_ID"].map { !$0.isEmpty } == true || ProcessTree.hasBooAncestor(getpid()),
-            browserEnabled: {
-                let reply = try? BooSocketClient.request(["cmd": "get_settings"], socketPath: socketPath, timeout: 3)
-                return (reply?["settings"] as? [String: Any])?["agent_browser_mcp"] as? Bool == true
-            })
+            insideBoo: insideBoo,
+            browserEnabled: { browserOn })
         let dispatcher = BooMCPDispatcher(
             handle: { message, cancel in
                 var server = server

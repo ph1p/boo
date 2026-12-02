@@ -31,6 +31,11 @@ struct BrowserViewport: Equatable {
     static let mobileUserAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 
+    /// The user agent a tab sends: nil is WebKit's own.
+    static func userAgent(for viewport: BrowserViewport?) -> String? {
+        viewport?.mobile == true ? mobileUserAgent : nil
+    }
+
     struct Failure: Error {
         var message: String
     }

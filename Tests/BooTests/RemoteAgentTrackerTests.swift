@@ -65,13 +65,12 @@ final class RemoteAgentTrackerTests: XCTestCase {
         XCTAssertEqual(inbox.items[tab]?.state, .needsInput, "hook-fed items are left alone")
     }
 
-    private func makeHookTracker(now: Date = Date()) -> (RemoteAgentTracker, AgentInbox, () -> Void) {
+    private func makeHookTracker() -> (RemoteAgentTracker, AgentInbox, () -> Void) {
         let inbox = AgentInbox()
         inbox.locate = { _ in nil }
         var pending: [@MainActor () -> Void] = []
         let tracker = RemoteAgentTracker(
-            inbox: inbox, isRemoteShell: { _ in false }, schedule: { _, work in pending.append(work) },
-            now: { now })
+            inbox: inbox, isRemoteShell: { _ in false }, schedule: { _, work in pending.append(work) })
         return (
             tracker, inbox,
             {
@@ -148,8 +147,7 @@ final class RemoteAgentTrackerTests: XCTestCase {
     /// the grace, and their hooks can land after it. Neither keeps the agent
     /// listed as working.
     func testInterruptSurvivesHooksThatLandLate() {
-        let stop = Date(timeIntervalSince1970: 100)
-        let (tracker, inbox, fire) = makeHookTracker(now: stop)
+        let (tracker, inbox, fire) = makeHookTracker()
         let tab = UUID()
         inbox.apply(event: "prompt", tabID: tab, reportedAt: Date(timeIntervalSince1970: 90))
         tracker.titleChanged(tabID: tab, title: "⠂ Task", shellPID: 1)

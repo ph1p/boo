@@ -46,7 +46,6 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
     var findGeneration = 0
 
     static let toolbarHeight: CGFloat = 44
-    private var toolbarHeight: CGFloat { Self.toolbarHeight }
 
     /// A simulated viewport (agents set it), or nil to fill the pane.
     var viewport: BrowserViewport? {
@@ -56,7 +55,7 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
             updateZoomButton()
             // The user agent decides which page a site serves: reload on change.
             if (viewport?.mobile ?? false) != (oldValue?.mobile ?? false), let webView {
-                webView.customUserAgent = viewport?.mobile == true ? BrowserViewport.mobileUserAgent : nil
+                webView.customUserAgent = BrowserViewport.userAgent(for: viewport)
                 if webView.url != nil {
                     webView.reload()
                 } else if !Self.isBlank(currentURL) {
@@ -75,7 +74,7 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
         host.viewport = viewport
         addSubview(host)
         NSLayoutConstraint.activate([
-            host.topAnchor.constraint(equalTo: topAnchor, constant: toolbarHeight),
+            host.topAnchor.constraint(equalTo: topAnchor, constant: Self.toolbarHeight),
             host.leadingAnchor.constraint(equalTo: leadingAnchor),
             host.trailingAnchor.constraint(equalTo: trailingAnchor),
             host.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -181,7 +180,7 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
             toolbar.topAnchor.constraint(equalTo: topAnchor),
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            toolbar.heightAnchor.constraint(equalToConstant: toolbarHeight)
+            toolbar.heightAnchor.constraint(equalToConstant: Self.toolbarHeight)
         ])
 
         // Bottom separator
@@ -335,7 +334,7 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
         wv.uiDelegate = self
         wv.allowsBackForwardNavigationGestures = true
         wv.allowsMagnification = true
-        wv.customUserAgent = viewport?.mobile == true ? BrowserViewport.mobileUserAgent : nil
+        wv.customUserAgent = BrowserViewport.userAgent(for: viewport)
         // Hidden until the first commit: an unpainted WKWebView is white, which
         // flashes on dark themes. The view's own background shows meanwhile.
         wv.isHidden = true
@@ -494,7 +493,7 @@ final class BrowserContentView: NSView, ContentViewProtocol, NSTextFieldDelegate
             host.translatesAutoresizingMaskIntoConstraints = false
             addSubview(host)
             NSLayoutConstraint.activate([
-                host.topAnchor.constraint(equalTo: topAnchor, constant: toolbarHeight),
+                host.topAnchor.constraint(equalTo: topAnchor, constant: Self.toolbarHeight),
                 host.leadingAnchor.constraint(equalTo: leadingAnchor),
                 host.trailingAnchor.constraint(equalTo: trailingAnchor),
                 host.bottomAnchor.constraint(equalTo: bottomAnchor)
