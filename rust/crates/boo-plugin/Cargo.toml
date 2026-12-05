@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin"
+description = "Plugin API for the Boo egui frontend: sidebar panels, status items, commands, content viewers and windows"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-core = { path = "../boo-core" }
+boo-ipc = { path = "../boo-ipc" }
+egui = { version = "0.38", default-features = false }
+serde_json.workspace = true
