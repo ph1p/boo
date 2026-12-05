@@ -1,0 +1,95 @@
+//! `boo-gui`: the Boo window. Serves the Boo socket like `boo-headless`, so the
+//! `boo` CLI and boo-mcp drive its panes. The session is read-only unless
+//! `--save` is given.
+
+// Release builds on Windows open no console window next to the Boo window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use boo_app::BooPaths;
+use boo_gui::app::BooApp;
+use boo_gui::core::{GuiCore, Options};
+
+const USAGE: &str = "usage: boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]";
+
+fn parse_args(paths: BooPaths) -> Result<Options, String> {
+    let mut options = Options::new(paths);
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--socket" => options.socket = Some(PathBuf::from(iter.next().ok_or("--socket needs a path")?)),
+            "--session" => options.session = Some(PathBuf::from(iter.next().ok_or("--session needs a path")?)),
+            "--save" => options.save = true,
+            "--shell" => options.shell = Some(iter.next().ok_or("--shell needs a program")?),
+            "-h" | "--help" => return Err(USAGE.into()),
+            other => return Err(format!("unknown argument: {other}\n{USAGE}")),
+        }
+    }
+    Ok(options)
+}
+
+fn main() -> ExitCode {
+    let Some(paths) = BooPaths::from_env() else {
+        eprintln!("boo-gui: HOME is not set");
+        return ExitCode::FAILURE;
+    };
+    let options = match parse_args(paths) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let core = match GuiCore::start(options) {
+        Ok(core) => Arc::new(core),
+        Err(message) => {
+            eprintln!("boo-gui: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match &core.socket_error {
+        Some(error) => eprintln!("boo-gui: {error}; running without the socket"),
+        None => eprintln!("boo-gui: listening on {}", core.socket().display()),
+    }
+    let native = eframe::NativeOptions {
+        // Transparent title bar on macOS, native decorations elsewhere.
+        viewport: root_viewport(&core),
+        // Ctrl+C/V/X must reach the shell as keys, not as clipboard events.
+        clipboard_shortcuts: false,
+        ..Default::default()
+    };
+    let window_core = Arc::clone(&core);
+    let result = eframe::run_native("Boo", native, Box::new(move |cc| Ok(Box::new(BooApp::new(cc, window_core)))));
+    let mut code = ExitCode::SUCCESS;
+    if let Err(error) = result {
+        eprintln!("boo-gui: {error}");
+        code = ExitCode::FAILURE;
+    }
+    if let Err(error) = core.shutdown() {
+        eprintln!("boo-gui: cannot save the session: {error}");
+        code = ExitCode::FAILURE;
+    }
+    code
+}
+
+/// The root window opens where the session's key window was (the window it
+/// shows first, see `boo_gui::main_windows::plan`), so it does not jump.
+fn root_viewport(core: &GuiCore) -> eframe::egui::ViewportBuilder {
+    use boo_gui::native::os_window;
+    let mut viewport = boo_gui::native::window::viewport("Boo");
+    let list = core.windows();
+    let key = list.windows.iter().find(|window| Some(window.id) == list.active).or(list.windows.first());
+    if let Some(window) = key {
+        if let Some(frame) = window.frame {
+            let rect = os_window::from_session(frame, os_window::primary_screen_height());
+            viewport = viewport.with_position(rect.min).with_inner_size(rect.size());
+        }
+        if window.full_screen {
+            viewport = viewport.with_fullscreen(true);
+        }
+    }
+    viewport
+}

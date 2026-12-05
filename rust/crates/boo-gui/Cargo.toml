@@ -1,0 +1,137 @@
+[package]
+name = "boo-gui"
+description = "Cross-platform Boo frontend: terminal tabs and splits drawn with egui"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "boo-gui"
+path = "src/main.rs"
+
+[dependencies]
+boo-app = { path = "../boo-app" }
+boo-core = { path = "../boo-core" }
+boo-ipc = { path = "../boo-ipc" }
+boo-term = { path = "../boo-term" }
+boo-plugin = { path = "../boo-plugin" }
+
+# Plugins: one optional crate each, switched by the feature of the same name.
+boo-plugin-windows = { path = "../plugins/windows", optional = true }
+boo-plugin-agents = { path = "../plugins/agents", optional = true }
+boo-plugin-file-tree = { path = "../plugins/file-tree", optional = true }
+boo-plugin-bookmarks = { path = "../plugins/bookmarks", optional = true }
+boo-plugin-git = { path = "../plugins/git", optional = true }
+boo-plugin-docker = { path = "../plugins/docker", optional = true }
+boo-plugin-kube = { path = "../plugins/kube", optional = true }
+boo-plugin-system-info = { path = "../plugins/system-info", optional = true }
+boo-plugin-hosts = { path = "../plugins/hosts", optional = true }
+boo-plugin-notes = { path = "../plugins/notes", optional = true }
+boo-plugin-snippets = { path = "../plugins/snippets", optional = true }
+boo-plugin-tasks = { path = "../plugins/tasks", optional = true }
+boo-plugin-onepassword = { path = "../plugins/onepassword", optional = true }
+boo-plugin-remote-explorer = { path = "../plugins/remote-explorer", optional = true }
+boo-plugin-viewer-editor = { path = "../plugins/viewer-editor", optional = true }
+boo-plugin-viewer-markdown = { path = "../plugins/viewer-markdown", optional = true }
+boo-plugin-viewer-image = { path = "../plugins/viewer-image", optional = true }
+boo-plugin-viewer-media = { path = "../plugins/viewer-media", optional = true }
+boo-plugin-viewer-browser = { path = "../plugins/viewer-browser", optional = true }
+boo-plugin-debug = { path = "../plugins/debug", optional = true }
+boo-plugin-updater = { path = "../plugins/updater", optional = true }
+
+# Hashes the terminal rows the renderer caches (already in the tree via egui).
+ahash = { version = "0.8", default-features = false }
+alacritty_terminal = "0.26"
+# System font discovery by family name (profile font families); pure Rust.
+fontdb = "0.24"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11", "clipboard"] }
+# Bundled monochrome Noto Emoji: plugin icons look the same on every OS.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# A system-wide hotkey for the quick terminal (macOS, Windows, X11; Wayland has none).
+global-hotkey = { version = "0.11", optional = true }
+# Window handle of the main window: the window material (`vibrancy`), and on
+# macOS the window drag the app owns (`native::window::hold_still`).
+raw-window-handle = "0.6"
+# Native open and save panels (`file_dialog`): NSOpenPanel, the Windows file
+# dialog, the XDG portal on Linux.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
+# Stopping a server from the ports chip (SIGTERM).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# macOS: the window material (an NSVisualEffectView behind the window), and
+# a window AppKit does not move on its own (`native::window::hold_still`).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSAppearance", "NSApplication", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry", "NSString"] }
+
+# The window material on Windows: Mica (Windows 11) or Acrylic (Windows 10).
+[target.'cfg(windows)'.dependencies]
+window-vibrancy = { version = "0.8", optional = true }
+# The focused window of a second viewport (`native::os_window`).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
+
+# The native menu bar (`native::menu`). Not on Linux: muda needs GTK there.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+muda = { version = "0.22", default-features = false }
+
+[features]
+default = ["all-plugins", "all-chrome"]
+# Every optional chrome part. The core chrome (tab bar, pane layout, status
+# bar, sidebar frame, dialogs) is always built.
+all-chrome = ["copy-mode", "quick-select", "find-bar", "workspace-bar", "sidebar-agents", "detached-panes", "quick-terminal", "tab-drag", "vertical-tabs", "tab-groups", "vibrancy"]
+copy-mode = []
+quick-select = []
+find-bar = []
+workspace-bar = []
+sidebar-agents = []
+# Pop a pane out into its own window and back (Window > Detach Pane).
+detached-panes = []
+# A drop-down terminal on top of every window, toggled by a shortcut.
+quick-terminal = []
+# Also toggle the quick terminal from any app, with the quickTerminalHotkey setting.
+quick-terminal-global-hotkey = ["quick-terminal", "dep:global-hotkey"]
+# Drag tabs to reorder, move them between panes and workspaces, or split.
+tab-drag = []
+# The tabOverflowMode Vertical setting: tabs as a list beside each pane.
+vertical-tabs = []
+# Tab groups: chips, tints, collapsing and the group menus.
+tab-groups = []
+# The windowMaterial setting: a blurred, translucent window background
+# (NSVisualEffectView on macOS, Mica or Acrylic on Windows, plain
+# translucency on Linux where the compositor allows it).
+vibrancy = ["dep:objc2-foundation", "dep:window-vibrancy"]
+# Every plugin. A slim build: `--no-default-features --features git,viewer-editor`.
+all-plugins = ["windows", "agents", "file-tree", "bookmarks", "git", "docker", "kube", "system-info", "hosts", "notes", "snippets", "tasks", "onepassword", "remote-explorer", "viewer-editor", "viewer-markdown", "viewer-image", "viewer-media", "viewer-browser", "debug", "update"]
+windows = ["dep:boo-plugin-windows"]
+agents = ["dep:boo-plugin-agents"]
+file-tree = ["dep:boo-plugin-file-tree"]
+bookmarks = ["dep:boo-plugin-bookmarks"]
+git = ["dep:boo-plugin-git"]
+docker = ["dep:boo-plugin-docker"]
+kube = ["dep:boo-plugin-kube"]
+system-info = ["dep:boo-plugin-system-info"]
+hosts = ["dep:boo-plugin-hosts"]
+notes = ["dep:boo-plugin-notes"]
+snippets = ["dep:boo-plugin-snippets"]
+tasks = ["dep:boo-plugin-tasks"]
+onepassword = ["dep:boo-plugin-onepassword"]
+remote-explorer = ["dep:boo-plugin-remote-explorer"]
+viewer-editor = ["dep:boo-plugin-viewer-editor"]
+viewer-markdown = ["dep:boo-plugin-viewer-markdown"]
+viewer-image = ["dep:boo-plugin-viewer-image"]
+viewer-media = ["dep:boo-plugin-viewer-media"]
+viewer-browser = ["dep:boo-plugin-viewer-browser"]
+debug = ["dep:boo-plugin-debug"]
+# Check for Updates... (GitHub Releases), self-install and relaunch.
+update = ["dep:boo-plugin-updater"]
+
+[dev-dependencies]
+# Offscreen wgpu rendering for the chrome snapshot tests (`chrome::snapshot`):
+# ignored by default, run with `cargo test -p boo-gui snapshot -- --ignored`.
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }

@@ -1,0 +1,65 @@
+//! The plugins built into this binary. Each feature crate under
+//! `crates/plugins/` exports `register(&mut Registry)`; a cargo feature of the
+//! same name turns it on, so a build leaves out what it does not need.
+//! Adding a plugin: create the crate, add it as an optional dependency and a
+//! feature in `Cargo.toml`, then one line below.
+
+use boo_plugin::Registry;
+
+/// A registry with every plugin compiled in.
+pub fn registry() -> Registry {
+    let mut registry = Registry::default();
+    register(&mut registry);
+    registry
+}
+
+/// Registers every plugin compiled in. Order: viewers registered first win
+/// for a content type.
+#[allow(unused_variables)]
+pub fn register(registry: &mut Registry) {
+    registry.add_plugin(crate::recording::RecordingStatus);
+    registry.add_plugin(crate::remote_control::RemoteControlPlugin);
+    registry.add_window(crate::remote_control::UrlWindow::default());
+    #[cfg(feature = "windows")]
+    boo_plugin_windows::register(registry);
+    #[cfg(feature = "agents")]
+    boo_plugin_agents::register(registry);
+    #[cfg(feature = "file-tree")]
+    boo_plugin_file_tree::register(registry);
+    #[cfg(feature = "bookmarks")]
+    boo_plugin_bookmarks::register(registry);
+    #[cfg(feature = "git")]
+    boo_plugin_git::register(registry);
+    #[cfg(feature = "docker")]
+    boo_plugin_docker::register(registry);
+    #[cfg(feature = "kube")]
+    boo_plugin_kube::register(registry);
+    #[cfg(feature = "system-info")]
+    boo_plugin_system_info::register(registry);
+    #[cfg(feature = "hosts")]
+    boo_plugin_hosts::register(registry);
+    #[cfg(feature = "notes")]
+    boo_plugin_notes::register(registry);
+    #[cfg(feature = "snippets")]
+    boo_plugin_snippets::register(registry);
+    #[cfg(feature = "tasks")]
+    boo_plugin_tasks::register(registry);
+    #[cfg(feature = "onepassword")]
+    boo_plugin_onepassword::register(registry);
+    #[cfg(feature = "remote-explorer")]
+    boo_plugin_remote_explorer::register(registry);
+    #[cfg(feature = "viewer-editor")]
+    boo_plugin_viewer_editor::register(registry);
+    #[cfg(feature = "viewer-markdown")]
+    boo_plugin_viewer_markdown::register(registry);
+    #[cfg(feature = "viewer-image")]
+    boo_plugin_viewer_image::register(registry);
+    #[cfg(feature = "viewer-media")]
+    boo_plugin_viewer_media::register(registry);
+    #[cfg(feature = "viewer-browser")]
+    boo_plugin_viewer_browser::register(registry);
+    #[cfg(feature = "debug")]
+    boo_plugin_debug::register(registry);
+    #[cfg(feature = "update")]
+    boo_plugin_updater::register(registry);
+}

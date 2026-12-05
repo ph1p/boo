@@ -1,0 +1,186 @@
+//! Tabs as a list down the left of each pane, Swift's vertical tab mode
+//! (`tabOverflowMode` = Vertical). It speaks the horizontal strip's
+//! language: rows are pills on the pane's own fill (the active one filled
+//! and outlined), a group gets a header pill, and a "New Tab" row follows
+//! the last tab (pinned to the bottom once the list runs out of room).
+
+use boo_core::pane::Pane;
+use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
+use eframe::egui::{self, pos2, vec2, Sense};
+
+use super::tab_bar::{
+    action_tooltip, draw_chip, draw_tab, icon_button, pill_rect, strip_items, StripItem, TabBar, TabCell, GROUPS,
+};
+use super::{ChromeAction, Cx};
+use crate::keys::Action;
+
+/// The vertical tab list's measures.
+#[derive(Clone, Copy, Debug)]
+pub struct VerticalTabBar {
+    /// Widest the column gets.
+    pub width: f32,
+    /// Largest share of the pane's width the column takes.
+    pub max_fraction: f32,
+    /// A tab's row, and the "New Tab" row.
+    pub row_height: f32,
+    /// A tab group's header row.
+    pub header_height: f32,
+}
+
+impl Default for VerticalTabBar {
+    fn default() -> Self {
+        VerticalTabBar { width: 168.0, max_fraction: 0.4, row_height: Size::TAB, header_height: Size::ROW }
+    }
+}
+
+impl VerticalTabBar {
+    /// The column's width in a pane `pane_width` wide.
+    pub fn column_width(&self, pane_width: f32) -> f32 {
+        self.width.min(pane_width * self.max_fraction).max(0.0)
+    }
+}
+
+impl TabBar for VerticalTabBar {
+    fn split(&self, pane: egui::Rect) -> (egui::Rect, egui::Rect) {
+        let right = pane.left() + self.column_width(pane.width());
+        let bar = egui::Rect::from_min_max(pane.min, pos2(right, pane.bottom()));
+        let body = egui::Rect::from_min_max(pos2(right, pane.top()), pane.max);
+        (bar, body)
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction> {
+        let tokens = cx.tokens;
+        // No fill of its own: the list is part of the pane island. A
+        // hairline parts it from the content beside it.
+        ui.painter().vline(bar.right() - 0.5, bar.y_range().shrink(1.0), egui::Stroke::new(1.0, tokens.border));
+        let items = strip_items(pane, GROUPS);
+        let top = bar.top() + Space::XS;
+        let length: f32 = items
+            .iter()
+            .map(|item| match item {
+                StripItem::Group(_) => self.header_height,
+                StripItem::Tab(_) => self.row_height,
+            })
+            .sum();
+        // The "New Tab" row follows the list, or sits at the bottom once the
+        // list fills the column (which then cuts the list off above it).
+        let new_tab_top = (top + length).min(bar.bottom() - Space::XS - self.row_height).max(top);
+        let list_rect = egui::Rect::from_min_max(bar.min, pos2(bar.right() - 1.0, new_tab_top));
+        let mut actions = Vec::new();
+        let mut slots = Vec::new();
+        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+        list.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        // While a tab drags, rows slide apart to open its landing slot.
+        #[cfg(feature = "tab-drag")]
+        let slide = {
+            let shown: Vec<(usize, boo_core::Id)> = items
+                .iter()
+                .filter_map(|item| match *item {
+                    StripItem::Tab(index) => Some((index, pane.tabs()[index].id)),
+                    StripItem::Group(_) => None,
+                })
+                .collect();
+            super::tab_drag::offsets(ui.ctx(), pane.id, &shown, self.row_height)
+        };
+        #[cfg(not(feature = "tab-drag"))]
+        let slide: Vec<f32> = Vec::new();
+        let mut y = top;
+        let mut tab = 0;
+        for item in items {
+            if y >= new_tab_top {
+                break;
+            }
+            match item {
+                StripItem::Group(id) => {
+                    let Some(group) = pane.group(Some(id)) else { continue };
+                    let rect = egui::Rect::from_min_size(pos2(bar.left(), y), vec2(bar.width(), self.header_height));
+                    draw_chip(&mut list, rect, pane, group, true, cx, &mut actions);
+                    y = rect.bottom();
+                }
+                StripItem::Tab(index) => {
+                    let rect = egui::Rect::from_min_size(pos2(bar.left(), y), vec2(bar.width(), self.row_height));
+                    let slid = rect.translate(vec2(0.0, slide.get(tab).copied().unwrap_or(0.0)));
+                    tab += 1;
+                    draw_tab(&mut list, TabCell { pane, index, rect: slid, focused, vertical: true }, cx, &mut actions);
+                    slots.push((index, rect));
+                    y = rect.bottom();
+                }
+            }
+        }
+
+        // The "New Tab" row, with the pane's split buttons at its end: split
+        // right (a vertical divider) and split down (a horizontal one).
+        let row = egui::Rect::from_min_size(pos2(bar.left(), new_tab_top), vec2(bar.width(), self.row_height));
+        let mut pill = pill_rect(row, true);
+        let button = Size::CONTROL_SM;
+        let room = 2.0 * button + Space::XXS;
+        let mut run = |action: Action| {
+            actions.push(ChromeAction::FocusPane(pane.id));
+            actions.push(ChromeAction::Run(action));
+        };
+        // Only when the column leaves the pill room for its label.
+        if pill.width() - room >= 72.0 {
+            let down =
+                egui::Rect::from_center_size(pos2(pill.right() - button / 2.0, pill.center().y), vec2(button, button));
+            let right = down.translate(vec2(-(button + Space::XXS), 0.0));
+            pill.max.x = right.left() - Space::XXS;
+            if ui.put(right, icon_button(Icon::Columns2, &action_tooltip("Split Right", Action::SplitRight))).clicked()
+            {
+                run(Action::SplitRight);
+            }
+            if ui.put(down, icon_button(Icon::Rows2, &action_tooltip("Split Down", Action::SplitDown))).clicked() {
+                run(Action::SplitDown);
+            }
+        }
+        if new_tab_row(ui, pill, pane, cx) {
+            run(Action::NewTab);
+        }
+
+        #[cfg(feature = "tab-drag")]
+        super::tab_drag::record(ui.ctx(), pane, list_rect, slots, true);
+        #[cfg(not(feature = "tab-drag"))]
+        let _ = slots;
+        actions
+    }
+}
+
+/// The "New Tab" row: a bare pill, muted, filled on hover like an idle tab.
+/// Returns whether it was clicked.
+fn new_tab_row(ui: &mut egui::Ui, pill: egui::Rect, pane: &Pane, cx: &Cx) -> bool {
+    let tokens = cx.tokens;
+    let response = ui.interact(pill, egui::Id::unique(("vertical-new-tab", pane.id)), Sense::CLICK);
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), Motion::secs(ui.ctx(), Motion::HOVER));
+    let painter = ui.painter();
+    if hover > 0.0 {
+        painter.rect_filled(pill, Radius::CONTROL, tokens.tab_hover.gamma_multiply(hover));
+    }
+    let color = if response.hovered() { tokens.text } else { tokens.text_muted };
+    let mid = pill.center().y;
+    let icon = pos2(pill.left() + Space::MD + IconSize::INLINE / 2.0, mid);
+    paint_icon(painter, icon, Icon::Plus, IconSize::INLINE, color);
+    let galley = painter.layout_no_wrap("New Tab".into(), Type::Body.font(), color);
+    let at =
+        pos2(icon.x + IconSize::INLINE / 2.0 + Space::ICON_GAP, super::text::cap_top(&galley, Type::Body.size(), mid));
+    painter.with_clip_rect(pill).galley(at, galley, color);
+    response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_column_takes_at_most_168_or_two_fifths() {
+        let bar = VerticalTabBar::default();
+        assert_eq!(bar.column_width(1000.0), 168.0);
+        assert_eq!(bar.column_width(300.0), 120.0);
+    }
+
+    #[test]
+    fn split_puts_the_list_left_of_the_body() {
+        let pane = egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(1000.0, 500.0));
+        let (bar, body) = VerticalTabBar::default().split(pane);
+        assert_eq!(bar, egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(168.0, 500.0)));
+        assert_eq!(body, egui::Rect::from_min_max(pos2(178.0, 20.0), pane.max));
+    }
+}

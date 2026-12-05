@@ -1,0 +1,270 @@
+//! The window header when nothing else fills it: a strip under the macOS
+//! traffic lights that moves the window. The island layout gives it its
+//! height (the compact toolbar when the workspaces sit in a side strip, the
+//! sidebar or the rail); it paints no fill, so the window backdrop shows, as
+//! in Swift. When the workspace list lives in the sidebar or the rail, the
+//! header names the shown workspace and its branch. In the title bar slot,
+//! and for a hidden sidebar, it holds the workspace row instead
+//! ([`super::workspace_row`]): a pill per workspace, a stack for the ones
+//! that do not fit and a "+", then the shown workspace's branch.
+
+use std::sync::Arc;
+
+use boo_app::themes::chrome::metrics;
+use boo_core::settings::WorkspacesSlot;
+use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
+use eframe::egui::{self, pos2, vec2, Color32, Galley, Rect};
+
+use super::text::{cap_top, drawable};
+use super::workspace_menu::rgb;
+use super::workspace_row::{self, Row};
+use super::{ChromeAction, Cx, Part, Slot};
+use crate::native::window::{custom_title_bar, leading_inset, DragArea};
+use crate::plugin_host::PluginHost;
+
+#[derive(Debug, Default)]
+pub struct Header {
+    row: Row,
+}
+
+impl Part for Header {
+    fn id(&self) -> &'static str {
+        super::islands::part::HEADER
+    }
+
+    fn slot(&self, _cx: &Cx) -> Slot {
+        Slot::Top
+    }
+
+    /// Only macOS draws its own title bar; elsewhere the system's sits above
+    /// the window and the header takes no room, unless it names the shown
+    /// workspace.
+    fn extent(&self, cx: &Cx) -> f32 {
+        if custom_title_bar() || cx.model.workspaces_slot != WorkspacesSlot::Top {
+            metrics::COMPACT_TOOLBAR_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
+        let drag = DragArea::new(ui, rect, egui::Id::unique("boo.header"));
+        let mut occupied = Vec::new();
+        let mut actions = Vec::new();
+        if cx.model.workspaces_slot != WorkspacesSlot::Top {
+            if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) {
+                show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
+            } else {
+                paint_title(ui, rect, cx);
+            }
+        }
+        // The title is not a control: a drag on it still moves the window.
+        // The row's pills and buttons are.
+        drag.finish(ui, &occupied);
+        actions
+    }
+}
+
+/// Whether the header holds the workspace row: always for
+/// `workspacesSlot = titlebar`, and for `sidebar` while the sidebar is
+/// hidden, so the workspaces stay one click away.
+pub fn shows_switcher(slot: WorkspacesSlot, sidebar_visible: bool) -> bool {
+    match slot {
+        WorkspacesSlot::Titlebar => true,
+        WorkspacesSlot::Sidebar => !sidebar_visible,
+        WorkspacesSlot::Rail | WorkspacesSlot::Top => false,
+    }
+}
+
+/// Where the header's content starts: clear of the traffic lights.
+fn leading(ctx: &egui::Context, rect: Rect) -> f32 {
+    rect.left() + leading_inset(ctx) + Space::LG
+}
+
+/// The narrowest the row gets before the branch chip gives up its room.
+const ROW_MIN: f32 = 200.0;
+
+/// The workspace row, then the shown workspace's branch chip when there is
+/// room for both.
+fn show_row(
+    row: &mut Row,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    cx: &Cx,
+    occupied: &mut Vec<Rect>,
+    actions: &mut Vec<ChromeAction>,
+) {
+    let start = leading(ui.ctx(), rect);
+    let branch = cx
+        .model
+        .active
+        .and_then(|i| cx.model.workspaces.get(i))
+        .and_then(|ws| ws.branch.as_deref())
+        .map(|branch| branch_label(ui, branch, cx));
+    let trailing = branch
+        .as_ref()
+        .map(|label| workspace_row::branch_room(label.size().x))
+        .filter(|room| rect.right() - Space::LG - start - room >= ROW_MIN)
+        .unwrap_or(0.0);
+    let span = start..rect.right() - Space::LG - trailing;
+    let end = row.show(ui, rect, span, cx, occupied, actions);
+    if let Some(label) = branch.filter(|_| trailing > 0.0) {
+        paint_branch(&ui.painter().with_clip_rect(rect), rect, end + Space::MD, label, cx);
+    }
+}
+
+/// The shown workspace's colour and name, from the leading edge clear of
+/// the traffic lights, and its branch chip.
+fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
+    let model = cx.model;
+    let tokens = cx.tokens;
+    let Some(ws) = model.active.and_then(|i| model.workspaces.get(i)) else { return };
+    let ctx = ui.ctx();
+    let painter = ui.painter().with_clip_rect(rect);
+    let mid = rect.center().y;
+    let mut x = leading(ctx, rect);
+
+    let font = Type::ControlStrong.font();
+    let name = painter.layout_no_wrap(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
+    let room = (rect.right() - Space::LG - (x + IconSize::LARGE + Space::SM)).max(0.0);
+    let name_width = name.size().x.min(room);
+
+    let icon = Rect::from_center_size(pos2(x + IconSize::LARGE / 2.0, mid), vec2(IconSize::LARGE, IconSize::LARGE));
+    if ws.pinned {
+        let ink = ws.color.map(rgb).unwrap_or(tokens.text_muted);
+        paint_icon(&painter, icon.center(), Icon::Pin, IconSize::STANDARD, ink);
+    } else {
+        painter.circle_filled(icon.center(), Size::DOT / 2.0, ws.color.map(rgb).unwrap_or(tokens.neutral));
+    }
+    x = icon.right() + Space::SM;
+
+    painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(x + name_width, rect.bottom()))).galley(
+        pos2(x, cap_top(&name, Type::ControlStrong.size(), mid)),
+        name,
+        tokens.text,
+    );
+    x += name_width + Space::MD;
+
+    if let Some(branch) = ws.branch.as_deref() {
+        let label = branch_label(ui, branch, cx);
+        paint_branch(&painter, rect, x, label, cx);
+    }
+}
+
+/// A branch name laid out for its chip.
+fn branch_label(ui: &egui::Ui, branch: &str, cx: &Cx) -> Arc<Galley> {
+    let font = Type::Caption.font();
+    ui.painter().layout_no_wrap(drawable(ui.ctx(), &font, branch).into_owned(), font, cx.tokens.text_muted)
+}
+
+/// The branch chip at `x`, cut to the header's end.
+fn paint_branch(painter: &egui::Painter, rect: Rect, x: f32, label: Arc<Galley>, cx: &Cx) {
+    let tokens = cx.tokens;
+    let mid = rect.center().y;
+    let width = IconSize::INLINE + Space::XS + label.size().x + 2.0 * Space::SM;
+    let room = rect.right() - Space::LG - x;
+    if room < IconSize::INLINE + 2.0 * Space::SM {
+        return;
+    }
+    let chip = Rect::from_min_size(pos2(x, mid - Size::CONTROL_SM / 2.0), vec2(width.min(room), Size::CONTROL_SM));
+    painter.rect_filled(chip, Radius::SM, tokens.theme.subtle_fill);
+    let icon_x = chip.left() + Space::SM + IconSize::INLINE / 2.0;
+    paint_icon(painter, pos2(icon_x, mid), Icon::GitBranch, IconSize::INLINE, tokens.text_muted);
+    let text_x = chip.left() + Space::SM + IconSize::INLINE + Space::XS;
+    let clip = Rect::from_min_max(pos2(text_x, chip.top()), pos2(chip.right() - Space::SM, chip.bottom()));
+    painter.with_clip_rect(clip.intersect(rect)).galley(
+        pos2(text_x, cap_top(&label, Type::Caption.size(), mid)),
+        label,
+        Color32::PLACEHOLDER,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switcher_shows_in_the_title_bar_and_for_a_hidden_sidebar() {
+        assert!(shows_switcher(WorkspacesSlot::Titlebar, true));
+        assert!(shows_switcher(WorkspacesSlot::Titlebar, false));
+        assert!(shows_switcher(WorkspacesSlot::Sidebar, false));
+        assert!(!shows_switcher(WorkspacesSlot::Sidebar, true));
+        assert!(!shows_switcher(WorkspacesSlot::Rail, false));
+        assert!(!shows_switcher(WorkspacesSlot::Top, false));
+    }
+}
+
+/// Pictures of the workspace row; `#[ignore]`d (they need a GPU), see
+/// [`super::snapshot`].
+#[cfg(test)]
+mod snapshots {
+    use boo_core::Id;
+    use eframe::egui::{pos2, vec2, Color32, Rect};
+
+    use super::super::snapshot::{self, Shot};
+    use super::*;
+    use crate::workspaces::WorkspaceInfo;
+
+    fn workspace(name: &str, color: Option<[u8; 3]>, branch: Option<&str>) -> WorkspaceInfo {
+        WorkspaceInfo {
+            id: Id::new(),
+            name: name.into(),
+            color,
+            pinned: false,
+            branch: branch.map(Into::into),
+            panes: 1,
+            tabs: Vec::new(),
+            folder: "/tmp".into(),
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_titlebar_switcher() {
+        let height = metrics::COMPACT_TOOLBAR_HEIGHT;
+        // (case, workspaces, active, width, pointer)
+        let cases: [(&str, usize, usize, f32, Option<egui::Pos2>); 7] = [
+            ("one", 1, 0, 720.0, None),
+            ("three", 3, 0, 720.0, None),
+            ("three-hover-pill", 3, 0, 720.0, Some(pos2(190.0, 20.0))),
+            ("many-narrow", 8, 7, 480.0, None),
+            ("active-overflow", 8, 1, 480.0, None),
+            ("hover-plus", 3, 1, 720.0, Some(pos2(290.0, 20.0))),
+            ("hover-stack", 8, 7, 480.0, Some(pos2(96.0, 20.0))),
+        ];
+        let roster = [
+            ("boo", Some([0x4c, 0x8d, 0xf6]), Some("main")),
+            ("api", None, Some("feat/auth")),
+            ("docs", Some([0xe0, 0x6c, 0x75]), None),
+            ("web", Some([0x98, 0xc3, 0x79]), None),
+            ("infra", None, None),
+            ("design-system", Some([0xc6, 0x78, 0xdd]), None),
+            ("notes", None, None),
+            ("release", Some([0xe5, 0xc0, 0x7b]), Some("release/1.78")),
+        ];
+        for (case, count, active, width, pointer) in cases {
+            for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+                let mut model = snapshot::model();
+                model.workspaces_slot = WorkspacesSlot::Titlebar;
+                model.workspaces =
+                    roster.iter().take(count).map(|&(name, color, branch)| workspace(name, color, branch)).collect();
+                model.active = Some(active);
+                let size = vec2(width, height);
+                let name = format!("header-row-{case}-{suffix}");
+                let shot = Shot { name: &name, theme, size, pointer };
+                let mut header = Header::default();
+                let path = shot.render(&model, |ui, cx| {
+                    // The traffic lights, for scale.
+                    for (i, color) in [(0xff, 0x5f, 0x57), (0xfe, 0xbc, 0x2e), (0x28, 0xc8, 0x40)].iter().enumerate() {
+                        let center = pos2(20.0 + 20.0 * i as f32, size.y / 2.0);
+                        ui.painter().circle_filled(center, 6.0, Color32::from_rgb(color.0, color.1, color.2));
+                    }
+                    let rect = Rect::from_min_size(pos2(0.0, 0.0), size);
+                    let (mut occupied, mut actions) = (Vec::new(), Vec::new());
+                    show_row(&mut header.row, ui, rect, cx, &mut occupied, &mut actions);
+                });
+                eprintln!("{}", path.display());
+            }
+        }
+    }
+}
