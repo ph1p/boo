@@ -1,0 +1,32 @@
+//! Terminal layer for Boo frontends: a cross-platform PTY ([`Pty`]), an
+//! `alacritty_terminal` emulator ([`Terminal`]) and a [`Session`] tying both.
+
+mod pty;
+mod session;
+mod terminal;
+
+pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
+pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
+pub use terminal::{
+    CellView, Clipboard, Color, FailedBlock, Flags, NamedColor, Rgb, SelectionKind, Side, TermEvent, Terminal,
+    WIDE_SPACER,
+};
+
+/// Terminal grid size in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TermSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+impl TermSize {
+    pub fn new(cols: u16, rows: u16) -> Self {
+        Self { cols, rows }
+    }
+}
+
+impl Default for TermSize {
+    fn default() -> Self {
+        Self { cols: 80, rows: 24 }
+    }
+}
