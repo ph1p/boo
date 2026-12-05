@@ -1,4 +1,4 @@
-.PHONY: build bundle run stop clean ghostty ironmark editor setup release test app sign notarize zip zip-from-app dmg dmg-from-app dist lint format
+.PHONY: build bundle run stop clean ghostty ironmark editor setup release test app sign notarize zip zip-from-app dmg dmg-from-app dist lint format rust rust-test rust-lint rust-release rust-dist
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -355,6 +355,36 @@ dist: app
 		echo "==> Skipping notarization (Apple credentials not set)"; \
 	fi
 	$(MAKE) zip-from-app
+
+# ── Rust port (rust/: boo CLI, boo-mcp; builds on Linux, macOS, Windows) ──
+
+rust:
+	cd rust && cargo build
+
+rust-test:
+	cd rust && cargo test
+
+rust-lint:
+	cd rust && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings
+
+# RUST_TARGET=aarch64-unknown-linux-musl make rust-release (default: host).
+# Linux targets link with `zig cc` (rust/scripts/zig-cc): static, no sysroot.
+# Static musl builds leave out boo-gui: it loads X11/Wayland/GL with dlopen.
+RUST_TARGET_ENV = $(shell echo $(RUST_TARGET) | tr a-z- A-Z_)
+RUST_RELEASE_SCOPE = $(if $(findstring musl,$(RUST_TARGET)),--workspace --exclude boo-gui)
+rust-release:
+ifneq ($(findstring linux,$(RUST_TARGET)),)
+	rustup target add $(RUST_TARGET)
+	cd rust && ZIG_TARGET=$(subst -unknown,,$(RUST_TARGET)) \
+		CARGO_TARGET_$(RUST_TARGET_ENV)_LINKER=$(CURDIR)/rust/scripts/zig-cc \
+		cargo build --release --target $(RUST_TARGET) $(RUST_RELEASE_SCOPE)
+else
+	cd rust && cargo build --release $(if $(RUST_TARGET),--target $(RUST_TARGET))
+endif
+
+# Archive of the release binaries in rust/dist (tar.gz; zip for Windows).
+rust-dist: rust-release
+	rust/scripts/package.sh $(RUST_TARGET)
 
 # ── Lint & Format ────────────────────────────────────────────────────────────
 

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Linker for cross builds: `zig cc` for $ZIG_TARGET (e.g. x86_64-linux-musl).
+# zig brings its own libc start files, so Rust's self-contained ones and
+# flags its lld rejects are dropped.
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --target=* | -Wl,--fix-cortex-a53-843419 | */self-contained/*.o) ;;
+    *) args+=("$arg") ;;
+  esac
+done
+exec zig cc -target "$ZIG_TARGET" "${args[@]}"

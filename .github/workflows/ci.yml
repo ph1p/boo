@@ -43,6 +43,48 @@ jobs:
       - name: Run lint
         run: make lint
 
+  rust:
+    name: Rust (${{ matrix.os }})
+    if: >-
+      github.event_name == 'pull_request' ||
+      !startsWith(github.event.head_commit.message, 'chore') &&
+      !startsWith(github.event.head_commit.message, 'docs')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      - name: Package
+        if: github.event_name == 'push'
+        shell: bash
+        run: cargo build --release && scripts/package.sh
+
+      - name: Upload package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: boo-rust-${{ matrix.os }}
+          path: rust/dist/*
+          if-no-files-found: error
+
   build-and-test:
     name: Build & Test
     needs: lint
@@ -119,6 +161,7 @@ jobs:
     runs-on: macos-15
     outputs:
       has_appcast: ${{ steps.release_outputs.outputs.has_appcast }}
+      version: ${{ steps.release_outputs.outputs.version }}
     permissions:
       contents: write
       issues: write
@@ -218,6 +261,9 @@ jobs:
           else
             echo "has_appcast=false" >> "$GITHUB_OUTPUT"
           fi
+          # semantic-release tags its release commit; no tag here means no release.
+          tag="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       - name: Upload generated appcast
         if: steps.release_outputs.outputs.has_appcast == 'true'
@@ -225,6 +271,41 @@ jobs:
         with:
           name: sparkle-appcast
           path: .build/updates/appcast.xml
+
+  rust-release:
+    name: Rust Release (${{ matrix.os }})
+    needs: release
+    if: needs.release.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    env:
+      BOO_VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.release.outputs.version }}
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      # BOO_VERSION stamps the binaries, so the updater knows their version
+      # and checks for newer releases on its own.
+      - name: Build and package
+        run: cargo build --release && scripts/package.sh
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v$BOO_VERSION" dist/* --clobber
 
   release-pages-build:
     name: Release Pages Build
