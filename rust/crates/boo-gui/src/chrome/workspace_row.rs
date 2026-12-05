@@ -8,6 +8,7 @@
 //! measures and lays out once without allocating.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -16,9 +17,7 @@ use boo_core::Id;
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Galley, Rect, Sense, Stroke, StrokeKind};
 
-use super::drag::{tween_value, Tween};
 use super::key_hints;
-use super::tab_bar::{paint_pill, Look};
 use super::text::{cap_top, drawable};
 use super::workspace_menu::{self, group_menu, group_tint, rgb, Choice, Menu};
 use super::workspace_ops::WorkspaceOp;
@@ -30,8 +29,19 @@ use crate::keys::Action;
 const HEIGHT: f32 = Size::CONTROL;
 /// Between two pills, the stack and the "+".
 const GAP: f32 = Space::XS;
-/// Inside a pill, before the dot and after the name.
-const PAD: f32 = Space::MD;
+/// Inside a pill, after the name.
+const PAD: f32 = Space::MD + Space::XS;
+/// A pill and its stack card are capsules: fully round ends.
+const CAPSULE: f32 = HEIGHT / 2.0;
+/// The slot a coloured or pinned workspace's marker (a dot, or a pin) takes
+/// before its name.
+const MARK: f32 = IconSize::INLINE;
+/// Between the marker and the name.
+const MARK_GAP: f32 = Space::SM;
+/// How far a card lifts at the top of its flight.
+const ARC: f32 = 5.0;
+/// How much a card grows at the top of its flight.
+const LIFT_SCALE: f32 = 0.06;
 /// The widest a pill's name gets before it ends in an ellipsis.
 const NAME_MAX: f32 = 140.0;
 /// The narrowest a lone pill gets in a very narrow window.
@@ -255,6 +265,18 @@ pub fn fit(widths: &[f32], gap: f32, available: f32, stack: f32, active: Option<
     active..end
 }
 
+/// How long a workspace takes to fly between its pill and the stack.
+const FLY: f32 = 0.32;
+/// Into the stack, a card stays opaque until this far into its flight,
+/// then fades as it lands.
+const FADE_OUT_FROM: f32 = 0.55;
+/// Out of the stack, a pill is fully opaque this far into its flight.
+const FADE_IN_UNTIL: f32 = 0.4;
+/// How long the stack's front card pulses when a card lands on it.
+const PULSE: f32 = 0.22;
+/// How far the front card grows at the peak of that pulse.
+const PULSE_GROW: f32 = 1.5;
+
 /// Where one workspace's pill is on its way between its place in the row
 /// and the stack's front card, and how opaque it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,38 +291,77 @@ struct Slot {
     shown: bool,
 }
 
+/// Slow in and out: a flight that lifts off and lands.
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (2.0 - 2.0 * t).powi(3) / 2.0
+    }
+}
+
 impl Slot {
+    /// How far along the flight is at `now`, linear, from 0 to 1.
     fn progress(&self, now: f64, duration: f32) -> f32 {
-        tween_value(Tween { from: 0.0, to: 1.0, start: self.start }, now, duration)
+        if duration <= 0.0 {
+            return 1.0;
+        }
+        (((now - self.start) / f64::from(duration)) as f32).clamp(0.0, 1.0)
     }
 
     fn moving(&self, now: f64, duration: f32) -> bool {
         self.from != self.to && self.progress(now, duration) < 1.0
     }
 
-    /// The rect and opacity at `now`.
+    /// The rect and opacity at `now`. A card flying into the stack keeps
+    /// its pill's look most of the way and fades only as it lands; one
+    /// flying out shows up early in its flight.
     fn at(&self, now: f64, duration: f32) -> (Rect, f32) {
         let t = self.progress(now, duration);
-        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let travel = ease_in_out(t);
+        let fade = if self.to_alpha < self.from_alpha {
+            ((t - FADE_OUT_FROM) / (1.0 - FADE_OUT_FROM)).clamp(0.0, 1.0)
+        } else {
+            (t / FADE_IN_UNTIL).clamp(0.0, 1.0)
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * travel;
         let rect = Rect::from_min_max(
             pos2(mix(self.from.min.x, self.to.min.x), mix(self.from.min.y, self.to.min.y)),
             pos2(mix(self.from.max.x, self.to.max.x), mix(self.from.max.y, self.to.max.y)),
         );
-        (rect, mix(self.from_alpha, self.to_alpha))
+        // In flight it rises in an arc and grows a little, as if picked up.
+        let lift = self.lift(now, duration);
+        let rect = if lift > 0.0 {
+            Rect::from_center_size(rect.center() - vec2(0.0, ARC * lift), rect.size() * (1.0 + LIFT_SCALE * lift))
+        } else {
+            rect
+        };
+        (rect, self.from_alpha + (self.to_alpha - self.from_alpha) * fade)
+    }
+
+    /// How high it is in its flight: 0 on the ground, 1 at the top. Only a
+    /// flight into or out of the stack lifts; a pill that shifts slides.
+    fn lift(&self, now: f64, duration: f32) -> f32 {
+        if self.from_alpha == self.to_alpha {
+            return 0.0;
+        }
+        (std::f32::consts::PI * ease_in_out(self.progress(now, duration))).sin().max(0.0)
     }
 }
 
 /// The slot after a frame that wants the workspace at `target`, `shown` in
-/// the row or in the stack. Moving into or out of the stack glides; a pill
-/// that only shifts (the stack grew, the window resized) follows at once.
-fn settle(prev: Option<Slot>, target: Rect, shown: bool, now: f64, duration: f32) -> Slot {
+/// the row or in the stack. Moving into or out of the stack flies; a pill
+/// that only shifts glides when the row was `reshuffled` (pills joined or
+/// left it), and otherwise (the window resized) follows at once.
+fn settle(prev: Option<Slot>, target: Rect, shown: bool, reshuffled: bool, now: f64, duration: f32) -> Slot {
     let alpha = if shown { 1.0 } else { 0.0 };
     let rest = Slot { from: target, to: target, from_alpha: alpha, to_alpha: alpha, start: now, shown };
     let Some(prev) = prev else { return rest };
     if prev.to == target && prev.shown == shown {
         return prev;
     }
-    if prev.shown == shown && !prev.moving(now, duration) {
+    if prev.shown == shown && !reshuffled && !prev.moving(now, duration) {
         return rest;
     }
     let (from, from_alpha) = prev.at(now, duration);
@@ -310,6 +371,118 @@ fn settle(prev: Option<Slot>, target: Rect, shown: bool, now: f64, duration: f32
 /// The stack's front card within its `body`.
 fn front_card(body: Rect) -> Rect {
     Rect::from_min_max(pos2(body.left() + STACK_STEP * STACK_DEPTH as f32, body.top()), body.max)
+}
+
+/// How the stack draws this frame.
+#[derive(Clone, Copy, Debug)]
+struct StackLook {
+    /// The cards it shows: the left-out workspaces that have landed.
+    count: usize,
+    /// Every left-out workspace, landed or not (for the tooltip).
+    hidden: usize,
+    /// How far it has faded in, 0 to 1.
+    appear: f32,
+    /// A card just landed on it: 1 at the landing, down to 0.
+    pulse: f32,
+}
+
+fn stack_id() -> egui::Id {
+    egui::Id::unique("boo.header.workspace_stack")
+}
+
+/// Paints the stack in `body`: up to [`STACK_DEPTH`] capsules peeking out
+/// behind a front one that shows `count` in `ink`. `pulse` swells and
+/// tints the front card as a card lands on it.
+fn paint_stack(painter: &egui::Painter, body: Rect, count: usize, hover: f32, ink: egui::Color32, pulse: f32, cx: &Cx) {
+    let tokens = cx.tokens;
+    let depth = count.clamp(1, STACK_DEPTH + 1) - 1;
+    let front = front_card(body);
+    for d in (1..=depth).rev() {
+        let step = STACK_STEP * d as f32;
+        let card = front.translate(vec2(-step, 0.0)).shrink2(vec2(0.0, 2.5 * d as f32));
+        // Each card further back is a shade dimmer, so the pile reads as depth.
+        let fill = solid(cx, 0.10 - 0.025 * d as f32);
+        painter.rect_filled(card, card.height() / 2.0, fill);
+        painter.rect_stroke(card, card.height() / 2.0, hairline(cx, 0.08), StrokeKind::Inside);
+    }
+    let front = front.expand(PULSE_GROW * pulse);
+    let radius = front.height() / 2.0;
+    soft_shadow(painter, front, radius, 0.5 + 0.5 * pulse, cx);
+    painter.rect_filled(front, radius, solid(cx, 0.12 + 0.05 * hover));
+    if pulse > 0.0 {
+        painter.rect_filled(front, radius, tokens.accent.gamma_multiply(0.22 * pulse));
+    }
+    sheen(painter, front, radius, cx);
+    painter.rect_stroke(front, radius, hairline(cx, 0.14 + 0.06 * hover), StrokeKind::Inside);
+    let label = painter.layout_no_wrap(count.to_string(), Type::CaptionStrong.font(), ink);
+    let at =
+        pos2(front.center().x - label.size().x / 2.0, cap_top(&label, Type::CaptionStrong.size(), front.center().y));
+    painter.galley(at, label, ink);
+}
+
+/// The chrome's text colour mixed into the raised surface by `amount`:
+/// an opaque fill that reads in light and dark themes alike.
+fn solid(cx: &Cx, amount: f32) -> egui::Color32 {
+    cx.tokens.raised.lerp_to_gamma(cx.tokens.text, amount.clamp(0.0, 1.0))
+}
+
+/// A 1 pt outline of the text colour at `strength`.
+fn hairline(cx: &Cx, strength: f32) -> Stroke {
+    Stroke::new(1.0, cx.tokens.text.gamma_multiply(strength))
+}
+
+/// A faint light along the top of a capsule, like glass catching light.
+fn sheen(painter: &egui::Painter, rect: Rect, radius: f32, cx: &Cx) {
+    let strength = if cx.tokens.theme.dark { 0.10 } else { 0.55 };
+    let y = rect.top() + 1.0;
+    let inset = radius.min(rect.width() / 2.0);
+    painter.line_segment(
+        [pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)],
+        Stroke::new(1.0, egui::Color32::WHITE.gamma_multiply(strength)),
+    );
+}
+
+/// A soft drop shadow under `rect`, `strength` 0 to 1.
+fn soft_shadow(painter: &egui::Painter, rect: Rect, radius: f32, strength: f32, cx: &Cx) {
+    if strength <= 0.0 {
+        return;
+    }
+    let base = if cx.tokens.theme.dark { 0.45 } else { 0.16 };
+    let color = egui::Color32::BLACK.gamma_multiply(base * strength.min(1.0));
+    let blur = (4.0 + 8.0 * strength).round() as u8;
+    let shadow = egui::epaint::Shadow { offset: [0, 1 + (2.0 * strength) as i8], blur, spread: 0, color };
+    painter.add(shadow.as_shape(rect, radius));
+}
+
+/// A pill's width for a name `name` wide (capped at [`NAME_MAX`]): the
+/// padding, a marker slot when `marked`, the name.
+fn pill_width(name: f32, marked: bool) -> f32 {
+    let mark = if marked { MARK + MARK_GAP } else { 0.0 };
+    (PAD + mark + name.min(NAME_MAX) + PAD).ceil()
+}
+
+/// Whether a workspace shows a marker before its name: a colour or a pin.
+fn marked(ws: &crate::workspaces::WorkspaceInfo) -> bool {
+    ws.color.is_some() || ws.pinned
+}
+
+/// Paints a workspace's marker after the leading padding of `pill`: a pin
+/// when pinned, a dot in its colour when it has one, nothing otherwise.
+/// Returns where the name starts.
+fn paint_marker(painter: &egui::Painter, pill: Rect, ws: &crate::workspaces::WorkspaceInfo, cx: &Cx) -> f32 {
+    let scale = pill.height() / HEIGHT;
+    let start = pill.left() + PAD * scale;
+    if !marked(ws) {
+        return start;
+    }
+    let center = pos2(start + MARK * scale / 2.0, pill.center().y);
+    let color = ws.color.map(rgb);
+    if ws.pinned {
+        paint_icon(painter, center, Icon::Pin, IconSize::INLINE * scale, color.unwrap_or(cx.tokens.text_muted));
+    } else if let Some(color) = color {
+        painter.circle_filled(center, Size::DOT / 2.0 * scale, color);
+    }
+    start + (MARK + MARK_GAP) * scale
 }
 
 /// What the row keeps between frames: per workspace, its pill width and its
@@ -322,6 +495,15 @@ pub struct Row {
     units: Vec<Unit>,
     placement: Placement,
     slots: HashMap<Id, Slot>,
+    /// Last frame's pills and stack count, hashed, and the row's room: a
+    /// change in the first with the same room means the row reshuffled.
+    layout_key: u64,
+    last_room: f32,
+    /// Cards flying into the stack last frame, and when one last landed.
+    inbound: usize,
+    landed: f64,
+    /// Where the stack last was, so it can fade out there once emptied.
+    stack_body: Option<Rect>,
 }
 
 /// The insertion index a dragged pill drops at, from the pills' rects.
@@ -425,7 +607,7 @@ fn group_chip(
     let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
     let fill = if tint.is_some() { 0.16 } else { 0.10 } + 0.10 * hover;
-    painter.rect_filled(rect, Radius::CONTROL, base.gamma_multiply(fill));
+    painter.rect_filled(rect, CAPSULE, base.gamma_multiply(fill));
 
     let mid = rect.center().y;
     let chevron = pos2(rect.left() + Space::SM + IconSize::INLINE / 2.0, mid);
@@ -465,13 +647,8 @@ fn paint_tray(painter: &egui::Painter, rect: Rect, group: &WorkspaceGroup, cx: &
     let tint = group_tint(group);
     let base = tint.unwrap_or(cx.tokens.text_muted);
     let (fill, hairline) = if tint.is_some() { (0.07, 0.26) } else { (0.05, 0.16) };
-    painter.rect_filled(rect, strip_metrics::TRAY_RADIUS, base.gamma_multiply(fill));
-    painter.rect_stroke(
-        rect,
-        strip_metrics::TRAY_RADIUS,
-        Stroke::new(1.0, base.gamma_multiply(hairline)),
-        StrokeKind::Inside,
-    );
+    painter.rect_filled(rect, TRAY_HEIGHT / 2.0, base.gamma_multiply(fill));
+    painter.rect_stroke(rect, TRAY_HEIGHT / 2.0, Stroke::new(1.0, base.gamma_multiply(hairline)), StrokeKind::Inside);
 }
 
 impl Row {
@@ -502,7 +679,7 @@ impl Row {
             let kind = if active == Some(index) { Type::BodyStrong } else { Type::Body };
             let font = kind.font();
             let name = painter.layout_no_wrap(drawable(&ctx, &font, &ws.name).into_owned(), font, tokens.text);
-            self.widths.push(PAD + IconSize::INLINE + Space::ICON_GAP + name.size().x.min(NAME_MAX) + PAD);
+            self.widths.push(pill_width(name.size().x, marked(ws)));
             self.names.push(name);
         }
 
@@ -580,23 +757,57 @@ impl Row {
         let hidden = model.workspaces.len() - shown.len();
 
         let now = ctx.input(|i| i.time);
-        let glide = Motion::secs(&ctx, Motion::SLIDE);
+        let fly = Motion::secs(&ctx, FLY);
+        let pills = units[shown_units.clone()].iter().filter_map(|unit| unit.pill).map(|i| model.workspaces[i].id);
+        let reshuffled = self.reshuffled(pills, hidden, span.end - span.start);
         let mut moving = false;
         let mut drag_from = None;
-        let mut stack_rect = None;
+        let stack_rect = (hidden > 0)
+            .then(|| Rect::from_min_size(pos2(start, mid - HEIGHT / 2.0), vec2(stack_width(hidden), HEIGHT)));
+
+        // The stack's workspaces settle first, so its count takes in only
+        // the cards that have landed; they are painted over the pills below.
+        let mut inbound = 0;
+        if let Some(body) = stack_rect {
+            for (index, ws) in model.workspaces.iter().enumerate() {
+                if shown.contains(&index) {
+                    continue;
+                }
+                let slot = settle(self.slots.get(&ws.id).copied(), front_card(body), false, reshuffled, now, fly);
+                self.slots.insert(ws.id, slot);
+                if slot.moving(now, fly) {
+                    moving = true;
+                    inbound += usize::from(slot.from_alpha > 0.0);
+                }
+            }
+        }
+        if inbound < self.inbound {
+            self.landed = now;
+        }
+        self.inbound = inbound;
+        let pulse_secs = Motion::secs(&ctx, PULSE);
+        let pulse =
+            if pulse_secs > 0.0 { 1.0 - ((now - self.landed) as f32 / pulse_secs).clamp(0.0, 1.0) } else { 0.0 };
+        moving |= pulse > 0.0;
+        let appear = ctx.animate_bool_with_time(stack_id().with("appear"), hidden > 0, fly);
+
         let mut x = start;
-        if hidden > 0 {
-            let width = stack_width(hidden);
-            let body = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+        if let Some(body) = stack_rect {
             // Its front card pulls out of the stack: the workspace just left of the first pill.
             let front = shown.start.checked_sub(1).filter(|&i| model.workspaces.get(i).is_some_and(|ws| !ws.pinned));
-            let drag = self.stack(ui, &painter, body, hidden, shown.clone(), cx, front.is_some(), actions);
+            let look = StackLook { count: hidden.saturating_sub(inbound).max(1), hidden, appear, pulse };
+            let drag = self.stack(ui, &painter, body, look, shown.clone(), cx, front.is_some(), actions);
             if let (Some(from), Some(released)) = (front, drag) {
                 drag_from = Some((from, released));
             }
-            stack_rect = Some(body);
+            self.stack_body = Some(body);
             occupied.push(body);
             x = body.right() + GAP;
+        } else if let Some(body) = self.stack_body.filter(|_| appear > 0.0) {
+            // The emptied stack fades where it was while its last card flies out.
+            let mut faded = painter.clone();
+            faded.set_opacity(appear);
+            paint_stack(&faded, body, 1, 0.0, tokens.text_muted, 0.0, cx);
         }
 
         // Pills; a lone pill shrinks to the room left.
@@ -638,13 +849,24 @@ impl Row {
                 response.hovered() && !is_active,
                 Motion::secs(&ctx, Motion::HOVER),
             );
-            let slot = settle(self.slots.get(&ws.id).copied(), pill, true, now, glide);
+            let slot = settle(self.slots.get(&ws.id).copied(), pill, true, reshuffled, now, fly);
             self.slots.insert(ws.id, slot);
-            moving |= slot.moving(now, glide);
-            let (draw, alpha) = slot.at(now, glide);
+            moving |= slot.moving(now, fly);
+            let (draw, alpha) = slot.at(now, fly);
             let mut faded = painter.clone();
             faded.set_opacity(alpha);
-            let truncated = paint_workspace(&ctx, &faded, draw, rect, ws, &self.names[index], is_active, hover, cx);
+            let truncated = paint_workspace(
+                &ctx,
+                &faded,
+                draw,
+                rect,
+                ws,
+                &self.names[index],
+                is_active,
+                hover,
+                slot.lift(now, fly),
+                cx,
+            );
 
             if super::drag::any_active(&ctx) {
                 // A drag elsewhere owns the release.
@@ -673,24 +895,22 @@ impl Row {
         self.units = units;
         self.placement = placement;
 
-        // Workspaces on their way into the stack glide and fade into its
-        // front card; the rest of the stack needs no pill.
+        // Workspaces on their way into the stack fly over the row into its
+        // front card and fade as they land; the rest of the stack needs no pill.
         for (index, ws) in model.workspaces.iter().enumerate() {
             if self.pills.iter().any(|&(i, _)| i == index) {
                 continue;
             }
-            let Some(body) = stack_rect.filter(|_| !shown.contains(&index)) else {
+            let in_stack = stack_rect.is_some() && !shown.contains(&index);
+            let Some(slot) = self.slots.get(&ws.id).copied().filter(|_| in_stack) else {
                 self.slots.remove(&ws.id);
                 continue;
             };
-            let slot = settle(self.slots.get(&ws.id).copied(), front_card(body), false, now, glide);
-            self.slots.insert(ws.id, slot);
-            moving |= slot.moving(now, glide);
-            let (draw, alpha) = slot.at(now, glide);
+            let (draw, alpha) = slot.at(now, fly);
             if alpha > 0.0 {
                 let mut faded = painter.clone();
                 faded.set_opacity(alpha);
-                paint_workspace(&ctx, &faded, draw, rect, ws, &self.names[index], false, 0.0, cx);
+                paint_workspace(&ctx, &faded, draw, rect, ws, &self.names[index], false, 0.0, slot.lift(now, fly), cx);
             }
         }
         if self.slots.len() > model.workspaces.len() {
@@ -726,8 +946,8 @@ impl Row {
                     }
                 } else if let Some(to) = to {
                     if let (DropTarget::Stack, Some(body)) = (target, stack_rect) {
-                        painter.rect_filled(body, Radius::CONTROL, tokens.accent.gamma_multiply(0.2));
-                        painter.rect_stroke(body, Radius::CONTROL, Stroke::new(1.5, tokens.accent), StrokeKind::Inside);
+                        painter.rect_filled(body, CAPSULE, tokens.accent.gamma_multiply(0.2));
+                        painter.rect_stroke(body, CAPSULE, Stroke::new(1.5, tokens.accent), StrokeKind::Inside);
                     } else {
                         let line_x = self
                             .pills
@@ -769,7 +989,7 @@ impl Row {
         ui: &mut egui::Ui,
         painter: &egui::Painter,
         body: Rect,
-        hidden: usize,
+        look: StackLook,
         shown: Range<usize>,
         cx: &Cx,
         draggable: bool,
@@ -777,31 +997,14 @@ impl Row {
     ) -> Option<bool> {
         let tokens = cx.tokens;
         let ctx = ui.ctx().clone();
-        let id = egui::Id::unique("boo.header.workspace_stack");
+        let id = stack_id();
         let sense = if draggable { Sense::click_and_drag() } else { Sense::click() };
         let response = ui.interact(body, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
-        let depth = hidden.min(STACK_DEPTH + 1) - 1;
-        let front = front_card(body);
-        let stroke = Stroke::new(1.0, tokens.border);
-        for d in (1..=depth).rev() {
-            let step = STACK_STEP * d as f32;
-            let card = front.translate(vec2(-step, 0.0)).shrink2(vec2(0.0, 2.0 * d as f32));
-            painter.rect_filled(card, Radius::CONTROL, tokens.raised);
-            painter.rect_stroke(card, Radius::CONTROL, stroke, StrokeKind::Inside);
-        }
-        painter.rect_filled(front, Radius::CONTROL, tokens.raised);
-        if hover > 0.0 {
-            painter.rect_filled(front, Radius::CONTROL, tokens.tab_hover.gamma_multiply(hover));
-        }
-        painter.rect_stroke(front, Radius::CONTROL, stroke, StrokeKind::Inside);
         let ink = if response.hovered() { tokens.text } else { tokens.text_muted };
-        let label = painter.layout_no_wrap(hidden.to_string(), Type::CaptionStrong.font(), ink);
-        let at = pos2(
-            front.center().x - label.size().x / 2.0,
-            cap_top(&label, Type::CaptionStrong.size(), front.center().y),
-        );
-        painter.galley(at, label, ink);
+        let mut faded = painter.clone();
+        faded.set_opacity(look.appear);
+        paint_stack(&faded, body, look.count, hover, ink, look.pulse, cx);
 
         let open_id = id.with("open");
         let mut open = ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
@@ -815,10 +1018,27 @@ impl Row {
         let drag =
             (draggable && (ctx.dragged_id() == Some(id) || response.drag_stopped())).then(|| response.drag_stopped());
         if response.hovered() && drag.is_none() {
+            let hidden = look.hidden;
             let text = if hidden == 1 { "1 more workspace".to_string() } else { format!("{hidden} more workspaces") };
             response.on_hover_text(Type::Body.rich(text));
         }
         drag
+    }
+
+    /// Whether the row's pills or the stack's count changed since the last
+    /// frame while its room stayed the same: then pills that only shift
+    /// glide to their new places too. A resize keeps them under the pointer.
+    fn reshuffled(&mut self, pills: impl Iterator<Item = Id>, hidden: usize, room: f32) -> bool {
+        let mut hasher = DefaultHasher::new();
+        hidden.hash(&mut hasher);
+        for id in pills {
+            id.hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        let reshuffled = key != self.layout_key && (room - self.last_room).abs() < 0.5;
+        self.layout_key = key;
+        self.last_room = room;
+        reshuffled
     }
 
     /// The popup under the stack: one row per left-out workspace. A click
@@ -866,20 +1086,7 @@ impl Row {
                                 ui.painter().rect_filled(rect, Radius::CONTROL, tokens.hover);
                             }
                             let ink = if dragged { tokens.text_muted } else { tokens.text };
-                            let dot = pos2(rect.left() + PAD + IconSize::INLINE / 2.0, rect.center().y);
-                            let color = ws.color.map(rgb);
-                            if ws.pinned {
-                                paint_icon(
-                                    ui.painter(),
-                                    dot,
-                                    Icon::Pin,
-                                    IconSize::INLINE,
-                                    color.unwrap_or(tokens.text_muted),
-                                );
-                            } else {
-                                ui.painter().circle_filled(dot, Size::DOT / 2.0, color.unwrap_or(tokens.neutral));
-                            }
-                            let left = dot.x + IconSize::INLINE / 2.0 + Space::ICON_GAP;
+                            let left = paint_marker(ui.painter(), rect, ws, cx);
                             let font = Type::Body.font();
                             let mut job = egui::text::LayoutJob::simple_singleline(
                                 drawable(ctx, &font, &ws.name).into_owned(),
@@ -952,8 +1159,11 @@ impl Row {
     }
 }
 
-/// Paints a workspace's pill, dot and name in `draw`, the name clipped to
-/// `rect`. Returns whether the name is cut short.
+/// Paints a workspace's pill in `draw`, its name clipped to `rect`: a
+/// capsule (raised and outlined when active), its icon tile and its name.
+/// `lift` (0 to 1) is how high it is in a flight to or from the stack: it
+/// casts a shadow and turns opaque over what it flies across. Returns
+/// whether the name is cut short.
 #[allow(clippy::too_many_arguments)]
 fn paint_workspace(
     ctx: &egui::Context,
@@ -964,22 +1174,32 @@ fn paint_workspace(
     name: &Arc<Galley>,
     is_active: bool,
     hover: f32,
+    lift: f32,
     cx: &Cx,
 ) -> bool {
     let tokens = cx.tokens;
-    paint_pill(painter, draw, Look { active: is_active, focused: true }, hover, None, cx);
-    let (text, kind) =
-        if is_active { (tokens.tab_active_text, Type::BodyStrong) } else { (tokens.tab_inactive_text, Type::Body) };
-    let dot = pos2(draw.left() + PAD + IconSize::INLINE / 2.0, draw.center().y);
-    let ink = ws.color.map(rgb);
-    if ws.pinned {
-        paint_icon(painter, dot, Icon::Pin, IconSize::INLINE, ink.unwrap_or(tokens.text_muted));
-    } else {
-        painter.circle_filled(dot, Size::DOT / 2.0, ink.unwrap_or(tokens.neutral));
+    let radius = draw.height() / 2.0;
+    if is_active || lift > 0.0 {
+        soft_shadow(painter, draw, radius, if is_active { lift.max(0.5) } else { lift }, cx);
     }
-    let left = dot.x + IconSize::INLINE / 2.0 + Space::ICON_GAP;
+    if lift > 0.0 {
+        painter.rect_filled(draw, radius, solid(cx, 0.06).gamma_multiply((lift * 3.0).min(1.0)));
+    }
+    let (fill, edge) = if is_active { (0.14, 0.16) } else { (0.05 + 0.05 * hover, 0.07 + 0.05 * hover) };
+    painter.rect_filled(draw, radius, tokens.text.gamma_multiply(fill));
+    if is_active {
+        sheen(painter, draw, radius, cx);
+    }
+    painter.rect_stroke(draw, radius, hairline(cx, edge), StrokeKind::Inside);
+
+    let (text, kind) = if is_active {
+        (tokens.tab_active_text, Type::BodyStrong)
+    } else {
+        (tokens.tab_inactive_text.lerp_to_gamma(tokens.text, 0.4 * hover), Type::Body)
+    };
+    let left = paint_marker(painter, draw, ws, cx);
     let right = draw.right() - PAD;
-    let truncated = name.size().x > right - left;
+    let truncated = name.size().x > right - left + 0.5;
     let galley = if truncated {
         let font = kind.font();
         let mut job = egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, &ws.name).into_owned(), font, text);
@@ -1009,20 +1229,15 @@ fn follow(ctx: &egui::Context, rect: Rect) -> Rect {
     }
 }
 
-/// A translucent copy of a workspace's pill at `rect`, above all other chrome.
+/// A copy of a workspace's pill at `rect`, lifted above all other chrome.
 fn paint_ghost(ctx: &egui::Context, rect: Rect, ws: &crate::workspaces::WorkspaceInfo, cx: &Cx) {
     let tokens = cx.tokens;
-    super::drag::paint_ghost(ctx, "workspace_pill", rect, Radius::CONTROL, |painter| {
-        painter.rect_filled(rect, Radius::CONTROL, tokens.floating);
-        painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
-        let dot = pos2(rect.left() + PAD + IconSize::INLINE / 2.0, rect.center().y);
-        let ink = ws.color.map(rgb);
-        if ws.pinned {
-            paint_icon(painter, dot, Icon::Pin, IconSize::INLINE, ink.unwrap_or(tokens.text_muted));
-        } else {
-            painter.circle_filled(dot, Size::DOT / 2.0, ink.unwrap_or(tokens.neutral));
-        }
-        let left = dot.x + IconSize::INLINE / 2.0 + Space::ICON_GAP;
+    super::drag::paint_ghost(ctx, "workspace_pill", rect, CAPSULE, |painter| {
+        painter.rect_filled(rect, CAPSULE, tokens.floating);
+        painter.rect_filled(rect, CAPSULE, tokens.text.gamma_multiply(0.08));
+        sheen(painter, rect, CAPSULE, cx);
+        painter.rect_stroke(rect, CAPSULE, hairline(cx, 0.16), StrokeKind::Inside);
+        let left = paint_marker(painter, rect, ws, cx);
         let font = Type::BodyStrong.font();
         let mut job =
             egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
@@ -1257,49 +1472,73 @@ mod tests {
 
     #[test]
     fn a_new_workspace_appears_in_place() {
-        let slot = settle(None, at(50.0), true, 1.0, 0.15);
-        assert_eq!(slot.at(1.0, 0.15), (at(50.0), 1.0));
-        assert!(!slot.moving(1.0, 0.15));
+        let slot = settle(None, at(50.0), true, true, 1.0, FLY);
+        assert_eq!(slot.at(1.0, FLY), (at(50.0), 1.0));
+        assert!(!slot.moving(1.0, FLY));
     }
 
     #[test]
-    fn a_pill_leaving_the_row_glides_into_the_stack_and_fades() {
-        let shown = settle(None, at(50.0), true, 0.0, 0.15);
-        let leaving = settle(Some(shown), at(0.0), false, 1.0, 0.15);
-        assert_eq!(leaving.at(1.0, 0.15), (at(50.0), 1.0));
-        let (mid, alpha) = leaving.at(1.05, 0.15);
-        assert!(mid.min.x > 0.0 && mid.min.x < 50.0 && alpha > 0.0 && alpha < 1.0);
-        assert_eq!(leaving.at(1.15, 0.15), (at(0.0), 0.0));
+    fn a_pill_leaving_the_row_flies_into_the_stack_and_fades_as_it_lands() {
+        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
+        let leaving = settle(Some(shown), at(0.0), false, false, 1.0, FLY);
+        assert_eq!(leaving.at(1.0, FLY), (at(50.0), 1.0));
+        let (early, alpha) = leaving.at(1.0 + f64::from(FLY) * 0.4, FLY);
+        assert!(early.min.x > 0.0 && early.min.x < 50.0);
+        assert_eq!(alpha, 1.0, "still opaque in flight");
+        let (_, landing) = leaving.at(1.0 + f64::from(FLY) * 0.8, FLY);
+        assert!(landing > 0.0 && landing < 1.0);
+        assert_eq!(leaving.at(1.0 + f64::from(FLY), FLY), (at(0.0), 0.0));
     }
 
     #[test]
-    fn a_pill_entering_the_row_grows_out_of_the_stack() {
-        let hidden = settle(None, at(0.0), false, 0.0, 0.15);
-        let entering = settle(Some(hidden), at(50.0), true, 1.0, 0.15);
-        assert_eq!(entering.at(1.0, 0.15), (at(0.0), 0.0));
-        assert_eq!(entering.at(2.0, 0.15), (at(50.0), 1.0));
+    fn a_pill_entering_the_row_flies_out_of_the_stack() {
+        let hidden = settle(None, at(0.0), false, false, 0.0, FLY);
+        let entering = settle(Some(hidden), at(50.0), true, false, 1.0, FLY);
+        assert_eq!(entering.at(1.0, FLY), (at(0.0), 0.0));
+        let (_, alpha) = entering.at(1.0 + f64::from(FLY * FADE_IN_UNTIL), FLY);
+        assert_eq!(alpha, 1.0, "fully shown before it arrives");
+        assert_eq!(entering.at(2.0, FLY), (at(50.0), 1.0));
     }
 
     #[test]
     fn a_settled_pill_that_only_shifts_snaps() {
-        let shown = settle(None, at(50.0), true, 0.0, 0.15);
-        let shifted = settle(Some(shown), at(70.0), true, 1.0, 0.15);
-        assert_eq!(shifted.at(1.0, 0.15), (at(70.0), 1.0));
+        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
+        let shifted = settle(Some(shown), at(70.0), true, false, 1.0, FLY);
+        assert_eq!(shifted.at(1.0, FLY), (at(70.0), 1.0));
     }
 
     #[test]
-    fn a_pill_turned_around_mid_glide_continues_from_where_it_is() {
-        let hidden = settle(None, at(0.0), false, 0.0, 0.15);
-        let entering = settle(Some(hidden), at(50.0), true, 1.0, 0.15);
-        let (here, alpha) = entering.at(1.05, 0.15);
-        let back = settle(Some(entering), at(0.0), false, 1.05, 0.15);
-        assert_eq!(back.at(1.05, 0.15), (here, alpha));
+    fn a_pill_shifted_by_a_reshuffle_glides() {
+        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
+        let shifted = settle(Some(shown), at(70.0), true, true, 1.0, FLY);
+        assert_eq!(shifted.at(1.0, FLY), (at(50.0), 1.0));
+        let (mid, alpha) = shifted.at(1.0 + f64::from(FLY) / 2.0, FLY);
+        assert!(mid.min.x > 50.0 && mid.min.x < 70.0 && alpha == 1.0);
     }
 
     #[test]
-    fn reduced_motion_snaps_the_glide() {
-        let shown = settle(None, at(50.0), true, 0.0, 0.0);
-        let leaving = settle(Some(shown), at(0.0), false, 1.0, 0.0);
+    fn a_pill_turned_around_mid_flight_continues_from_where_it_is() {
+        let hidden = settle(None, at(0.0), false, false, 0.0, FLY);
+        let entering = settle(Some(hidden), at(50.0), true, false, 1.0, FLY);
+        let (here, alpha) = entering.at(1.1, FLY);
+        let back = settle(Some(entering), at(0.0), false, false, 1.1, FLY);
+        assert_eq!(back.at(1.1, FLY), (here, alpha));
+    }
+
+    #[test]
+    fn reduced_motion_snaps_the_flight() {
+        let shown = settle(None, at(50.0), true, false, 0.0, 0.0);
+        let leaving = settle(Some(shown), at(0.0), false, false, 1.0, 0.0);
         assert_eq!(leaving.at(1.0, 0.0), (at(0.0), 0.0));
+    }
+
+    #[test]
+    fn a_reshuffle_is_a_change_of_pills_at_the_same_room() {
+        let mut row = Row::default();
+        let ids: Vec<Id> = (0..3).map(|_| Id::new()).collect();
+        assert!(!row.reshuffled(ids.iter().copied(), 0, 300.0), "first frame");
+        assert!(!row.reshuffled(ids.iter().copied(), 0, 300.0), "unchanged");
+        assert!(row.reshuffled(ids[1..].iter().copied(), 1, 300.0), "one went to the stack");
+        assert!(!row.reshuffled(ids[2..].iter().copied(), 2, 250.0), "a resize");
     }
 }

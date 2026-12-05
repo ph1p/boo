@@ -228,7 +228,11 @@ agent's branch for you; Rex has no worktrees at all. Lead with that.
 - [x] Agents panel: header with counts, groups by state, empty-state notice.
 - [x] Cmd-hold key hints: modifier key events no longer block the hold.
 - [x] Workspace drags show a ghost (pill, stack front card, overflow rows);
-      pills glide and fade into and out of the overflow stack.
+      pills fly into and out of the overflow stack (0.32 s, ease in-out,
+      fade only on landing/take-off), neighbours glide on a reshuffle,
+      the stack fades in/out and pulses as a card lands. Pills are
+      capsules: name only, with a colour dot or pin when set; in flight
+      they rise in an arc, grow 6 % and cast a shadow.
 - [x] Sidebar grip: the whole sidebar follows the pointer sideways only,
       then glides into its slot (also on Escape). The grip bar slides in
       from the top edge and takes no header room.
