@@ -1,0 +1,495 @@
+//! Port of `Tests/BooTests/BooCLITests.swift`.
+
+use super::*;
+use serde_json::json;
+
+const PANE: &str = "11111111-1111-1111-1111-111111111111";
+
+fn env() -> HashMap<String, String> {
+    [("BOO_PANE_ID", PANE), ("BOO_TOKEN", "tok")].into_iter().map(|(k, v)| (k.into(), v.into())).collect()
+}
+
+fn obj(value: Value) -> Message {
+    value.as_object().cloned().expect("object")
+}
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+fn run_with(list: &[&str], env: HashMap<String, String>, reply: Value) -> (Output, Vec<Message>) {
+    let mut sent = Vec::new();
+    let reply = obj(reply);
+    let output = super::run(
+        &args(list),
+        &env,
+        "/work/repo",
+        &mut |message| {
+            sent.push(message.clone());
+            Ok(reply.clone())
+        },
+        &mut |_| {},
+    );
+    (output, sent)
+}
+
+fn run(list: &[&str]) -> (Output, Vec<Message>) {
+    run_with(list, env(), json!({"ok": true}))
+}
+
+fn run_reply(list: &[&str], reply: Value) -> (Output, Vec<Message>) {
+    run_with(list, env(), reply)
+}
+
+fn first(sent: &[Message]) -> Message {
+    sent.first().cloned().unwrap_or_default()
+}
+
+#[test]
+fn run_starts_worktree_task_with_options() {
+    let (output, sent) = run_reply(
+        &["run", "--agent", "codex", "--name", "lint", "fix", "the", "lint"],
+        json!({"ok": true, "handle": "t4", "branch": "boo/lint"}),
+    );
+    assert_eq!(output.status, 0);
+    assert_eq!(output.text, "started t4 on boo/lint; it reports back here when done");
+    let message = first(&sent);
+    assert_eq!(message.str("cmd"), Some("new_agent_task"));
+    assert_eq!(message.str("repo"), Some("/work/repo"));
+    assert_eq!(message.str("agent"), Some("codex"));
+    assert_eq!(message.str("name"), Some("lint"));
+    assert_eq!(message.str("prompt"), Some("fix the lint"));
+    assert_eq!(message.str("token"), Some("tok"));
+    assert_eq!(message.str("pane_id"), Some(PANE));
+    assert!(message.get("worktree").is_none());
+}
+
+#[test]
+fn run_here_starts_helper_beside() {
+    let (output, sent) = run_reply(&["run", "--here", "--", "--not-a-flag"], json!({"ok": true, "handle": "t5"}));
+    assert_eq!(output.text, "started t5 next to this tab; it reports back here when done");
+    assert_eq!(first(&sent).bool("worktree"), Some(false));
+    assert_eq!(first(&sent).str("cwd"), Some("/work/repo"));
+    assert_eq!(first(&sent).str("prompt"), Some("--not-a-flag"));
+}
+
+#[test]
+fn usage_errors() {
+    assert_eq!(run(&[]).0.status, 2);
+    assert_eq!(run(&["run"]).0.status, 2);
+    assert_eq!(run(&["run", "--agent"]).0.status, 2);
+    assert_eq!(run(&["run", "--bogus", "x"]).0.status, 2);
+    assert_eq!(run(&["send", "t3"]).0.status, 2);
+    assert_eq!(run(&["status", "sleeping"]).0.status, 2);
+    assert_eq!(run(&["frobnicate"]).0.status, 2);
+    assert_eq!(run(&["help"]).0.status, 0);
+    assert!(run(&[]).1.is_empty(), "usage errors send nothing");
+}
+
+#[test]
+fn tmux_mode_reads_and_sets() {
+    let (current, asked) = run_reply(&["tmux", "mode"], json!({"ok": true, "mode": "ask"}));
+    assert_eq!(current, Output::new("ask", 0));
+    assert_eq!(first(&asked).str("cmd"), Some("tmux_mode"));
+    assert!(first(&asked).get("mode").is_none());
+
+    let (set, sent) = run_reply(&["tmux", "mode", "always"], json!({"ok": true, "mode": "always"}));
+    assert_eq!(set.text, "always");
+    assert_eq!(first(&sent).str("mode"), Some("always"));
+
+    assert_eq!(run(&["tmux", "mode", "sometimes"]).0.status, 2);
+    assert_eq!(run(&["tmux"]).0.status, 2);
+}
+
+#[test]
+fn send_reports_queued_and_refusals() {
+    let (queued, sent) =
+        run_reply(&["send", "t3", "also", "lint"], json!({"ok": true, "status": "queued", "to": "t3 docs"}));
+    assert_eq!(queued.text, "queued for t3 docs (delivered when it finishes its turn)");
+    assert_eq!(first(&sent).str("cmd"), Some("agent_send"));
+    assert_eq!(first(&sent).str("to"), Some("t3"));
+    assert_eq!(first(&sent).str("text"), Some("also lint"));
+
+    let (refused, _) = run_reply(&["send", "t9", "x"], json!({"ok": false, "error": "no agent t9"}));
+    assert_eq!(refused, Output::new("boo: no agent t9", 1));
+}
+
+#[test]
+fn status_maps_to_agent_events() {
+    let mut with_agent = env();
+    with_agent.insert("BOO_AGENT".into(), "ci".into());
+    let (output, sent) = run_with(&["status", "done", "All", "green"], with_agent, json!({"ok": true}));
+    assert_eq!(output.status, 0);
+    assert_eq!(first(&sent).str("cmd"), Some("agent_event"));
+    assert_eq!(first(&sent).str("event"), Some("done"));
+    assert_eq!(first(&sent).str("agent"), Some("ci"));
+    assert_eq!(first(&sent).str("reply"), Some("All green"));
+
+    let (_, sent) = run(&["status", "blocked", "need", "a", "key"]);
+    assert_eq!(first(&sent).str("event"), Some("needs-input"));
+    assert_eq!(first(&sent).str("agent"), Some("script"));
+    assert_eq!(first(&sent).str("message"), Some("need a key"));
+
+    let (output, _) = run_with(&["status", "working"], HashMap::new(), json!({"ok": true}));
+    assert_eq!(output.status, 1, "needs a Boo terminal");
+}
+
+#[test]
+fn inbox_prints_envelope() {
+    let (output, _) =
+        run_reply(&["inbox"], json!({"ok": true, "messages": [{"from": "t2 docs", "state": "done", "text": "ok"}]}));
+    assert_eq!(output.text, "<boo from=\"t2 docs\" state=\"done\">\nok\n</boo>");
+}
+
+#[test]
+fn agents_table_rows() {
+    let table = agents_table(
+        &obj(json!({"items": [
+            {"handle": "t2", "state": "working", "name": "docs", "parent": "t1", "queued": 2},
+            {"handle": "t1", "state": "done", "name": "main"}
+        ]})),
+        None,
+    );
+    assert_eq!(table, "t1   done         main\nt2   working      docs  (from t1)  [2 queued]");
+    assert_eq!(agents_table(&obj(json!({"items": []})), None), "no agents");
+    assert_eq!(
+        agents_table(
+            &obj(json!({"items": [{"handle": "t2", "state": "done", "name": "poem", "tab_id": "A"}]})),
+            Some("A")
+        ),
+        "t2   done         poem  (you)"
+    );
+    assert_eq!(
+        agents_table(
+            &obj(
+                json!({"items": [{"handle": "t1", "state": "working", "name": "", "agent": "claude", "cwd": "/w/boo"}]})
+            ),
+            None
+        ),
+        "t1   working      claude in boo"
+    );
+}
+
+fn wait_output(states: &[Option<&str>], timeout: Option<f64>) -> (Output, usize) {
+    let mut polls = 0usize;
+    let output = wait(
+        "t4",
+        None,
+        timeout,
+        &mut || {
+            let state = states[polls.min(states.len() - 1)];
+            polls += 1;
+            Ok(match state {
+                None => obj(json!({"ok": true, "items": []})),
+                Some(state) => obj(json!({"ok": true, "items": [
+                    {"handle": "t4", "state": state, "reply": "Tests pass.", "message": "Which DB?"}
+                ]})),
+            })
+        },
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    (output, polls)
+}
+
+#[test]
+fn wait_returns_the_answer_after_the_turn() {
+    let (output, polls) = wait_output(&[None, Some("working"), Some("working"), Some("done")], None);
+    assert_eq!(output, Output::new("Tests pass.", 0));
+    assert_eq!(polls, 4);
+}
+
+#[test]
+fn wait_ignores_the_previous_turn_until_it_settles() {
+    let done = Some("done");
+    let (output, polls) = wait_output(&[done, done, done, done, done], None);
+    assert_eq!(output.status, 0);
+    assert_eq!(polls, 4, "an idle agent counts after 3 seconds");
+    assert_eq!(wait_output(&[done, Some("working"), done], None).1, 3, "a new turn ends the wait right away");
+}
+
+/// A message still queued for the agent starts its next turn: the reply
+/// on hand answers the previous one.
+#[test]
+fn wait_skips_the_reply_while_a_message_is_queued() {
+    let rows = [
+        json!({"handle": "t4", "state": "done", "reply": "Old.", "queued": 1}),
+        json!({"handle": "t4", "state": "done", "reply": "Old.", "queued": 1}),
+        json!({"handle": "t4", "state": "working", "reply": "Old.", "queued": 0}),
+        json!({"handle": "t4", "state": "done", "reply": "New.", "queued": 0}),
+    ];
+    let mut polls = 0usize;
+    let output = wait(
+        "T4",
+        None,
+        None,
+        &mut || {
+            let row = rows[polls.min(rows.len() - 1)].clone();
+            polls += 1;
+            Ok(obj(json!({"ok": true, "items": [row]})))
+        },
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    assert_eq!(output, Output::new("New.", 0));
+    assert_eq!(polls, 4);
+}
+
+/// SessionStart lists a new helper as idle before it reads its prompt:
+/// that is no answer yet.
+#[test]
+fn wait_gives_a_new_helper_time_to_start() {
+    fn row(state: &str, fresh: bool) -> Message {
+        obj(json!({"ok": true, "items": [{"handle": "t4", "state": state, "fresh": fresh, "reply": "Tests pass."}]}))
+    }
+    let mut polls = 0;
+    let output = wait(
+        "t4",
+        None,
+        None,
+        &mut || {
+            polls += 1;
+            Ok(if polls <= 10 {
+                row("done", true)
+            } else if polls == 11 {
+                row("working", false)
+            } else {
+                row("done", false)
+            })
+        },
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    assert_eq!(output, Output::new("Tests pass.", 0));
+    polls = 0;
+    let idle = wait(
+        "t4",
+        None,
+        None,
+        &mut || {
+            polls += 1;
+            Ok(row("done", true))
+        },
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    assert_eq!(idle, Output::new("t4 idles at its prompt", 0));
+    assert_eq!(polls, 61, "a helper that never starts gives up after a minute");
+}
+
+#[test]
+fn wait_reports_questions_exit_and_timeout() {
+    assert_eq!(wait_output(&[Some("working"), Some("needs-input")], None).0, Output::new("t4 asks: Which DB?", 3));
+    assert_eq!(wait_output(&[Some("working"), None], None).0, Output::new("t4 exited", 1));
+    assert_eq!(wait_output(&[Some("working")], Some(5.0)).0.status, 124);
+    assert_eq!(wait_output(&[None], None).0.status, 1, "unknown agent gives up");
+}
+
+/// Without --timeout the wait ends before an agent's shell tool kills it,
+/// and says how to go on; --timeout 0 waits for good.
+#[test]
+fn wait_times_out_by_default_and_zero_waits_forever() {
+    fn wait_cli(extra: &[&str], max_polls: usize) -> (Output, usize) {
+        let mut polls = 0usize;
+        let mut list = vec!["wait", "t4"];
+        list.extend_from_slice(extra);
+        let output = super::run(
+            &args(&list),
+            &env(),
+            "/work/repo",
+            &mut |message| {
+                if message.str("cmd") != Some("agent_inbox") {
+                    return Ok(obj(json!({"ok": true})));
+                }
+                polls += 1;
+                let state = if polls > max_polls { "done" } else { "working" };
+                Ok(obj(json!({"ok": true, "items": [{"handle": "t4", "state": state, "message": "running tests"}]})))
+            },
+            &mut |_| {},
+        );
+        (output, polls)
+    }
+    let (bounded, polls) = wait_cli(&[], usize::MAX);
+    assert_eq!(bounded, Output::new("t4 still working after 9m (running tests); run boo wait t4 again", 124));
+    assert_eq!(polls, DEFAULT_WAIT_TIMEOUT as usize + 1);
+    assert_eq!(wait_cli(&["--timeout", "0"], 2000).0.status, 0, "0 has no limit");
+    assert!(wait_cli(&["--timeout", "90"], usize::MAX).0.text.starts_with("t4 still working after 1m"));
+}
+
+/// `parent` is not a handle: the caller's own row names it.
+#[test]
+fn wait_for_parent_follows_the_callers_row() {
+    let me = "22222222-2222-2222-2222-222222222222";
+    let rows = [
+        json!({"handle": "t2", "tab_id": me, "state": "working", "parent": "t1"}),
+        json!({"handle": "t1", "tab_id": "p", "state": "done", "reply": "merged"}),
+    ];
+    let mut polls = 0;
+    let output = wait(
+        "parent",
+        Some(me),
+        None,
+        &mut || {
+            polls += 1;
+            let mut parent = rows[1].clone();
+            if polls == 1 {
+                parent["state"] = json!("working");
+            }
+            Ok(obj(json!({"ok": true, "items": [rows[0].clone(), parent]})))
+        },
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    assert_eq!(output, Output::new("merged", 0));
+    let orphan = wait(
+        "parent",
+        Some("nobody"),
+        None,
+        &mut || Ok(obj(json!({"ok": true, "items": rows.clone()}))),
+        &mut |_| {},
+        WaitTiming::default(),
+    )
+    .unwrap();
+    assert_eq!(orphan.status, 1);
+}
+
+#[test]
+fn options_go_anywhere() {
+    let (_, sent) = run_reply(&["read", "--lines", "5", "t3"], json!({"ok": true, "text": ""}));
+    assert_eq!(first(&sent).str("tab_id"), Some("t3"));
+    assert_eq!(first(&sent).int("lines"), Some(5));
+    assert_eq!(run(&["read", "t3", "--lines"]).0.status, 2);
+    assert_eq!(
+        first(&run_reply(&["read", "t3", "--lines=7"], json!({"ok": true, "text": ""})).1).int("lines"),
+        Some(7)
+    );
+    assert_eq!(run(&["wait", "t3", "--timeout", "soon"]).0.status, 2);
+}
+
+#[test]
+fn read_targets_the_other_tab_not_this_pane() {
+    let (output, sent) = run_reply(&["read", "t3", "--lines", "20"], json!({"ok": true, "text": "ready"}));
+    assert_eq!(output.text, "ready");
+    assert_eq!(first(&sent).str("cmd"), Some("get_screen"));
+    assert_eq!(first(&sent).str("tab_id"), Some("t3"));
+    assert_eq!(first(&sent).int("lines"), Some(20));
+    assert!(first(&sent).get("pane_id").is_none(), "this pane would route the read to the caller");
+    assert_eq!(first(&sent).str("token"), Some("tok"));
+    assert_eq!(run(&["read"]).0.status, 2);
+}
+
+#[test]
+fn task_commands_target_the_task() {
+    let (merged, sent) = run_reply(&["merge", "t5"], json!({"ok": true, "merged": 1, "target": "main"}));
+    assert_eq!(merged.text, "merged 1 commit into main; its tab and worktree are closed");
+    assert_eq!(first(&sent).str("cmd"), Some("merge_task"));
+    assert_eq!(first(&sent).str("tab_id"), Some("t5"));
+    assert_eq!(first(&sent).bool("cleanup"), Some(true));
+    assert!(first(&sent).get("pane_id").is_none(), "this pane would route the merge to the caller");
+
+    assert_eq!(first(&run(&["merge", "t5", "--keep"]).1).bool("cleanup"), Some(false));
+    let (refused, _) = run_reply(&["merge", "t5"], json!({"ok": false, "error": "boo/x has uncommitted changes."}));
+    assert_eq!(refused, Output::new("boo: boo/x has uncommitted changes.", 1));
+
+    let (diff, diff_sent) = run_reply(
+        &["diff", "t5"],
+        json!({"ok": true, "files": [{"path": "calc.py", "additions": 1, "deletions": 1}], "diff": "--- calc.py\n"}),
+    );
+    assert_eq!(diff.text, "+1 -1 calc.py\n\n--- calc.py");
+    assert_eq!(first(&diff_sent).bool("stat_only"), Some(false));
+    assert_eq!(run_reply(&["diff", "t5"], json!({"ok": true, "files": []})).0.text, "no changes");
+
+    let (discarded, discard_sent) = run(&["discard", "t5"]);
+    assert_eq!(discarded.text, "discarded t5: its worktree and branch are deleted");
+    assert_eq!(first(&discard_sent).str("cmd"), Some("discard_task"));
+
+    let (closed, close_sent) = run_reply(&["close", "t5"], json!({"ok": true, "closed": "t5 docs"}));
+    assert_eq!(closed.text, "closed t5 docs");
+    assert_eq!(first(&close_sent).str("cmd"), Some("agent_close"));
+    assert_eq!(first(&close_sent).str("tab_id"), Some("t5"));
+    assert_eq!(run(&["close"]).0.status, 2);
+    assert_eq!(run(&["merge"]).0.status, 2);
+}
+
+#[test]
+fn wait_tells_boo_the_answer_was_collected() {
+    let (output, sent) =
+        run_reply(&["wait", "t4"], json!({"ok": true, "items": [{"handle": "t4", "state": "done", "reply": "hi"}]}));
+    assert_eq!(output.text, "hi");
+    assert_eq!(sent.last().unwrap().str("cmd"), Some("agent_collected"));
+    assert_eq!(sent.last().unwrap().str("tab_id"), Some("t4"));
+}
+
+#[test]
+fn browser_commands() {
+    let (output, sent) = run_reply(
+        &["browser", "open", "localhost:3000", "--show"],
+        json!({"ok": true, "tab_id": "ABCDEF12-0000-0000-0000-000000000000", "url": "http://localhost:3000/", "title": "App"}),
+    );
+    assert_eq!(output.text, "abcdef12  App  http://localhost:3000/");
+    assert_eq!(first(&sent).str("cmd"), Some("browser_open"));
+    assert_eq!(first(&sent).str("url"), Some("localhost:3000"));
+    assert_eq!(first(&sent).bool("show"), Some(true));
+    assert_eq!(first(&sent).str("token"), Some("tok"));
+
+    let (_, sent) = run(&["browser", "back", "--tab", "abc"]);
+    assert_eq!(first(&sent).str("cmd"), Some("browser_navigate"));
+    assert_eq!(first(&sent).str("action"), Some("back"));
+    assert_eq!(first(&sent).str("tab_id"), Some("abc"));
+
+    let (output, sent) =
+        run_reply(&["browser", "read", "main", "--max", "50"], json!({"ok": true, "text": "hi", "truncated": true}));
+    assert_eq!(output.text, "hi\n[truncated]");
+    assert_eq!(first(&sent).str("selector"), Some("main"));
+    assert_eq!(first(&sent).int("max_chars"), Some(50));
+
+    let (output, sent) = run_reply(&["browser", "shot", "out.png"], json!({"ok": true, "path": "/work/repo/out.png"}));
+    assert_eq!(first(&sent).str("path"), Some("/work/repo/out.png"));
+    assert_eq!(output.text, "/work/repo/out.png");
+
+    let (_, sent) = run(&["browser", "type", "--selector", "#q", "--submit", "hello", "world"]);
+    assert_eq!(first(&sent).str("text"), Some("hello world"));
+    assert_eq!(first(&sent).str("selector"), Some("#q"));
+    assert_eq!(first(&sent).bool("submit"), Some(true));
+
+    let (output, _) = run_reply(
+        &["browser", "console"],
+        json!({"ok": true, "entries": [{"level": "error", "text": "boom"}, {"level": "log", "text": "hi"}]}),
+    );
+    assert_eq!(output.text, "[error] boom\n[log] hi");
+
+    let (output, _) =
+        run_reply(&["browser", "eval", "1+1"], json!({"ok": true, "status": "pending", "approval_id": "x"}));
+    assert_eq!(output.text, BROWSER_PENDING);
+
+    let (output, sent) = run_reply(
+        &["browser", "viewport", "mobile", "--mobile"],
+        json!({"ok": true, "tab_id": "ABCDEF12-0000-0000-0000-000000000000", "url": "http://x/", "title": "",
+               "viewport": {"width": 390, "height": 844, "mobile": true, "label": "390×844 mobile"}}),
+    );
+    assert_eq!(first(&sent).str("cmd"), Some("browser_viewport"));
+    assert_eq!(first(&sent).str("viewport"), Some("mobile"));
+    assert_eq!(first(&sent).bool("mobile"), Some(true));
+    assert_eq!(output.text, "abcdef12  http://x/  [390×844 mobile]");
+
+    let (_, sent) = run(&["browser", "open", "x.dev", "--viewport", "800x600"]);
+    assert_eq!(first(&sent).str("viewport"), Some("800x600"));
+    let (_, sent) = run_reply(&["browser", "shot", "--full"], json!({"ok": true, "path": "/p.png"}));
+    assert_eq!(first(&sent).bool("full_page"), Some(true));
+    assert!(first(&sent).get("path").is_none());
+}
+
+#[test]
+fn browser_usage_errors() {
+    assert_eq!(run(&["browser"]).0.status, 2);
+    assert_eq!(run(&["browser", "open"]).0.status, 2);
+    assert_eq!(run(&["browser", "click"]).0.status, 2);
+    assert_eq!(run(&["browser", "read", "--max", "x"]).0.status, 2);
+    assert_eq!(run(&["browser", "fly"]).0.status, 2);
+    assert!(run(&["browser", "eval"]).1.is_empty());
+}
