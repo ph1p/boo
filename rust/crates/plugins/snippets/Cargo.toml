@@ -1,0 +1,11 @@
+[package]
+name = "boo-plugin-snippets"
+description = "Boo plugin: reusable command snippets panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+serde.workspace = true
+serde_json.workspace = true

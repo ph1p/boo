@@ -1,0 +1,9 @@
+[package]
+name = "boo-plugin-debug"
+description = "Boo plugin: logs plugin events and shows the live terminal context"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }

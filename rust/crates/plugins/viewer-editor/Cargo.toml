@@ -1,0 +1,9 @@
+[package]
+name = "boo-plugin-viewer-editor"
+description = "Boo plugin: text editor content viewer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }

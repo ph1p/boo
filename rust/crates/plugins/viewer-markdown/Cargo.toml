@@ -1,0 +1,11 @@
+[package]
+name = "boo-plugin-viewer-markdown"
+description = "Boo plugin: Markdown preview content viewer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+pulldown-cmark = { version = "0.13", default-features = false }

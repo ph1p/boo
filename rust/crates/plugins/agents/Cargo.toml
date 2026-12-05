@@ -1,0 +1,10 @@
+[package]
+name = "boo-plugin-agents"
+description = "Boo plugin: agent review, timeline and orchestrator windows"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+boo-core = { path = "../../boo-core" }

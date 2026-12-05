@@ -1,0 +1,301 @@
+use super::*;
+use boo_core::agents::timeline::Tool;
+use boo_core::agents::Usage;
+use boo_core::review::{self, Hunk};
+use boo_plugin::serde_json::json;
+
+fn reply(value: Value) -> Reply {
+    match value {
+        Value::Object(map) => map,
+        _ => panic!("not an object"),
+    }
+}
+
+fn inbox_reply() -> Reply {
+    reply(json!({
+        "ok": true,
+        "attention": 1,
+        "items": [
+            {"tab_id": "A", "agent": "claude", "state": "needs-input", "attention": true,
+             "message": "Allow Bash?", "reply": null, "tool": "Bash", "session_id": "s1",
+             "cwd": "/w/a", "fresh": false, "updated_at": 100.5, "handle": "t1"},
+            {"tab_id": "B", "agent": "codex", "state": "working", "attention": false,
+             "message": null, "tool": "Edit", "session_id": null, "cwd": "/w/b", "updated_at": 90.0},
+            {"tab_id": "C", "agent": "claude", "state": "bogus"},
+            {"agent": "claude", "state": "done"}
+        ]
+    }))
+}
+
+#[test]
+fn inbox_parses_rows_and_skips_broken_ones() {
+    let inbox = Inbox::parse(&inbox_reply()).unwrap();
+    assert_eq!(inbox.attention, 1);
+    assert_eq!(inbox.items.len(), 2);
+    let a = &inbox.items[0];
+    assert_eq!(a.handle.as_deref(), Some("t1"));
+    assert_eq!(a.state, AgentState::NeedsInput);
+    assert_eq!(a.session_id.as_deref(), Some("s1"));
+    assert_eq!(a.updated_at, 100.5);
+    assert_eq!(inbox.items[1].session_id, None);
+}
+
+#[test]
+fn inbox_reports_errors() {
+    let err = Inbox::parse(&reply(json!({"ok": false, "error": "nope", "hint": "try again"}))).unwrap_err();
+    assert_eq!(err, "nope try again");
+}
+
+#[test]
+fn summaries_follow_swift() {
+    let inbox = Inbox::parse(&inbox_reply()).unwrap();
+    let (a, b) = (&inbox.items[0], &inbox.items[1]);
+    assert_eq!(a.summary(false), "Claude: Allow Bash?");
+    assert_eq!(a.summary(true), "Claude needs your input");
+    assert_eq!(b.summary(false), "Codex is working (Edit)");
+    let mut done = a.clone();
+    done.state = AgentState::Done;
+    done.message = Some("Claude finished the task".into());
+    assert_eq!(done.summary(false), "Claude finished the task");
+    assert_eq!(done.tone(), Tone::Success);
+    done.attention = false;
+    assert_eq!(done.tone(), Tone::Muted);
+}
+
+#[test]
+fn status_label_counts_waiting_agents() {
+    let mut inbox = Inbox::parse(&inbox_reply()).unwrap();
+    assert_eq!(inbox.status_label(), Some(("Claude needs your input".to_string(), Tone::Warning)));
+    inbox.items[1].attention = true;
+    inbox.items[1].state = AgentState::Error;
+    assert_eq!(inbox.status_label(), Some(("2 agents waiting".to_string(), Tone::Warning)));
+    for item in &mut inbox.items {
+        item.attention = false;
+    }
+    assert_eq!(inbox.status_label(), Some(("2 agents".to_string(), Tone::Muted)));
+    inbox.items.truncate(1);
+    assert_eq!(inbox.status_label(), Some(("1 agent".to_string(), Tone::Muted)));
+    assert_eq!(Inbox::default().status_label(), None);
+}
+
+fn layout_reply() -> Reply {
+    reply(json!({
+        "ok": true, "scope": "app", "attention": 0,
+        "windows": [
+            {"active": true, "workspaces": [
+                {"id": "W1", "name": "boo", "folder": "/w/a", "active": true, "agent_task": false, "panes": [
+                    {"id": "P1", "active": true, "tabs": [
+                        {"id": "X", "title": "zsh", "type": "terminal", "active": true, "cwd": "/w/a"},
+                        {"id": "A", "title": "claude", "type": "terminal", "active": false, "cwd": "/w/a",
+                         "process": "claude"},
+                        {"id": "E", "title": "notes.md", "type": "editor", "active": false}
+                    ]}
+                ]}
+            ]},
+            {"active": false, "workspaces": [
+                {"id": "W2", "name": "task", "folder": "/w/b", "agent_task": true, "panes": [
+                    {"id": "P2", "tabs": [
+                        {"id": "B", "title": "codex", "type": "terminal", "cwd": "/w/b"},
+                        {"id": "S", "title": "swift agent", "type": "terminal", "cwd": "/w/b",
+                         "agent": {"agent": "claude", "state": "done", "message": null, "tool": null,
+                                   "updated_at": 120.0, "owned": true}}
+                    ]}
+                ]}
+            ]}
+        ]
+    }))
+}
+
+#[test]
+fn layout_flattens_tabs_with_their_workspace() {
+    let tabs = parse_layout(&layout_reply()).unwrap();
+    assert_eq!(tabs.len(), 5);
+    let a = tabs.iter().find(|tab| tab.tab_id == "A").unwrap();
+    assert_eq!((a.workspace.as_str(), a.folder.as_str(), a.window), ("boo", "/w/a", 0));
+    assert_eq!(a.process.as_deref(), Some("claude"));
+    let s = tabs.iter().find(|tab| tab.tab_id == "S").unwrap();
+    assert!(s.agent_task);
+    assert_eq!(s.window, 1);
+    assert_eq!(s.agent.as_ref().map(|agent| agent.owned), Some(true));
+}
+
+#[test]
+fn agent_rows_join_inbox_and_layout() {
+    let inbox = Inbox::parse(&inbox_reply()).unwrap();
+    let tabs = parse_layout(&layout_reply()).unwrap();
+    let rows = agent_rows(&inbox, &tabs);
+    let ids: Vec<&str> = rows.iter().map(|row| row.item.tab_id.as_str()).collect();
+    assert_eq!(ids, ["A", "S", "B"], "waiting first, then newest");
+    assert_eq!(rows[0].label(), "boo \u{2014} Claude needs your input");
+    assert!(rows[1].owned);
+    assert_eq!(rows[2].workspace.as_deref(), Some("task"));
+}
+
+#[test]
+fn task_candidates_prefer_the_agent_tab() {
+    let inbox = Inbox::parse(&inbox_reply()).unwrap();
+    let tabs = parse_layout(&layout_reply()).unwrap();
+    let candidates = task_candidates(&tabs, &inbox);
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].tab_id, "A");
+    assert_eq!(candidates[0].agent.as_deref(), Some("Claude"));
+    assert_eq!(candidates[1].tab_id, "B");
+    assert_eq!(candidates[1].folder, "/w/b");
+}
+
+#[test]
+fn events_parse_and_accumulate() {
+    let first = parse_events(&reply(json!({
+        "ok": true, "seq": 3, "missed": false,
+        "events": [
+            {"type": "task_spawned", "seq": 1, "time": 10.0, "tab_id": "A", "name": "fix-bug",
+             "branch": "boo/fix-bug", "agent": "claude", "handle": "t1"},
+            {"type": "state_changed", "seq": 2, "time": 11.0, "tab_id": "A", "agent": "claude",
+             "state": "needs-input", "previous": "working", "message": "Allow Bash?", "owned": true},
+            {"type": "approval_resolved", "seq": 3, "time": 12.0, "approval_id": "q", "cmd": "merge_task",
+             "outcome": "denied", "tab_ids": ["A"]},
+            {"type": "broken"}
+        ]
+    })))
+    .unwrap();
+    assert_eq!(first.events.len(), 3);
+    assert_eq!(first.events[0].describe(), "started fix-bug");
+    assert_eq!(first.events[1].describe(), "working \u{2192} needs input: Allow Bash?");
+    assert_eq!(first.events[1].tone(), Tone::Warning);
+    assert_eq!(first.events[2].describe(), "merge_task denied");
+    assert!(first.events[2].concerns("A"));
+
+    let mut log = EventLog::new(3);
+    log.absorb(first.clone());
+    assert_eq!(log.since, 3);
+    log.absorb(first);
+    assert_eq!(log.events().count(), 3, "seen events are not added twice");
+    let next = parse_events(&reply(json!({
+        "ok": true, "seq": 4, "missed": true,
+        "events": [{"type": "pane_closed", "seq": 4, "time": 13.0, "tab_id": "B", "owned": false}]
+    })))
+    .unwrap();
+    log.absorb(next);
+    assert!(log.missed);
+    assert_eq!(log.events().count(), 3, "capped at the limit");
+    assert_eq!(log.for_tab("A").count(), 2);
+    assert_eq!(log.for_tab("B").next().map(AgentEvent::describe).as_deref(), Some("closed"));
+}
+
+#[test]
+fn reply_error_ignores_success() {
+    assert_eq!(reply_error(&reply(json!({"ok": true}))), None);
+    assert_eq!(reply_error(&reply(json!({"merged": true}))), None);
+    assert_eq!(reply_error(&reply(json!({"ok": false}))).as_deref(), Some("The command failed."));
+}
+
+#[test]
+fn numbers_read_well() {
+    assert_eq!(format_tokens(950), "950");
+    assert_eq!(format_tokens(12_345), "12.3k");
+    assert_eq!(format_tokens(1_200_000), "1.2M");
+    assert_eq!(format_cost(0.004, true), "<$0.01");
+    assert_eq!(format_cost(1.2, false), "~$1.20");
+    assert_eq!(format_duration(8.2), "8s");
+    assert_eq!(format_duration(245.0), "4m 05s");
+    assert_eq!(format_duration(3720.0), "1h 02m");
+    assert_eq!(relative_time(1000.0, 990.0), "now");
+    assert_eq!(relative_time(1000.0, 700.0), "5m ago");
+    assert_eq!(relative_time(100_000.0, 0.0), "1d ago");
+    assert_eq!(short_model("claude-opus-4"), "opus-4");
+}
+
+fn turn(cost: f64, tools: Vec<Tool>) -> Turn {
+    Turn {
+        id: 0,
+        kind: TurnKind::Prompt,
+        prompt: "fix it".into(),
+        start: Some(100.0),
+        end: Some(165.0),
+        tools,
+        reply: Some("done".into()),
+        usage: Usage { output: 2100, ..Usage::default() },
+        context: 80_000,
+        cost,
+        model: None,
+        interrupted: false,
+    }
+}
+
+fn tool(name: &str, count: usize, failures: usize) -> Tool {
+    Tool { name: name.into(), summary: "cargo test".into(), file: None, count, failures }
+}
+
+#[test]
+fn timeline_rows_and_filters() {
+    let timeline = AgentTimeline {
+        models: vec!["claude-opus-4".into()],
+        branch: Some("boo/fix".into()),
+        start: Some(0.0),
+        cost: 2.0,
+        cost_is_exact: true,
+        usage: Usage { input: 1000, output: 500, cache_read: 9000, ..Usage::default() },
+        turns: vec![
+            turn(0.5, vec![tool("Bash", 1, 0)]),
+            turn(1.0, vec![tool("Bash", 4, 0)]),
+            turn(0.25, vec![tool("Read", 1, 1)]),
+        ],
+        ..AgentTimeline::default()
+    };
+    assert_eq!(
+        timeline_subtitle(&timeline, "Claude", 600.0),
+        "Claude \u{00B7} opus-4 \u{00B7} boo/fix \u{00B7} started 10m ago"
+    );
+    assert_eq!(timeline_totals(&timeline), "$2.00 \u{00B7} 10.0k in \u{00B7} 500 out");
+    let first = &timeline.turns[0];
+    assert_eq!(turn_meta(first), "1 tool \u{00B7} 1m 05s \u{00B7} 2.1k out \u{00B7} context 80.0k");
+    assert_eq!(cost_fraction(first, &timeline), 0.5);
+    assert!(turn_has_loop(&timeline.turns[1]));
+    assert_eq!(visible_turns(&timeline, false).len(), 3);
+    let problems = visible_turns(&timeline, true);
+    assert_eq!(problems.len(), 2);
+    assert_eq!(problems[0].cost, 0.25, "newest first");
+}
+
+#[test]
+fn hunk_headers_split_and_number() {
+    assert_eq!(hunk_starts("@@ -12,5 +14,7 @@ fn x"), Some((12, 14)));
+    assert_eq!(hunk_starts("@@ -1 +1 @@"), Some((1, 1)));
+    assert_eq!(hunk_starts("garbage"), None);
+    assert_eq!(split_hunk_header("@@ -1,2 +1,3 @@ fn main()"), ("@@ -1,2 +1,3 @@", "fn main()"));
+    assert_eq!(split_hunk_header("@@ -1 +1 @@"), ("@@ -1 +1 @@", ""));
+}
+
+#[test]
+fn diff_rows_carry_line_numbers() {
+    let files = review::parse(
+        "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,3 @@ fn a()\n keep\n-old\n+new\n tail\n",
+    );
+    let rows = diff_rows(&files[0]);
+    let numbers: Vec<(RowKind, Option<u32>, Option<u32>)> = rows.iter().map(|r| (r.kind, r.old, r.new)).collect();
+    assert_eq!(
+        numbers,
+        [
+            (RowKind::Hunk, None, None),
+            (RowKind::Context, Some(10), Some(10)),
+            (RowKind::Removed, Some(11), None),
+            (RowKind::Added, None, Some(11)),
+            (RowKind::Context, Some(12), Some(12)),
+        ]
+    );
+    let empty = FileDiff { hunks: vec![Hunk { header: "@@ -0,0 +1 @@".into(), lines: vec![] }], ..files[0].clone() };
+    assert_eq!(diff_rows(&empty).len(), 1);
+}
+
+#[test]
+fn paths_letters_and_review_text() {
+    assert_eq!(split_path("src/bin/main.rs"), ("main.rs", "src/bin"));
+    assert_eq!(split_path("README.md"), ("README.md", ""));
+    assert_eq!(status_letter(FileStatus::Deleted), ("D", Tone::Error));
+    assert_eq!(compose_review(&[], "  "), None);
+    let comments = [LineComment { path: "src/a.rs".into(), line: 11, text: "why? ".into() }];
+    assert_eq!(
+        compose_review(&comments, "Looks good otherwise."),
+        Some("Review of your changes:\n- src/a.rs:11: why?\n\nLooks good otherwise.".into())
+    );
+}

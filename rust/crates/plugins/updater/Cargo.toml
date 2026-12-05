@@ -1,0 +1,10 @@
+[package]
+name = "boo-plugin-updater"
+description = "Boo plugin: checks GitHub Releases for a newer Boo and installs it"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+boo-update = { path = "../../boo-update" }

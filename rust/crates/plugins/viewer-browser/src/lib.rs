@@ -1,0 +1,527 @@
+//! Browser content viewer: an embedded web view on macOS and Windows, with
+//! back, forward, reload and an address bar. Elsewhere (and in detached
+//! windows) the tab keeps the address and opens pages in the system browser.
+
+mod embed;
+mod page;
+mod url;
+
+use std::collections::HashMap;
+
+use boo_plugin::egui::{self, Key, Ui};
+use boo_plugin::poll::{waker, Task};
+use boo_plugin::style::{Button, Icon, Space, Type};
+use boo_plugin::{
+    ui as kit, Command, ContentState, ContentType, ContentViewer, Id, Manifest, Plugin, PluginContext, Registry, Theme,
+};
+
+pub use url::{file_path, file_url, html_title, resolve_input, search_url};
+
+/// Focuses the address bar of the focused browser tab.
+pub const OPEN_LOCATION: &str = "browser.open_location";
+pub const RELOAD: &str = "browser.reload";
+pub const BACK: &str = "browser.back";
+pub const FORWARD: &str = "browser.forward";
+/// Opens the find in page bar of the focused browser tab. The app sends it
+/// for Find (Cmd+F) while a browser tab has focus: the menu owns the key.
+pub const FIND: &str = "browser.find";
+
+/// Adds this crate's contributions to `registry`.
+pub fn register(registry: &mut Registry) {
+    registry.add_viewer(BrowserViewer::default());
+    registry.add_plugin(BrowserCommands);
+}
+
+/// Remembers the main window, which embedded pages are children of. Call it
+/// each frame with the root viewport's window; a no-op on Linux.
+pub fn set_parent_window(window: &impl raw_window_handle::HasWindowHandle) {
+    embed::set_parent(window);
+}
+
+/// Remembers another viewport's window (a second main window, a detached
+/// pane) as the parent of the pages drawn in it. `window`'s handle must
+/// stay valid until [`forget_viewport_window`]; a page whose tab moves to
+/// another window moves with it.
+pub fn set_viewport_window(viewport: boo_plugin::egui::ViewportId, window: &impl raw_window_handle::HasWindowHandle) {
+    embed::set_parent_for(viewport, window);
+}
+
+/// Forgets `viewport`'s window before it closes; its pages hide until
+/// their tab is drawn in another window.
+pub fn forget_viewport_window(viewport: boo_plugin::egui::ViewportId) {
+    embed::forget_parent(viewport);
+}
+
+/// Whether `viewport` has a window registered for pages.
+pub fn has_viewport_window(viewport: boo_plugin::egui::ViewportId) -> bool {
+    embed::has_parent(viewport)
+}
+
+/// Lists the browser commands for the palette and the menu bar. It runs
+/// none: the viewer, which holds the pages, takes them.
+struct BrowserCommands;
+
+impl Plugin for BrowserCommands {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("browser", "Browser", "globe").description("Browser tab commands").no_sidebar()
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        [
+            (OPEN_LOCATION, "Open Location\u{2026}"),
+            (RELOAD, "Reload Page"),
+            (BACK, "Back"),
+            (FORWARD, "Forward"),
+            (FIND, "Find in Page\u{2026}"),
+        ]
+        .into_iter()
+        .map(|(id, title)| Command::new(id, title).menu("View"))
+        .collect()
+    }
+}
+
+#[derive(Default)]
+pub struct BrowserViewer {
+    tabs: HashMap<Id, BrowserTab>,
+    /// Page icons by address, shared by every tab; `None` for one that
+    /// failed, so it is not fetched again.
+    icons: HashMap<String, Option<egui::TextureHandle>>,
+}
+
+impl ContentViewer for BrowserViewer {
+    fn id(&self) -> &'static str {
+        "browser"
+    }
+
+    fn handles(&self, kind: ContentType) -> bool {
+        kind == ContentType::Browser
+    }
+
+    fn show(&mut self, ui: &mut Ui, tab: Id, state: &ContentState, cx: &mut PluginContext) {
+        let ContentState::Browser(browser) = state else { return };
+        let entry = self.tabs.entry(tab).or_insert_with(|| BrowserTab::new(&browser.url));
+        // The host navigated this tab (for example a link opened from a pane).
+        if entry.origin != browser.url {
+            *entry = BrowserTab::new(&browser.url);
+            if !entry.url.is_empty() {
+                embed::load(tab, &entry.url);
+            }
+        }
+        entry.show(ui, tab, cx);
+        self.update_icon(ui.ctx(), tab);
+        let Some(entry) = self.tabs.get_mut(&tab) else { return };
+        let mut next = browser.clone();
+        if !entry.url.is_empty() {
+            next.url.clone_from(&entry.url);
+        }
+        if let Some(title) = entry.title.as_ref().filter(|t| !t.is_empty()) {
+            next.title.clone_from(title);
+        } else if next.url != browser.url && entry.reading.is_none() {
+            next.title = url_label(&next.url);
+        }
+        if next != *browser {
+            // Our own navigation, not the host's: keep the tab.
+            entry.origin.clone_from(&next.url);
+            cx.host.set_content(tab, ContentState::Browser(next));
+        }
+    }
+
+    fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
+        if ![OPEN_LOCATION, RELOAD, BACK, FORWARD, FIND].contains(&id) {
+            return false;
+        }
+        // Only the focused tab, and only when it is a browser tab.
+        let Some((tab, entry)) = cx.terminal.tab.and_then(|tab| Some((tab, self.tabs.get_mut(&tab)?))) else {
+            return false;
+        };
+        match id {
+            OPEN_LOCATION => entry.focus_bar = true,
+            RELOAD => embed::reload(tab),
+            BACK => embed::back(tab),
+            FIND => entry.open_find(),
+            _ => embed::forward(tab),
+        }
+        cx.host.request_repaint();
+        true
+    }
+
+    fn closed(&mut self, tab: Id) {
+        self.tabs.remove(&tab);
+        boo_plugin::favicon::set(tab, None);
+        embed::close(tab);
+    }
+}
+
+impl BrowserViewer {
+    /// Hands tab `tab`'s page icon to the tab bar, decoding it once per
+    /// address. A page on another site drops it until that site's arrives.
+    fn update_icon(&mut self, ctx: &egui::Context, tab: Id) {
+        let Some(entry) = self.tabs.get_mut(&tab) else { return };
+        let site = page::site(&entry.url);
+        if let Some((href, bytes)) = entry.icon.take() {
+            let icon = self
+                .icons
+                .entry(href)
+                .or_insert_with_key(|href| {
+                    let image = page::decode_icon(bytes.as_deref()?)?;
+                    Some(ctx.load_texture(format!("favicon:{href}"), image, egui::TextureOptions::LINEAR))
+                })
+                .clone();
+            entry.icon_site = site.to_string();
+            boo_plugin::favicon::set(tab, icon);
+        } else if entry.icon_site != site {
+            entry.icon_site = site.to_string();
+            boo_plugin::favicon::set(tab, None);
+        }
+    }
+}
+
+/// The find in page bar's state.
+struct Find {
+    open: bool,
+    query: String,
+    /// Give the field the keys next frame.
+    focus: bool,
+    /// The page's last report, see [`page::find_label`].
+    selected: i32,
+    total: i32,
+}
+
+impl Default for Find {
+    fn default() -> Self {
+        Self { open: false, query: String::new(), focus: false, selected: -1, total: -1 }
+    }
+}
+
+struct BrowserTab {
+    /// The URL the host gave this tab.
+    origin: String,
+    /// The URL shown, after any input in the bar.
+    url: String,
+    input: String,
+    /// The page title: the embedded page's, or a local HTML file's read off
+    /// the UI thread.
+    title: Option<String>,
+    reading: Option<Task<Option<String>>>,
+    loading: bool,
+    /// Give the address bar the keys next frame.
+    focus_bar: bool,
+    /// The web view could not be made: show the fallback.
+    failed: bool,
+    find: Find,
+    /// The site of the page whose icon the tab shows.
+    icon_site: String,
+    /// The icon the page reported, for the viewer to decode.
+    icon: Option<(String, Option<Vec<u8>>)>,
+}
+
+impl BrowserTab {
+    fn new(url: &str) -> Self {
+        let shown = if url == "about:blank" { String::new() } else { url.to_string() };
+        let mut tab = Self {
+            origin: url.to_string(),
+            focus_bar: shown.is_empty(),
+            url: shown.clone(),
+            input: shown,
+            title: None,
+            reading: None,
+            loading: false,
+            failed: false,
+            find: Find::default(),
+            icon_site: String::new(),
+            icon: None,
+        };
+        tab.read_title(None);
+        tab
+    }
+
+    fn read_title(&mut self, ctx: Option<&egui::Context>) {
+        self.title = None;
+        self.reading = file_path(&self.url).map(|path| {
+            Task::spawn(ctx.map(waker), move || {
+                let bytes = std::fs::read(&path).ok()?;
+                let head = &bytes[..bytes.len().min(64 * 1024)];
+                html_title(&String::from_utf8_lossy(head))
+            })
+        });
+    }
+
+    /// Whether this tab shows its page in place.
+    fn embedded(&self, ctx: &egui::Context) -> bool {
+        !self.failed && embed::ready(ctx)
+    }
+
+    fn navigate(&mut self, ui: &Ui, tab: Id, cx: &mut PluginContext) {
+        let Some(url) = resolve_input(&self.input, &[]) else { return };
+        self.input = url.clone();
+        self.url = url;
+        if self.embedded(ui.ctx()) {
+            // A tab without a view yet makes one on this URL when drawn.
+            self.title = None;
+            embed::load(tab, &self.url);
+        } else {
+            self.read_title(Some(ui.ctx()));
+            cx.host.open_external(&self.url);
+        }
+    }
+
+    /// Takes what the page reported: its address, title, loading state, and
+    /// the pages it asked to open, which open as browser tabs.
+    fn sync(&mut self, tab: Id, editing: bool, cx: &mut PluginContext) {
+        let Some(events) = embed::take(tab) else { return };
+        if let Some(url) = events.url.filter(|u| !u.is_empty() && u != "about:blank") {
+            if !editing {
+                self.input.clone_from(&url);
+            }
+            self.url = url;
+        }
+        if let Some(title) = events.title {
+            self.reading = None;
+            self.title = Some(title).filter(|t| !t.is_empty());
+        }
+        if let Some(loading) = events.loading {
+            self.loading = loading;
+        }
+        for url in events.opened {
+            cx.host.open_tab(ContentType::Browser, &url);
+        }
+        // Cmd+L or Cmd+R pressed while the page had the keyboard.
+        if events.location {
+            embed::unfocus(tab);
+            self.focus_bar = true;
+        }
+        if events.reload {
+            embed::reload(tab);
+        }
+        if events.find {
+            embed::unfocus(tab);
+            self.open_find();
+        }
+        if let Some((selected, total)) = events.matches {
+            (self.find.selected, self.find.total) = (selected, total);
+        }
+        if events.icon.is_some() {
+            self.icon = events.icon;
+        }
+        // A new page forgot the search: run it again.
+        if events.loading == Some(false) && self.find.open && !self.find.query.is_empty() {
+            embed::eval(tab, &page::search_script(&self.find.query));
+        }
+    }
+
+    fn open_find(&mut self) {
+        self.find.open = true;
+        self.find.focus = true;
+    }
+
+    /// "Find in page", its count, previous, next and close.
+    fn find_bar(&mut self, ui: &mut Ui, tab: Id, theme: &Theme) {
+        let mut step = None;
+        let mut close = false;
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.find.query)
+                    .hint_text("Find in page")
+                    .desired_width(FIND_FIELD_WIDTH),
+            );
+            if std::mem::take(&mut self.find.focus) {
+                response.request_focus();
+            }
+            if response.changed() {
+                embed::eval(tab, &page::search_script(&self.find.query));
+            }
+            if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                step = Some(!ui.input(|i| i.modifiers.shift));
+                response.request_focus();
+            }
+            if (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)) {
+                close = true;
+            }
+            let color = if self.find.total == 0 { theme.red } else { theme.muted };
+            ui.label(Type::Body.rich(page::find_label(self.find.selected, self.find.total)).color(color));
+            if kit::tool_button(ui, Icon::ArrowUp, "Previous (Shift+Return)").clicked() {
+                step = Some(false);
+            }
+            if kit::tool_button(ui, Icon::ArrowDown, "Next (Return)").clicked() {
+                step = Some(true);
+            }
+            if kit::tool_button(ui, Icon::X, "Close (Escape)").clicked() {
+                close = true;
+            }
+        });
+        if let Some(forward) = step {
+            embed::eval(tab, &page::step_script(forward));
+        }
+        if close {
+            embed::eval(tab, page::END_SCRIPT);
+            self.find = Find::default();
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, tab: Id, cx: &mut PluginContext) {
+        if let Some(title) = self.reading.as_mut().and_then(Task::take) {
+            self.reading = None;
+            self.title = title;
+        }
+        let theme = cx.theme.clone();
+        let bar_id = ui.make_persistent_id(("boo-browser-url", tab.0));
+        let editing = ui.memory(|m| m.has_focus(bar_id));
+        self.sync(tab, editing, cx);
+        let embedded = self.embedded(ui.ctx());
+        // Open Location, Reload and Find while egui has the keyboard: Cmd+L,
+        // Cmd+R and Cmd+F (Ctrl off macOS), only in the focused tab. The menu items carry
+        // no accelerator, so terminal tabs keep the keys.
+        if cx.terminal.tab == Some(tab) {
+            let (location, reload, find) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::COMMAND, Key::L),
+                    i.consume_key(egui::Modifiers::COMMAND, Key::R),
+                    embedded && i.consume_key(egui::Modifiers::COMMAND, Key::F),
+                )
+            });
+            self.focus_bar |= location;
+            if reload {
+                embed::reload(tab);
+            }
+            if find {
+                self.open_find();
+            }
+        }
+        ui.horizontal(|ui| {
+            if embedded {
+                self.history_buttons(ui, tab);
+            }
+            let width = (ui.available_width() - URL_BAR_RESERVE).max(URL_BAR_MIN_WIDTH);
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.input)
+                    .id(bar_id)
+                    .hint_text("Search or enter address")
+                    .desired_width(width),
+            );
+            if std::mem::take(&mut self.focus_bar) {
+                response.request_focus();
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), bar_id) {
+                    let all = egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(self.input.chars().count()),
+                    );
+                    state.cursor.set_char_range(Some(all));
+                    state.store(ui.ctx(), bar_id);
+                }
+            }
+            if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.navigate(ui, tab, cx);
+            }
+            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                self.input = self.url.clone();
+            }
+            if embedded {
+                if kit::tool_button(ui, Icon::ExternalLink, "Open in system browser").clicked() && !self.url.is_empty()
+                {
+                    cx.host.open_external(&self.url);
+                }
+            } else if ui.add(Button::secondary("Open in browser").enabled(!self.input.trim().is_empty())).clicked() {
+                self.navigate(ui, tab, cx);
+            }
+            if kit::tool_button(ui, Icon::Copy, "Copy URL").clicked() && !self.url.is_empty() {
+                cx.host.copy(&self.url);
+                cx.host.toast("Copied");
+            }
+        });
+        if embedded && self.find.open {
+            ui.add_space(Space::SM);
+            self.find_bar(ui, tab, &theme);
+        }
+        if embedded && !self.url.is_empty() {
+            ui.add_space(Space::SM);
+            let rect = ui.available_rect_before_wrap();
+            ui.allocate_rect(rect, egui::Sense::hover());
+            if embed::show(ui, tab, rect, &self.url) {
+                return;
+            }
+            self.failed = true;
+        }
+        ui.add_space(Space::XL);
+        self.body(ui, &theme, cx);
+    }
+
+    fn history_buttons(&mut self, ui: &mut Ui, tab: Id) {
+        let (back, forward) = embed::history(tab);
+        if ui.add_enabled_ui(back, |ui| kit::tool_button(ui, Icon::ArrowLeft, "Back")).inner.clicked() {
+            embed::back(tab);
+        }
+        if ui.add_enabled_ui(forward, |ui| kit::tool_button(ui, Icon::ArrowRight, "Forward")).inner.clicked() {
+            embed::forward(tab);
+        }
+        let tip = if self.loading { "Loading\u{2026}" } else { "Reload" };
+        if kit::tool_button(ui, Icon::RefreshCw, tip).clicked() {
+            embed::reload(tab);
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(BODY_MAX_WIDTH);
+            if let Some(title) = &self.title {
+                ui.label(Type::Display.rich(title).color(theme.foreground));
+            }
+            if !self.url.is_empty() {
+                ui.label(Type::MonoBody.rich(&self.url).color(theme.muted));
+                ui.add_space(Space::LG);
+                ui.horizontal(|ui| {
+                    if ui.add(Button::primary("Open in system browser").icon(Icon::ExternalLink)).clicked() {
+                        cx.host.open_external(&self.url);
+                    }
+                    if let Some(path) = file_path(&self.url) {
+                        if ui.add(Button::secondary("Edit source")).clicked() {
+                            cx.host.open_in_editor(&path);
+                        }
+                        if ui.add(Button::secondary("Reveal")).clicked() {
+                            cx.host.reveal(&path);
+                        }
+                    }
+                });
+                ui.add_space(Space::XL);
+            }
+            ui.label(
+                Type::Body
+                    .rich(
+                        "This window cannot embed web pages, so Boo shows them in your system \
+                     browser. This tab keeps the address.",
+                    )
+                    .color(theme.muted),
+            );
+        });
+    }
+}
+
+/// Room the URL bar leaves for the buttons beside it.
+const URL_BAR_RESERVE: f32 = 150.0;
+const URL_BAR_MIN_WIDTH: f32 = 120.0;
+/// The find in page field.
+const FIND_FIELD_WIDTH: f32 = 220.0;
+/// The widest the centred page summary grows.
+const BODY_MAX_WIDTH: f32 = 520.0;
+
+/// A short tab title for a page without one: its host, or the file name.
+fn url_label(url: &str) -> String {
+    if let Some(path) = file_path(url) {
+        return std::path::Path::new(&path)
+            .file_name()
+            .map_or_else(|| url.to_string(), |n| n.to_string_lossy().into_owned());
+    }
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty()).unwrap_or(url).to_string()
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::url_label;
+
+    #[test]
+    fn labels_name_the_host() {
+        assert_eq!(url_label("https://example.com/a?b"), "example.com");
+        assert_eq!(url_label("http://localhost:3000"), "localhost:3000");
+        assert_eq!(url_label("about:blank"), "about:blank");
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "boo-plugin-windows"
+description = "Boo plugin: core windows: settings, command palette, command history, welcome, about"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-core = { path = "../../boo-core" }
+boo-plugin = { path = "../../boo-plugin" }
+regex.workspace = true

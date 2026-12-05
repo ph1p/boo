@@ -1,0 +1,14 @@
+[package]
+name = "boo-plugin-notes"
+description = "Boo plugin: per-workspace notes panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

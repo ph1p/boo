@@ -1,0 +1,529 @@
+//! Markdown preview content viewer.
+
+mod model;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use boo_plugin::egui::{self, Align, ColorImage, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
+use boo_plugin::poll::{waker, Task};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Segmented, Space, Type};
+use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
+
+pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link, Marker, Row, Span, Style};
+
+const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
+const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_IMAGE_SIDE: u32 = 2048;
+const SCROLL_SETTLE: Duration = Duration::from_millis(400);
+/// The widest the preview text runs; wider panes center it.
+const CONTENT_MAX_WIDTH: f32 = 820.0;
+/// The box a list marker is drawn in.
+const MARKER_SIZE: Vec2 = Vec2::new(20.0, 18.0);
+
+/// The semibold role of the same size, for bold text.
+fn strong(role: Type) -> Type {
+    match role {
+        Type::Caption => Type::CaptionStrong,
+        Type::Body => Type::BodyStrong,
+        Type::Control => Type::ControlStrong,
+        other => other,
+    }
+}
+
+/// Inline code: the mono role in body text, the heading's own size in
+/// headings, so it does not shrink beside them.
+fn code_font(role: Type) -> egui::FontId {
+    if role.size() > Type::Control.size() {
+        egui::FontId::new(role.size(), egui::FontFamily::Monospace)
+    } else {
+        Type::MonoBody.font()
+    }
+}
+
+/// Adds this crate's contributions to `registry`.
+pub fn register(registry: &mut Registry) {
+    registry.add_viewer(MarkdownViewer::default());
+}
+
+#[derive(Default)]
+pub struct MarkdownViewer {
+    tabs: HashMap<Id, MarkdownTab>,
+}
+
+impl ContentViewer for MarkdownViewer {
+    fn id(&self) -> &'static str {
+        "markdown"
+    }
+
+    fn handles(&self, kind: ContentType) -> bool {
+        kind == ContentType::MarkdownPreview
+    }
+
+    fn show(&mut self, ui: &mut Ui, tab: Id, state: &ContentState, cx: &mut PluginContext) {
+        let ContentState::MarkdownPreview(md) = state else { return };
+        let path = PathBuf::from(&md.file_path);
+        let fresh = || MarkdownTab::new(path.clone(), md.shows_source, md.scroll_position as f32);
+        let entry = self.tabs.entry(tab).or_insert_with(fresh);
+        if entry.path != path {
+            *entry = fresh();
+        }
+        entry.show(ui, tab, cx);
+        let mut next = md.clone();
+        next.shows_source = entry.shows_source;
+        if let Some(scroll) = entry.settled_scroll(ui.ctx()) {
+            if (f64::from(scroll) - md.scroll_position).abs() >= 1.0 {
+                next.scroll_position = f64::from(scroll);
+            }
+        }
+        if next != *md {
+            cx.host.set_content(tab, ContentState::MarkdownPreview(next));
+        }
+    }
+
+    fn closed(&mut self, tab: Id) {
+        self.tabs.remove(&tab);
+    }
+}
+
+struct Loaded {
+    source: String,
+    blocks: Vec<Block>,
+    modified: Option<SystemTime>,
+}
+
+fn load(path: &Path) -> Result<Loaded, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_SOURCE_BYTES {
+        return Err(format!("This file is too large to preview ({}).", kit::human_bytes(meta.len())));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    let blocks = parse(&source);
+    Ok(Loaded { source, blocks, modified: meta.modified().ok() })
+}
+
+fn decode_image(path: &Path) -> Result<ColorImage, String> {
+    let image = image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let image = if image.width() > MAX_IMAGE_SIDE || image.height() > MAX_IMAGE_SIDE {
+        image.thumbnail(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE)
+    } else {
+        image
+    };
+    let rgba = image.into_rgba8();
+    Ok(ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+}
+
+enum Picture {
+    Loading(Task<Result<ColorImage, String>>),
+    Ready(TextureHandle),
+    Failed(String),
+}
+
+struct MarkdownTab {
+    path: PathBuf,
+    doc: Option<Loaded>,
+    loading: Option<Task<Result<Loaded, String>>>,
+    watching: Option<Task<Option<SystemTime>>>,
+    last_watch: Instant,
+    error: Option<String>,
+    shows_source: bool,
+    pictures: HashMap<PathBuf, Picture>,
+    /// Saved scroll offset, applied once after the first load.
+    restore_scroll: Option<f32>,
+    /// A heading to scroll to on the next frame.
+    goto_anchor: Option<String>,
+    /// The scroll offset shown, and when it last moved.
+    scroll: f32,
+    scrolled_at: Option<Instant>,
+}
+
+/// What a click in the document asked for.
+enum Action {
+    Link(String),
+    Copy(String),
+}
+
+impl MarkdownTab {
+    fn new(path: PathBuf, shows_source: bool, scroll: f32) -> Self {
+        Self {
+            path,
+            doc: None,
+            loading: None,
+            watching: None,
+            last_watch: Instant::now(),
+            error: None,
+            shows_source,
+            pictures: HashMap::new(),
+            restore_scroll: (scroll > 0.0).then_some(scroll),
+            goto_anchor: None,
+            scroll,
+            scrolled_at: None,
+        }
+    }
+
+    fn start_load(&mut self, ctx: &egui::Context) {
+        let path = self.path.clone();
+        self.loading = Some(Task::spawn(Some(waker(ctx)), move || load(&path)));
+    }
+
+    fn poll(&mut self, ctx: &egui::Context) {
+        if self.doc.is_none() && self.error.is_none() && self.loading.is_none() {
+            self.start_load(ctx);
+        }
+        if let Some(result) = self.loading.as_mut().and_then(Task::take) {
+            self.loading = None;
+            match result {
+                Ok(doc) => {
+                    self.doc = Some(doc);
+                    self.error = None;
+                    // Pictures may have changed with the text; decode them again.
+                    self.pictures.clear();
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(stamp) = self.watching.as_mut().and_then(Task::take) {
+            self.watching = None;
+            let known = self.doc.as_ref().and_then(|d| d.modified);
+            if stamp.is_some() && stamp != known && self.loading.is_none() {
+                self.start_load(ctx);
+            }
+        }
+        if self.watching.is_none() && self.loading.is_none() && self.last_watch.elapsed() >= WATCH_INTERVAL {
+            self.last_watch = Instant::now();
+            let path = self.path.clone();
+            self.watching = Some(Task::spawn(None, move || std::fs::metadata(&path).and_then(|m| m.modified()).ok()));
+        }
+        ctx.request_repaint_after(WATCH_INTERVAL);
+        for picture in self.pictures.values_mut() {
+            if let Picture::Loading(task) = picture {
+                if let Some(result) = task.take() {
+                    *picture = match result {
+                        Ok(image) => {
+                            Picture::Ready(ctx.load_texture("boo-markdown-image", image, TextureOptions::LINEAR))
+                        }
+                        Err(error) => Picture::Failed(error),
+                    };
+                }
+            }
+        }
+    }
+
+    fn note_scroll(&mut self, offset: f32) {
+        if (offset - self.scroll).abs() >= 1.0 {
+            self.scroll = offset;
+            self.scrolled_at = Some(Instant::now());
+        }
+    }
+
+    /// The scroll offset to save: only once scrolling has rested a moment, so
+    /// the session is not rewritten every frame of a scroll.
+    fn settled_scroll(&self, ctx: &egui::Context) -> Option<f32> {
+        match self.scrolled_at {
+            Some(at) if at.elapsed() < SCROLL_SETTLE => {
+                ctx.request_repaint_after(SCROLL_SETTLE - at.elapsed());
+                None
+            }
+            _ => Some(self.scroll),
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, tab: Id, cx: &mut PluginContext) {
+        self.poll(ui.ctx());
+        let theme = cx.theme.clone();
+        self.toolbar(ui, &theme, cx);
+        if let Some(error) = &self.error {
+            ui.add_space(Space::MD);
+            kit::error(ui, &theme, error);
+            return;
+        }
+        let Some(doc) = self.doc.as_ref() else {
+            ui.add_space(Space::MD);
+            kit::empty(ui, &theme, "Loading…");
+            return;
+        };
+
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt(("boo-markdown", tab.0, self.shows_source))
+            .auto_shrink([false, false]);
+        if let Some(y) = self.restore_scroll.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+        let mut actions = Vec::new();
+        let offset = if self.shows_source {
+            let source = doc.source.as_str();
+            let output = area.show(ui, |ui| {
+                ui.add(egui::Label::new(Type::MonoBody.rich(source).color(theme.foreground)).selectable(true));
+            });
+            output.state.clamped_offset().y
+        } else {
+            let mut cx_view = View {
+                theme: &theme,
+                document: &self.path,
+                pictures: &mut self.pictures,
+                goto_anchor: &mut self.goto_anchor,
+                actions: &mut actions,
+            };
+            let output = area.show(ui, |ui| {
+                let width = ui.available_width().min(CONTENT_MAX_WIDTH);
+                let margin = ((ui.available_width() - width) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(margin.max(Space::LG));
+                    ui.vertical(|ui| {
+                        ui.set_max_width(width - 2.0 * Space::LG);
+                        for (index, block) in doc.blocks.iter().enumerate() {
+                            cx_view.block(ui, index, block);
+                        }
+                        ui.add_space(Space::XXL);
+                    });
+                });
+            });
+            output.state.clamped_offset().y
+        };
+        self.note_scroll(offset);
+        for action in actions {
+            match action {
+                Action::Copy(text) => {
+                    cx.host.copy(&text);
+                    cx.host.toast("Copied");
+                }
+                Action::Link(href) => match resolve_link(&href, &self.path) {
+                    Link::Anchor(anchor) => self.goto_anchor = Some(anchor),
+                    Link::External(url) => cx.host.open_external(&url),
+                    Link::File(path) if path.is_dir() => cx.host.reveal(&path.to_string_lossy()),
+                    Link::File(path) => cx.host.open_file(&path.to_string_lossy()),
+                },
+            }
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
+        let path = self.path.to_string_lossy().to_string();
+        ui.horizontal(|ui| {
+            ui.add(Segmented::new(&mut self.shows_source).option(false, "Preview").option(true, "Source"));
+            ui.separator();
+            if kit::tool_button(ui, Icon::Pencil, "Edit in Boo").clicked() {
+                cx.host.open_in_editor(&path);
+            }
+            if kit::tool_button(ui, Icon::ExternalLink, "Open with default app").clicked() {
+                cx.host.open_external(&path);
+            }
+            if kit::tool_button(ui, Icon::RefreshCw, "Reload").clicked() {
+                self.error = None;
+                self.start_load(ui.ctx());
+            }
+            ui.label(Type::Caption.rich(&path).color(theme.muted));
+        });
+    }
+}
+
+/// Borrowed state for laying out one frame of the preview.
+struct View<'a> {
+    theme: &'a Theme,
+    document: &'a Path,
+    pictures: &'a mut HashMap<PathBuf, Picture>,
+    goto_anchor: &'a mut Option<String>,
+    actions: &'a mut Vec<Action>,
+}
+
+impl View<'_> {
+    fn block(&mut self, ui: &mut Ui, index: usize, block: &Block) {
+        let theme = self.theme;
+        match block {
+            Block::Heading { level, spans, anchor } => {
+                let role = match level {
+                    1 => Type::Display,
+                    2 => Type::Title,
+                    3 => Type::ControlStrong,
+                    _ => Type::BodyStrong,
+                };
+                ui.add_space(if *level <= 2 { Space::XL } else { Space::MD });
+                let response = self.spans(ui, spans, role, theme.foreground);
+                if *level <= 2 {
+                    ui.add_space(Space::XXS);
+                    ui.separator();
+                }
+                if self.goto_anchor.as_deref() == Some(anchor.as_str()) {
+                    response.scroll_to_me(Some(Align::TOP));
+                    *self.goto_anchor = None;
+                }
+                ui.add_space(Space::XS);
+            }
+            Block::Paragraph(spans) => {
+                self.spans(ui, spans, Type::Control, theme.foreground);
+                ui.add_space(Space::MD);
+            }
+            Block::Item { depth, marker, spans } => {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(Space::XS + *depth as f32 * Space::XXL);
+                    let (rect, _) = ui.allocate_exact_size(MARKER_SIZE, egui::Sense::hover());
+                    let glyph = match marker {
+                        Marker::Bullet => ["\u{2022}", "\u{25e6}", "\u{25aa}"][depth % 3].to_string(),
+                        Marker::Number(n) => format!("{n}."),
+                        Marker::Task(done) => {
+                            let icon = if *done { Icon::SquareCheck } else { Icon::Square };
+                            let size = IconSize::STANDARD;
+                            let center = egui::pos2(rect.right() - Space::XS - size / 2.0, rect.center().y);
+                            paint_icon(ui.painter(), center, icon, size, theme.muted);
+                            String::new()
+                        }
+                        Marker::Continued => String::new(),
+                    };
+                    ui.painter().text(
+                        rect.right_top() + Vec2::new(-Space::XS, 1.0),
+                        egui::Align2::RIGHT_TOP,
+                        glyph,
+                        Type::Control.font(),
+                        theme.muted,
+                    );
+                    ui.vertical(|ui| {
+                        let done = matches!(marker, Marker::Task(true));
+                        self.spans(ui, spans, Type::Control, if done { theme.muted } else { theme.foreground });
+                    });
+                });
+                ui.add_space(Space::XS);
+            }
+            Block::Quote(spans) => {
+                let response = ui.horizontal_top(|ui| {
+                    ui.add_space(Space::XL);
+                    ui.vertical(|ui| self.spans(ui, spans, Type::Control, theme.muted));
+                });
+                let rect = response.response.rect;
+                ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
+                ui.add_space(Space::MD);
+            }
+            Block::Code { lang, text } => {
+                egui::Frame::new()
+                    .fill(theme.surface)
+                    .stroke(Stroke::new(1.0, theme.border))
+                    .corner_radius(Radius::CONTROL)
+                    .inner_margin(Space::LG)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(Type::Caption.rich(lang).color(theme.muted));
+                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                                if kit::tool_button(ui, Icon::Copy, "Copy code").clicked() {
+                                    self.actions.push(Action::Copy(text.clone()));
+                                }
+                            });
+                        });
+                        egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(Type::MonoBody.rich(text).color(theme.foreground))
+                                    .selectable(true)
+                                    .extend(),
+                            );
+                        });
+                    });
+                ui.add_space(Space::MD);
+            }
+            Block::Image { src, alt } => {
+                self.image(ui, src, alt);
+                ui.add_space(Space::MD);
+            }
+            Block::Table { header, rows } => {
+                egui::ScrollArea::horizontal().id_salt(("table", index)).show(ui, |ui| {
+                    egui::Grid::new(("table-grid", index)).striped(true).spacing([Space::XL, Space::SM]).show(
+                        ui,
+                        |ui| {
+                            for cell in header {
+                                self.spans(ui, cell, Type::ControlStrong, theme.foreground);
+                            }
+                            ui.end_row();
+                            for row in rows {
+                                for cell in row {
+                                    self.spans(ui, cell, Type::Control, theme.foreground);
+                                }
+                                ui.end_row();
+                            }
+                        },
+                    );
+                });
+                ui.add_space(Space::MD);
+            }
+            Block::Rule => {
+                ui.add_space(Space::XS);
+                ui.separator();
+                ui.add_space(Space::XS);
+            }
+        }
+    }
+
+    /// Lays out a run of styled text in `role`; links report clicks as
+    /// actions. Bold spans take the role's semibold weight.
+    fn spans(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) -> egui::Response {
+        let theme = self.theme;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for span in spans {
+                let role = if span.style.bold { strong(role) } else { role };
+                let mut text = role.rich(&span.text).color(color);
+                if span.style.italic {
+                    text = text.italics();
+                }
+                if span.style.strike {
+                    text = text.strikethrough();
+                }
+                if span.style.code {
+                    text = text.code().font(code_font(role));
+                }
+                match &span.link {
+                    Some(href) => {
+                        let response = ui.add(egui::Link::new(text.color(theme.accent)));
+                        if response.clicked() {
+                            self.actions.push(Action::Link(href.clone()));
+                        }
+                        response.on_hover_text(href);
+                    }
+                    None => {
+                        ui.add(egui::Label::new(text).selectable(true));
+                    }
+                }
+            }
+        })
+        .response
+    }
+
+    fn image(&mut self, ui: &mut Ui, src: &str, alt: &str) {
+        let theme = self.theme;
+        let Some(path) = local_path(src, self.document) else {
+            let label = if alt.is_empty() { src } else { alt };
+            if ui
+                .link(Type::Control.rich(format!("{} {label}", Icon::Image.char())).color(theme.accent))
+                .on_hover_text(src)
+                .clicked()
+            {
+                self.actions.push(Action::Link(src.to_string()));
+            }
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let picture = self
+            .pictures
+            .entry(path.clone())
+            .or_insert_with(|| Picture::Loading(Task::spawn(Some(waker(&ctx)), move || decode_image(&path))));
+        match picture {
+            Picture::Loading(_) => {
+                ui.label(Type::Control.rich(format!("Loading {alt}…")).color(theme.muted));
+            }
+            Picture::Failed(error) => {
+                ui.label(Type::Control.rich(format!("{} {alt}", Icon::Image.char())).color(theme.muted))
+                    .on_hover_text(error.as_str());
+            }
+            Picture::Ready(texture) => {
+                let size = texture.resolution_vec2();
+                let width = size.x.min(ui.available_width());
+                let shown = size * (width / size.x.max(1.0));
+                ui.add(egui::Image::from_texture((texture.id(), shown))).on_hover_text(alt);
+            }
+        }
+    }
+}

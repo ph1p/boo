@@ -1,0 +1,786 @@
+//! Pure model of the agent windows: control replies parsed into structs, and
+//! the labels, numbers and diff rows the views draw. Nothing here touches the
+//! host, git or the UI, so all of it is unit-tested.
+
+use std::collections::{HashSet, VecDeque};
+
+use boo_core::agents::inbox::AgentInbox;
+use boo_core::agents::timeline::{AgentTimeline, Turn, TurnKind};
+use boo_core::review::{FileDiff, FileStatus, LineKind};
+use boo_plugin::serde_json::{Map, Value};
+use boo_plugin::style::Icon;
+
+/// A control reply (`boo_ipc::Message`).
+pub type Reply = Map<String, Value>;
+
+fn text(map: &Reply, key: &str) -> Option<String> {
+    map.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn number(map: &Reply, key: &str) -> f64 {
+    map.get(key).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn flag(map: &Reply, key: &str) -> bool {
+    map.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn objects<'a>(map: &'a Reply, key: &str) -> impl Iterator<Item = &'a Reply> {
+    map.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object)
+}
+
+/// The error of a failed reply, with its hint; None when it succeeded.
+pub fn reply_error(reply: &Reply) -> Option<String> {
+    if reply.get("ok").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let mut message = text(reply, "error").unwrap_or_else(|| "The command failed.".to_string());
+    if let Some(hint) = text(reply, "hint").filter(|hint| !message.contains(hint.as_str())) {
+        message.push(' ');
+        message.push_str(&hint);
+    }
+    Some(message)
+}
+
+/// How a row is colored; the view maps it to a theme color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Normal,
+    Muted,
+    Warning,
+    Error,
+    Success,
+}
+
+// MARK: - Inbox
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+    Working,
+    NeedsInput,
+    Done,
+    Error,
+}
+
+impl AgentState {
+    pub fn parse(raw: &str) -> Option<Self> {
+        Some(match raw {
+            "working" => AgentState::Working,
+            "needs-input" => AgentState::NeedsInput,
+            "done" => AgentState::Done,
+            "error" => AgentState::Error,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentState::Working => "working",
+            AgentState::NeedsInput => "needs input",
+            AgentState::Done => "done",
+            AgentState::Error => "error",
+        }
+    }
+}
+
+/// One `agent_inbox` row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InboxItem {
+    pub tab_id: String,
+    /// The crew handle (`t3`), when the backend adds one.
+    pub handle: Option<String>,
+    pub agent: String,
+    pub state: AgentState,
+    /// Waiting for the user, or done and not seen yet.
+    pub attention: bool,
+    pub message: Option<String>,
+    pub reply: Option<String>,
+    pub tool: Option<String>,
+    pub session_id: Option<String>,
+    pub cwd: Option<String>,
+    /// Unix seconds.
+    pub updated_at: f64,
+}
+
+impl InboxItem {
+    fn parse(row: &Reply) -> Option<Self> {
+        Some(InboxItem {
+            tab_id: text(row, "tab_id")?,
+            handle: text(row, "handle"),
+            agent: text(row, "agent").unwrap_or_else(|| "agent".to_string()),
+            state: AgentState::parse(row.get("state")?.as_str()?)?,
+            attention: flag(row, "attention"),
+            message: text(row, "message"),
+            reply: text(row, "reply"),
+            tool: text(row, "tool"),
+            session_id: text(row, "session_id"),
+            cwd: text(row, "cwd"),
+            updated_at: number(row, "updated_at"),
+        })
+    }
+
+    /// "Claude", "Codex", or the agent name capitalized.
+    pub fn name(&self) -> String {
+        AgentInbox::display_name(&self.agent)
+    }
+
+    /// Swift's `AgentInbox.summary`: "Claude needs your input"; `short`
+    /// leaves out the agent's message.
+    pub fn summary(&self, short: bool) -> String {
+        let name = self.name();
+        if let (false, Some(message)) = (short, self.message.as_deref()) {
+            return if message.starts_with(&name) { message.to_string() } else { format!("{name}: {message}") };
+        }
+        match self.state {
+            AgentState::Working => match &self.tool {
+                Some(tool) => format!("{name} is working ({tool})"),
+                None => format!("{name} is working"),
+            },
+            AgentState::NeedsInput => format!("{name} needs your input"),
+            AgentState::Done => format!("{name} is done"),
+            AgentState::Error => format!("{name} stopped with an error"),
+        }
+    }
+
+    /// The status bar colors: a done agent stays green until it was seen.
+    pub fn tone(&self) -> Tone {
+        match self.state {
+            AgentState::NeedsInput => Tone::Warning,
+            AgentState::Error => Tone::Error,
+            AgentState::Done if self.attention => Tone::Success,
+            AgentState::Done => Tone::Muted,
+            AgentState::Working => Tone::Normal,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inbox {
+    pub attention: usize,
+    pub items: Vec<InboxItem>,
+}
+
+impl Inbox {
+    pub fn parse(reply: &Reply) -> Result<Inbox, String> {
+        if let Some(error) = reply_error(reply) {
+            return Err(error);
+        }
+        let items: Vec<InboxItem> = objects(reply, "items").filter_map(InboxItem::parse).collect();
+        let counted = items.iter().filter(|item| item.attention).count();
+        let attention = reply.get("attention").and_then(Value::as_u64).map_or(counted, |n| n as usize);
+        Ok(Inbox { attention, items })
+    }
+
+    pub fn item(&self, tab_id: &str) -> Option<&InboxItem> {
+        self.items.iter().find(|item| item.tab_id == tab_id)
+    }
+
+    /// Swift's `AgentInboxSegment` label and color; None hides the segment.
+    pub fn status_label(&self) -> Option<(String, Tone)> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let waiting: Vec<&InboxItem> = self.items.iter().filter(|item| item.attention).collect();
+        let urgent = |items: &[&InboxItem]| {
+            let has = |state| items.iter().any(|item| item.state == state);
+            if has(AgentState::NeedsInput) {
+                Tone::Warning
+            } else if has(AgentState::Error) {
+                Tone::Error
+            } else if has(AgentState::Done) {
+                Tone::Success
+            } else {
+                Tone::Normal
+            }
+        };
+        Some(match waiting.as_slice() {
+            [one] => (one.summary(true), one.tone()),
+            [] if self.items.len() == 1 => ("1 agent".to_string(), Tone::Muted),
+            [] => (format!("{} agents", self.items.len()), Tone::Muted),
+            many => (format!("{} agents waiting", many.len()), urgent(many)),
+        })
+    }
+}
+
+// MARK: - App layout
+
+/// The `agent` object Swift's app layout adds to an agent's tab.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabAgent {
+    pub agent: String,
+    pub state: Option<AgentState>,
+    pub message: Option<String>,
+    pub tool: Option<String>,
+    pub owned: bool,
+    pub updated_at: f64,
+}
+
+/// One tab of `get_layout {scope: "app"}`, with where it lives.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutTab {
+    pub tab_id: String,
+    pub title: String,
+    pub kind: String,
+    pub cwd: Option<String>,
+    pub process: Option<String>,
+    pub workspace_id: String,
+    pub workspace: String,
+    pub folder: String,
+    /// The workspace is an agent task worktree (Swift sets this).
+    pub agent_task: bool,
+    /// Index of the window, front first as the backend lists them.
+    pub window: usize,
+    pub agent: Option<TabAgent>,
+}
+
+pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
+    if let Some(error) = reply_error(reply) {
+        return Err(error);
+    }
+    let mut tabs = Vec::new();
+    for (window, win) in objects(reply, "windows").enumerate() {
+        for ws in objects(win, "workspaces") {
+            let workspace_id = text(ws, "id").unwrap_or_default();
+            let workspace = text(ws, "name").unwrap_or_default();
+            let folder = text(ws, "folder").unwrap_or_default();
+            let agent_task = flag(ws, "agent_task");
+            for pane in objects(ws, "panes") {
+                for tab in objects(pane, "tabs") {
+                    let Some(tab_id) = text(tab, "id") else { continue };
+                    let agent = tab.get("agent").and_then(Value::as_object).map(|agent| TabAgent {
+                        agent: text(agent, "agent").unwrap_or_else(|| "agent".to_string()),
+                        state: agent.get("state").and_then(Value::as_str).and_then(AgentState::parse),
+                        message: text(agent, "message"),
+                        tool: text(agent, "tool"),
+                        owned: flag(agent, "owned"),
+                        updated_at: number(agent, "updated_at"),
+                    });
+                    tabs.push(LayoutTab {
+                        tab_id,
+                        title: text(tab, "title").unwrap_or_default(),
+                        kind: text(tab, "type").unwrap_or_else(|| "terminal".to_string()),
+                        cwd: text(tab, "cwd"),
+                        process: text(tab, "process"),
+                        workspace_id: workspace_id.clone(),
+                        workspace: workspace.clone(),
+                        folder: folder.clone(),
+                        agent_task,
+                        window,
+                        agent,
+                    });
+                }
+            }
+        }
+    }
+    Ok(tabs)
+}
+
+/// An agent with the workspace it runs in, for the orchestrator.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentRow {
+    pub item: InboxItem,
+    pub workspace: Option<String>,
+    pub folder: Option<String>,
+    pub title: Option<String>,
+    pub window: Option<usize>,
+    pub owned: bool,
+}
+
+impl AgentRow {
+    /// Swift's drawer label: "workspace — summary".
+    pub fn label(&self) -> String {
+        match &self.workspace {
+            Some(workspace) => format!("{workspace} \u{2014} {}", self.item.summary(true)),
+            None => self.item.summary(true),
+        }
+    }
+}
+
+/// Every agent: inbox rows joined with their tab, plus agents only the
+/// layout reports. Waiting agents first, then the most recently updated.
+pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
+    let mut rows: Vec<AgentRow> = inbox
+        .items
+        .iter()
+        .map(|item| {
+            let tab = tabs.iter().find(|tab| tab.tab_id == item.tab_id);
+            AgentRow {
+                item: item.clone(),
+                workspace: tab.map(|tab| tab.workspace.clone()).filter(|w| !w.is_empty()),
+                folder: tab.map(|tab| tab.folder.clone()).filter(|f| !f.is_empty()),
+                title: tab.map(|tab| tab.title.clone()).filter(|t| !t.is_empty()),
+                window: tab.map(|tab| tab.window),
+                owned: tab.and_then(|tab| tab.agent.as_ref()).is_some_and(|agent| agent.owned),
+            }
+        })
+        .collect();
+    for tab in tabs {
+        let Some(agent) = &tab.agent else { continue };
+        if rows.iter().any(|row| row.item.tab_id == tab.tab_id) {
+            continue;
+        }
+        let Some(state) = agent.state else { continue };
+        rows.push(AgentRow {
+            item: InboxItem {
+                tab_id: tab.tab_id.clone(),
+                handle: None,
+                agent: agent.agent.clone(),
+                state,
+                attention: state == AgentState::NeedsInput,
+                message: agent.message.clone(),
+                reply: None,
+                tool: agent.tool.clone(),
+                session_id: None,
+                cwd: tab.cwd.clone(),
+                updated_at: agent.updated_at,
+            },
+            workspace: Some(tab.workspace.clone()).filter(|w| !w.is_empty()),
+            folder: Some(tab.folder.clone()).filter(|f| !f.is_empty()),
+            title: Some(tab.title.clone()).filter(|t| !t.is_empty()),
+            window: Some(tab.window),
+            owned: agent.owned,
+        });
+    }
+    rows.sort_by(|a, b| b.item.attention.cmp(&a.item.attention).then(b.item.updated_at.total_cmp(&a.item.updated_at)));
+    rows
+}
+
+/// A workspace that may be a `boo run` task, with the tab that addresses it
+/// in `merge_task` and `discard_task`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskCandidate {
+    pub tab_id: String,
+    pub workspace_id: String,
+    pub workspace: String,
+    pub folder: String,
+    pub agent: Option<String>,
+}
+
+/// One candidate per workspace with a folder; the tab is its agent's tab
+/// when the inbox knows one, else its first terminal tab.
+pub fn task_candidates(tabs: &[LayoutTab], inbox: &Inbox) -> Vec<TaskCandidate> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<TaskCandidate> = Vec::new();
+    for tab in tabs.iter().filter(|tab| tab.kind == "terminal" && !tab.folder.is_empty()) {
+        let item = inbox.item(&tab.tab_id);
+        if let Some(existing) = out.iter_mut().find(|c| c.workspace_id == tab.workspace_id) {
+            if existing.agent.is_none() && item.is_some() {
+                existing.tab_id = tab.tab_id.clone();
+                existing.agent = item.map(InboxItem::name);
+            }
+            continue;
+        }
+        if !seen.insert(tab.workspace_id.clone()) {
+            continue;
+        }
+        out.push(TaskCandidate {
+            tab_id: tab.tab_id.clone(),
+            workspace_id: tab.workspace_id.clone(),
+            workspace: tab.workspace.clone(),
+            folder: tab.folder.clone(),
+            agent: item.map(InboxItem::name),
+        });
+    }
+    out
+}
+
+// MARK: - Events
+
+/// One `wait_for_events` event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentEvent {
+    pub seq: u64,
+    pub kind: String,
+    /// Unix seconds.
+    pub time: f64,
+    pub tab_id: Option<String>,
+    pub agent: Option<String>,
+    pub state: Option<String>,
+    pub previous: Option<String>,
+    pub message: Option<String>,
+    pub tool: Option<String>,
+    pub name: Option<String>,
+    pub branch: Option<String>,
+    pub cmd: Option<String>,
+    pub outcome: Option<String>,
+    /// `approval_resolved` names the tabs it was about.
+    pub tab_ids: Vec<String>,
+}
+
+impl AgentEvent {
+    fn parse(row: &Reply) -> Option<Self> {
+        Some(AgentEvent {
+            seq: row.get("seq")?.as_u64()?,
+            kind: text(row, "type")?,
+            time: number(row, "time"),
+            tab_id: text(row, "tab_id"),
+            agent: text(row, "agent"),
+            state: text(row, "state"),
+            previous: text(row, "previous"),
+            message: text(row, "message"),
+            tool: text(row, "tool"),
+            name: text(row, "name"),
+            branch: text(row, "branch"),
+            cmd: text(row, "cmd"),
+            outcome: text(row, "outcome"),
+            tab_ids: row
+                .get("tab_ids")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    pub fn concerns(&self, tab_id: &str) -> bool {
+        self.tab_id.as_deref() == Some(tab_id) || self.tab_ids.iter().any(|id| id == tab_id)
+    }
+
+    /// One line for the event lane.
+    pub fn describe(&self) -> String {
+        let state = |raw: Option<&str>| match raw.and_then(AgentState::parse) {
+            Some(state) => state.label().to_string(),
+            None => raw.unwrap_or("?").to_string(),
+        };
+        match self.kind.as_str() {
+            "task_spawned" => {
+                let name = self.name.as_deref().or(self.branch.as_deref()).unwrap_or("task");
+                format!("started {name}")
+            }
+            "state_changed" => {
+                let mut line = match &self.previous {
+                    Some(previous) => format!("{} \u{2192} {}", state(Some(previous)), state(self.state.as_deref())),
+                    None => state(self.state.as_deref()),
+                };
+                if let Some(detail) = self.message.as_deref().or(self.tool.as_deref()) {
+                    line.push_str(": ");
+                    line.push_str(detail);
+                }
+                line
+            }
+            "task_finished" => "finished".to_string(),
+            "pane_closed" => "closed".to_string(),
+            "approval_resolved" => format!(
+                "{} {}",
+                self.cmd.as_deref().unwrap_or("approval"),
+                self.outcome.as_deref().unwrap_or("resolved")
+            ),
+            other => other.replace('_', " "),
+        }
+    }
+
+    pub fn tone(&self) -> Tone {
+        match (self.kind.as_str(), self.state.as_deref().and_then(AgentState::parse)) {
+            ("state_changed", Some(state)) => match state {
+                AgentState::NeedsInput => Tone::Warning,
+                AgentState::Error => Tone::Error,
+                AgentState::Done => Tone::Success,
+                AgentState::Working => Tone::Normal,
+            },
+            ("approval_resolved", _) if self.outcome.as_deref() != Some("approved") => Tone::Warning,
+            _ => Tone::Muted,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EventBatch {
+    pub seq: u64,
+    /// Events between `since` and the oldest one kept were dropped.
+    pub missed: bool,
+    pub events: Vec<AgentEvent>,
+}
+
+pub fn parse_events(reply: &Reply) -> Result<EventBatch, String> {
+    if let Some(error) = reply_error(reply) {
+        return Err(error);
+    }
+    Ok(EventBatch {
+        seq: reply.get("seq").and_then(Value::as_u64).unwrap_or(0),
+        missed: flag(reply, "missed"),
+        events: objects(reply, "events").filter_map(AgentEvent::parse).collect(),
+    })
+}
+
+/// The events read so far, newest last, at most `limit`.
+#[derive(Clone, Debug)]
+pub struct EventLog {
+    pub since: u64,
+    pub missed: bool,
+    events: VecDeque<AgentEvent>,
+    limit: usize,
+}
+
+impl EventLog {
+    pub fn new(limit: usize) -> Self {
+        EventLog { since: 0, missed: false, events: VecDeque::new(), limit }
+    }
+
+    pub fn absorb(&mut self, batch: EventBatch) {
+        self.missed |= batch.missed;
+        for event in batch.events {
+            if event.seq <= self.since {
+                continue;
+            }
+            self.events.push_back(event);
+            if self.events.len() > self.limit {
+                self.events.pop_front();
+            }
+        }
+        self.since = self.since.max(batch.seq);
+    }
+
+    pub fn events(&self) -> impl DoubleEndedIterator<Item = &AgentEvent> {
+        self.events.iter()
+    }
+
+    pub fn for_tab<'a>(&'a self, tab_id: &'a str) -> impl DoubleEndedIterator<Item = &'a AgentEvent> + 'a {
+        self.events.iter().filter(move |event| event.concerns(tab_id))
+    }
+}
+
+// MARK: - Timeline
+
+/// "opus-4" for "claude-opus-4".
+pub fn short_model(model: &str) -> &str {
+    model.strip_prefix("claude-").unwrap_or(model)
+}
+
+/// 950, "12.3k", "1.2M".
+pub fn format_tokens(count: u64) -> String {
+    match count {
+        0..=999 => count.to_string(),
+        1_000..=999_999 => format!("{:.1}k", count as f64 / 1_000.0),
+        _ => format!("{:.1}M", count as f64 / 1_000_000.0),
+    }
+}
+
+/// "$0.42", "<$0.01", "~$1.20" when estimated.
+pub fn format_cost(cost: f64, exact: bool) -> String {
+    let prefix = if exact { "" } else { "~" };
+    if cost > 0.0 && cost < 0.01 {
+        return format!("<{prefix}$0.01");
+    }
+    format!("{prefix}${cost:.2}")
+}
+
+/// "8s", "4m 05s", "1h 02m".
+pub fn format_duration(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    match total {
+        0..=59 => format!("{total}s"),
+        60..=3599 => format!("{}m {:02}s", total / 60, total % 60),
+        _ => format!("{}h {:02}m", total / 3600, total % 3600 / 60),
+    }
+}
+
+/// "now", "5m ago", "3h ago", "2d ago".
+pub fn relative_time(now: f64, then: f64) -> String {
+    let ago = (now - then).max(0.0) as u64;
+    match ago {
+        0..=29 => "now".to_string(),
+        30..=3599 => format!("{}m ago", (ago / 60).max(1)),
+        3600..=86_399 => format!("{}h ago", ago / 3600),
+        _ => format!("{}d ago", ago / 86_400),
+    }
+}
+
+/// The header line under the title: model · branch · started.
+pub fn timeline_subtitle(timeline: &AgentTimeline, label: &str, now: f64) -> String {
+    let mut parts = vec![label.to_string()];
+    if let Some(model) = timeline.models.last() {
+        parts.push(short_model(model).to_string());
+    }
+    if let Some(branch) = &timeline.branch {
+        parts.push(branch.clone());
+    }
+    if let Some(start) = timeline.start {
+        parts.push(format!("started {}", relative_time(now, start)));
+    }
+    parts.retain(|part| !part.is_empty());
+    parts.join(" \u{00B7} ")
+}
+
+/// "$1.20 · 340k in · 12.3k out".
+pub fn timeline_totals(timeline: &AgentTimeline) -> String {
+    let usage = &timeline.usage;
+    let input = usage.input + usage.cache_read + usage.cache_write();
+    format!(
+        "{} \u{00B7} {} in \u{00B7} {} out",
+        format_cost(timeline.cost, timeline.cost_is_exact),
+        format_tokens(input),
+        format_tokens(usage.output)
+    )
+}
+
+/// "3 tools · 1m 02s · 2.1k out · context 80.0k".
+pub fn turn_meta(turn: &Turn) -> String {
+    let tools = turn.tool_count();
+    let mut parts = vec![format!("{tools} tool{}", if tools == 1 { "" } else { "s" })];
+    if let Some(duration) = turn.duration().filter(|d| *d > 0.0) {
+        parts.push(format_duration(duration));
+    }
+    if turn.usage.output > 0 {
+        parts.push(format!("{} out", format_tokens(turn.usage.output)));
+    }
+    if turn.context > 0 {
+        parts.push(format!("context {}", format_tokens(turn.context)));
+    }
+    parts.join(" \u{00B7} ")
+}
+
+pub fn turn_icon(kind: TurnKind) -> Icon {
+    match kind {
+        TurnKind::Prompt => Icon::ChevronRight,
+        TurnKind::Command => Icon::Terminal,
+        TurnKind::Compacted => Icon::RefreshCw,
+    }
+}
+
+pub fn turn_has_loop(turn: &Turn) -> bool {
+    turn.tools.iter().any(|tool| tool.is_loop())
+}
+
+pub fn turn_failures(turn: &Turn) -> usize {
+    turn.tools.iter().map(|tool| tool.failures).sum()
+}
+
+/// The turns to list, newest first; `problems_only` keeps loops and failures.
+pub fn visible_turns(timeline: &AgentTimeline, problems_only: bool) -> Vec<&Turn> {
+    timeline
+        .turns
+        .iter()
+        .rev()
+        .filter(|turn| !problems_only || turn_has_loop(turn) || turn_failures(turn) > 0)
+        .collect()
+}
+
+/// A turn's cost relative to the most expensive one, 0...1.
+pub fn cost_fraction(turn: &Turn, timeline: &AgentTimeline) -> f32 {
+    let peak = timeline.turns.iter().map(|turn| turn.cost).fold(0.0, f64::max);
+    if peak <= 0.0 {
+        0.0
+    } else {
+        (turn.cost / peak).clamp(0.0, 1.0) as f32
+    }
+}
+
+// MARK: - Diff
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Hunk,
+    Context,
+    Added,
+    Removed,
+}
+
+/// One drawn line of a unified diff with its old and new line numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffRow {
+    pub kind: RowKind,
+    pub old: Option<u32>,
+    pub new: Option<u32>,
+    pub text: String,
+}
+
+/// The old and new start lines of `@@ -12,5 +14,7 @@ fn x`.
+pub fn hunk_starts(header: &str) -> Option<(u32, u32)> {
+    let mut parts = header.trim_start_matches('@').split_whitespace();
+    let start =
+        |part: Option<&str>, sign: char| -> Option<u32> { part?.strip_prefix(sign)?.split(',').next()?.parse().ok() };
+    let old = start(parts.next(), '-')?;
+    let new = start(parts.next(), '+')?;
+    Some((old, new))
+}
+
+/// `("@@ -1,2 +1,3 @@", "fn main()")`: the range and the enclosing scope.
+pub fn split_hunk_header(header: &str) -> (&str, &str) {
+    let Some(rest) = header.strip_prefix("@@") else { return (header, "") };
+    match rest.find("@@") {
+        Some(end) => {
+            let cut = 2 + end + 2;
+            (&header[..cut], header[cut..].trim())
+        }
+        None => (header, ""),
+    }
+}
+
+/// The rows of a file's diff: a header row per hunk, then its lines.
+pub fn diff_rows(file: &FileDiff) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    for hunk in &file.hunks {
+        let (mut old, mut new) = hunk_starts(&hunk.header).unwrap_or((1, 1));
+        rows.push(DiffRow { kind: RowKind::Hunk, old: None, new: None, text: hunk.header.clone() });
+        for (kind, line) in &hunk.lines {
+            let row = match kind {
+                LineKind::Context => {
+                    let row = DiffRow { kind: RowKind::Context, old: Some(old), new: Some(new), text: line.clone() };
+                    old += 1;
+                    new += 1;
+                    row
+                }
+                LineKind::Added => {
+                    let row = DiffRow { kind: RowKind::Added, old: None, new: Some(new), text: line.clone() };
+                    new += 1;
+                    row
+                }
+                LineKind::Removed => {
+                    let row = DiffRow { kind: RowKind::Removed, old: Some(old), new: None, text: line.clone() };
+                    old += 1;
+                    row
+                }
+            };
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+pub fn status_letter(status: FileStatus) -> (&'static str, Tone) {
+    match status {
+        FileStatus::Modified => ("M", Tone::Warning),
+        FileStatus::Added => ("A", Tone::Success),
+        FileStatus::Deleted => ("D", Tone::Error),
+        FileStatus::Renamed => ("R", Tone::Warning),
+    }
+}
+
+/// `("main.rs", "src/bin")` for `src/bin/main.rs`.
+pub fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(index) => (&path[index + 1..], &path[..index]),
+        None => (path, ""),
+    }
+}
+
+/// A line comment of the review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineComment {
+    pub path: String,
+    pub line: u32,
+    pub text: String,
+}
+
+/// The message the review sends to the agent; None when there is nothing to say.
+pub fn compose_review(comments: &[LineComment], note: &str) -> Option<String> {
+    let note = note.trim();
+    if comments.is_empty() && note.is_empty() {
+        return None;
+    }
+    let mut out = String::from("Review of your changes:\n");
+    for comment in comments {
+        out.push_str(&format!("- {}:{}: {}\n", comment.path, comment.line, comment.text.trim()));
+    }
+    if !note.is_empty() {
+        if !comments.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(note);
+        out.push('\n');
+    }
+    Some(out.trim_end().to_string())
+}
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;
