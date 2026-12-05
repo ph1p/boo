@@ -1,0 +1,545 @@
+use super::*;
+use crate::agents::fake::FakeHost;
+use crate::agents::Agents;
+
+/// The inbox and the crew over a fake host, kept in step like the app does.
+struct World {
+    agents: Agents,
+    host: FakeHost,
+}
+
+impl World {
+    fn new() -> Self {
+        Self { agents: Agents::new(), host: FakeHost::new() }
+    }
+
+    fn tab(&mut self) -> Id {
+        self.host.tab()
+    }
+
+    /// Applies a hook event and lets the crew see the new inbox.
+    fn apply(&mut self, tab: Id, event: Event) {
+        let now = self.host.now();
+        self.agents.inbox.apply(tab, event, now, &self.host);
+        self.agents.sync(&mut self.host);
+    }
+
+    fn event(&mut self, name: &str, tab: Id) {
+        self.apply(tab, Event::new(name));
+    }
+
+    fn link(&mut self, child: Id, parent: Id, name: &str) {
+        self.agents.link(child, parent, name);
+    }
+
+    fn send(&mut self, to: Id, from: Option<Id>, text: &str) -> Delivery {
+        self.agents.send(to, from, text, &mut self.host)
+    }
+
+    fn command(&mut self, cmd: &str, json: Value, caller: Option<Id>) -> Option<Value> {
+        let json = match json {
+            Value::Object(map) => map,
+            _ => Map::new(),
+        };
+        self.agents.handle_socket_command(cmd, &json, caller, &mut self.host)
+    }
+
+    fn label(&mut self, tab: Id) -> String {
+        self.agents.crew.label(tab, &self.agents.inbox, &self.host)
+    }
+
+    fn name(&self, tab: Id) -> String {
+        self.agents.crew.name(tab, &self.agents.inbox, &self.host)
+    }
+
+    fn state(&self, tab: Id) -> Option<State> {
+        self.agents.inbox.items.get(&tab).map(|item| item.state)
+    }
+
+    fn typed_text(&self) -> Vec<&str> {
+        self.host.typed.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    fn check_starts(&mut self) {
+        self.agents.check_starts(&mut self.host);
+    }
+}
+
+#[test]
+fn handles_resolve_by_number_handle_parent_and_uuid() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.link(child, parent, "fix-tests");
+    let crew = &mut w.agents.crew;
+    assert_eq!(crew.handle(parent), "t1");
+    assert_eq!(crew.handle(child), "t2");
+    assert_eq!(crew.resolve("t2", None), Some(child));
+    assert_eq!(crew.resolve("T2", None), Some(child));
+    assert_eq!(crew.resolve("2", None), Some(child));
+    assert_eq!(crew.resolve("parent", Some(child)), Some(parent));
+    assert_eq!(crew.resolve("parent", Some(parent)), None);
+    assert_eq!(crew.resolve(&parent.to_string(), None), Some(parent));
+    assert_eq!(crew.resolve(&parent.to_string().to_lowercase(), None), Some(parent));
+    assert_eq!(crew.resolve("t9", None), None);
+    assert_eq!(crew.children(parent), vec![child]);
+    assert_eq!(w.label(child), "t2 fix-tests");
+}
+
+#[test]
+fn envelope() {
+    let text =
+        AgentCrew::envelope(&[Message::new("t3 docs", Some("done"), "All good."), Message::new("user", None, "hi")]);
+    assert_eq!(text, "<boo from=\"t3 docs\" state=\"done\">\nAll good.\n</boo>\n\n<boo from=\"user\">\nhi\n</boo>");
+}
+
+#[test]
+fn queues_while_working_and_delivers_when_turn_ends() {
+    let mut w = World::new();
+    let target = w.tab();
+    w.event("working", target);
+    assert_eq!(w.send(target, None, "also lint"), Delivery::Queued);
+    assert!(w.host.typed.is_empty(), "never types into a working agent");
+    assert_eq!(w.agents.crew.outbox().get(&target).map(Vec::len), Some(1));
+
+    w.apply(target, Event::new("permission").message("Bash?"));
+    assert!(w.host.typed.is_empty(), "never types into a permission prompt");
+
+    w.event("stop", target);
+    assert_eq!(w.typed_text(), vec!["<boo from=\"user\">\nalso lint\n</boo>"]);
+    assert!(!w.agents.crew.outbox().contains_key(&target));
+    assert_eq!(w.state(target), Some(State::Working), "shows as working after delivery");
+}
+
+#[test]
+fn delivers_right_away_to_an_idle_agent() {
+    let mut w = World::new();
+    let target = w.tab();
+    w.event("stop", target);
+    assert_eq!(w.send(target, None, "next"), Delivery::Delivered);
+    assert_eq!(w.host.typed.len(), 1);
+}
+
+#[test]
+fn child_reports_done_with_its_reply_to_parent() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.event("working", child);
+    assert!(w.host.typed.is_empty(), "working is not reported");
+    w.apply(child, Event::new("stop").reply("Docs updated."));
+    assert_eq!(
+        w.host.typed,
+        vec![(parent, "<boo from=\"t2 docs\" state=\"done\">\nDocs updated.\n</boo>".to_string())]
+    );
+    assert!(!w.agents.inbox.items[&child].needs_attention(), "the parent read it; the user doesn't have to");
+}
+
+/// A session start lists the idle agent with a handle but reports nothing:
+/// it has not finished a turn.
+#[test]
+fn a_starting_helper_is_listed_but_not_reported() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.event("start", child);
+    assert_eq!(w.state(child), Some(State::Done));
+    let fields = w.agents.crew.fields(child, &w.agents.inbox, &w.host);
+    assert_eq!(fields["handle"], json!("t2"));
+    assert!(w.host.typed.is_empty());
+    w.event("working", child);
+    w.apply(child, Event::new("stop").reply("Docs updated."));
+    assert_eq!(w.host.typed.len(), 1, "its first real turn still reports");
+}
+
+#[test]
+fn child_question_is_reported_with_how_to_answer() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.apply(child, Event::new("question").message("Which branch?"));
+    assert_eq!(w.host.typed.len(), 1);
+    assert!(w.host.typed[0].1.contains("state=\"needs-input\""));
+    assert!(w.host.typed[0].1.contains("Which branch?\nAnswer with send_message to t2"));
+}
+
+#[test]
+fn report_waits_while_parent_works() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("working", parent);
+    w.link(child, parent, "docs");
+    w.apply(child, Event::new("stop").reply("Done."));
+    assert!(w.host.typed.is_empty());
+    w.event("stop", parent);
+    assert_eq!(w.host.typed.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(), vec![parent]);
+}
+
+/// An agent that quit without a SessionEnd leaves its shell in the
+/// foreground: a message for it is not typed into the shell, and its
+/// parent learns it exited.
+#[test]
+fn a_message_for_an_agent_that_quit_is_not_typed_into_its_shell() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.host.foreground.insert(child, 100);
+    w.host.dead.insert(100);
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.apply(child, Event::new("stop").reply("Done.").pid(100));
+    w.event("stop", parent); // took the report, idle again
+    w.host.typed.clear();
+
+    w.host.foreground.insert(child, 99);
+    assert_ne!(w.send(child, Some(parent), "next"), Delivery::Delivered);
+    assert!(!w.host.typed.iter().any(|(tab, _)| *tab == child), "nothing typed into the shell");
+    assert!(!w.agents.inbox.items.contains_key(&child));
+    assert_eq!(w.typed_text().last(), Some(&"<boo from=\"t2 docs\" state=\"exited\">\nThe agent exited.\n</boo>"));
+}
+
+/// A suspended agent (or a program it runs in the foreground) is alive
+/// but does not read the prompt: messages wait.
+#[test]
+fn messages_wait_while_the_agent_is_not_in_the_foreground() {
+    let mut w = World::new();
+    let target = w.tab();
+    w.host.foreground.insert(target, 100);
+    w.apply(target, Event::new("stop").pid(100));
+
+    w.host.foreground.insert(target, 99);
+    assert_eq!(w.send(target, None, "next"), Delivery::Queued);
+    assert!(w.host.typed.is_empty());
+    assert!(w.agents.inbox.items.contains_key(&target), "still listed");
+}
+
+#[test]
+fn child_exit_is_reported() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.event("working", child);
+    w.event("end", child);
+    assert_eq!(w.typed_text().last(), Some(&"<boo from=\"t2 docs\" state=\"exited\">\nThe agent exited.\n</boo>"));
+}
+
+#[test]
+fn a_helper_that_exits_before_reporting_is_reported_once_its_shell_is_back() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.host.at_shell = Some(false);
+    w.host.recent.insert(child, "zsh: command not found: claude\n".to_string());
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    assert!(w.agents.crew.wants_start_watch());
+
+    w.check_starts();
+    w.host.at_shell = Some(true);
+    w.check_starts();
+    w.check_starts();
+    assert!(w.host.typed.is_empty(), "two checks at the shell are not enough");
+    w.host.at_shell = Some(false);
+    w.check_starts();
+    w.host.at_shell = Some(true);
+    w.check_starts();
+    w.check_starts();
+    assert!(w.host.typed.is_empty(), "a running program starts the count over");
+    w.check_starts();
+    assert_eq!(
+        w.typed_text().last(),
+        Some(
+            &"<boo from=\"t2 docs\" state=\"exited\">\nThe agent exited before it reported to Boo; it may not have started.\nLast lines of its terminal:\nzsh: command not found: claude\n</boo>"
+        )
+    );
+    assert_eq!(w.agents.crew.links().get(&child).map(|link| link.parent), Some(parent), "a later start still reports");
+
+    w.check_starts();
+    assert_eq!(w.host.typed.len(), 1, "reported once");
+    assert!(!w.agents.crew.wants_start_watch());
+}
+
+#[test]
+fn a_helper_that_reports_is_not_checked_again() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.host.at_shell = Some(true);
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.event("start", child);
+    w.event("end", child);
+    w.host.typed.clear();
+    for _ in 0..AgentCrew::START_CHECKS {
+        w.check_starts();
+    }
+    assert!(w.host.typed.is_empty(), "its exit was already reported by the inbox");
+}
+
+#[test]
+fn a_closed_helper_is_not_reported_as_unstarted() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.host.at_shell = Some(true);
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.agents.tab_closed(child, &mut w.host);
+    for _ in 0..AgentCrew::START_CHECKS {
+        w.check_starts();
+    }
+    assert!(w.host.typed.is_empty());
+    assert!(!w.agents.crew.links().contains_key(&child));
+}
+
+#[test]
+fn orchestrator_gets_an_event_instead_of_typing() {
+    let mut w = World::new();
+    let parent = w.tab();
+    w.host.orchestrator = Some(parent);
+    let child = w.tab();
+    w.link(child, parent, "docs");
+    w.apply(child, Event::new("stop").reply("Done."));
+    assert!(w.host.typed.is_empty());
+    let (name, payload) = &w.host.events[0];
+    assert_eq!(name, "agent_message");
+    assert_eq!(payload["from"], json!("t2 docs"));
+    assert_eq!(payload["state"], json!("done"));
+}
+
+#[test]
+fn scripts_are_never_typed_into_and_read_their_inbox() {
+    let mut w = World::new();
+    let script = w.tab();
+    w.apply(script, Event::new("stop").agent("my-script"));
+    assert_eq!(w.send(script, None, "hello"), Delivery::Queued);
+    assert!(w.host.typed.is_empty());
+    let reply = w.command("agent_messages", json!({}), Some(script)).unwrap();
+    assert_eq!(reply["messages"][0]["text"], json!("hello"));
+    assert!(!w.agents.crew.outbox().contains_key(&script), "reading clears the inbox");
+}
+
+#[test]
+fn shell_tabs_without_an_agent_are_never_typed_into() {
+    let mut w = World::new();
+    let shell = w.tab();
+    assert_eq!(w.send(shell, None, "rm -rf /"), Delivery::Queued);
+    assert!(w.host.typed.is_empty());
+}
+
+#[test]
+fn agent_send_refusals() {
+    let mut w = World::new();
+    let caller = w.tab();
+    let other = w.tab();
+    let send = |w: &mut World, json: Value| w.command("agent_send", json, Some(caller)).unwrap();
+    let error = |reply: Value| reply["error"].as_str().map(str::to_string);
+    assert_eq!(
+        error(send(&mut w, json!({ "tab_id": caller.to_string(), "text": "x" }))).as_deref(),
+        Some("that is your own tab")
+    );
+    assert_eq!(
+        error(send(&mut w, json!({ "tab_id": other.to_string(), "text": "  " }))).as_deref(),
+        Some("text is empty")
+    );
+    assert!(error(send(&mut w, json!({ "tab_id": Id::new().to_string(), "text": "x" }))).is_some(), "closed tab");
+    assert!(error(send(&mut w, json!({ "text": "x" }))).is_some(), "missing target");
+    let ok = send(&mut w, json!({ "tab_id": other.to_string(), "text": "x" }));
+    assert_eq!(ok["ok"], json!(true));
+    assert_eq!(ok["status"], json!("queued"));
+    let crew = &mut w.agents.crew;
+    assert_eq!(
+        crew.handle_socket_command("agent_inbox", &Map::new(), Some(caller), &mut w.agents.inbox, &mut w.host),
+        None
+    );
+}
+
+#[test]
+fn messages_between_two_agents_are_capped() {
+    let mut w = World::new();
+    let a = w.tab();
+    let b = w.tab();
+    let send = |w: &mut World, from: Id, to: Id| {
+        w.command("agent_send", json!({ "tab_id": to.to_string(), "text": "x" }), Some(from)).unwrap()["ok"]
+            == json!(true)
+    };
+    for i in 0..AgentCrew::MAX_MESSAGES {
+        let (from, to) = if i % 2 == 0 { (a, b) } else { (b, a) };
+        assert!(send(&mut w, from, to));
+    }
+    assert!(!send(&mut w, a, b), "both directions count toward one limit");
+    let third = w.tab();
+    assert!(send(&mut w, a, third), "other pairs are not affected");
+    assert_eq!(w.send(b, None, "from the user"), Delivery::Queued, "the user is never capped");
+    w.host.clock.set(w.host.clock.get() + AgentCrew::MESSAGE_WINDOW + 1.0);
+    assert!(send(&mut w, a, b), "the limit resets after the window");
+}
+
+#[test]
+fn helpers_close_with_the_tab_that_started_them() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let helper = w.tab();
+    let other = w.tab();
+    w.link(helper, parent, "docs");
+    w.event("working", parent);
+    w.event("working", helper);
+    w.host.open.remove(&parent);
+    w.agents.tab_closed(parent, &mut w.host);
+    assert_eq!(w.host.closed, vec![helper]);
+    assert!(!w.host.closed.contains(&other));
+    assert!(!w.agents.crew.links().contains_key(&helper));
+    w.event("end", helper);
+    assert!(w.host.typed.is_empty(), "no exit report to a closed parent");
+}
+
+#[test]
+fn agent_close_leaves_its_own_tab_and_worktree_tasks() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let helper = w.tab();
+    let task = w.tab();
+    w.link(helper, parent, "docs");
+    w.link(task, parent, "fix");
+    w.host.tasks.insert(task, "fix".to_string());
+    let close = |w: &mut World, tab: Id, caller: Option<Id>| {
+        w.command("agent_close", json!({ "tab_id": tab.to_string() }), caller).unwrap()["ok"].clone()
+    };
+
+    assert_eq!(close(&mut w, parent, Some(parent)), json!(false), "not its own tab");
+    assert_eq!(close(&mut w, task, Some(parent)), json!(false), "worktree tasks go through merge or discard");
+    assert!(w.host.closed.is_empty());
+
+    assert_eq!(close(&mut w, helper, Some(parent)), json!(true));
+    assert_eq!(w.host.closed, vec![helper]);
+    assert_eq!(close(&mut w, helper, Some(parent)), json!(false), "already closed");
+    assert_eq!(close(&mut w, helper, None), json!(false));
+}
+
+#[test]
+fn helpers_close_when_the_parent_agent_leaves_the_inbox() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let helper = w.tab();
+    w.link(helper, parent, "docs");
+    w.event("working", parent);
+    w.host.open.remove(&parent);
+    w.event("end", parent);
+    assert_eq!(w.host.closed, vec![helper]);
+}
+
+#[test]
+fn helpers_stay_when_the_parent_agent_exits_but_its_tab_stays() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let helper = w.tab();
+    w.link(helper, parent, "docs");
+    w.event("working", parent);
+    w.event("end", parent);
+    assert!(w.host.closed.is_empty());
+    assert!(w.agents.crew.links().contains_key(&helper));
+}
+
+#[test]
+fn long_reports_are_truncated() {
+    let long = "a".repeat(AgentCrew::MAX_REPORT_LENGTH + 10);
+    let trimmed = AgentCrew::trimmed(&long);
+    assert!(trimmed.starts_with(&"a".repeat(AgentCrew::MAX_REPORT_LENGTH)));
+    assert!(trimmed.ends_with("read_pane shows the rest)"));
+    assert_eq!(AgentCrew::trimmed("  short \n"), "short");
+}
+
+#[test]
+fn names_drop_status_glyphs() {
+    assert_eq!(AgentCrew::display_name("✳ Boo hi4 handle"), "Boo hi4 handle");
+    assert_eq!(AgentCrew::display_name("⠋ 2nd pass"), "2nd pass");
+    assert_eq!(AgentCrew::display_name("docs"), "docs");
+}
+
+#[test]
+fn a_wait_collected_report_is_not_typed_again() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.link(child, parent, "poem");
+    w.event("prompt", parent); // the parent runs `boo wait`
+    w.event("working", child);
+    w.apply(child, Event::new("stop").reply("Owls."));
+    w.send(parent, Some(child), "also: a note");
+    assert_eq!(w.agents.crew.outbox().get(&parent).map(Vec::len), Some(2));
+    let reply = w.command("agent_collected", json!({ "tab_id": child.to_string() }), Some(parent)).unwrap();
+    assert_eq!(reply["dropped"], json!(1));
+    assert!(!w.agents.inbox.items[&child].needs_attention(), "collected answers don't wait for the user");
+    w.event("stop", parent);
+    assert_eq!(
+        w.typed_text(),
+        vec!["<boo from=\"t2 poem\">\nalso: a note\n</boo>"],
+        "only the message sent on purpose"
+    );
+}
+
+#[test]
+fn helper_names_are_the_first_sentence_cut_at_a_word() {
+    let short = |prompt: &str| AgentCrew::short_name(prompt, AgentCrew::SHORT_NAME_LIMIT);
+    assert_eq!(
+        short("Write a two-line poem about owls. Reply with only the poem."),
+        "Write a two-line poem about owls"
+    );
+    assert_eq!(short("Fix the bug in add() in calc.py. Commit it."), "Fix the bug in add() in calc.py");
+    assert_eq!(
+        short("Write a long letter to every owl in the forest about the night"),
+        "Write a long letter to every owl in the…"
+    );
+    assert_eq!(short("Review AgentCrew.swift\nthen the tests"), "Review AgentCrew.swift");
+    assert_eq!(short(&"x".repeat(50)), "x".repeat(40) + "…");
+}
+
+/// A task started from the New Task dialog has no parent link; the crew
+/// still calls it what its workspace is called, not what Claude titles its tab.
+/// A plain shell that sends a message reads "shell", not its last command.
+#[test]
+fn names_follow_the_task_workspace_and_shells_read_shell() {
+    let mut w = World::new();
+    let task = w.tab();
+    let shell = w.tab();
+    let agent = w.tab();
+    w.event("working", task);
+    w.event("working", agent);
+    w.host.tasks.insert(task, "Add a.txt".to_string());
+    assert_eq!(w.name(task), "Add a.txt");
+    assert_eq!(w.name(shell), "shell");
+    assert_eq!(w.name(agent), "tab");
+    assert_eq!(w.name(Id::new()), "", "a tab in no window has no name");
+    w.link(agent, task, "reviewer");
+    assert_eq!(w.name(agent), "reviewer");
+    let label = w.label(shell);
+    assert_eq!(label, format!("t{} shell", w.agents.crew.handles()[&shell]));
+}
+
+#[test]
+fn agent_inbox_rows_carry_crew_fields() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.link(child, parent, "docs");
+    w.event("working", parent);
+    w.event("working", child);
+    w.send(child, None, "later");
+    let reply = w.command("agent_inbox", json!({}), None).unwrap();
+    let rows = reply["items"].as_array().unwrap();
+    let row = |tab: Id| rows.iter().find(|row| row["tab_id"] == json!(tab.to_string())).unwrap().clone();
+    assert_eq!(row(parent)["handle"], json!("t1"));
+    assert_eq!(row(parent)["children"], json!(["t2"]));
+    assert_eq!(row(child)["parent"], json!("t1"));
+    assert_eq!(row(child)["name"], json!("docs"));
+    assert_eq!(row(child)["queued"], json!(1));
+}

@@ -1,0 +1,323 @@
+//! Port of the snapshot conversion in `SessionStore.swift`: live workspaces
+//! to a `SessionWindow` and back.
+//!
+//! Swift's side effects on restore (`ScrollbackStore.schedule`,
+//! `CrashRecovery.scheduleResume`) come back as data in `Restored`; the file
+//! check and the default sidebar state are passed in.
+
+use crate::content::{ContentState, ContentType, TerminalContentState};
+use crate::pane::{Pane, TabGroup, WorkspaceColor};
+use crate::session::{SessionPane, SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace};
+use crate::workspace::{ensure_unique_pane_ids, Rgb, SidebarWorkspaceState, Workspace, WorkspaceSettings};
+use crate::Id;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashMap};
+
+impl From<&TabGroup> for SessionTabGroup {
+    fn from(group: &TabGroup) -> Self {
+        Self {
+            id: group.id,
+            name: group.name.clone(),
+            color: group.color.raw().to_string(),
+            collapsed: group.is_collapsed,
+            crew_parent: group.crew_parent,
+            extra: Map::new(),
+        }
+    }
+}
+
+/// The live group; an unknown color becomes blue.
+pub fn to_tab_group(group: &SessionTabGroup) -> TabGroup {
+    TabGroup {
+        id: group.id,
+        name: group.name.clone(),
+        color: WorkspaceColor::from_raw(&group.color).unwrap_or(WorkspaceColor::Blue),
+        is_collapsed: group.collapsed,
+        crew_parent: group.crew_parent,
+    }
+}
+
+/// Whether a content type's state is saved with the session.
+fn is_persistable(kind: ContentType) -> bool {
+    kind != ContentType::PluginView
+}
+
+/// Needs a file to show anything: an empty player has nothing to play.
+fn needs_file(kind: ContentType) -> bool {
+    matches!(kind, ContentType::CastPlayer | ContentType::VideoPlayer)
+}
+
+fn session_pane(pane: &Pane, agents: &HashMap<Id, Value>) -> SessionPane {
+    let tabs = pane
+        .tabs()
+        .iter()
+        .map(|tab| {
+            let state = &tab.state;
+            let terminal = state.content_type == ContentType::Terminal;
+            SessionTab {
+                content_state: is_persistable(state.content_type).then(|| state.content_state.to_value()),
+                expanded_plugin_ids: Some(state.expanded_plugin_ids.iter().cloned().collect()),
+                user_collapsed_section_ids: Some(state.user_collapsed_section_ids.iter().cloned().collect()),
+                sidebar_section_heights: Some(state.sidebar_section_heights.clone()),
+                sidebar_scroll_offsets: Some(
+                    state.sidebar_scroll_offsets.iter().map(|(key, (x, y))| (key.clone(), vec![*x, *y])).collect(),
+                ),
+                sidebar_section_order: Some(state.sidebar_section_order.clone()),
+                selected_plugin_tab_id: state.selected_plugin_tab_id.clone(),
+                group_id: tab.group_id,
+                scrollback_id: terminal.then_some(tab.id),
+                agent: if terminal { agents.get(&tab.id).cloned() } else { None },
+                profile_override: if terminal { state.profile_override.clone() } else { None },
+                sidebar_visible: state.sidebar_visible,
+                sidebar_width: state.sidebar_width,
+                extra: Map::new(),
+            }
+        })
+        .collect();
+    SessionPane {
+        id: pane.id,
+        tabs,
+        active_tab_index: pane.active_tab_index().map_or(-1, |index| index as i64),
+        groups: (!pane.groups().is_empty()).then(|| pane.groups().iter().map(SessionTabGroup::from).collect()),
+        extra: Map::new(),
+    }
+}
+
+fn session_workspace(workspace: &mut Workspace, agents: &HashMap<Id, Value>) -> SessionWorkspace {
+    workspace.normalize_pane_state();
+    // Swift writes panes in dictionary order; layout order keeps the file stable.
+    let panes = workspace
+        .split_tree()
+        .leaf_ids()
+        .iter()
+        .filter_map(|id| workspace.pane(*id))
+        .map(|pane| session_pane(pane, agents))
+        .collect();
+    let color = workspace.custom_color;
+    SessionWorkspace {
+        id: workspace.id,
+        folder_path: workspace.folder_path.clone(),
+        custom_name: workspace.custom_name.clone(),
+        color: workspace.color.raw().to_string(),
+        custom_color_red: color.map(|c| c.red),
+        custom_color_green: color.map(|c| c.green),
+        custom_color_blue: color.map(|c| c.blue),
+        is_pinned: workspace.is_pinned,
+        split_tree: workspace.split_tree().clone(),
+        panes,
+        active_pane_id: workspace.active_pane_id(),
+        sidebar_is_visible: workspace.sidebar_state.is_visible,
+        sidebar_width: workspace.sidebar_state.width,
+        settings: if workspace.settings.is_empty() { None } else { serde_json::to_value(&workspace.settings).ok() },
+        extra: Map::new(),
+    }
+}
+
+/// One window's session entry. tmux workspaces are left out (the next attach
+/// shows them again); every saved workspace is normalized first. `agents`
+/// maps a terminal tab id to its agent resume point.
+pub fn build_window(
+    workspaces: &mut [Workspace],
+    active_index: Option<usize>,
+    agents: &HashMap<Id, Value>,
+) -> SessionWindow {
+    let active_id = active_index.and_then(|index| workspaces.get(index)).map(|workspace| workspace.id);
+    let saved: Vec<SessionWorkspace> = workspaces
+        .iter_mut()
+        .filter(|workspace| workspace.tmux_window_id.is_none())
+        .map(|workspace| session_workspace(workspace, agents))
+        .collect();
+    let requested = active_index.map_or(-1, |index| index as i64);
+    let active = active_id
+        .and_then(|id| saved.iter().position(|workspace| workspace.id == id))
+        .map_or_else(|| requested.min(saved.len() as i64 - 1), |index| index as i64);
+    SessionWindow::new(active, saved)
+}
+
+/// A single-window snapshot.
+pub fn build_snapshot(
+    workspaces: &mut [Workspace],
+    active_index: Option<usize>,
+    agents: &HashMap<Id, Value>,
+) -> SessionSnapshot {
+    SessionSnapshot::from_windows(vec![build_window(workspaces, active_index, agents)], 0)
+}
+
+/// What restoring needs from the app.
+pub struct RestoreOptions<'a> {
+    /// Whether a file or folder exists.
+    pub exists: &'a dyn Fn(&str) -> bool,
+    /// Swift's `Workspace.defaultSidebarState()`: used where a workspace
+    /// saved no sidebar state.
+    pub default_sidebar: SidebarWorkspaceState,
+}
+
+/// Restored workspaces plus the work Swift schedules while restoring.
+#[derive(Debug, Default)]
+pub struct Restored {
+    pub workspaces: Vec<Workspace>,
+    /// (saved scrollback id, new tab id): scrollback to replay into a terminal.
+    pub scrollback: Vec<(Id, Id)>,
+    /// (agent resume point, new tab id): agents to resume in a terminal.
+    pub agents: Vec<(Value, Id)>,
+}
+
+/// The first window's workspaces.
+pub fn workspaces_from_snapshot(snapshot: &SessionSnapshot, options: &RestoreOptions) -> Restored {
+    let window = snapshot.all_windows().into_iter().next().unwrap_or_default();
+    workspaces_from_window(&window, options)
+}
+
+/// Live workspaces from a saved window. Workspaces whose folder is gone are
+/// skipped; content whose file is gone falls back to a terminal; a pane
+/// missing from the file gets one terminal tab; pane ids end up unique.
+pub fn workspaces_from_window(window: &SessionWindow, options: &RestoreOptions) -> Restored {
+    let mut restored = Restored::default();
+    for saved in &window.workspaces {
+        if !(options.exists)(&saved.folder_path) {
+            continue;
+        }
+        let workspace = restore_workspace(saved, options, &mut restored);
+        restored.workspaces.push(workspace);
+    }
+    ensure_unique_pane_ids(&mut restored.workspaces);
+    restored
+}
+
+fn restore_workspace(saved: &SessionWorkspace, options: &RestoreOptions, restored: &mut Restored) -> Workspace {
+    let folder = saved.folder_path.as_str();
+    let mut workspace = Workspace::restored(folder, saved.id, saved.split_tree.clone(), saved.active_pane_id);
+    workspace.custom_name = saved.custom_name.clone();
+    workspace.color = WorkspaceColor::from_raw(&saved.color).unwrap_or(WorkspaceColor::None);
+    workspace.is_pinned = saved.is_pinned;
+    workspace.settings = saved
+        .settings
+        .as_ref()
+        .and_then(|value| serde_json::from_value::<WorkspaceSettings>(value.clone()).ok())
+        .unwrap_or_default();
+    if let (Some(red), Some(green), Some(blue)) =
+        (saved.custom_color_red, saved.custom_color_green, saved.custom_color_blue)
+    {
+        workspace.custom_color = Some(Rgb::new(red, green, blue));
+    }
+    // Older builds could save a width of 0 from before the first layout pass.
+    workspace.sidebar_state = SidebarWorkspaceState {
+        is_visible: saved.sidebar_is_visible.or(options.default_sidebar.is_visible),
+        width: saved.sidebar_width.filter(|width| *width > 0.0).or(options.default_sidebar.width),
+    };
+
+    // A hand-edited file may repeat a pane id; the first pane wins.
+    let mut by_id: HashMap<Id, &SessionPane> = HashMap::new();
+    for pane in &saved.panes {
+        by_id.entry(pane.id).or_insert(pane);
+    }
+    for leaf in saved.split_tree.leaf_ids() {
+        let mut pane = Pane::new(leaf);
+        match by_id.get(&leaf).filter(|saved_pane| !saved_pane.tabs.is_empty()) {
+            Some(saved_pane) => restore_tabs(&mut pane, saved_pane, folder, options, restored),
+            None => {
+                pane.add_tab(folder, None);
+            }
+        }
+        workspace.restore_pane(pane);
+    }
+    workspace.normalize_pane_state();
+    workspace
+}
+
+fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &RestoreOptions, restored: &mut Restored) {
+    for tab in &saved.tabs {
+        let content = tab
+            .content_state
+            .as_ref()
+            .and_then(|value| ContentState::from_value(value).ok())
+            .filter(|state| is_persistable(state.content_type()) && is_restorable(state, options.exists))
+            .unwrap_or_else(|| {
+                ContentState::Terminal(TerminalContentState {
+                    working_directory: folder.to_string(),
+                    ..Default::default()
+                })
+            });
+        let kind = content.content_type();
+        let terminal = kind == ContentType::Terminal;
+        let index = pane.add_tab_of(kind, &restored_working_directory(&content, folder), Some(content.title()));
+        pane.update_content_state(index, content, |_| None);
+        let tab_id = pane.tabs()[index].id;
+        if let (Some(saved_id), true) = (tab.scrollback_id, terminal) {
+            restored.scrollback.push((saved_id, tab_id));
+        }
+        if let (Some(name), true) = (&tab.profile_override, terminal) {
+            // The rule engine resolves the effective profile when the terminal registers.
+            pane.set_profile(index, Some(name.clone()), None, None);
+        }
+        if let (Some(agent), true) = (&tab.agent, terminal) {
+            restored.agents.push((agent.clone(), tab_id));
+        }
+        if let Some(state) = pane.tab_mut(index).map(|tab| &mut tab.state) {
+            state.sidebar_visible = tab.sidebar_visible;
+            state.sidebar_width = tab.sidebar_width.filter(|width| *width > 0.0);
+            state.expanded_plugin_ids = tab.expanded_plugin_ids.iter().flatten().cloned().collect();
+            state.user_collapsed_section_ids = tab.user_collapsed_section_ids.iter().flatten().cloned().collect();
+            state.sidebar_section_heights = tab.sidebar_section_heights.clone().unwrap_or_default();
+            state.sidebar_scroll_offsets = tab
+                .sidebar_scroll_offsets
+                .iter()
+                .flatten()
+                .filter_map(|(key, offset)| match offset.as_slice() {
+                    [x, y] => Some((key.clone(), (*x, *y))),
+                    _ => None,
+                })
+                .collect::<BTreeMap<_, _>>();
+            state.sidebar_section_order = tab.sidebar_section_order.clone().unwrap_or_default();
+            state.selected_plugin_tab_id = tab.selected_plugin_tab_id.clone();
+        }
+    }
+    if let Some(groups) = &saved.groups {
+        let memberships: Vec<Option<Id>> = saved.tabs.iter().map(|tab| tab.group_id).collect();
+        pane.restore_groups(groups.iter().map(to_tab_group).collect(), &memberships);
+    }
+    let last = saved.tabs.len() as i64 - 1;
+    pane.set_active_tab(saved.active_tab_index.max(0).min(last) as usize);
+}
+
+/// A browser always restores; other content needs its file when it names
+/// one, and a player needs one at all.
+fn is_restorable(state: &ContentState, exists: &dyn Fn(&str) -> bool) -> bool {
+    if matches!(state, ContentState::Browser(_)) {
+        return true;
+    }
+    match state.file_path() {
+        Some(path) => exists(&path),
+        None => !needs_file(state.content_type()),
+    }
+}
+
+fn restored_working_directory(state: &ContentState, folder: &str) -> String {
+    match state {
+        ContentState::Terminal(terminal) => terminal.working_directory.clone(),
+        other => other.file_directory().unwrap_or_else(|| folder.to_string()),
+    }
+}
+
+/// Index of the workspace to show after restore: the saved active one if it
+/// came back, else the saved index clamped into the restored range.
+pub fn resolved_active_index(window: &SessionWindow, restored_ids: &[Id]) -> usize {
+    if restored_ids.is_empty() {
+        return 0;
+    }
+    let saved = window.active_workspace_index;
+    if let Some(active) = usize::try_from(saved).ok().and_then(|index| window.workspaces.get(index)) {
+        if let Some(index) = restored_ids.iter().position(|id| *id == active.id) {
+            return index;
+        }
+    }
+    (saved.max(0) as usize).min(restored_ids.len() - 1)
+}
+
+/// Whether any saved workspace's folder still exists.
+pub fn has_restorable_workspace(window: &SessionWindow, exists: &dyn Fn(&str) -> bool) -> bool {
+    window.workspaces.iter().any(|workspace| exists(&workspace.folder_path))
+}
+
+#[cfg(test)]
+mod tests;

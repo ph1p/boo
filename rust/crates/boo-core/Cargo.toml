@@ -1,0 +1,12 @@
+[package]
+name = "boo-core"
+description = "Boo's platform-independent model: split trees, workspaces and the session file"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+uuid.workspace = true
