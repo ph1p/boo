@@ -21,3 +21,6 @@ Boo/Resources/EditorSource/node_modules
 .pnpm-store
 /docs/
 documentation/docs/pages.gen.ts
+rust/target/
+rust/dist/
+rust/*.sock
