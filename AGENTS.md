@@ -119,6 +119,100 @@ documentation/        Vocs documentation site
   `boo agents | run [--here] | send | inbox | wait | read | status | diff | merge | discard`. Testable through `BooCLI.run(_:env:cwd:send:)`.
 - `RemoteControlServer` (HTTP, web UI) feeds its `onCommand` into the same `dispatchCommand`.
 
+## Rust port (`rust/`)
+
+A cargo workspace that ports Boo, layer by layer, to Rust so it builds for more
+architectures (Linux x86_64/arm64 glibc and musl, Windows, macOS). Done so far:
+
+- `boo-ipc`: socket client (`request`, `request_cancellable`, `Cancel`), the
+  `Message` type and `msg!` macro. `command` decodes the socket commands
+  (`Command`, with Swift's error strings); `server` is the socket server core
+  (subscriptions, events, same-user check) behind a `Handler` trait.
+  `transport` carries both: Unix sockets, and on Windows named pipes
+  (`\\.\pipe\boo-<stem>-<hash of the socket path>`, current user only).
+- `boo-cli`: the `boo` binary, a port of `BooCLI` (same commands, output and exit codes).
+- `boo-mcp`: the `boo-mcp` binary, a port of `BooMCPServer` + `BooMCPDispatcher`.
+  Output matches `Boo --mcp` byte for byte, except floats print in shortest
+  round-trip form.
+- `boo-core`: platform-independent models. `session` reads and writes
+  `~/.boo/session.json` (version 2) losslessly and `session_convert` turns it
+  into live models and back; `workspace` (layout, focus, zoom, groups,
+  per-workspace settings), `settings` (`AppSettings` over a `SettingsStore`,
+  same keys and `settings.json` as Swift), `profile` (`profiles.json`),
+  `rules` (rules v2 matching and `RulesDocument`), `split_tree`, `pane` (tabs,
+  groups, crews, `WorkspaceColor`, `TerminalProgress`), `agents` (inbox,
+  crew handles and messages, handoff, budget, cost ledger, the `agent_*`
+  socket commands; the app implements `AgentHost`), `content`
+  (`ContentState` in Swift's `Codable` shape), `remote`, and `path` (NSString
+  path semantics, so names match the Swift app).
+- `boo-app`: platform-independent app core. `AppState` (windows, session,
+  settings), `AppHandler` (the socket commands and control commands, replies
+  as in Swift) and a `Frontend` trait for what needs a UI. `boo-headless`
+  serves the socket with a model-only frontend (`--socket`, `--session`,
+  `--save`; read-only by default). The `agent_*` commands go to
+  `boo_core::agents` through `AgentRuntime` (`src/agents.rs`), with a 200ms
+  tick for sweeps and terminal reports. `--pty` swaps in `PtyFrontend`
+  (`src/pty.rs`): real shells via `boo-term`, with `BOO_TAB_ID`,
+  `BOO_PANE_ID`, `BOO_TOKEN` and `BOO_SOCK` set. `src/tasks.rs` answers the
+  orchestrator commands: `new_agent_task` (a `boo/<slug>` worktree under
+  `agents.worktreeFolder` or `~/.boo/worktrees`, or a helper beside the caller
+  with `worktree:false`), `task_status`, `task_diff`, `merge_task` and
+  `discard_task` (both ask `Frontend::confirm`, which refuses by default),
+  `run_recipe`, `list_recipes`, `get_view`, `wait_for_events` and
+  `agent_timeline` (`boo_core::agents::timeline` parses the Claude Code
+  transcript; `TimelineStore` reads on from where it stopped). Launch lines are typed in
+  the tab shell's language (`ShellSyntax` in `boo_core::agents::kind`, from
+  `Frontend::shell_syntax`): POSIX, PowerShell or cmd.exe.
+- `boo-term`: the terminal layer for a cross-platform frontend. `Pty`
+  (portable-pty, ConPTY on Windows), `Terminal` (alacritty_terminal, plus an
+  OSC 7 cwd scanner) and `Session`, which ties them together and backs
+  `read_pane`.
+- `boo-gui`: cross-platform window (eframe/egui, wgpu backend) over
+  `boo_core::workspace` and `boo-term`: terminal rendering, keyboard input
+  from text events (works on QWERTZ/AltGr), tabs and splits. Shortcuts use
+  Ctrl+Shift (Cmd on macOS): T new tab, W close, D split right, E split down,
+  arrows focus a neighbor pane. `GuiCore` (`src/core.rs`) owns the boo-app
+  core and serves the Boo socket, so the `boo` CLI and MCP drive the window
+  (`--socket`, `--session`, `--save`, `--shell`). It refuses a socket a live
+  Boo already serves, and saves the session only with `--save`. A workspace
+  bar (switch, new, rename, close; agent badges) and an agents sidebar
+  (Ctrl+Shift+B) sit around the panes; Ctrl+Shift+N opens a workspace and
+  Ctrl+1..9 switch (Cmd on macOS). Pills that do not fit go into a `»` menu;
+  the shown workspace always stays in the bar (`layout::fit_items`).
+  Ctrl+Shift+O (or a right click on `+`) opens `folder_picker`, an in-window
+  folder picker with no native dialog, so it works the same on every platform.
+  Tabs that are not terminals (restored from a shared session) draw through
+  `content_view`: editor tabs edit the file (Ctrl/Cmd+S saves; closing with
+  unsaved changes asks first), Markdown previews render headings, bullets and
+  code, and web pages, PDFs, images and videos get a button that opens them in
+  the system's default app. While the editor has the keyboard, shortcuts still
+  run but no keys reach a terminal. Ctrl+Shift+F (Cmd+F on macOS) opens a find
+  bar over the focused terminal: Enter finds older output, Shift+Enter newer,
+  Esc closes (`Terminal::find`, a literal search, case-insensitive unless the
+  text has a capital). An agent's `merge_task` or `discard_task` shows an
+  Allow/Deny dialog: `GuiFrontend::confirm` waits on the socket thread with the
+  core locked, so the window draws only that dialog until it is answered.
+  Text runs are laid out with extra letter
+  spacing so they advance exactly one pixel-snapped cell per character.
+  `fonts` appends system fallback fonts (CJK, symbols) after egui's built-in
+  ones; a tab with no title shows its folder name.
+
+Keep a port in step with its Swift source: a change to `BooCLI` or `BooMCPServer`
+(tool schemas, instructions, output) needs the same change in `rust/`.
+
+```bash
+make rust           # cargo build (debug)
+make rust-test      # cargo test
+make rust-lint      # cargo fmt --check + clippy -D warnings (CI job "Rust")
+RUST_TARGET=aarch64-unknown-linux-musl make rust-release   # static Linux binary, linked by zig
+RUST_TARGET=x86_64-unknown-linux-musl make rust-dist       # + archive in rust/dist (scripts/package.sh)
+```
+
+Static musl builds leave out `boo-gui`: winit and glutin load X11, Wayland and
+GL with `dlopen`, which a static binary cannot do. Build `boo-gui` for a glibc
+target instead. On a push, the CI job "Rust" uploads one archive per runner OS
+as the workflow artifact `boo-rust-<os>`.
+
 ## Plugin System
 
 Plugins implement `BooPluginProtocol`. The registry runs a cycle (enrich → freeze → react) with a <16ms budget. Each cycle carries a `PluginCycleReason`: `.focusChanged`, `.cwdChanged`, `.titleChanged`, `.processChanged`, `.remoteSessionChanged`, `.workspaceSwitched`.
