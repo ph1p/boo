@@ -1,0 +1,68 @@
+{
+  "version": 2,
+  "activeWorkspaceIndex": 0,
+  "workspaces": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "folderPath": "/tmp",
+      "customName": "fixture",
+      "color": "none",
+      "isPinned": false,
+      "sidebarIsVisible": true,
+      "panes": [
+        {
+          "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+          "activeTabIndex": 0,
+          "tabs": [{ "contentState": { "terminal": { "_0": { "workingDirectory": "/tmp" } } } }]
+        },
+        {
+          "id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
+          "activeTabIndex": 1,
+          "tabs": [
+            { "contentState": { "terminal": { "_0": { "workingDirectory": "/tmp" } } } },
+            { "contentState": { "terminal": { "_0": { "workingDirectory": "/" } } } }
+          ]
+        }
+      ],
+      "splitTree": {
+        "type": "split",
+        "direction": "horizontal",
+        "ratio": 0.5,
+        "first": { "type": "leaf", "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA" },
+        "second": { "type": "leaf", "id": "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB" }
+      },
+      "activePaneID": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "folderPath": "/nonexistent/boo-app-fixture",
+      "color": "none",
+      "isPinned": false,
+      "panes": [
+        {
+          "id": "CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC",
+          "activeTabIndex": 0,
+          "tabs": [{ "contentState": { "terminal": { "_0": { "workingDirectory": "/" } } } }]
+        }
+      ],
+      "splitTree": { "type": "leaf", "id": "CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC" },
+      "activePaneID": "CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC"
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "folderPath": "/",
+      "customName": "root",
+      "color": "none",
+      "isPinned": true,
+      "panes": [
+        {
+          "id": "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD",
+          "activeTabIndex": 0,
+          "tabs": [{ "contentState": { "terminal": { "_0": { "workingDirectory": "/" } } } }]
+        }
+      ],
+      "splitTree": { "type": "leaf", "id": "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD" },
+      "activePaneID": "DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDDD"
+    }
+  ]
+}

@@ -1,0 +1,504 @@
+//! Coding agents in the app's tabs: [`boo_core::agents::Agents`] over the
+//! model and the frontend. The `agent_*` socket commands go through
+//! [`AgentRuntime::dispatch`]; [`AgentRuntime::tick`] runs the liveness,
+//! background and start timers and feeds terminal reports back into tabs.
+
+use crate::control;
+use crate::events::Events;
+use crate::frontend::{Frontend, TerminalEvent};
+use crate::state::AppState;
+use crate::status;
+use boo_core::agents::{
+    handoff, AgentCrew, AgentHost, AgentInbox, Agents, Processes, Response, State, TabLocation, Terminals,
+    TimelineStore, Windows,
+};
+use boo_core::orchestrator_events::EventLog;
+use boo_core::Id;
+use boo_ipc::server::{error_reply, ok_reply};
+use boo_ipc::{Message, MessageExt};
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// The socket commands [`Agents::handle_socket_command`] answers.
+pub const AGENT_COMMANDS: &[&str] = &[
+    "agent_event",
+    "agent_inbox",
+    "agent_respond",
+    "agent_jump",
+    "agent_send",
+    "agent_collected",
+    "agent_close",
+    "agent_messages",
+];
+
+/// Send to Agent: see [`AgentRuntime::handoff`].
+pub const HANDOFF: &str = "agent_handoff";
+
+/// The agents Send to Agent can reach, for a menu: see [`AgentRuntime::handoff_targets`].
+pub const HANDOFF_TARGETS: &str = "agent_handoff_targets";
+
+/// The agents of the app and what the timers and events need between calls.
+pub struct AgentRuntime {
+    pub(crate) agents: Agents,
+    /// What happened to agents, for `wait_for_events`.
+    pub(crate) log: EventLog,
+    /// Tabs `new_agent_task` opened: their events carry `owned: true`.
+    pub(crate) owned: HashSet<Id>,
+    /// Parsed transcripts for `agent_timeline`, read on from where they ended.
+    pub(crate) timelines: TimelineStore,
+    /// Each agent's state at the last `agent_state_changed` round.
+    last_states: HashMap<Id, State>,
+    /// Every tab at the last check, to see which closed.
+    known_tabs: HashSet<Id>,
+    last_liveness: Instant,
+    last_background: Instant,
+    last_start: Instant,
+    /// Callers to show again once their new task has started (Swift's `returnToCaller`).
+    returns: Vec<PendingReturn>,
+}
+
+/// The tab a handoff comes from: `tab_id`, else the caller.
+fn handoff_source(host: &Host<'_>, message: &Message) -> Option<Id> {
+    message.str("tab_id").and_then(|raw| raw.parse::<Id>().ok()).or_else(|| host.caller(message))
+}
+
+/// How long after a task opens its window goes back to the caller.
+pub const RETURN_TO_CALLER_DELAY: Duration = Duration::from_millis(500);
+
+/// A caller whose workspace comes back after `due`, unless the user moved on.
+struct PendingReturn {
+    caller: Id,
+    task_workspace: Id,
+    due: Instant,
+}
+
+impl AgentRuntime {
+    pub fn new(state: &AppState) -> Self {
+        let now = Instant::now();
+        Self {
+            agents: Agents::new(),
+            log: EventLog::new(),
+            owned: HashSet::new(),
+            timelines: TimelineStore::default(),
+            last_states: HashMap::new(),
+            known_tabs: state.tab_ids().into_iter().collect(),
+            last_liveness: now,
+            last_background: now,
+            last_start: now,
+            returns: Vec::new(),
+        }
+    }
+
+    pub fn agents(&self) -> &Agents {
+        &self.agents
+    }
+
+    /// Answers an `agent_*` command; None for other commands. Handles like
+    /// `t3` and `parent` in `tab_id` (or `to` for `agent_send`) resolve
+    /// first, as Swift's `dispatchGated` does.
+    pub fn dispatch(
+        &mut self,
+        state: &mut AppState,
+        frontend: &mut dyn Frontend,
+        events: &Events,
+        cmd: &str,
+        message: &Message,
+    ) -> Option<Message> {
+        if cmd == HANDOFF {
+            let mut host = Host { state, frontend, events };
+            return Some(self.handoff(&mut host, message));
+        }
+        if cmd == HANDOFF_TARGETS {
+            let mut host = Host { state, frontend, events };
+            return Some(self.handoff_targets(&mut host, message));
+        }
+        if !AGENT_COMMANDS.contains(&cmd) {
+            return None;
+        }
+        let mut json = message.clone();
+        if cmd == "agent_send" && !json.contains_key("tab_id") {
+            if let Some(to) = json.get("to").cloned() {
+                json.insert("tab_id".into(), to);
+            }
+        }
+        let mut host = Host { state, frontend, events };
+        let caller = host.caller(&json);
+        if let Some(reference) = json.str("tab_id").map(str::to_string) {
+            if reference.parse::<Id>().is_err() {
+                let Some(tab) = self.agents.crew.resolve(&reference, caller) else {
+                    return Some(error_reply(format!("no agent {reference} (list_agents shows handles)")));
+                };
+                json.insert("tab_id".into(), json!(tab.to_string()));
+            }
+        }
+        let reply = self.agents.handle_socket_command(cmd, &json, caller, &mut host)?;
+        Some(match reply {
+            Value::Object(map) => map,
+            other => {
+                let mut map = ok_reply();
+                map.insert("result".into(), other);
+                map
+            }
+        })
+    }
+
+    /// `agent_handoff_targets {tab_id?}`: the agents `agent_handoff` can send
+    /// to from `tab_id`, in its order (nearest first), as `targets: [{tab_id,
+    /// label}]`. `source_known`: `tab_id` is an open tab (the quick terminal
+    /// is not one).
+    fn handoff_targets(&mut self, host: &mut Host<'_>, message: &Message) -> Message {
+        let source_tab = handoff_source(host, message);
+        let targets: Vec<Value> = handoff::targets(source_tab, &self.agents.inbox, host)
+            .into_iter()
+            .map(|item| json!({"tab_id": item.tab_id.to_string(), "label": handoff::label(item, host)}))
+            .collect();
+        let mut reply = ok_reply();
+        reply.insert("source_known".into(), json!(source_tab.is_some_and(|tab| host.locate(tab).is_some())));
+        reply.insert("targets".into(), json!(targets));
+        reply
+    }
+
+    /// `agent_handoff {text, command?, exit_code?, cwd?, tab_id?, to?}`: Send to
+    /// Agent. Brings the nearest coding agent (other than `tab_id`, the
+    /// source tab; or `to`, one of the `agent_handoff_targets`) forward and pastes `text` into its prompt as a fenced
+    /// block, without submitting. `command` set: `text` is that command's
+    /// output (`exit_code` absent while it runs); else a selection.
+    fn handoff(&mut self, host: &mut Host<'_>, message: &Message) -> Message {
+        let Some(text) = message.str("text").filter(|text| !text.trim().is_empty()) else {
+            return error_reply("nothing to send: select text or run a command first");
+        };
+        let source_tab = handoff_source(host, message);
+        let source = match message.str("command") {
+            Some(command) => handoff::Source::Output {
+                command: command.to_string(),
+                exit_code: message.get("exit_code").and_then(Value::as_i64).map(|code| code as i32),
+            },
+            None => handoff::Source::Selection,
+        };
+        let candidates: Vec<Id> =
+            handoff::targets(source_tab, &self.agents.inbox, host).into_iter().map(|item| item.tab_id).collect();
+        let target = match message.str("to") {
+            Some(raw) => match raw.parse::<Id>().ok().filter(|to| candidates.contains(to)) {
+                Some(to) => to,
+                None => return error_reply("that agent cannot receive this (agent_handoff_targets lists them)"),
+            },
+            None => match candidates.first() {
+                Some(first) => *first,
+                None => return error_reply("no coding agent to send to"),
+            },
+        };
+        let label = self.agents.inbox.items.get(&target).map(|item| handoff::label(item, host)).unwrap_or_default();
+        let composed = handoff::compose(text, &source, message.str("cwd").filter(|cwd| !cwd.is_empty()));
+        if !self.agents.inbox.jump(target, host) {
+            return error_reply("no coding agent to send to");
+        }
+        if !host.frontend.paste(target, &composed) {
+            return error_reply("the agent's terminal is gone");
+        }
+        let mut reply = ok_reply();
+        reply.insert("tab_id".into(), json!(target.to_string()));
+        reply.insert("to".into(), json!(label));
+        reply
+    }
+
+    /// Feeds terminal reports into the tabs and runs the agent timers that
+    /// are due, then [`settle`](Self::settle)s. True when a terminal reported
+    /// something or a tab closed, so a UI knows to redraw.
+    pub fn tick(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events) -> bool {
+        let reports = frontend.poll();
+        let reported = !reports.is_empty();
+        for event in reports {
+            match event {
+                TerminalEvent::Title { tab, title } => {
+                    state.report_title(tab, &title, events);
+                }
+                TerminalEvent::Cwd { tab, path } => {
+                    state.report_cwd(tab, &path, events);
+                }
+                TerminalEvent::TitleReset { tab } => {
+                    state.reset_title(tab, events);
+                }
+                TerminalEvent::CommandStarted { tab, command } => {
+                    state.report_command_started(tab, command, events);
+                }
+                TerminalEvent::CommandEnded { tab, exit_code } => {
+                    state.report_command_ended(tab, exit_code, events);
+                }
+                // Only a GUI keeps the clipboard; its frontend takes these out of `poll`.
+                TerminalEvent::Clipboard { .. } => {}
+                TerminalEvent::Exited { tab } => {
+                    frontend.close_terminal(tab);
+                    if state.tab_ids() == [tab] && frontend.last_tab_exited(tab) {
+                        continue;
+                    }
+                    state.close_tab(tab);
+                }
+            }
+        }
+        let now = Instant::now();
+        let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
+        if self.agents.inbox.wants_liveness_watch() && due(&mut self.last_liveness, now, AgentInbox::LIVENESS_INTERVAL)
+        {
+            self.agents.sweep(&mut host);
+        }
+        if self.agents.inbox.wants_background_watch()
+            && due(&mut self.last_background, now, AgentInbox::BACKGROUND_POLL)
+        {
+            let unix = host.now();
+            self.agents.check_background(unix, &mut host);
+        }
+        if self.agents.crew.wants_start_watch() && due(&mut self.last_start, now, AgentCrew::START_CHECK_INTERVAL) {
+            self.agents.check_starts(&mut host);
+        }
+        let returned = self.return_to_callers(state, events, now);
+        self.settle(state, frontend, events) || reported || returned
+    }
+
+    /// After a task opened `task_workspace`, shows `caller`'s workspace again
+    /// once [`RETURN_TO_CALLER_DELAY`] has passed (on a later [`tick`](Self::tick)),
+    /// unless the user switched elsewhere meanwhile.
+    pub fn return_to_caller(&mut self, caller: Id, task_workspace: Id) {
+        let due = Instant::now() + RETURN_TO_CALLER_DELAY;
+        self.returns.push(PendingReturn { caller, task_workspace, due });
+    }
+
+    /// Swift's `returnToCaller` for the due returns; true when one switched.
+    fn return_to_callers(&mut self, state: &mut AppState, events: &Events, now: Instant) -> bool {
+        if self.returns.is_empty() {
+            return false;
+        }
+        let (due, held): (Vec<_>, Vec<_>) = self.returns.drain(..).partition(|pending| pending.due <= now);
+        self.returns = held;
+        let mut switched = false;
+        for pending in due {
+            let Some(home) = state.locate_tab(pending.caller) else { continue };
+            let window = &mut state.windows[home.window];
+            let shown = window.active_workspace.and_then(|index| window.workspaces.get(index)).map(|space| space.id);
+            let caller_workspace = window.workspaces[home.workspace].id;
+            if shown != Some(pending.task_workspace) || caller_workspace == pending.task_workspace {
+                continue;
+            }
+            window.active_workspace = Some(home.workspace);
+            events.workspace_switched(caller_workspace);
+            switched = true;
+        }
+        switched
+    }
+
+    /// After a change: tells the agents about closed tabs (which can close
+    /// their helpers' tabs), starts and stops terminals, and emits
+    /// `agent_state_changed` for each agent whose state changed.
+    /// True when a tab closed.
+    pub fn settle(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events) -> bool {
+        let mut closed = false;
+        for _ in 0..8 {
+            let current: HashSet<Id> = state.tab_ids().into_iter().collect();
+            let gone: Vec<Id> = self.known_tabs.difference(&current).copied().collect();
+            self.known_tabs = current;
+            if gone.is_empty() {
+                break;
+            }
+            closed = true;
+            let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
+            for tab in gone {
+                let owned = self.owned.remove(&tab);
+                self.log.post("pane_closed", event_data(json!({"tab_id": tab.to_string(), "owned": owned})));
+                self.agents.tab_closed(tab, &mut host);
+            }
+        }
+        control::sync_terminals(state, frontend);
+        self.emit_state_changes(events);
+        closed
+    }
+
+    /// Swift's `OrchestratorEvents.inboxChanged`: `state_changed` into the
+    /// event log and `agent_state_changed` to subscribers, plus
+    /// `task_finished` for an owned agent that stopped. Without an
+    /// orchestrator tab, `owned` means started by `new_agent_task`.
+    fn emit_state_changes(&mut self, events: &Events) {
+        let mut items = self.agents.inbox.sorted_items();
+        items.sort_by(|a, b| a.updated_at.total_cmp(&b.updated_at));
+        for item in &items {
+            let previous = self.last_states.get(&item.tab_id).copied();
+            if previous == Some(item.state) {
+                continue;
+            }
+            let mut data = Message::new();
+            data.insert("tab_id".into(), json!(item.tab_id.to_string()));
+            data.insert("agent".into(), json!(item.agent));
+            data.insert("state".into(), json!(item.state.raw_value()));
+            data.insert("previous".into(), json!(previous.map(State::raw_value)));
+            let owned = self.owned.contains(&item.tab_id);
+            data.insert("owned".into(), json!(owned));
+            data.insert("updated_at".into(), json!(item.updated_at));
+            if let Some(message) = &item.message {
+                data.insert("message".into(), json!(message));
+            }
+            if let Some(tool) = &item.tool {
+                data.insert("tool".into(), json!(tool));
+            }
+            self.log.post("state_changed", data.clone());
+            events.emit("agent_state_changed", data);
+            // A session that just started (first seen done) has not finished anything.
+            if owned && (item.state == State::Done && previous.is_some() || item.state == State::Error) {
+                let finished = json!({"tab_id": item.tab_id.to_string(), "state": item.state.raw_value()});
+                self.log.post("task_finished", event_data(finished));
+            }
+        }
+        let current: HashMap<Id, State> = items.iter().map(|item| (item.tab_id, item.state)).collect();
+        let mut ended: Vec<(&Id, &State)> =
+            self.last_states.iter().filter(|(tab, _)| !current.contains_key(tab)).collect();
+        ended.sort_by_key(|(tab, _)| **tab);
+        for (tab, previous) in ended {
+            let mut data = Message::new();
+            data.insert("tab_id".into(), json!(tab.to_string()));
+            data.insert("state".into(), json!("ended"));
+            data.insert("previous".into(), json!(previous.raw_value()));
+            self.log.post("state_changed", data.clone());
+            events.emit("agent_state_changed", data);
+        }
+        self.last_states = current;
+    }
+}
+
+/// The object in `value` as event data.
+pub(crate) fn event_data(value: Value) -> Message {
+    match value {
+        Value::Object(map) => map,
+        _ => Message::new(),
+    }
+}
+
+/// True (and restarts the timer) when `interval` seconds passed since `last`.
+fn due(last: &mut Instant, now: Instant, interval: f64) -> bool {
+    if now.duration_since(*last) < Duration::from_secs_f64(interval) {
+        return false;
+    }
+    *last = now;
+    true
+}
+
+/// [`AgentHost`] over the model and the frontend for one call.
+pub(crate) struct Host<'a> {
+    pub(crate) state: &'a mut AppState,
+    pub(crate) frontend: &'a mut dyn Frontend,
+    pub(crate) events: &'a Events,
+}
+
+impl Host<'_> {
+    /// The tab a command came from: its `token`'s tab, else the active tab
+    /// of its `pane_id`, else the active tab of the active pane.
+    pub(crate) fn caller(&self, json: &Message) -> Option<Id> {
+        if let Some(tab) = json.str("token").and_then(|token| self.frontend.tab_for_token(token)) {
+            return Some(tab);
+        }
+        if let Some(pane) = json.str("pane_id").and_then(|raw| raw.parse::<Id>().ok()) {
+            return self.active_tab(pane);
+        }
+        let workspace = self.state.active_workspace()?;
+        workspace.pane(workspace.active_pane_id())?.active_tab().map(|tab| tab.id)
+    }
+}
+
+impl Terminals for Host<'_> {
+    fn foreground_pid(&self, tab: Id) -> Option<i32> {
+        if let Some(pid) = self.frontend.foreground_pid(tab) {
+            return Some(pid);
+        }
+        let location = self.state.locate_tab(tab)?;
+        let workspace = &self.state.windows[location.window].workspaces[location.workspace];
+        workspace.pane(location.pane)?.tabs().get(location.tab_index)?.state.foreground_process_pid
+    }
+
+    fn read_screen(&self, tab: Id) -> Option<String> {
+        self.frontend.read_screen(tab, None)
+    }
+
+    fn read_recent(&self, tab: Id, lines: usize) -> Option<String> {
+        self.frontend.read_screen(tab, Some(lines))
+    }
+
+    fn type_text(&mut self, tab: Id, text: &str) -> bool {
+        self.frontend.send_text(tab, text, true)
+    }
+
+    fn send_response(&mut self, tab: Id, response: Response) -> bool {
+        self.frontend.send_text(tab, response.key().1, false)
+    }
+
+    fn at_shell(&self, tab: Id) -> Option<bool> {
+        let foreground = self.frontend.foreground_pid(tab)?;
+        let shell = self.frontend.shell_pid(tab)?;
+        Some(foreground == shell)
+    }
+}
+
+impl Processes for Host<'_> {
+    fn is_alive(&self, pid: i32) -> bool {
+        status::is_alive(pid)
+    }
+
+    /// Not tracked yet: a held agent ends its hold on the background timer.
+    fn background_shells(&self, _pid: i32) -> BTreeSet<i32> {
+        BTreeSet::new()
+    }
+}
+
+impl Windows for Host<'_> {
+    fn locate(&self, tab: Id) -> Option<TabLocation> {
+        self.state.windows.iter().find_map(|window| TabLocation::find(&window.workspaces, tab))
+    }
+
+    fn active_tab(&self, pane: Id) -> Option<Id> {
+        self.state.windows.iter().find_map(|window| TabLocation::active_tab_in(&window.workspaces, pane))
+    }
+
+    fn is_focused(&self, location: &TabLocation) -> bool {
+        let Some(workspace) = self.state.active_workspace() else { return false };
+        workspace.id == location.workspace_id
+            && workspace.active_pane_id() == location.pane_id
+            && workspace.pane(location.pane_id).and_then(|pane| pane.active_tab_index()) == Some(location.tab_index)
+    }
+
+    fn focus(&mut self, location: &TabLocation) {
+        let found = self.state.windows.iter().enumerate().find_map(|(window, entry)| {
+            entry.workspaces.iter().position(|workspace| workspace.id == location.workspace_id).map(|w| (window, w))
+        });
+        let Some((window_index, workspace_index)) = found else { return };
+        self.state.active_window = window_index;
+        let window = &mut self.state.windows[window_index];
+        if window.active_workspace != Some(workspace_index) {
+            window.active_workspace = Some(workspace_index);
+            self.events.workspace_switched(location.workspace_id);
+        }
+        let workspace = &mut window.workspaces[workspace_index];
+        if workspace.active_pane_id() != location.pane_id {
+            workspace.set_active_pane_id(location.pane_id);
+            self.events.focus_changed(location.pane_id);
+        }
+        if let Some(pane) = workspace.pane_mut(location.pane_id) {
+            pane.set_active_tab(location.tab_index);
+        }
+    }
+
+    /// No badges or notifications without a UI.
+    fn signal_attention(&mut self, _location: &TabLocation, _body: &str) {}
+
+    fn close_tab(&mut self, tab: Id) {
+        self.frontend.close_terminal(tab);
+        self.state.close_tab(tab);
+    }
+}
+
+impl AgentHost for Host<'_> {
+    fn agents_enabled(&self) -> bool {
+        self.state.settings.agents_enabled()
+    }
+
+    fn post_event(&mut self, name: &str, payload: Value) {
+        if let Value::Object(map) = payload {
+            self.events.emit(name, map);
+        }
+    }
+}
