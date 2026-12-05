@@ -25,6 +25,9 @@ fn run_with(list: &[&str], env: HashMap<String, String>, reply: Value) -> (Outpu
         &env,
         "/work/repo",
         &mut |message| {
+            if message.str("cmd") == Some("whoami") {
+                return Ok(obj(json!({"ok": false})));
+            }
             sent.push(message.clone());
             Ok(reply.clone())
         },
@@ -492,4 +495,220 @@ fn browser_usage_errors() {
     assert_eq!(run(&["browser", "read", "--max", "x"]).0.status, 2);
     assert_eq!(run(&["browser", "fly"]).0.status, 2);
     assert!(run(&["browser", "eval"]).1.is_empty());
+}
+
+// MARK: - boo recipe
+
+mod recipe_cmd {
+    use super::*;
+    use crate::recipes::{self, Sources};
+    use std::path::PathBuf;
+
+    const SAMPLE: &str = r#"{"folder":"~/dev","name":"web","layout":{"split":"right","ratio":0.5,
+        "a":{"tabs":[{"command":"pnpm dev"}]},"b":{"tabs":[{}]}}}"#;
+
+    fn home() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("boo-cli-recipe-{}", boo_core::Id::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn home_env(home: &Path) -> HashMap<String, String> {
+        [("HOME".to_string(), home.to_string_lossy().into_owned())].into_iter().collect()
+    }
+
+    fn call(list: &[&str], env: &HashMap<String, String>, remote: Option<&str>) -> (Output, Vec<String>) {
+        let mut fetched = Vec::new();
+        let mut fetch = |url: &str| {
+            fetched.push(url.to_string());
+            remote.map(str::to_string).ok_or_else(|| "download failed".to_string())
+        };
+        let mut stdin = || SAMPLE.to_string();
+        let output = recipes::command(&args(list), env, &mut Sources { fetch: &mut fetch, stdin: &mut stdin });
+        (output, fetched)
+    }
+
+    #[test]
+    fn dispatches_without_a_socket() {
+        let home = home();
+        let (output, sent) = run_with(&["recipe", "path"], home_env(&home), json!({"ok": true}));
+        assert_eq!(output.status, 0);
+        assert!(sent.is_empty());
+        assert!(output.text.ends_with(".boo/recipes"));
+    }
+
+    #[test]
+    fn import_file_then_list_and_export() {
+        let home = home();
+        let env = home_env(&home);
+        let file = home.join("web.json");
+        std::fs::write(&file, SAMPLE).unwrap();
+        let (output, _) = call(&["import", file.to_str().unwrap()], &env, None);
+        assert_eq!(output.status, 0, "{}", output.text);
+        assert!(output.text.contains("imported \"web\""));
+        assert_eq!(call(&["list"], &env, None).0.text, "web");
+
+        let (again, _) = call(&["import", file.to_str().unwrap()], &env, None);
+        assert_eq!(again.status, 1);
+        assert!(again.text.contains("--force"));
+        assert_eq!(call(&["import", file.to_str().unwrap(), "--force"], &env, None).0.status, 0);
+        assert_eq!(call(&["import", file.to_str().unwrap(), "--name", "web2"], &env, None).0.status, 0);
+
+        let out = home.join("out.json");
+        let (exported, _) = call(&["export", "WEB", out.to_str().unwrap()], &env, None);
+        assert_eq!(exported.status, 0, "{}", exported.text);
+        assert!(boo_core::recipe::Recipe::parse(&std::fs::read_to_string(&out).unwrap()).is_ok());
+        assert_eq!(call(&["export", "web", out.to_str().unwrap()], &env, None).0.status, 1);
+        let (printed, _) = call(&["export", "web"], &env, None);
+        assert!(printed.text.starts_with('{'));
+        assert_eq!(call(&["export", "nope"], &env, None).0.status, 1);
+    }
+
+    #[test]
+    fn import_rejects_invalid_json() {
+        let home = home();
+        let env = home_env(&home);
+        let file = home.join("bad.json");
+        std::fs::write(&file, "[1]").unwrap();
+        let (output, _) = call(&["import", file.to_str().unwrap()], &env, None);
+        assert_eq!(output.status, 1);
+        assert!(output.text.contains("not a valid recipe"));
+        assert!(call(&["list"], &env, None).0.text.starts_with("no recipes"));
+    }
+
+    #[test]
+    fn import_url_normalizes_and_names_from_the_file() {
+        let home = home();
+        let env = home_env(&home);
+        let (output, fetched) =
+            call(&["import", "boo://recipe?url=https%3A%2F%2Fgist.github.com%2Fme%2Fabc123"], &env, Some(SAMPLE));
+        assert_eq!(output.status, 0, "{}", output.text);
+        assert_eq!(fetched, ["https://gist.githubusercontent.com/me/abc123/raw"]);
+        assert_eq!(call(&["list"], &env, None).0.text, "web");
+        assert_eq!(call(&["import", "https://example.com/r.json"], &env, None).0.status, 1);
+        assert_eq!(call(&["import", "-", "--name", "piped"], &env, None).0.status, 0);
+    }
+
+    #[test]
+    fn url_forms() {
+        assert_eq!(
+            recipes::normalize_url("https://github.com/o/r/blob/main/a/web.json"),
+            "https://raw.githubusercontent.com/o/r/main/a/web.json"
+        );
+        assert_eq!(recipes::normalize_url("https://example.com/web.json"), "https://example.com/web.json");
+        assert!(recipes::is_url("HTTPS://x") && !recipes::is_url("./web.json"));
+    }
+
+    #[test]
+    fn bad_arguments_print_usage() {
+        let env = home_env(&home());
+        assert_eq!(call(&[], &env, None).0.status, 2);
+        assert_eq!(call(&["import"], &env, None).0.status, 2);
+        assert_eq!(call(&["export"], &env, None).0.status, 2);
+        assert_eq!(call(&["import", "x", "--name"], &env, None).0.status, 2);
+        assert_eq!(call(&["frob"], &env, None).0.status, 2);
+    }
+}
+
+/// Runs `boo <list>` with a `whoami` reply; returns the output and every request.
+fn run_whoami(list: &[&str], env: HashMap<String, String>, whoami: Result<Value, Failure>) -> (Output, Vec<Message>) {
+    let mut sent = Vec::new();
+    let output = super::run(
+        &args(list),
+        &env,
+        "/work/repo",
+        &mut |message| {
+            sent.push(message.clone());
+            if message.str("cmd") == Some("whoami") {
+                return whoami.clone().map(obj);
+            }
+            Ok(obj(json!({"ok": true})))
+        },
+        &mut |_| {},
+    );
+    (output, sent)
+}
+
+#[test]
+fn status_uses_the_tab_boo_resolves_from_the_token() {
+    let mut stale = env();
+    stale.insert("BOO_TAB_ID".into(), "stale-tab".into());
+    let reply = json!({"ok": true, "tab_id": "fresh-tab", "pane_id": "fresh-pane"});
+    let (output, sent) = run_whoami(&["status", "working"], stale, Ok(reply));
+    assert_eq!(output.status, 0);
+    assert_eq!(sent.len(), 2, "one whoami, then the event");
+    assert_eq!(sent[0].str("cmd"), Some("whoami"));
+    assert_eq!(sent[0].str("token"), Some("tok"));
+    assert_eq!(sent[1].str("tab_id"), Some("fresh-tab"));
+    assert_eq!(sent[1].str("pane_id"), Some("fresh-pane"));
+}
+
+#[test]
+fn failed_whoami_keeps_the_env_ids() {
+    let mut stale = env();
+    stale.insert("BOO_TAB_ID".into(), "env-tab".into());
+    for whoami in [Err(Failure("socket closed".into())), Ok(json!({"ok": false, "error": "unknown command"}))] {
+        let (output, sent) = run_whoami(&["status", "working"], stale.clone(), whoami);
+        assert_eq!(output.status, 0);
+        assert_eq!(sent[1].str("tab_id"), Some("env-tab"));
+        assert_eq!(sent[1].str("pane_id"), Some(PANE));
+    }
+}
+
+#[test]
+fn whoami_is_skipped_without_token_or_for_other_commands() {
+    let mut no_token = env();
+    no_token.remove("BOO_TOKEN");
+    let (_, sent) = run_whoami(&["status", "working"], no_token, Ok(json!({"ok": true})));
+    assert!(sent.iter().all(|m| m.str("cmd") != Some("whoami")));
+    let (_, sent) = run_whoami(&["inbox"], env(), Ok(json!({"ok": true})));
+    assert!(sent.iter().all(|m| m.str("cmd") != Some("whoami")));
+}
+
+#[test]
+fn shortcuts_prints_a_table_of_bound_commands() {
+    let reply = json!({"ok": true, "shortcuts": [
+        {"id": "app.new_tab", "title": "New Tab", "menu": "File", "shortcut": "Primary+T", "label": "\u{2318}T"},
+        {"id": "app.unbound", "title": "Unbound", "menu": "File", "shortcut": "", "label": ""},
+        {"id": "app.find", "title": "Find", "menu": "Edit", "shortcut": "Primary+F", "label": "\u{2318}F"},
+    ]});
+    let (output, sent) = run_reply(&["shortcuts"], reply.clone());
+    assert_eq!(first(&sent).str("cmd"), Some("list_shortcuts"));
+    assert_eq!(output.status, 0);
+    let lines: Vec<&str> = output.text.lines().collect();
+    assert_eq!(lines.len(), 2, "unbound commands are left out");
+    assert!(lines[0].starts_with("File") && lines[0].contains("New Tab") && lines[0].ends_with("\u{2318}T"));
+    assert!(lines[1].starts_with("Edit") && lines[1].ends_with("\u{2318}F"));
+}
+
+#[test]
+fn shortcuts_of_headless_boo_say_so() {
+    let (output, _) = run_reply(&["shortcuts"], json!({"ok": true, "shortcuts": [], "headless": true}));
+    assert_eq!(output.status, 0);
+    assert_eq!(output.text, "No keyboard shortcuts (headless Boo).");
+    let (output, _) = run_reply(&["shortcuts", "--json"], json!({"ok": true, "shortcuts": [], "headless": true}));
+    assert_eq!(output.text, "[]");
+}
+
+#[test]
+fn shortcuts_json_lists_every_command() {
+    let reply = json!({"ok": true, "shortcuts": [
+        {"id": "a", "title": "A", "menu": "File", "shortcut": "", "label": ""},
+        {"id": "b", "title": "B", "menu": "Edit", "shortcut": "Primary+F", "label": "\u{2318}F"},
+    ]});
+    let (output, _) = run_reply(&["shortcuts", "--json"], reply);
+    let parsed: Value = serde_json::from_str(&output.text).expect("json");
+    assert_eq!(parsed.as_array().map(Vec::len), Some(2));
+    assert_eq!(parsed[1]["id"], "b");
+}
+
+#[test]
+fn shortcuts_rejects_unknown_options_and_reports_refusals() {
+    let (output, sent) = run(&["shortcuts", "--xml"]);
+    assert_eq!(output.status, 2);
+    assert!(sent.is_empty());
+    let (output, _) =
+        run_reply(&["shortcuts"], json!({"ok": false, "error": "unknown control command: list_shortcuts"}));
+    assert_eq!(output.status, 1);
+    assert!(output.text.contains("unknown control command"));
 }

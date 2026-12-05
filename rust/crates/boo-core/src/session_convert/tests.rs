@@ -18,7 +18,7 @@ fn restore(window: &SessionWindow) -> Restored {
 
 /// Save then restore, through JSON like the real file.
 fn round_trip(workspaces: &mut [Workspace], active: Option<usize>) -> (SessionWindow, Restored) {
-    let window = build_window(workspaces, active, &HashMap::new());
+    let window = build_window(workspaces, active, &TabExtras::default());
     let json = serde_json::to_string(&window).unwrap();
     let window: SessionWindow = serde_json::from_str(&json).unwrap();
     let restored = restore(&window);
@@ -45,6 +45,8 @@ fn session_workspace(id: Id, folder: &str, pane: Id, tabs: Vec<SessionTab>) -> S
         sidebar_is_visible: None,
         sidebar_width: None,
         settings: None,
+        floating_panes: Vec::new(),
+        minimised_panes: Vec::new(),
         extra: Map::new(),
     }
 }
@@ -177,7 +179,7 @@ fn save_and_restore_content_tabs() {
         |_| None,
     );
 
-    let window = build_window(&mut [ws], Some(0), &HashMap::new());
+    let window = build_window(&mut [ws], Some(0), &TabExtras::default());
     let saved = &window.workspaces[0].panes[0].tabs;
     let saved_type =
         |index: usize| ContentState::from_value(saved[index].content_state.as_ref().unwrap()).unwrap().content_type();
@@ -364,15 +366,15 @@ fn save_skips_tmux_workspaces_and_keeps_active() {
     let mut tmux = workspace("/a");
     tmux.tmux_window_id = Some("@1".into());
     let mut list = [tmux, workspace("/b"), workspace("/tmp")];
-    let window = build_window(&mut list, Some(2), &HashMap::new());
+    let window = build_window(&mut list, Some(2), &TabExtras::default());
     assert_eq!(window.workspaces.len(), 2);
     assert_eq!(window.active_workspace_index, 1, "follows the active workspace");
 
-    let window = build_window(&mut list, Some(0), &HashMap::new());
+    let window = build_window(&mut list, Some(0), &TabExtras::default());
     assert_eq!(window.active_workspace_index, 0, "active tmux workspace: clamped index");
     let mut only_tmux = [list[0].clone()];
-    assert_eq!(build_window(&mut only_tmux, Some(0), &HashMap::new()).active_workspace_index, -1);
-    assert_eq!(build_window(&mut [], None, &HashMap::new()).active_workspace_index, -1);
+    assert_eq!(build_window(&mut only_tmux, Some(0), &TabExtras::default()).active_workspace_index, -1);
+    assert_eq!(build_window(&mut [], None, &TabExtras::default()).active_workspace_index, -1);
 }
 
 #[test]
@@ -445,7 +447,7 @@ fn save_normalizes_empty_pane_before_snapshot() {
     let mut ws = workspace("/tmp");
     let root = ws.active_pane_id();
     ws.pane_mut(root).unwrap().extract_tab(0);
-    let window = build_window(&mut [ws], Some(0), &HashMap::new());
+    let window = build_window(&mut [ws], Some(0), &TabExtras::default());
     assert_eq!(window.workspaces[0].panes[0].tabs.len(), 1);
     assert_eq!(window.workspaces[0].panes[0].active_tab_index, 0);
 }
@@ -457,7 +459,7 @@ fn session_keeps_workspace_settings() {
     custom.settings.default_profile = Some("prod".into());
     custom.settings.status_bar_hidden_segments = Some(vec!["time".into()]);
     let expected = custom.settings.clone();
-    let window = build_window(&mut [plain, custom], Some(0), &HashMap::new());
+    let window = build_window(&mut [plain, custom], Some(0), &TabExtras::default());
     assert!(window.workspaces[0].settings.is_none());
     assert_eq!(
         serde_json::from_value::<WorkspaceSettings>(window.workspaces[1].settings.clone().unwrap()).unwrap(),
@@ -492,7 +494,7 @@ fn terminal_extras_round_trip() {
     let agent = serde_json::json!({ "kind": "claude", "sessionId": "s1" });
     let agents = HashMap::from([(tab_id, agent.clone())]);
 
-    let window = build_window(&mut [ws], Some(0), &agents);
+    let window = build_window(&mut [ws], Some(0), &TabExtras { agents, ..TabExtras::default() });
     let saved = &window.workspaces[0].panes[0].tabs[0];
     assert_eq!(saved.scrollback_id, Some(tab_id));
     assert_eq!(saved.agent.as_ref(), Some(&agent));
@@ -519,7 +521,7 @@ fn non_terminal_tabs_drop_terminal_extras() {
     let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
     let browser = pane.add_tab_of(ContentType::Browser, "/tmp", None);
     pane.set_profile(browser, Some("prod".into()), None, None);
-    let window = build_window(&mut [ws], Some(0), &HashMap::new());
+    let window = build_window(&mut [ws], Some(0), &TabExtras::default());
     let saved = &window.workspaces[0].panes[0].tabs[browser];
     assert_eq!(saved.scrollback_id, None);
     assert_eq!(saved.profile_override, None);
@@ -545,7 +547,7 @@ fn tab_groups_round_trip() {
 
 #[test]
 fn snapshot_conversion_uses_first_window() {
-    let snapshot = build_snapshot(&mut [workspace("/a")], Some(0), &HashMap::new());
+    let snapshot = build_snapshot(&mut [workspace("/a")], Some(0), &TabExtras::default());
     let exists = |path: &str| path == "/a";
     let restored = workspaces_from_snapshot(
         &snapshot,
@@ -553,4 +555,214 @@ fn snapshot_conversion_uses_first_window() {
     );
     assert_eq!(restored.workspaces.len(), 1);
     assert_eq!(restored.workspaces[0].folder_path, "/a");
+}
+
+#[test]
+fn terminal_ids_round_trip_and_old_files_load() {
+    let mut ws = workspace("/tmp");
+    let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
+    let browser = pane.add_tab_of(ContentType::Browser, "/tmp", None);
+    let (terminal_tab, browser_tab) = (pane.tabs()[0].id, pane.tabs()[browser].id);
+    let terminals = HashMap::from([(terminal_tab, "term-1".to_string()), (browser_tab, "stray".to_string())]);
+
+    let window = build_window(&mut [ws], Some(0), &TabExtras { terminals, ..TabExtras::default() });
+    let tabs = &window.workspaces[0].panes[0].tabs;
+    assert_eq!(tabs[0].terminal_id.as_deref(), Some("term-1"));
+    assert_eq!(tabs[browser].terminal_id, None, "only terminal tabs record one");
+
+    let json = serde_json::to_string(&window).unwrap();
+    assert!(json.contains("\"terminalID\":\"term-1\""));
+    let window: SessionWindow = serde_json::from_str(&json).unwrap();
+    let restored = restore(&window);
+    let new_tab = active_pane(&restored.workspaces[0]).tabs()[0].id;
+    assert_eq!(restored.terminals, vec![("term-1".to_string(), new_tab)]);
+
+    // Files from before the field, and tabs without a terminal, carry none.
+    assert!(!serde_json::to_string(&build_window(&mut [workspace("/tmp")], Some(0), &TabExtras::default()))
+        .unwrap()
+        .contains("terminalID"));
+    assert!(restore(&build_window(&mut [workspace("/tmp")], Some(0), &TabExtras::default())).terminals.is_empty());
+}
+
+#[test]
+fn remote_hosts_round_trip_and_old_files_load() {
+    let mut ws = workspace("/tmp");
+    let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
+    let remote = pane.add_tab_of(ContentType::Terminal, "/tmp", None);
+    let (local_tab, remote_tab) = (pane.tabs()[0].id, pane.tabs()[remote].id);
+    let terminals = HashMap::from([(local_tab, "term-1".to_string()), (remote_tab, "term-2".to_string())]);
+    let remotes = HashMap::from([(remote_tab, "web".to_string())]);
+
+    let window = build_window(&mut [ws], Some(0), &TabExtras { terminals, remotes, ..TabExtras::default() });
+    let tabs = &window.workspaces[0].panes[0].tabs;
+    assert_eq!(tabs[0].remote_host, None);
+    assert_eq!(tabs[remote].remote_host.as_deref(), Some("web"));
+
+    let json = serde_json::to_string(&window).unwrap();
+    assert!(json.contains("\"remoteHost\":\"web\""));
+    let window: SessionWindow = serde_json::from_str(&json).unwrap();
+    let restored = restore(&window);
+    let tabs: Vec<Id> = active_pane(&restored.workspaces[0]).tabs().iter().map(|tab| tab.id).collect();
+    // A remote terminal is not one of the local daemon's.
+    assert_eq!(restored.terminals, vec![("term-1".to_string(), tabs[0])]);
+    assert_eq!(restored.remotes, vec![("web".to_string(), "term-2".to_string(), tabs[remote])]);
+
+    // Files from before the field load, and write no key.
+    let old = json.replace(",\"remoteHost\":\"web\"", "");
+    assert!(!old.contains("remoteHost"));
+    let window: SessionWindow = serde_json::from_str(&old).unwrap();
+    assert!(restore(&window).remotes.is_empty());
+}
+
+/// `a | b | c` with `b` floating at a known rect (two tabs) and `c` minimised.
+fn workspace_with_hidden_panes() -> (Workspace, Id, Id, Id) {
+    let mut ws = workspace("/tmp");
+    let a = ws.active_pane_id();
+    let b = ws.split_pane(a, SplitDirection::Horizontal, None, false).unwrap();
+    let c = ws.split_pane(a, SplitDirection::Vertical, None, false).unwrap();
+    ws.pane_mut(b).unwrap().add_tab_of(ContentType::Terminal, "/a", None);
+    assert!(ws.float_pane(b));
+    ws.set_floating_rect(b, FloatRect { x: 0.1, y: 0.2, width: 0.5, height: 0.4 });
+    assert!(ws.minimise_pane(c));
+    (ws, a, b, c)
+}
+
+#[test]
+fn floating_and_minimised_panes_round_trip_with_their_tabs() {
+    let (mut ws, a, b, c) = workspace_with_hidden_panes();
+    let tabs: Vec<Id> = ws.pane(b).unwrap().tabs().iter().map(|tab| tab.id).collect();
+    let terminals = HashMap::from([(tabs[1], "term-f".to_string())]);
+    let window = build_window(std::slice::from_mut(&mut ws), Some(0), &TabExtras { terminals, ..TabExtras::default() });
+
+    let saved = &window.workspaces[0];
+    assert_eq!(saved.panes.len(), 1, "tiled panes only in `panes`");
+    assert_eq!(saved.panes[0].id, a);
+    assert_eq!(saved.floating_panes.len(), 1);
+    assert_eq!(saved.floating_panes[0].pane.id, b);
+    assert_eq!(saved.floating_panes[0].pane.tabs.len(), 2);
+    assert_eq!(saved.floating_panes[0].rect, SessionFloatRect { x: 0.1, y: 0.2, w: 0.5, h: 0.4 });
+    assert_eq!(saved.minimised_panes.len(), 1);
+    assert_eq!(saved.minimised_panes[0].pane.id, c);
+    assert!(saved.pane(b).is_some() && saved.pane(c).is_some());
+
+    let json = serde_json::to_string(&window).unwrap();
+    assert!(json.contains("\"floatingPanes\"") && json.contains("\"minimisedPanes\""));
+    let window: SessionWindow = serde_json::from_str(&json).unwrap();
+    let restored = restore(&window);
+    let ws = &restored.workspaces[0];
+    assert_eq!(ws.split_tree().leaf_ids(), vec![a]);
+    assert!(ws.is_floating(b) && ws.is_minimised(c));
+    assert_eq!(ws.floating_panes()[0].rect, FloatRect { x: 0.1, y: 0.2, width: 0.5, height: 0.4 });
+    assert_eq!(ws.pane(b).unwrap().tabs().len(), 2);
+    assert_eq!(ws.pane(c).unwrap().tabs().len(), 1);
+    let new_tab = ws.pane(b).unwrap().tabs()[1].id;
+    assert_eq!(restored.terminals, vec![("term-f".to_string(), new_tab)], "daemon terminal reattaches");
+}
+
+#[test]
+fn floating_z_order_survives_a_round_trip() {
+    let (mut ws, _, b, _) = workspace_with_hidden_panes();
+    let a = ws.split_tree().leaf_ids()[0];
+    let d = ws.split_pane(a, SplitDirection::Horizontal, None, false).unwrap();
+    assert!(ws.float_pane(d));
+    ws.raise_floating(b);
+    let order: Vec<Id> = ws.floating_panes().iter().map(|f| f.id).collect();
+    assert_eq!(order, vec![d, b]);
+    let (_, restored) = round_trip(std::slice::from_mut(&mut ws), Some(0));
+    let order: Vec<Id> = restored.workspaces[0].floating_panes().iter().map(|f| f.id).collect();
+    assert_eq!(order, vec![d, b]);
+}
+
+#[test]
+fn files_without_hidden_panes_load_and_write_no_keys() {
+    let (id, pane) = (Id::new(), Id::new());
+    let saved = session_workspace(id, "/tmp", pane, vec![terminal_tab("/tmp")]);
+    let json = serde_json::to_string(&saved).unwrap();
+    assert!(!json.contains("floatingPanes") && !json.contains("minimisedPanes"));
+    let loaded: SessionWorkspace = serde_json::from_str(&json).unwrap();
+    assert!(loaded.floating_panes.is_empty() && loaded.minimised_panes.is_empty());
+    let window = SessionWindow::new(0, vec![loaded]);
+    let restored = restore(&window);
+    assert!(restored.workspaces[0].floating_panes().is_empty());
+    assert!(restored.workspaces[0].minimised_panes().is_empty());
+}
+
+#[test]
+fn hidden_pane_reusing_a_tiled_id_is_dropped() {
+    let (id, pane) = (Id::new(), Id::new());
+    let mut saved = session_workspace(id, "/tmp", pane, vec![terminal_tab("/tmp")]);
+    saved.minimised_panes = vec![SessionMinimisedPane {
+        pane: SessionPane {
+            id: pane,
+            tabs: vec![terminal_tab("/tmp")],
+            active_tab_index: 0,
+            groups: None,
+            extra: Map::new(),
+        },
+        slot: None,
+    }];
+    let restored = restore(&SessionWindow::new(0, vec![saved]));
+    assert!(restored.workspaces[0].minimised_panes().is_empty());
+}
+
+/// `a | (b / c)` with `b` floating and `c` minimised, each from its own slot.
+fn hidden_from_nested_layout() -> (Workspace, Id, Id, Id) {
+    let mut ws = Workspace::new("/tmp", SidebarWorkspaceState::default());
+    let a = ws.active_pane_id();
+    let b = ws.split_pane(a, SplitDirection::Horizontal, None, false).unwrap();
+    let c = ws.split_pane(b, SplitDirection::Vertical, None, false).unwrap();
+    for id in [a, b, c] {
+        ws.pane_mut(id).unwrap().add_tab_of(ContentType::Terminal, "/a", None);
+    }
+    (ws, a, b, c)
+}
+
+#[test]
+fn dock_slots_survive_a_round_trip() {
+    let (mut ws, a, b, c) = hidden_from_nested_layout();
+    let before = ws.split_tree().clone();
+    assert!(ws.float_pane(b));
+    assert!(ws.minimise_pane(c));
+    let (window, restored) = round_trip(std::slice::from_mut(&mut ws), Some(0));
+    let saved = &window.workspaces[0];
+    assert!(saved.floating_panes[0].slot.is_some() && saved.minimised_panes[0].slot.is_some());
+    let json = serde_json::to_string(&window).unwrap();
+    assert!(json.contains("\"slot\"") && json.contains("\"siblings\"") && json.contains("\"before\""));
+    let mut ws = restored.workspaces.into_iter().next().unwrap();
+    assert_eq!(ws.split_tree().leaf_ids(), vec![a]);
+    // Restore in reverse so the original tree comes back exactly.
+    assert!(ws.restore_minimised(c));
+    assert!(ws.dock_pane(b));
+    assert_eq!(*ws.split_tree(), before);
+}
+
+#[test]
+fn slots_load_from_files_without_them_and_are_not_written_when_absent() {
+    let (mut ws, _, b, c) = workspace_with_hidden_panes();
+    let window = build_window(std::slice::from_mut(&mut ws), Some(0), &TabExtras::default());
+    let mut json: Value = serde_json::to_value(&window).unwrap();
+    let workspace = &mut json["workspaces"][0];
+    workspace["floatingPanes"][0].as_object_mut().unwrap().remove("slot");
+    workspace["minimisedPanes"][0].as_object_mut().unwrap().remove("slot");
+    let old: SessionWindow = serde_json::from_value(json).unwrap();
+    assert!(old.workspaces[0].floating_panes[0].slot.is_none());
+    assert!(old.workspaces[0].minimised_panes[0].slot.is_none());
+    let restored = restore(&old);
+    assert!(restored.workspaces[0].is_floating(b) && restored.workspaces[0].is_minimised(c));
+    let again = serde_json::to_string(&old).unwrap();
+    assert!(!again.contains("\"slot\""));
+}
+
+#[test]
+fn dock_falls_back_beside_the_focused_pane_when_the_sibling_is_gone() {
+    let (mut ws, a, b, _) = hidden_from_nested_layout();
+    assert!(ws.float_pane(b));
+    let (mut window, _) = round_trip(std::slice::from_mut(&mut ws), Some(0));
+    let gone = Id::new();
+    window.workspaces[0].floating_panes[0].slot.as_mut().unwrap().siblings = vec![gone];
+    let mut restored = restore(&window).workspaces.remove(0);
+    assert!(restored.dock_pane(b));
+    assert!(restored.split_tree().contains(b));
+    assert!(restored.split_tree().contains(a));
+    assert_eq!(restored.active_pane_id(), b);
 }

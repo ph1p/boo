@@ -166,12 +166,12 @@ impl ReviewWindow {
                     tone_color(theme, tone),
                 );
                 let counts = format!("+{} \u{2212}{}", file.additions(), file.deletions());
-                let counts_galley = painter.layout_no_wrap(counts, Type::MonoCaption.font(), theme.muted);
+                let counts_galley = painter.layout_no_wrap(counts, Type::MonoCaption.font(), theme.text_secondary);
                 let counts_width = counts_galley.size().x;
                 painter.galley(
                     egui::pos2(rect.right() - Space::SM - counts_width, rect.top() + 4.0),
                     counts_galley,
-                    theme.muted,
+                    theme.text_secondary,
                 );
                 let clip = egui::Rect::from_min_max(
                     egui::pos2(left + 16.0, rect.top()),
@@ -190,7 +190,7 @@ impl ReviewWindow {
                     Align2::LEFT_CENTER,
                     dir,
                     Type::Caption.font(),
-                    theme.muted,
+                    theme.text_secondary,
                 );
                 if response.on_hover_text(&file.path).clicked() {
                     self.file = Some(file.path.clone());
@@ -276,15 +276,23 @@ impl ReviewWindow {
         if let Some(index) = remove {
             self.comments.remove(index);
         }
+        let tab = self.task().map(|task| task.candidate.tab_id.clone());
+        let label = "Send to agent";
+        // The button's width is known up front, so the field takes the rest
+        // and the button reads the note as of this frame.
+        let button = Button::secondary(label);
+        let label_width = ui.painter().layout_no_wrap(label.to_owned(), button.font(), egui::Color32::PLACEHOLDER);
+        let send_width = button.desired_size(label_width.size().x, 0.0).x;
         ui.horizontal(|ui| {
+            let field_width = (ui.available_width() - send_width - ui.spacing().item_spacing.x).max(0.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.note)
                     .hint_text("A note for the agent (click a line to comment on it)")
-                    .desired_width(ui.available_width() - 110.0),
+                    .desired_width(field_width),
             );
             let message = compose_review(&self.comments, &self.note);
-            let tab = self.task().map(|task| task.candidate.tab_id.clone());
-            if ui.add(Button::secondary("Send to agent").enabled(message.is_some() && tab.is_some())).clicked() {
+            let clicked = ui.add(Button::secondary(label).enabled(message.is_some() && tab.is_some())).clicked();
+            if clicked {
                 if let (Some(message), Some(tab)) = (message, tab) {
                     self.result = Some(
                         self.shared.borrow_mut().send(cx.host, &tab, &message).map(|()| "Sent to the agent.".into()),
@@ -333,9 +341,9 @@ fn diff_row(ui: &mut Ui, theme: &Theme, row: &DiffRow) -> egui::Response {
     if row.kind == RowKind::Hunk {
         let (range, scope) = split_hunk_header(&row.text);
         let x = rect.left() + GUTTER * 2.0 + 8.0;
-        let galley = painter.layout_no_wrap(range.to_string(), font.clone(), theme.muted);
+        let galley = painter.layout_no_wrap(range.to_string(), font.clone(), theme.text_secondary);
         let range_width = galley.size().x;
-        painter.galley(egui::pos2(x, y - galley.size().y / 2.0), galley, theme.muted);
+        painter.galley(egui::pos2(x, y - galley.size().y / 2.0), galley, theme.text_secondary);
         painter.text(egui::pos2(x + range_width + 8.0, y), Align2::LEFT_CENTER, scope, font, theme.blue);
         return response;
     }
@@ -345,14 +353,14 @@ fn diff_row(ui: &mut Ui, theme: &Theme, row: &DiffRow) -> egui::Response {
         Align2::RIGHT_CENTER,
         gutter(row.old),
         small.clone(),
-        theme.muted,
+        theme.text_secondary,
     );
     painter.text(
         egui::pos2(rect.left() + GUTTER * 2.0 - 4.0, y),
         Align2::RIGHT_CENTER,
         gutter(row.new),
         small,
-        theme.muted,
+        theme.text_secondary,
     );
     painter.text(
         egui::pos2(rect.left() + GUTTER * 2.0 + 4.0, y),
@@ -382,14 +390,14 @@ fn diff_row_wrapped(ui: &mut Ui, theme: &Theme, row: &DiffRow) -> egui::Response
                 ui.spacing_mut().item_spacing.x = Space::XS;
                 if row.kind == RowKind::Hunk {
                     let (range, scope) = split_hunk_header(&row.text);
-                    ui.label(RichText::new(range).monospace().color(theme.muted));
+                    ui.label(RichText::new(range).monospace().color(theme.text_secondary));
                     ui.label(RichText::new(scope).monospace().color(theme.blue));
                     return;
                 }
                 let gutter_label = |ui: &mut Ui, number: Option<u32>| {
                     ui.add_sized(
                         vec2(GUTTER - 4.0, LINE_HEIGHT),
-                        egui::Label::new(Type::MonoCaption.rich(gutter(number)).color(theme.muted)),
+                        egui::Label::new(Type::MonoCaption.rich(gutter(number)).color(theme.text_secondary)),
                     );
                 };
                 gutter_label(ui, row.old);

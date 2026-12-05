@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use boo_core::remote::RemoteSessionType;
 use boo_plugin::poll::{self, Waker};
+use boo_plugin::style::Icon;
 use boo_plugin::{
     egui, ui, Command, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, Task, TerminalContext,
 };
@@ -578,6 +579,26 @@ impl RemoteExplorer {
 
     // MARK: - Drawing
 
+    /// Draws the pinned header and, once the listing is ready, the navigation bar.
+    fn draw_header(&self, ui: &mut egui::Ui, here: &Here, cx: &PluginContext, out: &mut Vec<Intent>) {
+        let theme = cx.theme;
+        ui::Header::new("Remote Files").context(&here.target, None).show(ui, theme, |bar| {
+            if bar.button(Icon::RefreshCw, "Refresh").clicked() {
+                out.push(Intent::Refresh);
+            }
+        });
+        let Some(tree) = self.trees.get(&here.key) else { return };
+        let listed = tree.listings.contains_key(&here.root);
+        if (tree.status == Status::Failed || tree.status == Status::Connecting) && !listed {
+            return;
+        }
+        if setting_bool(cx, "showNavigationBar", true) {
+            let browse = self.browse.get(&here.tab).cloned().unwrap_or_default();
+            let label = model::display_path(&here.root, &here.cwd, self.homes.get(&here.target).map(String::as_str));
+            view::nav_bar(ui, theme, &label, browse.can_go_back(), browse.can_go_forward(), browse.is_detached(), out);
+        }
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, here: &Here, cx: &PluginContext, out: &mut Vec<Intent>) {
         let theme = cx.theme;
         if let Some(toast) = &self.toast {
@@ -595,11 +616,6 @@ impl RemoteExplorer {
             view::connecting(ui, theme, &here.session);
             return;
         }
-        if setting_bool(cx, "showNavigationBar", true) {
-            let browse = self.browse.get(&here.tab).cloned().unwrap_or_default();
-            let label = model::display_path(&here.root, &here.cwd, self.homes.get(&here.target).map(String::as_str));
-            view::nav_bar(ui, theme, &label, browse.can_go_back(), browse.can_go_forward(), browse.is_detached(), out);
-        }
         let (dragging, dropped) = ui.ctx().input(|i| {
             let dropped: Vec<String> =
                 i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect();
@@ -616,9 +632,11 @@ impl RemoteExplorer {
         let mut drop_target = None;
         let top = ui.min_rect().top();
         view::tree(ui, theme, &tree_view, &here.root, 0, out, &mut drop_target);
-        // Space under the rows, so a drop there lands in the root.
-        let rest = ui.available_size().max(egui::vec2(0.0, 24.0));
-        let (rect, _) = ui.allocate_exact_size(rest, egui::Sense::hover());
+        // Space under the rows, so a drop there lands in the root. It fills
+        // what is left of the viewport only, so a long tree does not scroll
+        // on into blank space.
+        let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(24.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
         let panel = egui::Rect::from_min_max(egui::pos2(rect.left(), top), rect.max);
         let pointer_in = ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| panel.contains(p));
         if dragging && pointer_in && drop_target.is_none() {
@@ -675,6 +693,20 @@ impl Plugin for RemoteExplorer {
 
     fn update(&mut self, cx: &mut PluginContext) {
         self.poll(cx);
+    }
+
+    /// Draws the pinned header and navigation bar.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let follow = setting_bool(cx, "followTerminal", true);
+        let Some(here) = self.here(cx.terminal, follow) else {
+            boo_plugin::ui::Header::new("Remote Files").show(ui, cx.theme, |_| {});
+            return;
+        };
+        let mut intents = Vec::new();
+        self.draw_header(ui, &here, cx, &mut intents);
+        for intent in intents {
+            self.apply(intent, &here, cx);
+        }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {

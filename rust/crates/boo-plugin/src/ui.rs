@@ -1,16 +1,54 @@
 //! Widgets the sidebar panels share, so every plugin looks the same. Sizes,
 //! spacing and type come from [`crate::style`].
+//!
+//! # Panel rules
+//!
+//! - A panel opens with a [`Header`]: its name, what it shows now, and its
+//!   panel-wide actions (its doc holds the rules in full), drawn in
+//!   [`crate::Plugin::sidebar_header`] so it stays while the body scrolls.
+//! - A second row of controls under it is a [`toolbar`] of [`action`]s.
+//! - Groups of rows start with a [`section`] title; rows are [`row`]s.
+//! - Wrap a list of rows in [`rows`], which zeroes the vertical item spacing so
+//!   hover fills tile. Nested rows are [`tree_row`]s with a `depth`; the rect
+//!   stays full width and only the lead moves.
+//!   [`tree_row_with`] adds a mono prefix, dim secondary text, a badge and
+//!   hover actions.
+//! - Empty and failed states are one line: [`empty`] or [`error`]. A load in
+//!   flight is [`loading`]; a failure to keep on screen is an [`error_card`]
+//!   (dismissible); a titled message with an optional button is a [`notice`];
+//!   any other framed block is a [`card`].
+//! - A row with a trailing widget (a run button) is a [`row_with_trailing`];
+//!   a name over a muted caption is a [`two_line_row`].
+//! - Under a list in a scroll area that does not shrink, [`fill_remaining`]
+//!   takes the rest of the visible height, so a click on it can deselect.
+//! - Per-row buttons stay [`tool_button`]s; header-sized ones are only for
+//!   the header and the toolbar.
 
-use egui::{vec2, Color32, Response, Sense, Ui};
+use std::sync::Arc;
 
-use crate::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type, UiExt};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{vec2, Color32, Rect, Response, Sense, Ui};
+
+use crate::style::{
+    paint_icon, ButtonColors, ButtonState, ButtonVariant, Icon, IconSize, Motion, Radius, Size, Space, Type, UiExt,
+    UserFont,
+};
 use crate::theme::Theme;
 
+mod cards;
+mod dialog;
+mod header;
 mod split_stack;
+pub use cards::{card, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
+pub use dialog::{label as field_label, swatch, swatches, text_field, Dialog, Outcome, DIALOG_WIDTH, SWATCH};
+pub use header::{action, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
 
 /// The height of a sidebar row ([`Size::ROW`]).
 pub const ROW_HEIGHT: f32 = Size::ROW;
+
+/// The width reserved at a [`row_with_trailing`]'s right edge.
+const TRAILING_SLOT: f32 = Size::ICON_BUTTON;
 
 /// What leads a [`row`]: an icon, a short text badge (a git status letter),
 /// or nothing.
@@ -52,13 +90,13 @@ impl<'a> From<&'a String> for Lead<'a> {
 /// A section header over a group of rows: [`Type::Section`], muted.
 pub fn section(ui: &mut Ui, theme: &Theme, title: &str) {
     ui.add_space(Space::SM);
-    ui.label(Type::Section.rich(title).color(theme.muted));
+    ui.label(Type::Section.rich(title).color(theme.text_secondary));
     ui.add_space(Space::XXS);
 }
 
 /// A gray line of text for an empty list or a missing tool.
 pub fn empty(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(Type::Body.rich(text).color(theme.muted));
+    ui.label(Type::Body.rich(text).color(theme.text_secondary));
 }
 
 /// An error line.
@@ -89,7 +127,317 @@ pub fn row_colored<'a>(
     detail: &str,
     selected: bool,
 ) -> Response {
+    tree_row(ui, theme, 0, lead, lead_color, label, detail, selected)
+}
+
+/// Runs `add` with the vertical item spacing at zero, so consecutive rows
+/// tile and their hover fills leave no gaps. Wrap every list of [`row`]s in it.
+pub fn rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let result = add(ui);
+    ui.spacing_mut().item_spacing.y = spacing;
+    result
+}
+
+/// [`row_colored`] nested `depth` levels deep. The rect stays full width, so
+/// the hover fill spans the sidebar; only the lead and label move right, by
+/// one lead (icon plus gap) per level, so a child's icon sits under its
+/// parent's label. The label and detail share one centre line (the
+/// tessellator snaps every galley to a physical pixel).
+#[allow(clippy::too_many_arguments)]
+pub fn tree_row<'a>(
+    ui: &mut Ui,
+    theme: &Theme,
+    depth: usize,
+    lead: impl Into<Lead<'a>>,
+    lead_color: Color32,
+    label: &str,
+    detail: &str,
+    selected: bool,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::ROW), Sense::click());
+    paint_row(ui, theme, rect, depth, lead.into(), lead_color, label, detail, selected || response.hovered(), 0.0);
+    response
+}
+
+/// Optional parts of a [`tree_row_with`]. Every field defaults to nothing,
+/// which draws a plain [`tree_row`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RowExtras<'a> {
+    /// Monospaced and dim, before the label (a short commit hash).
+    pub prefix: &'a str,
+    /// Dim text after the label (a parent path); dropped when it does not
+    /// fit, the label never shrinks for it.
+    pub secondary: &'a str,
+    /// A letter in a tinted square at the right edge (a git status).
+    pub badge: Option<(&'a str, Color32)>,
+    /// The label in the strong face (the current branch).
+    pub strong: bool,
+    /// The label struck through (a deleted file).
+    pub strike: bool,
+    /// Icon buttons at the right, shown while the row is hovered, selected
+    /// or focused; they replace the `detail` meanwhile. Each has a tooltip.
+    pub actions: &'a [(Icon, &'a str)],
+}
+
+/// What [`tree_row_with`] reports: the row and the clicked action.
+pub struct RowResponse {
+    pub response: Response,
+    /// The index into [`RowExtras::actions`] clicked this frame. The row's
+    /// own `clicked()` does not fire for it.
+    pub action: Option<usize>,
+}
+
+impl RowResponse {
+    /// The row itself was clicked, not one of its actions.
+    pub fn clicked(&self) -> bool {
+        self.response.clicked() && self.action.is_none()
+    }
+}
+
+/// The side of an action button in a row.
+const ACTION_SIDE: f32 = Size::CONTROL_SM - Space::XS;
+
+/// [`tree_row`] with the optional parts of [`RowExtras`]: a mono prefix, a
+/// dim secondary text, a status badge, strong or struck label, hover action
+/// buttons, and a focus ring while the row has keyboard focus.
+#[allow(clippy::too_many_arguments)]
+pub fn tree_row_with<'a>(
+    ui: &mut Ui,
+    theme: &Theme,
+    depth: usize,
+    lead: impl Into<Lead<'a>>,
+    lead_color: Color32,
+    label: &str,
+    detail: &str,
+    selected: bool,
+    extras: &RowExtras<'_>,
+) -> RowResponse {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::ROW), Sense::click());
+    let hovered = response.hovered() || response.contains_pointer();
+    let show_actions = !extras.actions.is_empty() && (hovered || selected || response.has_focus());
+    let badge_w = extras.badge.map_or(0.0, |(text, _)| badge_side(ui, text) + Space::SM);
+    let count = extras.actions.len();
+    let actions_w = if show_actions { count as f32 * (ACTION_SIDE + Space::XXS) - Space::XXS + Space::XS } else { 0.0 };
+    let layout = RowLayout { extras, actions_w, detail: if show_actions { "" } else { detail } };
+    paint_row_ext(ui, theme, rect, depth, lead.into(), lead_color, label, &layout, selected || hovered);
+    let mut action = None;
+    if show_actions {
+        let right = rect.right() - Space::SM - badge_w + Space::XS;
+        for (i, (icon, tip)) in extras.actions.iter().enumerate().rev() {
+            let r = right - (count - 1 - i) as f32 * (ACTION_SIDE + Space::XXS);
+            let side = Rect::from_min_max(
+                egui::pos2(r - ACTION_SIDE, rect.center().y - ACTION_SIDE / 2.0),
+                egui::pos2(r, rect.center().y + ACTION_SIDE / 2.0),
+            );
+            if row_action(ui, theme, side, response.id.with(("row-action", i)), *icon, tip) {
+                action = Some(i);
+            }
+        }
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            Radius::CONTROL,
+            egui::Stroke::new(2.0, theme.focus_ring),
+            egui::StrokeKind::Inside,
+        );
+    }
+    RowResponse { response, action }
+}
+
+/// An icon button inside a row; it takes clicks before the row.
+fn row_action(ui: &Ui, theme: &Theme, rect: Rect, id: egui::Id, icon: Icon, tip: &str) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+    let ctx = ui.ctx();
+    let state = ButtonState {
+        hover: ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER)),
+        press: ctx.animate_bool_with_time(
+            id.with("press"),
+            response.is_pointer_button_down_on(),
+            Motion::secs(ctx, Motion::PRESS),
+        ),
+        ..ButtonState::REST
+    };
+    let colors = ButtonColors::resolve(ButtonVariant::Icon, theme, state);
+    let painter = ui.painter();
+    painter.rect_filled(rect, Radius::SM, colors.fill);
+    paint_icon(painter, rect.center(), icon, IconSize::INLINE, colors.icon);
+    if response.has_focus() {
+        painter.rect_stroke(rect, Radius::SM, egui::Stroke::new(2.0, theme.focus_ring), egui::StrokeKind::Outside);
+    }
+    response.on_hover_text(Type::Body.rich(tip)).clicked()
+}
+
+/// The side of the square a badge letter sits in.
+fn badge_side(ui: &Ui, text: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), Type::CaptionStrong.font(), Color32::WHITE);
+    galley.size().y.max(galley.size().x + Space::XS)
+}
+
+/// `text` on one line, cut with an ellipsis at `width`.
+fn truncated(painter: &egui::Painter, text: &str, font: egui::FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
+    painter.layout_job(job)
+}
+
+/// The narrowest secondary text worth showing.
+const MIN_SECONDARY: f32 = 24.0;
+
+/// What [`paint_row`] draws beyond the lead and label.
+struct RowLayout<'a, 'b> {
+    extras: &'b RowExtras<'a>,
+    /// Width the action buttons take left of the badge.
+    actions_w: f32,
+    detail: &'b str,
+}
+
+/// Paints a row into `rect`: the highlight when `highlighted`, then lead,
+/// prefix, label, secondary, detail and badge, leaving `reserve` free at the
+/// right edge.
+#[allow(clippy::too_many_arguments)]
+fn paint_row(
+    ui: &Ui,
+    theme: &Theme,
+    rect: Rect,
+    depth: usize,
+    lead: Lead<'_>,
+    lead_color: Color32,
+    label: &str,
+    detail: &str,
+    highlighted: bool,
+    reserve: f32,
+) {
+    let extras = RowExtras::default();
+    let layout = RowLayout { extras: &extras, actions_w: reserve, detail };
+    paint_row_ext(ui, theme, rect, depth, lead, lead_color, label, &layout, highlighted);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row_ext(
+    ui: &Ui,
+    theme: &Theme,
+    rect: Rect,
+    depth: usize,
+    lead: Lead<'_>,
+    lead_color: Color32,
+    label: &str,
+    layout: &RowLayout<'_, '_>,
+    highlighted: bool,
+) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let extras = layout.extras;
+    let painter = ui.painter_at(rect);
+    if highlighted {
+        painter.rect_filled(rect, Radius::CONTROL, theme.highlight);
+    }
+    let center_y = rect.center().y;
+    let mut x = rect.left() + Space::SM + depth as f32 * (IconSize::STANDARD + Space::ICON_GAP);
+    match lead {
+        Lead::None => {}
+        Lead::Icon(icon) => {
+            let center = egui::pos2(x + IconSize::STANDARD / 2.0, center_y);
+            paint_icon(&painter, center, icon, IconSize::STANDARD, lead_color);
+            x += IconSize::STANDARD + Space::ICON_GAP;
+        }
+        Lead::Text(text) => {
+            let galley = painter.layout_no_wrap(text.to_owned(), Type::CaptionStrong.font(), lead_color);
+            let width = galley.size().x.max(IconSize::STANDARD);
+            let at = egui::pos2(x + (width - galley.size().x) / 2.0, center_y - galley.size().y / 2.0);
+            painter.galley(at, galley, lead_color);
+            x += width + Space::ICON_GAP;
+        }
+    }
+    // Right edge, leftwards: the badge, the action buttons, the detail.
+    let mut right = rect.right() - Space::SM;
+    if let Some((text, color)) = extras.badge {
+        let galley = painter.layout_no_wrap(text.to_owned(), Type::CaptionStrong.font(), color);
+        let side = galley.size().y.max(galley.size().x + Space::XS);
+        let square = Rect::from_center_size(egui::pos2(right - side / 2.0, center_y), vec2(side, side));
+        painter.rect_filled(square, Radius::SM, color.gamma_multiply(0.16));
+        painter.galley(square.center() - galley.size() / 2.0, galley, color);
+        right = square.left() - Space::SM;
+    }
+    right -= layout.actions_w;
+    // Both texts are centred on the row centre by their own row height, so
+    // the label and the detail share one visual line.
+    if !layout.detail.is_empty() {
+        let galley = painter.layout_no_wrap(layout.detail.to_string(), Type::Caption.font(), theme.text_secondary);
+        let w = galley.size().x;
+        let at = egui::pos2(right - w, center_y - galley.size().y / 2.0);
+        painter.galley(at, galley, theme.text_secondary);
+        right -= w + Space::LG;
+    }
+    if !extras.prefix.is_empty() {
+        let galley = truncated(&painter, extras.prefix, Type::MonoCaption.font(), theme.text_secondary, right - x);
+        let w = galley.size().x;
+        painter.galley(egui::pos2(x, center_y - galley.size().y / 2.0), galley, theme.text_secondary);
+        x += w + Space::SM;
+    }
+    let font = if extras.strong { Type::BodyStrong.font() } else { UserFont::sidebar(ui.ctx()) };
+    let label_galley = painter.layout_no_wrap(label.to_owned(), font, theme.foreground);
+    let label_size = label_galley.size();
+    let clip = Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(right.max(x), rect.bottom()));
+    painter.with_clip_rect(clip).galley(egui::pos2(x, center_y - label_size.y / 2.0), label_galley, theme.foreground);
+    let label_w = label_size.x.min((right - x).max(0.0));
+    if extras.strike {
+        let y = center_y + Space::XXS / 2.0;
+        painter.with_clip_rect(clip).hline(x..=x + label_size.x, y, egui::Stroke::new(1.0, theme.foreground));
+    }
+    if !extras.secondary.is_empty() {
+        let at = x + label_w + Space::SM;
+        let rest = right - at;
+        let natural = painter.layout_no_wrap(extras.secondary.to_owned(), Type::Caption.font(), theme.text_secondary);
+        if rest >= MIN_SECONDARY.min(natural.size().x) && label_size.x + Space::SM <= right - x {
+            let dim = truncated(&painter, extras.secondary, Type::Caption.font(), theme.text_secondary, rest);
+            painter.galley(egui::pos2(at, center_y - dim.size().y / 2.0), dim, theme.text_secondary);
+        }
+    }
+}
+
+/// [`tree_row`] with a slot at the right for a trailing widget (a run
+/// button). `trailing` runs in a right-to-left [`Size::ICON_BUTTON`]-wide
+/// slot, centred on the row; the detail and the label stop left of it. The
+/// widget takes its clicks before the row. The row stays highlighted while
+/// the pointer is over the trailing widget.
+#[allow(clippy::too_many_arguments)]
+pub fn row_with_trailing<'a>(
+    ui: &mut Ui,
+    theme: &Theme,
+    lead: impl Into<Lead<'a>>,
+    label: &str,
+    detail: &str,
+    selected: bool,
+    trailing: impl FnOnce(&mut Ui),
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::ROW), Sense::click());
+    let hovered = response.hovered() || response.contains_pointer();
+    paint_row(ui, theme, rect, 0, lead.into(), theme.muted, label, detail, selected || hovered, TRAILING_SLOT);
+    let slot = egui::Rect::from_min_max(
+        egui::pos2(rect.right() - Space::SM - TRAILING_SLOT, rect.top()),
+        egui::pos2(rect.right() - Space::SM, rect.bottom()),
+    );
+    let builder = egui::UiBuilder::new().max_rect(slot).layout(egui::Layout::right_to_left(egui::Align::Center));
+    ui.scope_builder(builder, trailing);
+    response
+}
+
+/// A row [`Size::ROW_TWO_LINE`] high: the name over a muted second line
+/// (a path, a command; [`Type::MonoCaption`]). Hover and `selected` paint
+/// the background. Both lines truncate to the width.
+pub fn two_line_row<'a>(
+    ui: &mut Ui,
+    theme: &Theme,
+    lead: impl Into<Lead<'a>>,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::ROW_TWO_LINE), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         if selected || response.hovered() {
@@ -99,41 +447,50 @@ pub fn row_colored<'a>(
         match lead.into() {
             Lead::None => {}
             Lead::Icon(icon) => {
-                let center = egui::pos2(x + IconSize::STANDARD / 2.0, rect.center().y);
-                paint_icon(&painter, center, icon, IconSize::STANDARD, lead_color);
+                paint_icon(
+                    &painter,
+                    egui::pos2(x + IconSize::STANDARD / 2.0, rect.center().y),
+                    icon,
+                    IconSize::STANDARD,
+                    theme.muted,
+                );
                 x += IconSize::STANDARD + Space::ICON_GAP;
             }
             Lead::Text(text) => {
-                let galley = painter.layout_no_wrap(text.to_owned(), Type::CaptionStrong.font(), lead_color);
+                let galley = painter.layout_no_wrap(text.to_owned(), Type::CaptionStrong.font(), theme.text_secondary);
                 let width = galley.size().x.max(IconSize::STANDARD);
                 let at = egui::pos2(x + (width - galley.size().x) / 2.0, rect.center().y - galley.size().y / 2.0);
-                painter.galley(at, galley, lead_color);
+                painter.galley(at, galley, theme.text_secondary);
                 x += width + Space::ICON_GAP;
             }
         }
-        let detail_width = if detail.is_empty() {
-            0.0
-        } else {
-            let galley = painter.layout_no_wrap(detail.to_string(), Type::Caption.font(), theme.muted);
-            let w = galley.size().x;
-            painter.galley(
-                egui::pos2(rect.right() - Space::SM - w, rect.center().y - galley.size().y / 2.0),
-                galley,
-                theme.muted,
-            );
-            w + Space::LG
-        };
-        let clip =
-            egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(rect.right() - detail_width, rect.bottom()));
-        painter.with_clip_rect(clip).text(
-            egui::pos2(x, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            Type::Body.font(),
-            theme.foreground,
-        );
+        let clip = painter.with_clip_rect(egui::Rect::from_min_max(
+            egui::pos2(x, rect.top()),
+            egui::pos2(rect.right() - Space::SM, rect.bottom()),
+        ));
+        let name = painter.layout_no_wrap(title.to_owned(), UserFont::sidebar(ui.ctx()), theme.foreground);
+        let sub = painter.layout_no_wrap(subtitle.to_owned(), Type::MonoCaption.font(), theme.text_secondary);
+        let gap = Space::XXS;
+        let top = rect.center().y - (name.size().y + gap + sub.size().y) / 2.0;
+        let sub_at = egui::pos2(x, top + name.size().y + gap);
+        clip.galley(egui::pos2(x, top), name, theme.foreground);
+        clip.galley(sub_at, sub, theme.text_secondary);
     }
     response
+}
+
+/// Allocates the rest of the visible height (to the bottom of the clip rect)
+/// at full width. Put it under a list in a [`egui::ScrollArea`] with
+/// `auto_shrink` off, so a click on the empty area can deselect. Never
+/// allocate `available_size` there: it inflates the content by a viewport.
+pub fn fill_remaining(ui: &mut Ui, sense: Sense) -> Response {
+    let height = remaining_height(ui.clip_rect().bottom(), ui.cursor().top());
+    ui.allocate_exact_size(vec2(ui.available_width(), height), sense).1
+}
+
+/// The height from `top` to `bottom`, at least one row.
+fn remaining_height(bottom: f32, top: f32) -> f32 {
+    (bottom - top).max(Size::ROW)
 }
 
 /// A search box that fills the width; returns its response.
@@ -171,6 +528,38 @@ pub fn human_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remaining_height_fills_to_the_bottom_but_keeps_a_row() {
+        assert_eq!(remaining_height(500.0, 200.0), 300.0);
+        assert_eq!(remaining_height(200.0, 500.0), Size::ROW);
+    }
+
+    #[test]
+    fn extended_rows_draw_and_report_no_action_without_a_click() {
+        let ctx = egui::Context::default();
+        let theme = Theme::default();
+        let actions = [(Icon::Plus, "Stage"), (Icon::Minus, "Unstage")];
+        let extras = RowExtras {
+            prefix: "abc1234",
+            secondary: "src/deep/dir",
+            badge: Some(("M", theme.warning)),
+            strong: true,
+            strike: true,
+            actions: &actions,
+        };
+        let mut seen = None;
+        for selected in [false, true] {
+            ctx.run_ui(Default::default(), |ui| {
+                let row = tree_row_with(ui, &theme, 1, Icon::File, theme.muted, "name", "detail", selected, &extras);
+                assert!(!row.clicked());
+                seen = row.action;
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(seen, None);
+    }
 
     #[test]
     fn bytes_read_well() {

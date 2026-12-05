@@ -10,10 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use boo_plugin::egui::{self, Sense, Shape, Ui};
+use boo_plugin::egui::{self, Ui};
+use boo_plugin::menu::ActionMenu;
 use boo_plugin::poll::Waker;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::style::{Icon, IconSize, Space, Type};
 use boo_plugin::{ui, Id, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, Theme};
 
 use runs::{format_duration, RunStore};
@@ -22,6 +23,8 @@ use scan::{ProjectTask, TaskGroup};
 pub const ID: &str = "tasks";
 /// How often the panel rescans the folder on its own.
 const RESCAN_EVERY: Duration = Duration::from_secs(30);
+/// A filter box appears above this many tasks.
+const FILTER_MIN_TASKS: usize = 8;
 
 /// Adds the plugin to `registry`.
 pub fn register(registry: &mut Registry) {
@@ -46,6 +49,8 @@ pub struct TasksPlugin {
     tab_cwds: HashMap<Id, String>,
     /// Tabs in an ssh, mosh or container session.
     remote_tabs: HashSet<Id>,
+    /// The filter box text, shown once the panel lists more than [`FILTER_MIN_TASKS`].
+    filter: String,
 }
 
 impl TasksPlugin {
@@ -59,6 +64,7 @@ impl TasksPlugin {
             tab_runs: HashMap::new(),
             tab_cwds: HashMap::new(),
             remote_tabs: HashSet::new(),
+            filter: String::new(),
         }
     }
 
@@ -115,40 +121,48 @@ impl TasksPlugin {
     }
 
     fn draw_group(&mut self, ui: &mut Ui, theme: &Theme, group: &TaskGroup, show_header: bool) -> Option<Action> {
-        if show_header {
-            let name = group.root.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&group.root);
-            ui.add_space(Space::SM);
-            ui.label(Type::BodyStrong.rich(name).color(theme.foreground));
-        }
+        let needle = self.filter.trim().to_lowercase();
         let store = self.store();
         let rows: Vec<(ProjectTask, Option<runs::TaskRun>, bool)> = store
             .ordered(group)
             .into_iter()
+            .filter(|t| matches_filter(t, &needle))
             .map(|t| (t.clone(), store.last_run(t, &group.root).cloned(), store.is_running(t, &group.root)))
             .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        if show_header {
+            let name = group.root.rsplit('/').find(|s| !s.is_empty()).unwrap_or(&group.root);
+            ui::section(ui, theme, name);
+        }
         let mut action = None;
-        for (task, run, running) in rows {
-            let response = task_row(ui, theme, &task, run.as_ref(), running);
-            if response.clicked() {
-                action = Some(Action::Run(task.clone(), group.root.clone()));
-            }
-            response.context_menu(|ui| {
-                if ui.button("Run in New Tab").clicked() {
+        ui::rows(ui, |ui| {
+            for (task, run, running) in rows {
+                let mut run_clicked = false;
+                let response = task_row(ui, theme, &task, run.as_ref(), running, &mut run_clicked);
+                if response.clicked() || run_clicked {
                     action = Some(Action::Run(task.clone(), group.root.clone()));
                 }
-                if ui.button("Run in Current Terminal").clicked() {
-                    action = Some(Action::RunHere(task.clone()));
+                let owner = egui::Id::unique(("tasks.row_menu", &group.root, &task.command));
+                if response.secondary_clicked() {
+                    let mut menu = ActionMenu::new();
+                    menu.action("Run in New Tab", Action::Run(task.clone(), group.root.clone()));
+                    menu.action("Run in Current Terminal", Action::RunHere(task.clone()));
+                    menu.separator();
+                    menu.action("Copy Command", Action::Copy(task.command.clone()));
+                    menu.show(ui.ctx(), owner);
                 }
-                ui.separator();
-                if ui.button("Copy Command").clicked() {
-                    action = Some(Action::Copy(task.command.clone()));
+                if let Some(picked) = ActionMenu::<Action>::take(ui.ctx(), owner) {
+                    action = Some(picked);
                 }
-            });
-        }
+            }
+        });
         action
     }
 }
 
+#[derive(Clone)]
 enum Action {
     Run(ProjectTask, String),
     RunHere(ProjectTask),
@@ -212,19 +226,20 @@ impl Plugin for TasksPlugin {
         }
     }
 
+    /// Pinned header with the rescan button.
+    fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        ui::Header::new("Tasks").show(ui, cx.theme, |bar| {
+            if bar.button(Icon::RefreshCw, "Rescan tasks").clicked() {
+                self.scan.refresh();
+            }
+        });
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         if self.waker.is_none() {
             self.waker = Some(boo_plugin::poll::waker(ui.ctx()));
         }
         let theme = cx.theme;
-        ui.horizontal(|ui| {
-            ui::section(ui, theme, "Tasks");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::tool_button(ui, Icon::RefreshCw, "Rescan tasks").clicked() {
-                    self.scan.refresh();
-                }
-            });
-        });
         let cwd = Self::scan_cwd(cx);
         let groups = self.scan.value().cloned().unwrap_or_default();
         if groups.is_empty() {
@@ -238,12 +253,19 @@ impl Plugin for TasksPlugin {
                 ui.label(
                     Type::Caption
                         .rich("package.json, Makefile, justfile, Cargo.toml, Package.swift")
-                        .color(theme.muted),
+                        .color(theme.text_secondary),
                 );
             });
             return;
         }
         let mut action = None;
+        let total: usize = groups.iter().map(|g| g.tasks.len()).sum();
+        if total > FILTER_MIN_TASKS {
+            ui.add_space(Space::XS);
+            ui::search(ui, &mut self.filter, "Filter tasks");
+        } else {
+            self.filter.clear();
+        }
         for group in &groups {
             if let Some(a) = self.draw_group(ui, theme, group, groups.len() > 1) {
                 action = Some(a);
@@ -258,63 +280,40 @@ impl Plugin for TasksPlugin {
     }
 }
 
-/// One task: tool badge, name, detail and the last run's status; a ▶ on
-/// hover.
+/// Whether `task` matches the lowercase filter `needle` (empty matches all).
+fn matches_filter(task: &ProjectTask, needle: &str) -> bool {
+    needle.is_empty()
+        || [&task.name, &task.command, &task.detail, &task.tool].iter().any(|s| s.to_lowercase().contains(needle))
+}
+
+/// One task: tool badge, name, the last run's outcome (or the task's own
+/// detail) and a run button; a spinner replaces the button while it runs.
+/// `run_clicked` is set when the run button was clicked.
 fn task_row(
     ui: &mut Ui,
     theme: &Theme,
     task: &ProjectTask,
     run: Option<&runs::TaskRun>,
     running: bool,
+    run_clicked: &mut bool,
 ) -> egui::Response {
-    let background = ui.painter().add(Shape::Noop);
-    let width = ui.available_width();
-    let status_width = 64.0;
-    let inner = ui.horizontal(|ui| {
-        ui.add_space(Space::SM);
-        let (badge, _) = ui.allocate_exact_size(egui::vec2(34.0, 16.0), Sense::hover());
-        ui.painter().with_clip_rect(badge).text(
-            badge.left_center(),
-            egui::Align2::LEFT_CENTER,
-            &task.tool,
-            Type::MonoCaption.font(),
-            theme.muted,
-        );
-        ui.vertical(|ui| {
-            ui.set_max_width((width - 34.0 - 12.0 - status_width).max(40.0));
-            ui.add_space(Space::XXS);
-            ui.add(egui::Label::new(Type::Body.rich(task.name.as_str()).color(theme.foreground)).truncate());
-            if !task.detail.is_empty() {
-                ui.add(egui::Label::new(Type::MonoCaption.rich(task.detail.as_str()).color(theme.muted)).truncate());
-            }
-            ui.add_space(Space::XXS);
-        });
-    });
-    let mut rect = inner.response.rect;
-    rect.set_width(width);
-    let response = ui.interact(rect, ui.make_persistent_id(("task", task.id(), &task.command)), Sense::click());
-    let painter = ui.painter();
-    let right = egui::pos2(rect.right() - 8.0, rect.center().y);
-    // Icons are painted centred: shift by half their size to keep them right-aligned.
-    let icon_at = |x: f32| egui::pos2(x - IconSize::INLINE / 2.0, right.y);
-    if response.hovered() {
-        painter.set(background, Shape::rect_filled(rect, Radius::SM, theme.highlight));
-        paint_icon(painter, icon_at(right.x), Icon::Play, IconSize::INLINE, theme.accent);
-    } else if running {
-        paint_icon(painter, icon_at(right.x), Icon::Loader, IconSize::INLINE, theme.accent);
-        ui.ctx().request_repaint_after(Duration::from_millis(500));
-    } else if let Some(run) = run.filter(|r| r.duration.is_some()) {
-        let (icon, color, text) = if run.failed() {
-            (Icon::X, theme.red, format!("exit {}", run.exit_code.unwrap_or(0)))
+    let outcome = run.filter(|r| r.duration.is_some()).map(|run| {
+        if run.failed() {
+            format!("exit {}", run.exit_code.unwrap_or(0))
         } else {
-            (Icon::Check, theme.green, format_duration(run.duration.unwrap_or(0.0)))
-        };
-        let galley = painter.layout_no_wrap(text, Type::MonoCaption.font(), theme.muted);
-        let text_pos = egui::pos2(right.x - galley.size().x, right.y - galley.size().y / 2.0);
-        painter.galley(text_pos, galley, theme.muted);
-        paint_icon(painter, icon_at(text_pos.x - Space::XS), icon, IconSize::INLINE, color);
-    }
-    response.on_hover_text(&task.command)
+            format_duration(run.duration.unwrap_or(0.0))
+        }
+    });
+    let detail = if running { "running" } else { outcome.as_deref().unwrap_or(task.detail.as_str()) };
+    let response = ui::row_with_trailing(ui, theme, task.tool.as_str(), &task.name, detail, false, |ui| {
+        if running {
+            ui.add(egui::Spinner::new().size(IconSize::INLINE).color(theme.accent));
+        } else {
+            *run_clicked = ui::tool_button(ui, Icon::Play, "Run in a new tab").clicked();
+        }
+    });
+    let tip = if task.detail.is_empty() { task.command.clone() } else { format!("{}\n{}", task.command, task.detail) };
+    response.on_hover_text(tip)
 }
 
 #[cfg(test)]

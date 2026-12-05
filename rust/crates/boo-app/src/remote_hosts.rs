@@ -1,0 +1,724 @@
+//! Remote machines: one managed `ssh` per host forwards the host's `boo-ptyd`
+//! socket to `~/.boo/run/remote/<host>.sock`, and a [`DaemonClient`] on that
+//! socket lets tabs run shells there. A host reconnects with backoff when the
+//! tunnel drops, and every ssh child is killed by [`shutdown_all`].
+//!
+//! The tunnel runs `ssh -T … 'boo-ptyd --ensure; exec cat'` and holds the
+//! child's stdin open: when this process dies the pipe closes, `cat` ends and
+//! so does the ssh session, so no tunnel outlives the app.
+
+use crate::paths::BooPaths;
+use boo_core::sync::lock;
+use boo_ipc::server::{error_reply, ok_reply};
+use boo_ipc::{Message, MessageExt};
+use boo_term::DaemonClient;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How a host's tunnel is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Connecting,
+    Connected,
+    /// The last attempt or connection failed; the reason is for the user.
+    Disconnected(String),
+}
+
+impl Status {
+    /// `connecting`, `connected` or `disconnected`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Status::Connecting => "connecting",
+            Status::Connected => "connected",
+            Status::Disconnected(_) => "disconnected",
+        }
+    }
+}
+
+/// The remote `sh -lc` command around `boo-ptyd --ensure`, with `$tail` run after
+/// it. A login shell finds binaries the plain ssh command's PATH does not have.
+macro_rules! ensure_command {
+    ($tail:literal) => {
+        concat!("sh -lc 'PATH=\"$PATH:$HOME/.local/bin:$HOME/.cargo/bin\" boo-ptyd --ensure", $tail, "'")
+    };
+}
+
+/// Makes sure a `boo-ptyd` runs on the remote host and prints its socket path.
+const ENSURE: &str = ensure_command!("");
+
+/// The same, then waits on stdin so the session lives as long as the tunnel.
+const TUNNEL_COMMAND: &str = ensure_command!(" >/dev/null; exec cat");
+
+const ENSURE_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const POLL: Duration = Duration::from_millis(250);
+/// How long a control command waits on a remote daemon: a person is waiting, and a
+/// half-dead tunnel would otherwise hold the answer for the full 5 s reply timeout.
+const QUERY_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Longest unix socket path that is safe on macOS (104 bytes with the NUL).
+const MAX_SOCKET_PATH: usize = 100;
+
+/// Whether `host` is an SSH destination Boo accepts: an alias, `host`, `user@host`
+/// or `host:port`-like text, never an option.
+pub fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && !host.starts_with('-')
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | ':'))
+}
+
+/// The local socket the tunnel to `host` listens on, in `run_dir/remote/`.
+pub fn socket_for(run_dir: &Path, host: &str) -> PathBuf {
+    let dir = run_dir.join("remote");
+    let name: String =
+        host.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c } else { '_' }).collect();
+    let path = dir.join(format!("{name}.sock"));
+    if path.as_os_str().len() <= MAX_SOCKET_PATH {
+        return path;
+    }
+    // A very long name would overflow the socket path limit: use a stable hash.
+    let hash = host
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
+    dir.join(format!("h{hash:016x}.sock"))
+}
+
+/// The ssh arguments that run `command` on `host`; with `forward` as
+/// `(local socket, remote socket)` it also forwards one to the other.
+pub fn ssh_args(host: &str, forward: Option<(&Path, &str)>, command: &str) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new"]
+            .iter()
+            .map(|arg| (*arg).to_string())
+            .collect();
+    // A user's multiplexing would hand the forward to a master and end this child at once.
+    args.extend(["-o", "ControlMaster=no", "-o", "ControlPath=none"].map(String::from));
+    if let Some((local, remote)) = forward {
+        args.extend(
+            ["-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+                .map(String::from),
+        );
+        args.push("-L".to_string());
+        args.push(format!("{}:{remote}", local.display()));
+    }
+    args.extend(["--".to_string(), host.to_string(), command.to_string()]);
+    args
+}
+
+/// The socket path `boo-ptyd --ensure` printed: its last non-empty line, when absolute.
+pub fn parse_socket_line(output: &str) -> Option<String> {
+    let line = output.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    (line.starts_with('/') && !line.contains(':')).then(|| line.to_string())
+}
+
+/// How long to wait before reconnect attempt `attempt` (0 is the first retry).
+pub fn backoff(attempt: u32) -> Duration {
+    Duration::from_secs(1u64 << attempt.min(5)).min(Duration::from_secs(30))
+}
+
+struct Host {
+    name: String,
+    status: Mutex<Status>,
+    client: Mutex<Option<DaemonClient>>,
+    stop: AtomicBool,
+    /// The running ssh child, so [`shutdown_all`] can kill it without joining the thread.
+    ssh_pid: AtomicI32,
+}
+
+impl Host {
+    fn set(&self, status: Status) {
+        *lock(&self.status) = status;
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    fn kill_ssh(&self) {
+        let pid = self.ssh_pid.swap(0, Ordering::AcqRel);
+        if pid > 0 {
+            // SAFETY: plain kill(2) of a child this module spawned.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+}
+
+fn hosts() -> &'static Mutex<HashMap<String, Arc<Host>>> {
+    static HOSTS: OnceLock<Mutex<HashMap<String, Arc<Host>>>> = OnceLock::new();
+    HOSTS.get_or_init(Mutex::default)
+}
+
+fn host(name: &str) -> Option<Arc<Host>> {
+    lock(hosts()).get(name).cloned()
+}
+
+/// Starts keeping a tunnel to `host` up. Returns at once; [`status`] says how
+/// it goes. A host already attached is left alone.
+pub fn attach(name: &str) -> Result<(), String> {
+    if !valid_host(name) {
+        return Err(format!("invalid host: {name:?}"));
+    }
+    let mut map = lock(hosts());
+    if map.contains_key(name) {
+        return Ok(());
+    }
+    let run_dir = BooPaths::from_env().map_or_else(|| PathBuf::from("/tmp/boo-run"), |paths| paths.run_dir());
+    let entry = Arc::new(Host {
+        name: name.to_string(),
+        status: Mutex::new(Status::Connecting),
+        client: Mutex::new(None),
+        stop: AtomicBool::new(false),
+        ssh_pid: AtomicI32::new(0),
+    });
+    let worker = Arc::clone(&entry);
+    thread::Builder::new()
+        .name(format!("boo-remote-{name}"))
+        .spawn(move || manage(&worker, &run_dir))
+        .map_err(|error| format!("cannot start the tunnel thread: {error}"))?;
+    map.insert(name.to_string(), entry);
+    Ok(())
+}
+
+/// Stops the tunnel to `host`. True when it was attached.
+pub fn detach(name: &str) -> bool {
+    let removed = lock(hosts()).remove(name);
+    let Some(entry) = removed else { return false };
+    entry.stop.store(true, Ordering::Release);
+    entry.kill_ssh();
+    true
+}
+
+/// The tunnel's state, or `None` when `host` is not attached.
+pub fn status(name: &str) -> Option<Status> {
+    host(name).map(|entry| lock(&entry.status).clone())
+}
+
+/// Every attached host with its state, by name.
+pub fn attached() -> Vec<(String, Status)> {
+    let map = lock(hosts());
+    let mut list: Vec<(String, Status)> =
+        map.values().map(|entry| (entry.name.clone(), lock(&entry.status).clone())).collect();
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+    list
+}
+
+/// The connection to the host's `boo-ptyd`, while the tunnel is up.
+pub fn client(name: &str) -> Option<DaemonClient> {
+    let entry = host(name)?;
+    let client = lock(&entry.client).clone()?;
+    client.is_alive().then_some(client)
+}
+
+/// Terminals to kill on hosts that were down when their tab closed, as
+/// `(host, terminal id)`. Without this the remote shell would run on forever.
+#[derive(Default)]
+struct KillQueue(Vec<(String, String)>);
+
+impl KillQueue {
+    fn push(&mut self, host: &str, id: &str) {
+        if !self.0.iter().any(|(h, i)| h == host && i == id) {
+            self.0.push((host.to_string(), id.to_string()));
+        }
+    }
+
+    /// Removes and returns the ids queued for `host`.
+    fn take(&mut self, host: &str) -> Vec<String> {
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0).into_iter().partition(|(h, _)| h == host);
+        self.0 = rest;
+        mine.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+fn kill_queue() -> &'static Mutex<KillQueue> {
+    static QUEUE: OnceLock<Mutex<KillQueue>> = OnceLock::new();
+    QUEUE.get_or_init(Mutex::default)
+}
+
+/// Kills terminal `id` on `host`: now when the host is connected, else when
+/// it next connects. True when it was sent now.
+pub fn kill_terminal(host: &str, id: &str) -> bool {
+    if let Some(client) = client(host) {
+        if client.kill(id, 0).is_ok() {
+            return true;
+        }
+    }
+    lock(kill_queue()).push(host, id);
+    false
+}
+
+/// Sends the kills queued for `host`; one that fails on a dead connection waits for the next.
+fn flush_kills(host: &str, client: &DaemonClient) {
+    let ids = lock(kill_queue()).take(host);
+    for id in ids {
+        if client.kill(&id, 0).is_err() && !client.is_alive() {
+            lock(kill_queue()).push(host, &id);
+        }
+    }
+}
+
+/// Kills every ssh child and stops the reconnect loops; call when the app quits.
+pub fn shutdown_all() {
+    let all: Vec<Arc<Host>> = lock(hosts()).drain().map(|(_, entry)| entry).collect();
+    for entry in all {
+        entry.stop.store(true, Ordering::Release);
+        entry.kill_ssh();
+    }
+}
+
+/// The control commands that never touch the model, so the app's lock is not
+/// held while ssh or a remote daemon answers.
+pub const COMMANDS: &[&str] = &["remote_attach", "remote_detach", "remote_list", "remote_status"];
+
+/// Answers one of [`COMMANDS`]; `None` for any other command.
+///
+/// - `remote_attach {host}`: starts the tunnel and returns at once (`status`).
+/// - `remote_detach {host}`: stops it.
+/// - `remote_status {host?}`: one host's `status` and `reason`, or every host in `hosts`.
+/// - `remote_list {host}`: the terminals the host's `boo-ptyd` runs, in `terminals`.
+pub fn command(cmd: &str, message: &Message) -> Option<Message> {
+    if !COMMANDS.contains(&cmd) {
+        return None;
+    }
+    Some(match run_command(cmd, message) {
+        Ok(reply) | Err(reply) => reply,
+    })
+}
+
+fn run_command(cmd: &str, message: &Message) -> Result<Message, Message> {
+    if cmd == "remote_status" && message.str("host").is_none() {
+        let list: Vec<Value> = attached().iter().map(|(name, status)| status_json(name, status)).collect();
+        let mut reply = ok_reply();
+        reply.insert("hosts".into(), json!(list));
+        return Ok(reply);
+    }
+    let name = message.str("host").ok_or_else(|| error_reply("missing host"))?;
+    let mut reply = ok_reply();
+    match cmd {
+        "remote_attach" => {
+            attach(name).map_err(error_reply)?;
+            reply.insert("status".into(), json!(status(name).map_or("connecting", |status| status.name())));
+        }
+        "remote_detach" => {
+            if !detach(name) {
+                return Err(error_reply(format!("{name} is not attached")));
+            }
+        }
+        "remote_status" => {
+            let status = status(name).ok_or_else(|| error_reply(format!("{name} is not attached")))?;
+            if let Value::Object(fields) = status_json(name, &status) {
+                reply.extend(fields);
+            }
+        }
+        _ => {
+            let client = client(name).ok_or_else(|| error_reply(format!("{name} is not connected")))?;
+            let entries = client.list_within(QUERY_TIMEOUT).map_err(|error| error_reply(list_error(name, &error)))?;
+            let terminals: Vec<Value> = entries
+                .into_iter()
+                .map(|entry| {
+                    json!({
+                        "id": entry.id,
+                        "pid": entry.pid,
+                        "cwd": entry.cwd,
+                        "alive": entry.alive,
+                        "cols": entry.cols,
+                        "rows": entry.rows,
+                    })
+                })
+                .collect();
+            reply.insert("terminals".into(), json!(terminals));
+        }
+    }
+    Ok(reply)
+}
+
+/// The reply text for a failed remote query: a timeout says the host is not answering.
+fn list_error(name: &str, error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::TimedOut => {
+            format!("{name} did not answer within {} ms (the tunnel may be down)", QUERY_TIMEOUT.as_millis())
+        }
+        _ => format!("cannot list terminals on {name}: {error}"),
+    }
+}
+
+fn status_json(name: &str, status: &Status) -> Value {
+    let reason = match status {
+        Status::Disconnected(reason) => Some(reason.as_str()),
+        _ => None,
+    };
+    json!({ "host": name, "status": status.name(), "reason": reason })
+}
+
+/// How often a connected host's terminals are asked what runs in their foreground.
+const FOREGROUND_POLL: Duration = Duration::from_millis(1500);
+
+/// What runs in the foreground of one remote terminal, as its daemon said. The
+/// pids belong to the remote machine: never signal or inspect them here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Foreground {
+    /// The remote shell the terminal started.
+    pub shell_pid: u32,
+    pub pid: u32,
+    pub name: String,
+    pub cmd: String,
+}
+
+impl Foreground {
+    /// Whether the terminal's own shell holds its foreground.
+    pub fn at_shell(&self) -> bool {
+        self.pid == self.shell_pid
+    }
+}
+
+/// The foreground of every live terminal of a listing that reported one
+/// (a daemon older than protocol 1.2 reports none).
+pub fn foreground_map(entries: &[boo_ptyd::proto::Entry]) -> HashMap<String, Foreground> {
+    entries
+        .iter()
+        .filter(|entry| entry.alive && entry.fg_pid > 0)
+        .map(|entry| {
+            let foreground = Foreground {
+                shell_pid: entry.pid,
+                pid: entry.fg_pid,
+                name: entry.fg_name.clone(),
+                cmd: entry.fg_cmd.clone(),
+            };
+            (entry.id.clone(), foreground)
+        })
+        .collect()
+}
+
+type ForegroundCache = HashMap<String, HashMap<String, Foreground>>;
+
+/// The latest foreground info per host and terminal id, filled by each connected host's poller.
+fn foreground_cache() -> &'static Mutex<ForegroundCache> {
+    static CACHE: OnceLock<Mutex<ForegroundCache>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+/// What last ran in the foreground of terminal `id` on `host`; `None` when the
+/// host is down, the daemon does not say, or the terminal is gone.
+pub fn foreground(host: &str, id: &str) -> Option<Foreground> {
+    lock(foreground_cache()).get(host)?.get(id).cloned()
+}
+
+fn forget_foreground(host: &str) {
+    lock(foreground_cache()).remove(host);
+}
+
+/// Lists the host's terminals every [`FOREGROUND_POLL`] into the cache until
+/// the host stops or its connection ends.
+fn poll_foreground(host: &Arc<Host>, client: DaemonClient) {
+    let host = Arc::clone(host);
+    let spawned = thread::Builder::new().name(format!("boo-remote-fg-{}", host.name)).spawn(move || {
+        while !host.stopped() && client.is_alive() {
+            if let Ok(entries) = client.list_within(Duration::from_secs(2)) {
+                lock(foreground_cache()).insert(host.name.clone(), foreground_map(&entries));
+            }
+            let next = Instant::now() + FOREGROUND_POLL;
+            while Instant::now() < next && !host.stopped() {
+                thread::sleep(POLL);
+            }
+        }
+        forget_foreground(&host.name);
+    });
+    drop(spawned);
+}
+
+/// The reconnect loop of one host, until it is detached.
+fn manage(host: &Arc<Host>, run_dir: &Path) {
+    let local = socket_for(run_dir, &host.name);
+    let mut attempt = 0u32;
+    while !host.stopped() {
+        host.set(Status::Connecting);
+        let (connected, reason) = run_tunnel(host, &local);
+        lock(&host.client).take();
+        forget_foreground(&host.name);
+        let _ = std::fs::remove_file(&local);
+        if host.stopped() {
+            return;
+        }
+        host.set(Status::Disconnected(reason));
+        if connected {
+            attempt = 0;
+        }
+        let deadline = Instant::now() + backoff(attempt);
+        attempt = attempt.saturating_add(1);
+        while Instant::now() < deadline && !host.stopped() {
+            thread::sleep(POLL);
+        }
+    }
+}
+
+/// One connection: learn the remote socket, open the tunnel, publish the
+/// client and watch it. Returns whether it got connected, and why it ended.
+fn run_tunnel(host: &Arc<Host>, local: &Path) -> (bool, String) {
+    let remote = match ensure_remote(host) {
+        Ok(path) => path,
+        Err(reason) => return (false, reason),
+    };
+    if let Some(dir) = local.parent() {
+        use std::os::unix::fs::DirBuilderExt;
+        if let Err(error) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir) {
+            return (false, format!("cannot create {}: {error}", dir.display()));
+        }
+    }
+    let _ = std::fs::remove_file(local);
+    let mut command = Command::new("ssh");
+    command
+        .args(ssh_args(&host.name, Some((local, &remote)), TUNNEL_COMMAND))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return (false, format!("cannot run ssh: {error}")),
+    };
+    host.ssh_pid.store(i32::try_from(child.id()).unwrap_or(0), Ordering::Release);
+    // Held until the tunnel ends: closing it is what stops the remote `cat`.
+    let _stdin = child.stdin.take();
+    let outcome = watch(host, &mut child, local);
+    host.ssh_pid.store(0, Ordering::Release);
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
+}
+
+fn watch(host: &Arc<Host>, child: &mut Child, local: &Path) -> (bool, String) {
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    let client = loop {
+        if host.stopped() {
+            return (false, "detached".to_string());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return (false, format!("ssh exited ({status}) before the tunnel was up"));
+        }
+        if local.exists() {
+            if let Ok(client) = DaemonClient::connect(local) {
+                break client;
+            }
+        }
+        if Instant::now() >= deadline {
+            return (false, "timed out opening the tunnel".to_string());
+        }
+        thread::sleep(Duration::from_millis(150));
+    };
+    *lock(&host.client) = Some(client.clone());
+    host.set(Status::Connected);
+    flush_kills(&host.name, &client);
+    poll_foreground(host, client.clone());
+    loop {
+        thread::sleep(POLL);
+        if host.stopped() {
+            return (true, "detached".to_string());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return (true, format!("tunnel closed ({status})"));
+        }
+        if !client.is_alive() {
+            return (true, "connection to boo-ptyd lost".to_string());
+        }
+    }
+}
+
+/// Runs `boo-ptyd --ensure` on the host and returns the socket it serves.
+fn ensure_remote(host: &Host) -> Result<String, String> {
+    let mut child = Command::new("ssh")
+        .args(ssh_args(&host.name, None, ENSURE))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run ssh: {error}"))?;
+    host.ssh_pid.store(i32::try_from(child.id()).unwrap_or(0), Ordering::Release);
+    let deadline = Instant::now() + ENSURE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => return Err(format!("ssh failed: {error}")),
+        }
+        if host.stopped() || Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            host.ssh_pid.store(0, Ordering::Release);
+            return Err(if host.stopped() {
+                "detached".to_string()
+            } else {
+                "timed out reaching the host".to_string()
+            });
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    host.ssh_pid.store(0, Ordering::Release);
+    let (mut out, mut err) = (String::new(), String::new());
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut out);
+    }
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut err);
+    }
+    if status.success() {
+        return parse_socket_line(&out).ok_or_else(|| format!("unexpected reply from boo-ptyd: {}", out.trim()));
+    }
+    if status.code() == Some(127) {
+        return Err("boo-ptyd is not installed on the host (not on its PATH)".to_string());
+    }
+    let detail = err.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("no details");
+    Err(format!("ssh failed ({status}): {detail}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(id: &str, alive: bool, pid: u32, fg_pid: u32, fg_name: &str) -> boo_ptyd::proto::Entry {
+        boo_ptyd::proto::Entry {
+            id: id.into(),
+            pid,
+            cwd: None,
+            alive,
+            cols: 80,
+            rows: 24,
+            exit_code: None,
+            clients: 1,
+            fg_pid,
+            fg_name: fg_name.into(),
+            fg_cmd: format!("{fg_name} --x"),
+        }
+    }
+
+    #[test]
+    fn the_foreground_map_keeps_live_terminals_that_reported_one() {
+        let map = foreground_map(&[
+            listed("a", true, 10, 10, "zsh"),
+            listed("b", true, 11, 90, "codex"),
+            listed("dead", false, 12, 12, "zsh"),
+            listed("old", true, 13, 0, ""),
+        ]);
+        assert_eq!(map.len(), 2);
+        assert!(map["a"].at_shell());
+        let b = &map["b"];
+        assert!(!b.at_shell());
+        assert_eq!((b.name.as_str(), b.pid, b.shell_pid), ("codex", 90, 11));
+        assert_eq!(b.cmd, "codex --x");
+    }
+
+    #[test]
+    fn the_cache_answers_per_host_and_forgets_a_host() {
+        let host = "cache-test-host";
+        lock(foreground_cache()).insert(host.into(), foreground_map(&[listed("t", true, 1, 5, "claude")]));
+        assert_eq!(foreground(host, "t").unwrap().name, "claude");
+        assert!(foreground(host, "other").is_none());
+        assert!(foreground("elsewhere", "t").is_none());
+        forget_foreground(host);
+        assert!(foreground(host, "t").is_none());
+    }
+
+    #[test]
+    fn hosts_that_look_like_options_or_shell_text_are_refused() {
+        assert!(valid_host("devbox"));
+        assert!(valid_host("me@dev-box.example.com"));
+        assert!(valid_host("10.0.0.7"));
+        assert!(!valid_host(""));
+        assert!(!valid_host("-oProxyCommand=evil"));
+        assert!(!valid_host("a b"));
+        assert!(!valid_host("host;rm"));
+        assert!(!valid_host("$(x)"));
+    }
+
+    #[test]
+    fn queued_kills_wait_for_their_own_host_and_do_not_repeat() {
+        let mut queue = KillQueue::default();
+        queue.push("a", "t1");
+        queue.push("a", "t1");
+        queue.push("a", "t2");
+        queue.push("b", "t3");
+        assert_eq!(queue.take("a"), vec!["t1".to_string(), "t2".to_string()]);
+        assert!(queue.take("a").is_empty());
+        assert_eq!(queue.take("b"), vec!["t3".to_string()]);
+    }
+
+    #[test]
+    fn a_kill_for_a_host_that_is_not_attached_is_queued() {
+        assert!(!kill_terminal("queue-test-host", "tq1"));
+        assert_eq!(lock(kill_queue()).take("queue-test-host"), vec!["tq1".to_string()]);
+    }
+
+    #[test]
+    fn a_timed_out_list_names_the_host() {
+        let error = std::io::Error::from(std::io::ErrorKind::TimedOut);
+        assert!(list_error("devbox", &error).contains("devbox did not answer"));
+    }
+
+    #[test]
+    fn the_local_socket_lives_under_run_remote() {
+        let run = Path::new("/home/me/.boo/run");
+        assert_eq!(socket_for(run, "devbox"), PathBuf::from("/home/me/.boo/run/remote/devbox.sock"));
+        assert_eq!(socket_for(run, "me@box:22"), PathBuf::from("/home/me/.boo/run/remote/me_box_22.sock"));
+    }
+
+    #[test]
+    fn a_long_host_name_falls_back_to_a_short_hashed_socket() {
+        let run = Path::new("/home/me/.boo/run");
+        let long = "h".repeat(120);
+        let path = socket_for(run, &long);
+        assert!(path.as_os_str().len() <= MAX_SOCKET_PATH);
+        assert_eq!(path, socket_for(run, &long));
+        assert_ne!(path, socket_for(run, &"g".repeat(120)));
+    }
+
+    #[test]
+    fn the_tunnel_command_is_batch_mode_with_a_forward_and_no_mux() {
+        let args = ssh_args("me@box", Some((Path::new("/l/box.sock"), "/r/ptyd.sock")), "run it");
+        let joined = args.join(" ");
+        assert!(joined.contains("-o BatchMode=yes"));
+        assert!(joined.contains("-o StrictHostKeyChecking=accept-new"));
+        assert!(joined.contains("-o ControlPath=none"));
+        assert!(joined.contains("-o ExitOnForwardFailure=yes"));
+        assert!(args.windows(2).any(|pair| pair == ["-L", "/l/box.sock:/r/ptyd.sock"]));
+        assert_eq!(&args[args.len() - 3..], ["--", "me@box", "run it"]);
+    }
+
+    #[test]
+    fn the_ensure_command_has_no_forward() {
+        let args = ssh_args("box", None, ENSURE);
+        assert!(!args.iter().any(|arg| arg == "-L"));
+        assert_eq!(args.last().map(String::as_str), Some(ENSURE));
+    }
+
+    #[test]
+    fn the_socket_line_is_the_last_absolute_path() {
+        assert_eq!(parse_socket_line("/home/u/.boo/run/ptyd.sock\n"), Some("/home/u/.boo/run/ptyd.sock".into()));
+        assert_eq!(parse_socket_line("motd noise\n/tmp/a.sock\n\n"), Some("/tmp/a.sock".into()));
+        assert_eq!(parse_socket_line("relative.sock"), None);
+        assert_eq!(parse_socket_line(""), None);
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_thirty_seconds() {
+        let secs: Vec<u64> = (0..8).map(|attempt| backoff(attempt).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30, 30]);
+    }
+
+    #[test]
+    fn status_names() {
+        assert_eq!(Status::Connecting.name(), "connecting");
+        assert_eq!(Status::Connected.name(), "connected");
+        assert_eq!(Status::Disconnected("x".into()).name(), "disconnected");
+    }
+
+    #[test]
+    fn an_unknown_host_has_no_status_and_detach_says_so() {
+        assert_eq!(status("never-attached.invalid"), None);
+        assert!(!detach("never-attached.invalid"));
+        assert!(attach("-bad").is_err());
+    }
+}

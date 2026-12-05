@@ -76,7 +76,7 @@ impl TimelineWindow {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     TIME_COLUMN,
-                    egui::Label::new(Type::Caption.rich(relative_time(now, event.time)).color(theme.muted)),
+                    egui::Label::new(Type::Caption.rich(relative_time(now, event.time)).color(theme.text_secondary)),
                 );
                 ui.label(Type::Body.rich(event.describe()).color(tone_color(theme, event.tone())));
             });
@@ -170,7 +170,7 @@ impl TimelineWindow {
             for tool in turn.tools.iter().take(limit) {
                 ui.horizontal(|ui| {
                     ui.add_space(Space::XL);
-                    let color = if tool.is_loop() { theme.yellow } else { theme.muted };
+                    let color = if tool.is_loop() { theme.yellow } else { theme.text_secondary };
                     ui.label(Type::MonoBody.rich(&tool.name).color(color));
                     if tool.count > 1 {
                         ui.label(Type::Body.rich(format!("\u{00D7}{}", tool.count)).color(color));
@@ -179,7 +179,8 @@ impl TimelineWindow {
                         ui.label(Type::Body.rich(format!("{} failed", tool.failures)).color(theme.red));
                     }
                     ui.add(
-                        egui::Label::new(Type::Body.rich(first_line(&tool.summary, 120)).color(theme.muted)).truncate(),
+                        egui::Label::new(Type::Body.rich(first_line(&tool.summary, 120)).color(theme.text_secondary))
+                            .truncate(),
                     );
                 });
             }

@@ -58,6 +58,12 @@ pub enum TermEvent {
     CommandStart(String),
     /// The command ended (`BOO_CMD:cmd_end;<exit code>`); `None` when the code does not parse.
     CommandEnd(Option<i32>),
+    /// An agent reported its state (OSC 7501, herdr's open agent status protocol).
+    AgentStatus {
+        state: String,
+        app: Option<String>,
+        message: Option<String>,
+    },
 }
 
 impl fmt::Debug for TermEvent {
@@ -71,6 +77,9 @@ impl fmt::Debug for TermEvent {
             TermEvent::ClipboardLoad(c, _) => write!(f, "ClipboardLoad({c:?})"),
             TermEvent::CommandStart(c) => write!(f, "CommandStart({c:?})"),
             TermEvent::CommandEnd(c) => write!(f, "CommandEnd({c:?})"),
+            TermEvent::AgentStatus { state, app, message } => {
+                write!(f, "AgentStatus({state:?}, {app:?}, {message:?})")
+            }
         }
     }
 }
@@ -266,6 +275,9 @@ impl Terminal {
         let mut from = 0;
         for (end, hit) in self.osc.scan(bytes) {
             match hit {
+                OscHit::AgentStatus { state, app, message } => {
+                    self.events.push(TermEvent::AgentStatus { state, app, message });
+                }
                 OscHit::Cwd(cwd) => {
                     self.cwd = Some(cwd.clone());
                     self.events.push(TermEvent::Cwd(cwd));
@@ -1068,6 +1080,8 @@ enum OscHit {
     Marks(Vec<MarkKind>),
     /// Boo's `cmd_start`: the output starts; the command it reported.
     Start(String),
+    /// OSC 7501: an agent status report.
+    AgentStatus { state: String, app: Option<String>, message: Option<String> },
 }
 
 /// Finds the OSC sequences alacritty does not handle for us (OSC 7, OSC 133
@@ -1132,6 +1146,9 @@ impl OscScanner {
 }
 
 fn osc_hit(payload: &[u8]) -> Option<OscHit> {
+    if let Some(fields) = payload.strip_prefix(b"7501;") {
+        return parse_agent_status(fields);
+    }
     if let Some(url) = payload.strip_prefix(b"7;") {
         return parse_file_url(url).map(OscHit::Cwd);
     }
@@ -1158,6 +1175,38 @@ fn osc_hit(payload: &[u8]) -> Option<OscHit> {
     } else {
         None
     }
+}
+
+/// `state=blocked:app=x` (fields split by `:` or `;`) to a status; unknown keys
+/// are ignored and a missing or empty `state` drops the report.
+fn parse_agent_status(fields: &[u8]) -> Option<OscHit> {
+    let text = String::from_utf8_lossy(fields);
+    let (mut state, mut app, mut message) = (None, None, None);
+    // `message=` may itself hold `:`; it takes the rest of the payload.
+    let mut rest: &str = &text;
+    while !rest.is_empty() {
+        let (field, tail) = match rest.find([':', ';']) {
+            Some(i) if !is_message_field(rest) => (&rest[..i], &rest[i + 1..]),
+            _ => (rest, ""),
+        };
+        rest = tail;
+        let Some((key, value)) = field.split_once('=') else { continue };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "state" => state = Some(value.to_ascii_lowercase()),
+            "app" => app = Some(value.to_string()),
+            "message" | "msg" => message = Some(value.to_string()),
+            _ => {}
+        }
+    }
+    Some(OscHit::AgentStatus { state: state?, app, message })
+}
+
+fn is_message_field(field: &str) -> bool {
+    field.starts_with("message=") || field.starts_with("msg=")
 }
 
 /// `file://host/path` (or a bare path) to a decoded path; `/C:/x` becomes `C:/x`.
@@ -1244,6 +1293,27 @@ mod tests {
         assert_eq!(t.cwd().as_deref(), Some("/Users/me/My Dir"));
         assert!(t.drain_events().iter().any(|e| matches!(e, TermEvent::Cwd(c) if c == "/Users/me/My Dir")));
         assert_eq!(parse_file_url(b"file:///C:/x").as_deref(), Some("C:/x"));
+    }
+
+    #[test]
+    fn agent_status_osc_7501() {
+        let mut t = term();
+        t.feed(b"\x1b]7501;state=blocked:app=my-agent\x1b\\");
+        t.feed(b"\x1b]7501;state=working;app=x;msg=a:b\x07");
+        t.feed(b"\x1b]7501;app=x\x07\x1b]7501;state=idle:foo=1\x07");
+        let events = t.drain_events();
+        let want = [("blocked", Some("my-agent"), None), ("working", Some("x"), Some("a:b")), ("idle", None, None)];
+        assert_eq!(events.len(), want.len());
+        for (event, (s, a, m)) in events.iter().zip(want) {
+            match event {
+                TermEvent::AgentStatus { state, app, message } => {
+                    assert_eq!(state, s);
+                    assert_eq!(app.as_deref(), a);
+                    assert_eq!(message.as_deref(), m);
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
     }
 
     #[test]

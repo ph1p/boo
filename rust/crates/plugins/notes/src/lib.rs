@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use boo_plugin::egui::{self, RichText, Sense, Shape, TextEdit, Ui};
+use boo_plugin::egui::{self, Sense, Shape, TextEdit, Ui};
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::poll::Waker;
 use boo_plugin::style::{Icon, Radius, Space, Type};
@@ -26,6 +26,8 @@ pub const ID: &str = "notes";
 /// command and its output, appended to the workspace's note.
 pub const APPEND_SELECTION: &str = "notes.appendSelection";
 /// How often the open note is checked for outside changes.
+/// Smallest editor height, in text rows, on very short sidebars.
+const MIN_EDITOR_ROWS: usize = 6;
 const RELOAD_EVERY: Duration = Duration::from_secs(1);
 /// Search runs this long after the last keystroke.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -331,40 +333,39 @@ impl NotesPlugin {
         let current = self.current_path();
         let title = self.title_of(&current);
         let searching = self.search.is_some();
-        ui.horizontal(|ui| {
-            let owner = ui.make_persistent_id("notes.switcher");
-            let label = RichText::new(format!("{title} {}", Icon::ChevronDown)).strong().color(theme.foreground);
-            let button = ui.add(egui::Button::new(label).frame(false));
-            if button.clicked() {
-                self.note_menu().show(ui.ctx(), owner);
-            }
-            if let Some(action) = ActionMenu::<NoteAction>::take(ui.ctx(), owner) {
-                self.run_note_action(action, cx);
-            }
-            button
-                .on_hover_text(format!("Switch note — {}", store::abbreviate(&current.to_string_lossy(), &self.home)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::tool_button(ui, Icon::ExternalLink, "Open note in an editor tab").clicked() {
-                    self.open_in_tab(cx);
-                }
-                let editing_preview = self.preview && !searching;
-                let (glyph, tip) =
-                    if editing_preview { (Icon::Pencil, "Edit note") } else { (Icon::Eye, "Preview note") };
-                if ui::tool_button(ui, glyph, tip).clicked() {
-                    self.toggle_preview();
-                }
-                let tip = if searching { "Close search" } else { "Search all notes" };
-                if ui::tool_button(ui, Icon::Search, tip).clicked() {
-                    self.toggle_search();
-                }
-            });
-        });
         let subtitle = match self.kind() {
             NoteKind::Workspace => "This workspace's note",
             NoteKind::Scratch => "Shared by all workspaces",
             NoteKind::Other => "Another workspace's note",
         };
-        ui.label(Type::Body.rich(subtitle).color(theme.muted));
+        let path = store::abbreviate(&current.to_string_lossy(), &self.home);
+        let header = ui::Header::new(&title).menu().context(subtitle, Some(&path)).show(ui, theme, |bar| {
+            let open = bar.button(Icon::ExternalLink, "Open note in an editor tab").clicked();
+            let editing_preview = self.preview && !searching;
+            let tip = if editing_preview { "Edit note" } else { "Preview note" };
+            let preview = bar.toggle(Icon::Eye, tip, editing_preview).clicked();
+            let tip = if searching { "Close search" } else { "Search all notes" };
+            let search = bar.toggle(Icon::Search, tip, searching).clicked();
+            (open, preview, search)
+        });
+        let owner = ui.make_persistent_id("notes.switcher");
+        let title = header.title.on_hover_text(format!("Switch note — {path}"));
+        if title.clicked() {
+            self.note_menu().show_for(ui.ctx(), owner, &title);
+        }
+        if let Some(action) = ActionMenu::<NoteAction>::take(ui.ctx(), owner) {
+            self.run_note_action(action, cx);
+        }
+        let (open, preview, search) = header.inner;
+        if open {
+            self.open_in_tab(cx);
+        }
+        if preview {
+            self.toggle_preview();
+        }
+        if search {
+            self.toggle_search();
+        }
         if self.other.is_some() {
             let back = format!("Back to {}", self.home_title());
             if ui.link(Type::Body.rich(back)).on_hover_text("Show this workspace's note").clicked() {
@@ -460,15 +461,28 @@ impl NotesPlugin {
             state.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
         }
+        // Fill the visible remainder of the body. Not `available_height()`: inside the
+        // host's auto-shrink scroll area that would inflate content by a viewport.
+        let fill = (ui.clip_rect().bottom() - ui.cursor().top()).max(0.0);
         let output = TextEdit::multiline(&mut editor.text)
             .id(id)
             .hint_text(hint)
             .font(egui::TextStyle::Monospace)
             .text_color(theme.foreground)
             .desired_width(f32::INFINITY)
-            .desired_rows(24)
+            .desired_rows(MIN_EDITOR_ROWS)
+            .min_size(egui::vec2(0.0, fill))
             .frame(egui::Frame::NONE)
             .show(ui);
+        // The whole filled area is the TextEdit's rect, so a click below the text focuses it;
+        // make sure the caret lands at the end when it was not already placed by egui.
+        if output.response.clicked() && !output.response.has_focus() {
+            let end = egui::text::CCursor::new(editor.text.chars().count());
+            let mut state = output.state.clone();
+            state.cursor.set_char_range(Some(egui::text_selection::CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         if output.response.changed() {
             editor.edited(Instant::now());
         }
@@ -538,10 +552,14 @@ impl Plugin for NotesPlugin {
         true
     }
 
+    /// Pinned header: title, switcher menu, actions and the back link.
+    fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        self.header(ui, cx.theme, cx);
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         self.waker.get_or_insert_with(|| boo_plugin::poll::waker(ui.ctx()));
         let theme = cx.theme;
-        self.header(ui, theme, cx);
         if let Some(error) = &self.error {
             ui::error(ui, theme, error);
         }
@@ -561,7 +579,7 @@ fn match_row(ui: &mut Ui, theme: &Theme, m: &NoteMatch, index: usize) -> egui::R
     let background = ui.painter().add(Shape::Noop);
     let inner = ui.vertical(|ui| {
         ui.add_space(Space::XS);
-        ui.label(Type::Caption.rich(format!("{} · line {}", m.title, m.line)).color(theme.muted));
+        ui.label(Type::Caption.rich(format!("{} · line {}", m.title, m.line)).color(theme.text_secondary));
         ui.add(egui::Label::new(Type::MonoBody.rich(m.text.as_str()).color(theme.foreground)).truncate());
         ui.add_space(Space::XS);
     });

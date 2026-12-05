@@ -8,11 +8,13 @@ use crate::events::Events;
 use crate::frontend::{Frontend, TerminalEvent};
 use crate::state::AppState;
 use crate::status;
+use boo_core::agents::kind::AgentKind;
 use boo_core::agents::{
     handoff, AgentCrew, AgentHost, AgentInbox, Agents, Processes, Response, State, TabLocation, Terminals,
     TimelineStore, Windows,
 };
 use boo_core::orchestrator_events::EventLog;
+use boo_core::settings::AgentRecoveryMode;
 use boo_core::Id;
 use boo_ipc::server::{error_reply, ok_reply};
 use boo_ipc::{Message, MessageExt};
@@ -56,11 +58,31 @@ pub struct AgentRuntime {
     last_start: Instant,
     /// Callers to show again once their new task has started (Swift's `returnToCaller`).
     returns: Vec<PendingReturn>,
+    /// Restored agents whose resume command waits for their shell.
+    resuming: Vec<PendingResume>,
+    /// Restored agents that have not reported yet: kept in the saved session.
+    carried: HashMap<Id, Value>,
 }
 
 /// The tab a handoff comes from: `tab_id`, else the caller.
 fn handoff_source(host: &Host<'_>, message: &Message) -> Option<Id> {
     message.str("tab_id").and_then(|raw| raw.parse::<Id>().ok()).or_else(|| host.caller(message))
+}
+
+/// How long a restored tab's shell is the foreground before its resume
+/// command is typed: time to draw the first prompt.
+const RESUME_SETTLE: Duration = Duration::from_millis(500);
+
+/// How long a resume waits for its shell before it is dropped.
+const RESUME_GIVE_UP: Duration = Duration::from_secs(60);
+
+/// A restored agent's resume command, waiting for its tab's shell.
+struct PendingResume {
+    tab: Id,
+    command: String,
+    queued: Instant,
+    /// When the shell was first seen in the foreground.
+    ready_at: Option<Instant>,
 }
 
 /// How long after a task opens its window goes back to the caller.
@@ -87,6 +109,8 @@ impl AgentRuntime {
             last_background: now,
             last_start: now,
             returns: Vec::new(),
+            resuming: Vec::new(),
+            carried: HashMap::new(),
         }
     }
 
@@ -106,11 +130,11 @@ impl AgentRuntime {
         message: &Message,
     ) -> Option<Message> {
         if cmd == HANDOFF {
-            let mut host = Host { state, frontend, events };
+            let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
             return Some(self.handoff(&mut host, message));
         }
         if cmd == HANDOFF_TARGETS {
-            let mut host = Host { state, frontend, events };
+            let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
             return Some(self.handoff_targets(&mut host, message));
         }
         if !AGENT_COMMANDS.contains(&cmd) {
@@ -122,7 +146,7 @@ impl AgentRuntime {
                 json.insert("tab_id".into(), to);
             }
         }
-        let mut host = Host { state, frontend, events };
+        let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
         let caller = host.caller(&json);
         if let Some(reference) = json.str("tab_id").map(str::to_string) {
             if reference.parse::<Id>().is_err() {
@@ -206,6 +230,7 @@ impl AgentRuntime {
     /// are due, then [`settle`](Self::settle)s. True when a terminal reported
     /// something or a tab closed, so a UI knows to redraw.
     pub fn tick(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events) -> bool {
+        self.queue_resumes(state);
         let reports = frontend.poll();
         let reported = !reports.is_empty();
         for event in reports {
@@ -227,6 +252,17 @@ impl AgentRuntime {
                 }
                 // Only a GUI keeps the clipboard; its frontend takes these out of `poll`.
                 TerminalEvent::Clipboard { .. } => {}
+                TerminalEvent::AgentStatus { tab, state: status, app, message } => {
+                    let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
+                    self.agents.inbox.handle_terminal_status(
+                        tab,
+                        &status,
+                        app.as_deref(),
+                        message.as_deref(),
+                        &mut host,
+                    );
+                    self.agents.sync(&mut host);
+                }
                 TerminalEvent::Exited { tab } => {
                     frontend.close_terminal(tab);
                     if state.tab_ids() == [tab] && frontend.last_tab_exited(tab) {
@@ -252,7 +288,78 @@ impl AgentRuntime {
             self.agents.check_starts(&mut host);
         }
         let returned = self.return_to_callers(state, events, now);
+        self.type_resumes(state, frontend, events, now);
+        self.sync_sessions(state);
         self.settle(state, frontend, events) || reported || returned
+    }
+
+    /// Takes the agents the loaded session had running and, unless Agent
+    /// recovery is off, queues each one's resume command for its tab (`ask`
+    /// resumes too: there is no prompt yet).
+    fn queue_resumes(&mut self, state: &mut AppState) {
+        let pending = state.take_pending_resumes();
+        if pending.is_empty() || state.settings.agent_recovery() == AgentRecoveryMode::Off {
+            return;
+        }
+        let queued = Instant::now();
+        for (agent, tab) in pending {
+            let kind = agent.get("kind").and_then(Value::as_str);
+            let session = agent.get("sessionID").and_then(Value::as_str);
+            let command = kind
+                .and_then(|kind| AgentKind::infer(kind, Some(kind)))
+                .zip(session)
+                .and_then(|(kind, session)| kind.resume_command(session));
+            self.carried.insert(tab, agent);
+            if let Some(command) = command {
+                self.resuming.push(PendingResume { tab, command, queued, ready_at: None });
+            }
+        }
+    }
+
+    /// Types each queued resume command once its tab's shell is the foreground
+    /// and has had [`RESUME_SETTLE`] to draw its prompt; gives up after
+    /// [`RESUME_GIVE_UP`] or when the tab closed.
+    fn type_resumes(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events, now: Instant) {
+        if self.resuming.is_empty() {
+            return;
+        }
+        let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
+        self.resuming.retain_mut(|resume| {
+            if host.locate(resume.tab).is_none() || now.duration_since(resume.queued) > RESUME_GIVE_UP {
+                return false;
+            }
+            if host.at_shell(resume.tab) != Some(true) {
+                return true;
+            }
+            let ready = *resume.ready_at.get_or_insert(now);
+            if now.duration_since(ready) < RESUME_SETTLE {
+                return true;
+            }
+            !host.type_text(resume.tab, &resume.command)
+        });
+    }
+
+    /// Hands the model each agent's session id for the next save.
+    fn sync_sessions(&mut self, state: &mut AppState) {
+        let mut sessions: HashMap<Id, Value> = self
+            .agents
+            .inbox
+            .items
+            .values()
+            .filter_map(|item| {
+                let id = item.session_id.as_ref()?;
+                Some((item.tab_id, json!({"kind": item.agent, "sessionID": id})))
+            })
+            .collect();
+        // A resumed agent counts until it reports itself, or its tab is gone.
+        self.carried.retain(|tab, agent| {
+            if sessions.contains_key(tab) || state.locate_tab(*tab).is_none() {
+                return false;
+            }
+            sessions.insert(*tab, agent.clone());
+            true
+        });
+        state.set_agent_sessions(sessions);
     }
 
     /// After a task opened `task_workspace`, shows `caller`'s workspace again
@@ -428,9 +535,11 @@ impl Terminals for Host<'_> {
     }
 
     fn at_shell(&self, tab: Id) -> Option<bool> {
-        let foreground = self.frontend.foreground_pid(tab)?;
-        let shell = self.frontend.shell_pid(tab)?;
-        Some(foreground == shell)
+        self.frontend.at_shell(tab)
+    }
+
+    fn is_remote(&self, tab: Id) -> bool {
+        self.frontend.is_remote(tab)
     }
 }
 
@@ -473,6 +582,7 @@ impl Windows for Host<'_> {
             self.events.workspace_switched(location.workspace_id);
         }
         let workspace = &mut window.workspaces[workspace_index];
+        workspace.raise_floating(location.pane_id);
         if workspace.active_pane_id() != location.pane_id {
             workspace.set_active_pane_id(location.pane_id);
             self.events.focus_changed(location.pane_id);

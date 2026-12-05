@@ -1,0 +1,299 @@
+//! The app's side: one connection to the daemon shared by all terminals.
+
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::proto::{read_msg, write_input, write_msg, Entry, Info, Msg, SpawnReq, MAJOR, MINOR};
+
+/// How long a request waits for the daemon's answer.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Events a subscribed terminal may have pending. A consumer further behind
+/// makes the connection's reader wait, which in turn lets the daemon resync
+/// this client instead of queueing without bound.
+const SUB_QUEUE: usize = 1024;
+
+/// What a subscribed terminal delivers, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Output(Vec<u8>),
+    Exited {
+        code: u32,
+        signal: Option<String>,
+    },
+    /// The daemon went away; nothing more arrives.
+    Disconnected,
+}
+
+type Subs = Arc<Mutex<HashMap<String, SyncSender<Event>>>>;
+type Replays = Arc<Mutex<HashMap<String, Sender<Result<Vec<u8>, String>>>>>;
+
+struct Inner {
+    writer: Mutex<UnixStream>,
+    subs: Subs,
+    /// Attaches waiting for their replay.
+    replays: Replays,
+    /// Replies to requests; held for the whole request so answers cannot mix.
+    replies: Mutex<Receiver<Msg>>,
+    alive: AtomicBool,
+}
+
+/// A connection to the daemon. Cheap to clone; all clones share it.
+#[derive(Clone)]
+pub struct Client {
+    inner: Arc<Inner>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Client {
+    /// Connects to the daemon on `socket` and shakes hands.
+    pub fn connect(socket: &Path) -> io::Result<Client> {
+        let stream = UnixStream::connect(socket)?;
+        let mut writer = stream.try_clone()?;
+        let mut reader = stream;
+        reader.set_read_timeout(Some(REPLY_TIMEOUT))?;
+        write_msg(&mut writer, &Msg::Hello { major: MAJOR, minor: MINOR })?;
+        match read_msg(&mut reader)? {
+            Some(Msg::HelloOk { major, .. }) if major == MAJOR => {}
+            Some(Msg::Error { message, .. }) => return Err(io::Error::other(message)),
+            _ => return Err(io::Error::other("bad handshake")),
+        }
+        reader.set_read_timeout(None)?;
+
+        let subs: Subs = Arc::new(Mutex::new(HashMap::new()));
+        let replays: Replays = Arc::new(Mutex::new(HashMap::new()));
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let inner = Arc::new(Inner {
+            writer: Mutex::new(writer),
+            subs: Arc::clone(&subs),
+            replays: Arc::clone(&replays),
+            replies: Mutex::new(reply_rx),
+            alive: AtomicBool::new(true),
+        });
+        let state = Arc::clone(&inner);
+        thread::Builder::new().name("ptyd-client".into()).spawn(move || {
+            while let Ok(Some(msg)) = read_msg(&mut reader) {
+                route(&subs, &replays, &reply_tx, msg);
+            }
+            state.alive.store(false, Ordering::Release);
+            lock(&replays).clear();
+            for (_, tx) in lock(&subs).drain() {
+                // A full queue is not waited for: dropping the sender ends the feed too.
+                let _ = tx.try_send(Event::Disconnected);
+            }
+            // Unblock a request waiting for an answer that will not come.
+            drop(reply_tx);
+        })?;
+        Ok(Client { inner })
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.inner.alive.load(Ordering::Acquire)
+    }
+
+    fn send(&self, msg: &Msg) -> io::Result<()> {
+        self.send_with(|writer| write_msg(writer, msg))
+    }
+
+    fn send_with(&self, write: impl FnOnce(&mut UnixStream) -> io::Result<()>) -> io::Result<()> {
+        if !self.is_alive() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let mut writer = lock(&self.inner.writer);
+        write(&mut writer).and_then(|()| writer.flush())
+    }
+
+    fn request(&self, msg: &Msg, timeout: Duration) -> io::Result<Msg> {
+        let replies = lock(&self.inner.replies);
+        while replies.try_recv().is_ok() {}
+        self.send(msg)?;
+        match replies.recv_timeout(timeout) {
+            Ok(Msg::Error { message, .. }) => Err(io::Error::other(message)),
+            Ok(reply) => Ok(reply),
+            Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
+            Err(RecvTimeoutError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+
+    /// Starts a terminal; returns the child's pid.
+    pub fn spawn(&self, req: &SpawnReq) -> io::Result<u32> {
+        match self.request(&Msg::Spawn(req.clone()), REPLY_TIMEOUT)? {
+            Msg::Spawned { pid, .. } => Ok(pid),
+            _ => Err(io::Error::other("unexpected reply")),
+        }
+    }
+
+    /// Subscribes to terminal `id` (resizing it to `cols` x `rows` first when
+    /// both are non-zero). Returns the replay of its recent output and the
+    /// live events after it.
+    pub fn attach(&self, id: &str, cols: u16, rows: u16) -> io::Result<(Vec<u8>, Receiver<Event>)> {
+        let (tx, rx) = mpsc::sync_channel(SUB_QUEUE);
+        let (first_tx, first_rx) = mpsc::channel();
+        // The replay is routed on its own, so the subscriber sees only live events.
+        lock(&self.inner.subs).insert(id.to_string(), tx);
+        lock(&self.inner.replays).insert(id.to_string(), first_tx);
+        let sent = self.send(&Msg::Attach { id: id.to_string(), cols, rows });
+        let first = sent.and_then(|()| match first_rx.recv_timeout(REPLY_TIMEOUT) {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(message)) => Err(io::Error::other(message)),
+            Err(_) => Err(io::ErrorKind::TimedOut.into()),
+        });
+        lock(&self.inner.replays).remove(id);
+        match first {
+            Ok(bytes) => Ok((bytes, rx)),
+            Err(e) => {
+                lock(&self.inner.subs).remove(id);
+                Err(e)
+            }
+        }
+    }
+
+    /// Stops the events of `id`; the terminal keeps running.
+    pub fn detach(&self, id: &str) {
+        lock(&self.inner.subs).remove(id);
+        let _ = self.send(&Msg::Detach { id: id.to_string() });
+    }
+
+    pub fn input(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+        self.send_with(|writer| write_input(writer, id, bytes))
+    }
+
+    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> io::Result<()> {
+        self.send(&Msg::Resize { id: id.to_string(), cols, rows })
+    }
+
+    /// Signals the terminal's program (0 means SIGHUP) and has the daemon
+    /// forget the terminal once it exits.
+    pub fn kill(&self, id: &str, signal: i32) -> io::Result<()> {
+        self.send(&Msg::Kill { id: id.to_string(), signal })
+    }
+
+    pub fn list(&self) -> io::Result<Vec<Entry>> {
+        self.list_within(REPLY_TIMEOUT)
+    }
+
+    /// [`Client::list`] that gives up after `timeout`: for callers on a path a person waits on.
+    pub fn list_within(&self, timeout: Duration) -> io::Result<Vec<Entry>> {
+        match self.request(&Msg::List, timeout)? {
+            Msg::Listing(entries) => Ok(entries),
+            _ => Err(io::Error::other("unexpected reply")),
+        }
+    }
+
+    /// Foreground process, its directory and the echo flag of terminal `id`.
+    pub fn query(&self, id: &str) -> io::Result<Info> {
+        match self.request(&Msg::Query { id: id.to_string() }, Duration::from_secs(1))? {
+            Msg::Info(info) => Ok(info),
+            _ => Err(io::Error::other("unexpected reply")),
+        }
+    }
+
+    pub fn ping(&self) -> io::Result<()> {
+        self.request(&Msg::Ping, REPLY_TIMEOUT).map(|_| ())
+    }
+
+    /// Ends the daemon and every terminal.
+    pub fn shutdown(&self) -> io::Result<()> {
+        self.send(&Msg::Shutdown)
+    }
+}
+
+fn route(subs: &Subs, replays: &Replays, replies: &Sender<Msg>, msg: Msg) {
+    match msg {
+        Msg::Replay { id, bytes } => {
+            if let Some(tx) = lock(replays).remove(&id) {
+                let _ = tx.send(Ok(bytes));
+            }
+        }
+        // The sender is cloned out so a full queue blocks only this reader, never the subscriptions lock.
+        Msg::Output { id, bytes } => {
+            let tx = lock(subs).get(&id).cloned();
+            if let Some(tx) = tx {
+                let _ = tx.send(Event::Output(bytes));
+            }
+        }
+        Msg::Exited { id, code, signal } => {
+            let tx = lock(subs).get(&id).cloned();
+            if let Some(tx) = tx {
+                let _ = tx.send(Event::Exited { code, signal });
+            }
+        }
+        Msg::Error { id: Some(id), message } => {
+            // An attach that failed answers through its slot; any other error is a reply.
+            if let Some(tx) = lock(replays).remove(&id) {
+                let _ = tx.send(Err(message));
+            } else {
+                let _ = replies.send(Msg::Error { id: Some(id), message });
+            }
+        }
+        other => {
+            let _ = replies.send(other);
+        }
+    }
+}
+
+/// Connects to the daemon on `socket`, starting `daemon_exe` first when none
+/// answers. The daemon is detached into its own session so it outlives the
+/// caller; waits up to `wait` for the socket.
+pub fn connect_or_start(socket: &Path, daemon_exe: &Path, wait: Duration) -> io::Result<Client> {
+    connect_or_start_idle(socket, daemon_exe, wait, None)
+}
+
+/// [`connect_or_start`] with the daemon's idle timeout set to `idle` (when given):
+/// how long it lives with no terminal and no client.
+pub fn connect_or_start_idle(
+    socket: &Path,
+    daemon_exe: &Path,
+    wait: Duration,
+    idle: Option<Duration>,
+) -> io::Result<Client> {
+    if let Ok(client) = Client::connect(socket) {
+        return Ok(client);
+    }
+    let mut cmd = Command::new(daemon_exe);
+    cmd.arg("--socket").arg(socket);
+    if let Some(idle) = idle {
+        cmd.arg("--idle").arg(idle.as_secs().to_string());
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe and runs in the forked child only.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now() + wait;
+    let mut last = io::Error::from(io::ErrorKind::TimedOut);
+    while Instant::now() < deadline {
+        match Client::connect(socket) {
+            Ok(client) => {
+                // Reap the launcher if it already left (a second daemon loses the bind race and exits).
+                let _ = child.try_wait();
+                return Ok(client);
+            }
+            Err(e) => last = e,
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            // It exited: either another daemon won the race (connect then works) or it failed.
+            if let Ok(client) = Client::connect(socket) {
+                return Ok(client);
+            }
+            return Err(io::Error::other(format!("boo-ptyd exited early: {status}")));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    Err(last)
+}

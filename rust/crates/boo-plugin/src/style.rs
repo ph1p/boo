@@ -15,6 +15,8 @@
 //!   tokens ([`crate::Theme::of`]), with one hover, press, focus and
 //!   disabled treatment.
 //! - [`Scale`]: the interface size (Small, Medium, Large).
+//! - [`crate::ui`]: the sidebar widgets built on these, and their rules
+//!   ([`crate::ui::Header`]: every panel opens with one).
 //!
 //! # Interface size
 //!
@@ -328,6 +330,16 @@ impl Size {
     /// The most of the sidebar height its workspace section takes, as a
     /// fraction; longer lists scroll.
     pub const SIDEBAR_WORKSPACES_SHARE: f32 = 0.4;
+    /// A two-line row: a name over a muted caption (bookmarks).
+    pub const ROW_TWO_LINE: f32 = 40.0;
+    /// A sparkline chart's height.
+    pub const SPARKLINE: f32 = 28.0;
+    /// A usage bar's height.
+    pub const BAR: f32 = 6.0;
+    /// A chart line's stroke width.
+    pub const CHART_STROKE: f32 = 1.5;
+    /// A hairline: card borders and thin rules.
+    pub const HAIRLINE: f32 = 1.0;
 }
 
 /// Durations of chrome animations, in seconds.
@@ -387,6 +399,52 @@ impl Radius {
     /// `radius` on every corner.
     pub fn corners(radius: f32) -> CornerRadius {
         CornerRadius::same(radius as u8)
+    }
+}
+
+/// Fonts the user picked in settings for the sidebar and the code editor.
+/// The host sets them each frame; plugins read them. None keeps the default
+/// of the role.
+pub struct UserFont;
+
+#[derive(Clone, PartialEq)]
+struct SidebarOverride(Option<FontId>);
+
+#[derive(Clone, PartialEq)]
+struct EditorOverride(Option<FontId>);
+
+impl UserFont {
+    /// Sets the sidebar font; writes only when it changed.
+    pub fn set_sidebar(ctx: &egui::Context, font: Option<FontId>) {
+        let new = SidebarOverride(font);
+        if ctx.data(|d| d.get_temp::<SidebarOverride>(egui::Id::NULL)).as_ref() != Some(&new) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, new));
+        }
+    }
+
+    /// Sets the editor font; writes only when it changed.
+    pub fn set_editor(ctx: &egui::Context, font: Option<FontId>) {
+        let new = EditorOverride(font);
+        if ctx.data(|d| d.get_temp::<EditorOverride>(egui::Id::NULL)).as_ref() != Some(&new) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, new));
+        }
+    }
+
+    /// The font of sidebar rows: the user's, else the body font.
+    pub fn sidebar(ctx: &egui::Context) -> FontId {
+        ctx.data(|d| d.get_temp::<SidebarOverride>(egui::Id::NULL))
+            .and_then(|o| o.0)
+            .unwrap_or_else(|| Type::Body.font())
+    }
+
+    /// `text` in the sidebar font (see [`UserFont::sidebar`]); add a color with `.color(...)`.
+    pub fn sidebar_text(ctx: &egui::Context, text: impl Into<String>) -> RichText {
+        RichText::new(text).font(Self::sidebar(ctx))
+    }
+
+    /// The font of the code editor: the user's, else `default`.
+    pub fn editor(ctx: &egui::Context, default: FontId) -> FontId {
+        ctx.data(|d| d.get_temp::<EditorOverride>(egui::Id::NULL)).and_then(|o| o.0).unwrap_or(default)
     }
 }
 

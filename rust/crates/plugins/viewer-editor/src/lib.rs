@@ -1,8 +1,12 @@
-//! Text editor content viewer: line numbers, syntax colors, find, save with
-//! Primary+S, and reload when the file changes on disk.
+//! Text editor content viewer: line numbers, tree-sitter syntax colors,
+//! multiple cursors, find and replace, save with Primary+S, and reload when
+//! the file changes on disk.
 
+mod commands;
 mod document;
 mod highlight;
+mod search;
+mod selection;
 mod view;
 
 use std::collections::HashMap;
@@ -10,8 +14,7 @@ use std::collections::HashMap;
 use boo_plugin::{ContentState, ContentType, ContentViewer, Id, PluginContext, Registry};
 
 pub use document::{find_all, line_column, load, Document, Loaded, MAX_EDIT_BYTES};
-pub use highlight::{language_for, tokenize, Language, Token};
-
+pub use highlight::{highlight, language_for, Kind, Language, Span};
 /// Adds this crate's contributions to `registry`.
 pub fn register(registry: &mut Registry) {
     registry.add_viewer(EditorViewer::default());

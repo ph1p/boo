@@ -37,6 +37,8 @@ struct Popup {
     opened: u64,
     /// The screen rects the levels took last frame, for click-outside.
     rects: Vec<Rect>,
+    /// The least width of the root level: the button it hangs from.
+    min_width: f32,
 }
 
 impl Popup {
@@ -83,6 +85,7 @@ pub fn open(ctx: &Context, request: MenuRequest) {
         levels: vec![Level { path: Vec::new(), pos: request.pos, cursor: None }],
         opened: ctx.cumulative_frame_nr(),
         rects: Vec::new(),
+        min_width: request.anchor.map_or(0.0, |a| a.width()),
     };
     ctx.data_mut(|d| d.insert_temp(state_id(viewport), popup));
     ctx.request_repaint_of(viewport);
@@ -91,7 +94,9 @@ pub fn open(ctx: &Context, request: MenuRequest) {
 /// Whether a menu is open in the current window: the host keeps keys from
 /// the terminal meanwhile.
 pub fn is_open(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<Popup>(state_id(ctx.viewport_id())).is_some())
+    // Outside the closure: `data` holds the context lock.
+    let id = state_id(ctx.viewport_id());
+    ctx.data(|d| d.get_temp::<Popup>(id).is_some())
 }
 
 /// Closes the current window's open menu without a choice.
@@ -118,6 +123,7 @@ pub fn draw(ctx: &Context) {
     while !closed && chosen.is_none() && level < popup.levels.len() {
         let entries = popup.entries(&popup.levels[level].path).to_vec();
         let width = menu_width(ctx, &entries);
+        let width = if level == 0 { width.max(popup.min_width) } else { width };
         let pos = popup.levels[level].pos;
         let area = Area::new(state_id(viewport).with(level))
             .order(Order::Foreground)
@@ -323,7 +329,7 @@ mod tests {
             .item(MenuItem::new("a", "A"))
             .separator()
             .submenu("More", ContextMenu::new().item(MenuItem::new("b", "B")));
-        MenuRequest { owner, menu, pos: Pos2::ZERO, viewport: ViewportId::ROOT }
+        MenuRequest { owner, menu, pos: Pos2::ZERO, anchor: None, viewport: ViewportId::ROOT }
     }
 
     #[test]
@@ -336,8 +342,14 @@ mod tests {
     #[test]
     fn nested_entries_resolve_by_path() {
         let req = request(Id::unique("o"));
-        let popup =
-            Popup { owner: req.owner, root: req.menu.entries, levels: Vec::new(), opened: 0, rects: Vec::new() };
+        let popup = Popup {
+            owner: req.owner,
+            root: req.menu.entries,
+            levels: Vec::new(),
+            opened: 0,
+            rects: Vec::new(),
+            min_width: 0.0,
+        };
         assert_eq!(popup.entries(&[]).len(), 3);
         assert!(matches!(&popup.entries(&[2])[0], MenuEntry::Item(i) if i.id == "b"));
         assert!(popup.entries(&[0]).is_empty());

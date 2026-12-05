@@ -1,10 +1,16 @@
-//! Go to: one picker for the window's workspaces and the files of the active
-//! folder. Cmd+P (Ctrl+Shift+G off macOS) opens it with a search field;
-//! workspaces come first, most recently used first, then the files recently
-//! opened here, then every file under the folder (listed off the UI thread,
-//! without git-ignored ones). Ctrl+Tab opens it without a search field and
-//! with workspaces only: it steps through them while Ctrl is held and shows
-//! the selected one when Ctrl is released.
+//! Go to Anything: one picker for the window's workspaces, agents, tabs,
+//! commands and the files of the active folder. Cmd+P (Ctrl+Shift+G off
+//! macOS) opens it with a search field; an empty query lists workspaces
+//! (most recently used first), agents (those needing attention first), the
+//! files recently opened here, then tabs, commands and every file under the
+//! folder (listed off the UI thread, without git-ignored ones). Typing ranks
+//! across all of them; a leading `>` (commands), `@` (agents), `#` (tabs) or
+//! `/` (files) narrows to one kind. Ctrl+Tab opens it without a search field
+//! and with workspaces only: it steps through them while Ctrl is held and
+//! shows the selected one when Ctrl is released.
+//!
+//! Plugin commands are not listed: the plugin host keeps its command list
+//! private, so only the app's own commands are.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,12 +22,12 @@ use boo_plugin::picker::walk::{self, Listing};
 use boo_plugin::picker::{self, Event, Hint, Item, Picker};
 use boo_plugin::poll::{self, Task};
 use boo_plugin::style::{Icon, Size};
-use boo_plugin::{files, Shortcut};
+use boo_plugin::{files, Command, Shortcut};
 use eframe::egui::{self, Color32};
 
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::keys::Action;
-use crate::workspaces::{rows_for, AgentRow};
+use crate::workspaces::{rows_for, AgentRow, WorkspaceInfo};
 
 /// How often a cycling switcher looks at Ctrl when no event wakes it.
 const CTRL_POLL: Duration = Duration::from_millis(50);
@@ -36,6 +42,23 @@ const RECENT_BOOST: i32 = 4;
 const WORKSPACES: &str = "Workspaces";
 const RECENT_SECTION: &str = "Recently Opened";
 const FILES: &str = "Files";
+const AGENTS: &str = "Agents";
+const TABS: &str = "Tabs";
+const COMMANDS: &str = "Commands";
+/// Lifts agents that wait for the user over other equal matches.
+const ATTENTION_BOOST: i32 = 8;
+/// The query prefixes that narrow the list to one kind. Each kind's items
+/// carry their prefix in their keywords, so the picker's own matcher does
+/// the filtering.
+const COMMAND_PREFIX: char = '>';
+const AGENT_PREFIX: char = '@';
+const TAB_PREFIX: char = '#';
+const FILE_PREFIX: char = '/';
+
+/// Keywords that make an item match its kind's query prefix.
+fn prefixed(prefix: char, text: &str) -> String {
+    format!("{prefix} {text}")
+}
 
 /// Workspace ids, most recently shown first. Pure: the part touches the shown
 /// workspace each frame.
@@ -146,6 +169,163 @@ enum Target {
     Workspace(Id),
     /// An absolute path.
     File(String),
+    /// A tab of a workspace's pane, by its place.
+    Tab {
+        workspace: Id,
+        pane: Id,
+        index: usize,
+    },
+    /// An agent's tab.
+    Agent(Id),
+    /// An app command id.
+    Command(String),
+}
+
+/// One tab of the window, as listed.
+#[derive(Clone, Debug, PartialEq)]
+struct TabEntry {
+    workspace: Id,
+    workspace_name: String,
+    pane: Id,
+    /// Place of the pane among the workspace's panes, from 1; `None` when
+    /// the workspace has one pane.
+    pane_number: Option<usize>,
+    /// "floating" or "minimised" for a pane outside the layout.
+    hidden: Option<&'static str>,
+    index: usize,
+    title: String,
+    kind: ContentType,
+}
+
+/// Every tab of every workspace of this window, workspaces in bar order,
+/// panes in split order.
+fn collect_tabs(cx: &Cx) -> Vec<TabEntry> {
+    cx.core.handler().with_state(|state| {
+        let mut out = Vec::new();
+        for info in &cx.model.workspaces {
+            let Some(ws) = state.windows.iter().flat_map(|w| w.workspaces.iter()).find(|w| w.id == info.id) else {
+                continue;
+            };
+            let leaves = ws.split_tree().leaf_ids();
+            // Tiled panes first, then floating and minimised ones. Choosing a
+            // minimised pane's tab restores it (`select_tab`).
+            let hidden_panes = ws.out_of_layout_ids();
+            for (place, pane_id) in leaves.iter().chain(&hidden_panes).enumerate() {
+                let hidden = if place < leaves.len() {
+                    None
+                } else if ws.is_floating(*pane_id) {
+                    Some("floating")
+                } else {
+                    Some("minimised")
+                };
+                let Some(pane) = ws.pane(*pane_id) else { continue };
+                for (index, tab) in pane.tabs().iter().enumerate() {
+                    let title = match tab.title() {
+                        "" => boo_core::path::last_path_component(tab.working_directory()).to_string(),
+                        title => title.to_string(),
+                    };
+                    out.push(TabEntry {
+                        workspace: info.id,
+                        workspace_name: info.name.clone(),
+                        pane: *pane_id,
+                        pane_number: (hidden.is_none() && leaves.len() > 1).then_some(place + 1),
+                        hidden,
+                        index,
+                        title: if title.is_empty() { "Tab".into() } else { title },
+                        kind: tab.state.content_type,
+                    });
+                }
+            }
+        }
+        out
+    })
+}
+
+fn tab_icon(kind: ContentType) -> Icon {
+    match kind {
+        ContentType::Terminal => Icon::SquareTerminal,
+        ContentType::Browser => Icon::Globe,
+        ContentType::Editor => Icon::FileCode,
+        ContentType::ImageViewer => Icon::FileImage,
+        ContentType::PdfViewer | ContentType::MarkdownPreview => Icon::FileText,
+        ContentType::CastPlayer | ContentType::VideoPlayer => Icon::Film,
+        ContentType::PluginView => Icon::Puzzle,
+    }
+}
+
+/// The tab items. Pure, for tests.
+fn tab_items(tabs: &[TabEntry]) -> Vec<(Target, Item)> {
+    tabs.iter()
+        .map(|tab| {
+            let place = match (tab.pane_number, tab.hidden) {
+                (_, Some(state)) => format!(" \u{00B7} {state} pane"),
+                (Some(n), None) => format!(" \u{00B7} pane {n}"),
+                (None, None) => String::new(),
+            };
+            let subtitle = format!("{}{place}", tab.workspace_name);
+            let item = Item::new(format!("t:{}:{}", tab.pane, tab.index), tab.title.clone())
+                .subtitle(subtitle.clone())
+                .keywords(prefixed(TAB_PREFIX, &format!("{} {subtitle}", tab.title)))
+                .icon(tab_icon(tab.kind))
+                .section(TABS);
+            (Target::Tab { workspace: tab.workspace, pane: tab.pane, index: tab.index }, item)
+        })
+        .collect()
+}
+
+/// The agent items, those waiting for the user first. `tint` colors a state.
+/// Pure, for tests.
+fn agent_items(
+    agents: &[AgentRow],
+    workspaces: &[WorkspaceInfo],
+    tint: impl Fn(State) -> Color32,
+) -> Vec<(Target, Item)> {
+    let mut rows: Vec<&AgentRow> = agents.iter().collect();
+    rows.sort_by_key(|row| !row.attention);
+    rows.into_iter()
+        .map(|row| {
+            let workspace = workspaces.iter().find(|ws| ws.tabs.contains(&row.tab)).map(|ws| ws.name.as_str());
+            let title = if row.name.is_empty() { row.handle.clone() } else { row.name.clone() };
+            let subtitle = match workspace {
+                Some(name) => format!("{} \u{00B7} {name}", row.handle),
+                None => row.handle.clone(),
+            };
+            let mut item = Item::new(format!("a:{}", row.tab), title.clone())
+                .subtitle(subtitle.clone())
+                .keywords(prefixed(AGENT_PREFIX, &format!("{title} {subtitle} {}", row.detail)))
+                .icon(Icon::Bot)
+                .detail(agent_label(row.state, 1))
+                .detail_tint(tint(row.state))
+                .section(AGENTS);
+            if row.attention {
+                item = item.boost(ATTENTION_BOOST);
+            }
+            (Target::Agent(row.tab), item)
+        })
+        .collect()
+}
+
+/// The command items, with their shortcuts as keycaps. The switcher's own
+/// command is left out. Pure, for tests.
+fn command_items(commands: &[Command], mac: bool) -> Vec<(Target, Item)> {
+    commands
+        .iter()
+        .filter(|command| command.id != "app.quick_switcher")
+        .map(|command| {
+            let menu = command.menu.clone().unwrap_or_default();
+            let mut item = Item::new(format!("c:{}", command.id), command.title.clone())
+                .subtitle(menu.clone())
+                .keywords(prefixed(COMMAND_PREFIX, &format!("{} {menu}", command.title)))
+                .icon(Icon::Command)
+                .disabled(!command.enabled)
+                .section(COMMANDS);
+            let label = command.shortcut.as_deref().and_then(Shortcut::parse).map(|s| s.label(mac));
+            if let Some(label) = label {
+                item = item.shortcut(&label);
+            }
+            (Target::Command(command.id.clone()), item)
+        })
+        .collect()
 }
 
 /// The file items: the recently opened ones first, then the listing's
@@ -166,6 +346,7 @@ fn file_items(listing: Option<&Listing>, recent: &[String], home: Option<&str>) 
         let item = Item::new(format!("f:{path}"), name)
             .subtitle(folder)
             .match_subtitle()
+            .keywords(prefixed(FILE_PREFIX, path))
             .icon(file_icon(name))
             .section(RECENT_SECTION)
             .boost(RECENT_BOOST + (RECENT_FILES - rank.min(RECENT_FILES)) as i32 / 4);
@@ -182,6 +363,7 @@ fn file_items(listing: Option<&Listing>, recent: &[String], home: Option<&str>) 
             let item = Item::new(format!("f:{path}"), name)
                 .subtitle(dir)
                 .match_subtitle()
+                .keywords(prefixed(FILE_PREFIX, rel))
                 .icon(file_icon(name))
                 .section(FILES);
             out.push((Target::File(path), item));
@@ -240,6 +422,8 @@ pub struct QuickSwitcher {
     /// Files opened from here, most recent first (absolute paths).
     recent: Vec<String>,
     home: Option<String>,
+    /// App and plugin commands, as the plugin host lists them.
+    commands: Vec<Command>,
 }
 
 impl Default for QuickSwitcher {
@@ -257,6 +441,7 @@ impl Default for QuickSwitcher {
             load: None,
             recent: Vec::new(),
             home: std::env::var("HOME").ok(),
+            commands: Vec::new(),
         }
     }
 }
@@ -278,10 +463,14 @@ impl QuickSwitcher {
         self.picker.search = mode == Mode::Search;
         self.picker.preview = None;
         if mode == Mode::Search {
-            self.picker.placeholder = "Go to workspace or file\u{2026}".into();
+            self.picker.placeholder = "Go to anything\u{2026}".into();
             self.picker.width = 24.0 * Size::ROW;
             self.picker.hints = vec![
                 Hint::new("\u{21B5}", "Open"),
+                Hint::new(
+                    format!("{COMMAND_PREFIX} {AGENT_PREFIX} {TAB_PREFIX} {FILE_PREFIX}"),
+                    "Commands Agents Tabs Files",
+                ),
                 Hint::new(picker::alt_enter_label(cx.model.mac), "Open Externally"),
                 Hint::new("Esc", "Close"),
             ];
@@ -345,14 +534,23 @@ impl QuickSwitcher {
             items.push(item);
         }
         if self.mode == Some(Mode::Search) {
-            for (target, item) in file_items(self.listing.as_ref(), &self.recent, self.home.as_deref()) {
+            // Section order is the empty query's order: files last, as
+            // there are thousands of them.
+            let (recent, listed): (Vec<_>, Vec<_>) =
+                file_items(self.listing.as_ref(), &self.recent, self.home.as_deref())
+                    .into_iter()
+                    .partition(|(_, item)| item.section == RECENT_SECTION);
+            let agents = agent_items(&cx.model.agents, &cx.model.workspaces, |state| t.agent_state(state));
+            let tabs = tab_items(&collect_tabs(cx));
+            let commands = command_items(&self.commands, cx.model.mac);
+            for (target, item) in agents.into_iter().chain(recent).chain(tabs).chain(commands).chain(listed) {
                 targets.push(target);
                 items.push(item);
             }
             self.picker.empty = if self.load.as_ref().is_some_and(Task::running) {
                 "Listing files\u{2026}".into()
             } else {
-                "No matching workspaces or files".into()
+                "Nothing matches".into()
             };
             self.picker.status = self.status();
         }
@@ -374,6 +572,19 @@ impl QuickSwitcher {
                 remember(&mut self.recent, &path);
                 vec![ChromeAction::Refresh]
             }
+            Some(Target::Tab { workspace, pane, index }) => {
+                let (workspace, pane, index) = (*workspace, *pane, *index);
+                let mut out = Vec::new();
+                match cx.model.workspaces.iter().position(|ws| ws.id == workspace) {
+                    Some(at) if Some(at) != cx.model.active => out.push(ChromeAction::Switch(at)),
+                    Some(_) => {}
+                    None => return out,
+                }
+                out.push(ChromeAction::SelectTab { pane, index });
+                out
+            }
+            Some(Target::Agent(tab)) => vec![ChromeAction::JumpTo(*tab)],
+            Some(Target::Command(id)) => vec![ChromeAction::Command(id.clone())],
             None => Vec::new(),
         }
     }
@@ -474,12 +685,13 @@ impl Part for QuickSwitcher {
         ui: &mut egui::Ui,
         _rect: egui::Rect,
         cx: &Cx,
-        _plugins: &mut crate::plugin_host::PluginHost,
+        plugins: &mut crate::plugin_host::PluginHost,
     ) -> Vec<ChromeAction> {
         if self.mode.is_none() {
             return Vec::new();
         }
         if std::mem::take(&mut self.dirty) {
+            self.commands = plugins.command_list().to_vec();
             self.rebuild(cx);
             if let Some(start) = self.start.take() {
                 self.picker.select(start);
@@ -642,5 +854,90 @@ mod tests {
         assert_eq!(tilde("/home/me/src", Some("/home/me")), "~/src");
         assert_eq!(tilde("/home/meow", Some("/home/me")), "/home/meow");
         assert_eq!(tilde("/x", None), "/x");
+    }
+
+    fn tab(ws: &str, title: &str, pane_number: Option<usize>) -> TabEntry {
+        TabEntry {
+            workspace: Id::new(),
+            workspace_name: ws.into(),
+            pane: Id::new(),
+            pane_number,
+            hidden: None,
+            index: 0,
+            title: title.into(),
+            kind: ContentType::Terminal,
+        }
+    }
+
+    fn agent(name: &str, handle: &str, state: State, attention: bool) -> AgentRow {
+        AgentRow { tab: Id::new(), handle: handle.into(), name: name.into(), state, attention, detail: String::new() }
+    }
+
+    fn items_of(rows: Vec<(Target, Item)>) -> Vec<Item> {
+        rows.into_iter().map(|(_, item)| item).collect()
+    }
+
+    fn titles(items: &[Item], query: &str) -> Vec<String> {
+        picker::filter(items, query, None).iter().map(|hit| items[hit.item].title.clone()).collect()
+    }
+
+    #[test]
+    fn tabs_show_their_workspace_and_pane() {
+        let rows = tab_items(&[tab("boo", "zsh", None), tab("boo", "tests", Some(2))]);
+        assert_eq!(rows[0].1.subtitle, "boo");
+        assert_eq!(rows[1].1.subtitle, "boo \u{00B7} pane 2");
+        assert_eq!(rows[1].1.section, TABS);
+    }
+
+    #[test]
+    fn agents_needing_attention_lead() {
+        let ws = WorkspaceInfo {
+            id: Id::new(),
+            name: "boo".into(),
+            color: None,
+            pinned: false,
+            branch: None,
+            panes: 1,
+            tabs: Vec::new(),
+            folder: String::new(),
+        };
+        let agents = [agent("calm", "t1", State::Working, false), agent("stuck", "t2", State::NeedsInput, true)];
+        let rows = agent_items(&agents, &[ws], |_| Color32::WHITE);
+        assert_eq!(rows[0].1.title, "stuck");
+        assert_eq!(rows[0].1.detail, "needs input");
+        assert_eq!(rows[0].0, Target::Agent(agents[1].tab));
+    }
+
+    #[test]
+    fn commands_carry_menu_and_shortcut() {
+        let commands = [
+            Command::new("app.new_tab", "New Tab").menu("File").shortcut("Ctrl+T"),
+            Command::new("app.quick_switcher", "Go to Anything..."),
+        ];
+        let rows = command_items(&commands, false);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.subtitle, "File");
+        assert_eq!(rows[0].1.keys, ["Ctrl", "T"]);
+        assert_eq!(rows[0].0, Target::Command("app.new_tab".into()));
+    }
+
+    #[test]
+    fn prefixes_narrow_to_one_kind() {
+        let mut rows = tab_items(&[tab("boo", "build", None)]);
+        rows.extend(agent_items(&[agent("builder", "t1", State::Working, false)], &[], |_| Color32::WHITE));
+        rows.extend(command_items(&[Command::new("app.build", "Build").menu("Run")], false));
+        rows.extend(file_items(Some(&listing()), &[], None));
+        let items = items_of(rows);
+        // Nothing but its own kind matches a prefix.
+        assert_eq!(titles(&items, "#"), ["build"]);
+        assert_eq!(titles(&items, "@"), ["builder"]);
+        assert_eq!(titles(&items, ">"), ["Build"]);
+        assert_eq!(titles(&items, "#bu"), ["build"]);
+        assert_eq!(titles(&items, "@bu"), ["builder"]);
+        assert_eq!(titles(&items, ">bu"), ["Build"]);
+        assert_eq!(titles(&items, "/main"), ["main.rs"]);
+        assert_eq!(titles(&items, "/Cargo"), ["Cargo.toml"]);
+        // Without a prefix the kinds mix.
+        assert!(titles(&items, "bu").len() >= 3);
     }
 }

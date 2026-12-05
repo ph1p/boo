@@ -319,7 +319,7 @@ impl MarkdownTab {
                 self.error = None;
                 self.start_load(ui.ctx());
             }
-            ui.label(Type::Caption.rich(&path).color(theme.muted));
+            ui.label(Type::Caption.rich(&path).color(theme.text_secondary));
         });
     }
 }
@@ -381,11 +381,16 @@ impl View<'_> {
                         egui::Align2::RIGHT_TOP,
                         glyph,
                         Type::Control.font(),
-                        theme.muted,
+                        theme.text_secondary,
                     );
                     ui.vertical(|ui| {
                         let done = matches!(marker, Marker::Task(true));
-                        self.spans(ui, spans, Type::Control, if done { theme.muted } else { theme.foreground });
+                        self.spans(
+                            ui,
+                            spans,
+                            Type::Control,
+                            if done { theme.text_secondary } else { theme.foreground },
+                        );
                     });
                 });
                 ui.add_space(Space::XS);
@@ -393,7 +398,7 @@ impl View<'_> {
             Block::Quote(spans) => {
                 let response = ui.horizontal_top(|ui| {
                     ui.add_space(Space::XL);
-                    ui.vertical(|ui| self.spans(ui, spans, Type::Control, theme.muted));
+                    ui.vertical(|ui| self.spans(ui, spans, Type::Control, theme.text_secondary));
                 });
                 let rect = response.response.rect;
                 ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
@@ -408,7 +413,7 @@ impl View<'_> {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(Type::Caption.rich(lang).color(theme.muted));
+                            ui.label(Type::Caption.rich(lang).color(theme.text_secondary));
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if kit::tool_button(ui, Icon::Copy, "Copy code").clicked() {
                                     self.actions.push(Action::Copy(text.clone()));
@@ -512,10 +517,10 @@ impl View<'_> {
             .or_insert_with(|| Picture::Loading(Task::spawn(Some(waker(&ctx)), move || decode_image(&path))));
         match picture {
             Picture::Loading(_) => {
-                ui.label(Type::Control.rich(format!("Loading {alt}…")).color(theme.muted));
+                ui.label(Type::Control.rich(format!("Loading {alt}…")).color(theme.text_secondary));
             }
             Picture::Failed(error) => {
-                ui.label(Type::Control.rich(format!("{} {alt}", Icon::Image.char())).color(theme.muted))
+                ui.label(Type::Control.rich(format!("{} {alt}", Icon::Image.char())).color(theme.text_secondary))
                     .on_hover_text(error.as_str());
             }
             Picture::Ready(texture) => {

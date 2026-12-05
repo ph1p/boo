@@ -130,6 +130,10 @@ pub fn visuals(c: &ChromeColors) -> Visuals {
         slider_trailing_fill: true,
         collapsing_header_frame: false,
         indent_has_left_vline: false,
+        // Binning renders each glyph at four fractional offsets, which blurs
+        // stems. Whole-pixel glyph origins stay crisp; hinting stays on, and the
+        // per-theme color transfer function of `base` is kept.
+        text_options: egui::epaint::TextOptions { subpixel_binning: false, ..base.text_options },
         ..base
     };
     visuals.selection.bg_fill = color32(c.accent.with_alpha(if c.is_dark { 0.38 } else { 0.28 }));

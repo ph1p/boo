@@ -81,6 +81,48 @@ impl Catalog {
         theme
     }
 
+    /// The catalog name `query` stands for, ignoring case and surrounding
+    /// blanks.
+    pub fn canonical_name(&self, query: &str) -> Option<String> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let names = self.names();
+        names
+            .iter()
+            .find(|n| n.as_str() == query)
+            .or_else(|| names.iter().find(|n| n.to_lowercase() == query.to_lowercase()))
+            .cloned()
+    }
+
+    /// Names containing `query` (case-insensitive), prefix matches first,
+    /// at most `limit`. An empty query lists from the start.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<String> {
+        let needle = query.trim().to_lowercase();
+        let names = self.names();
+        let (mut starts, mut contains) = (Vec::new(), Vec::new());
+        for name in &names {
+            let lower = name.to_lowercase();
+            if lower.starts_with(&needle) {
+                starts.push(name.clone());
+            } else if lower.contains(&needle) {
+                contains.push(name.clone());
+            }
+        }
+        starts.extend(contains);
+        starts.truncate(limit);
+        starts
+    }
+
+    /// The raw theme file text of catalog theme `name` (exact name).
+    pub fn file_text(&self, name: &str) -> Option<String> {
+        if self.source.is_none() || name.is_empty() || name.contains('/') || name.starts_with('.') {
+            return None;
+        }
+        self.text(name)
+    }
+
     fn text(&self, name: &str) -> Option<String> {
         match self.source.as_ref()? {
             Source::Directory(dir) => std::fs::read_to_string(dir.join(name)).ok(),
@@ -203,5 +245,22 @@ mod tests {
         let catalog = Catalog::new(None);
         assert!(catalog.names().is_empty());
         assert!(catalog.theme("Zeta Test").is_none());
+    }
+
+    #[test]
+    fn finds_names_ignoring_case_and_searches() {
+        let dir = scratch("search");
+        for name in ["Zeta Test", "Alpha Zed", "Beta"] {
+            std::fs::write(dir.join(name), ZETA).unwrap();
+        }
+        let catalog = Catalog::new(Some(Source::Directory(dir.clone())));
+        assert_eq!(catalog.canonical_name("zeta test").as_deref(), Some("Zeta Test"));
+        assert_eq!(catalog.canonical_name(" BETA "), Some("Beta".to_string()));
+        assert_eq!(catalog.canonical_name("missing"), None);
+        assert_eq!(catalog.canonical_name(""), None);
+        assert_eq!(catalog.search("ze", 10), vec!["Zeta Test".to_string(), "Alpha Zed".to_string()]);
+        assert_eq!(catalog.search("", 2).len(), 2);
+        assert!(catalog.file_text("../x").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

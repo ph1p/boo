@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use boo_plugin::egui::{self, Color32, RichText};
+use boo_plugin::menu::ActionMenu;
 use boo_plugin::poll::Waker;
 use boo_plugin::serde_json::Value;
 use boo_plugin::style::{ButtonSize, Icon, Select};
@@ -258,6 +259,7 @@ impl KubePlugin {
 }
 
 /// What a row's menu asked for.
+#[derive(Clone)]
 enum Do {
     Tab(String),
     Copy(String),
@@ -272,18 +274,30 @@ fn args(list: &[&str]) -> Vec<String> {
 }
 
 /// Describe, View YAML, Edit… and Copy Name.
-fn inspect_items(ui: &mut egui::Ui, k: &KubeCommand, target: &str, name: &str, out: &mut Option<Do>) {
-    if ui.button("Describe").clicked() {
-        *out = Some(Do::Tab(k.describe(target)));
+fn inspect_items(menu: &mut ActionMenu<Do>, k: &KubeCommand, target: &str, name: &str) {
+    menu.action("Describe", Do::Tab(k.describe(target)));
+    menu.action("View YAML", Do::Tab(k.yaml(target)));
+    menu.action("Edit…", Do::Tab(k.edit(target)));
+    menu.action("Copy Name", Do::Copy(name.to_string()));
+}
+
+/// Opens the native menu `build` fills when `row` is right-clicked, and
+/// stores the chosen action in `out`. Call it every frame for each row.
+fn row_menu(
+    ui: &egui::Ui,
+    row: &egui::Response,
+    key: (&str, &str),
+    out: &mut Option<Do>,
+    build: impl FnOnce(&mut ActionMenu<Do>),
+) {
+    let owner = egui::Id::unique(("kube.row_menu", key.0, key.1));
+    if row.secondary_clicked() {
+        let mut menu = ActionMenu::new();
+        build(&mut menu);
+        menu.show(ui.ctx(), owner);
     }
-    if ui.button("View YAML").clicked() {
-        *out = Some(Do::Tab(k.yaml(target)));
-    }
-    if ui.button("Edit…").clicked() {
-        *out = Some(Do::Tab(k.edit(target)));
-    }
-    if ui.button("Copy Name").clicked() {
-        *out = Some(Do::Copy(name.to_string()));
+    if let Some(pick) = ActionMenu::<Do>::take(ui.ctx(), owner) {
+        *out = Some(pick);
     }
 }
 
@@ -353,50 +367,43 @@ fn draw_section(
                 if row.double_clicked() {
                     *out = Some(Do::Tab(k.logs(&pod.name, None, false)));
                 }
-                row.context_menu(|ui| {
+                row_menu(ui, &row, ("pod", &pod.name), out, |menu| {
                     if pod.containers.len() > 1 {
-                        ui.menu_button("Exec Shell", |ui| {
+                        menu.submenu("Exec Shell", |m| {
                             for c in &pod.containers {
-                                if ui.button(c).clicked() {
-                                    *out = Some(Do::Tab(k.exec(&pod.name, Some(c))));
-                                }
+                                m.action(c.clone(), Do::Tab(k.exec(&pod.name, Some(c))));
                             }
                         });
-                        ui.menu_button("Follow Logs", |ui| {
+                        menu.submenu("Follow Logs", |m| {
                             for c in &pod.containers {
-                                if ui.button(c).clicked() {
-                                    *out = Some(Do::Tab(k.logs(&pod.name, Some(c), false)));
-                                }
+                                m.action(c.clone(), Do::Tab(k.logs(&pod.name, Some(c), false)));
                             }
                         });
                     } else {
-                        if ui.button("Exec Shell").clicked() {
-                            *out = Some(Do::Tab(k.exec(&pod.name, None)));
-                        }
-                        if ui.button("Follow Logs").clicked() {
-                            *out = Some(Do::Tab(k.logs(&pod.name, None, false)));
-                        }
+                        menu.action("Exec Shell", Do::Tab(k.exec(&pod.name, None)));
+                        menu.action("Follow Logs", Do::Tab(k.logs(&pod.name, None, false)));
                     }
                     for port in &pod.ports {
-                        if ui.button(format!("Port-Forward localhost:{} → {port}", model::local_port(*port))).clicked()
-                        {
-                            *out = Some(port_forward(k, &target, *port));
-                        }
+                        menu.action(
+                            format!("Port-Forward localhost:{} → {port}", model::local_port(*port)),
+                            port_forward(k, &target, *port),
+                        );
                     }
-                    if pod.restarts > 0 && ui.button("Previous Logs").clicked() {
-                        *out = Some(Do::Tab(k.logs(&pod.name, None, true)));
+                    if pod.restarts > 0 {
+                        menu.action("Previous Logs", Do::Tab(k.logs(&pod.name, None, true)));
                     }
-                    ui.separator();
-                    inspect_items(ui, k, &target, &pod.name, out);
-                    ui.separator();
-                    if ui.button("Delete Pod…").clicked() {
-                        *out = Some(Do::Confirm {
+                    menu.separator();
+                    inspect_items(menu, k, &target, &pod.name);
+                    menu.separator();
+                    menu.action(
+                        "Delete Pod…",
+                        Do::Confirm {
                             title: format!("Delete pod {}?", pod.name),
                             info: "A controller may recreate it.",
                             button: "Delete",
                             args: args(&["delete", "pod", &pod.name, "--wait=false"]),
-                        });
-                    }
+                        },
+                    );
                 });
             }
         }
@@ -410,24 +417,23 @@ fn draw_section(
                 if row.double_clicked() {
                     *out = Some(Do::Tab(k.logs(&target, None, false)));
                 }
-                row.context_menu(|ui| {
-                    if ui.button("Follow Logs").clicked() {
-                        *out = Some(Do::Tab(k.logs(&target, None, false)));
+                row_menu(ui, &row, ("workload", &w.name), out, |menu| {
+                    menu.action("Follow Logs", Do::Tab(k.logs(&target, None, false)));
+                    menu.separator();
+                    inspect_items(menu, k, &target, &w.name);
+                    menu.separator();
+                    if kind != KubeKind::DaemonSets {
+                        menu.action("Scale…", Do::Scale { target: target.clone(), replicas: w.replicas });
                     }
-                    ui.separator();
-                    inspect_items(ui, k, &target, &w.name, out);
-                    ui.separator();
-                    if kind != KubeKind::DaemonSets && ui.button("Scale…").clicked() {
-                        *out = Some(Do::Scale { target: target.clone(), replicas: w.replicas });
-                    }
-                    if ui.button("Rollout Restart…").clicked() {
-                        *out = Some(Do::Confirm {
+                    menu.action(
+                        "Rollout Restart…",
+                        Do::Confirm {
                             title: format!("Restart {target}?"),
                             info: "",
                             button: "Restart",
                             args: args(&["rollout", "restart", &target]),
-                        });
-                    }
+                        },
+                    );
                 });
             }
         }
@@ -450,21 +456,20 @@ fn draw_section(
                 if row.double_clicked() {
                     *out = Some(Do::Tab(k.logs(&target, None, false)));
                 }
-                row.context_menu(|ui| {
-                    if ui.button("Follow Logs").clicked() {
-                        *out = Some(Do::Tab(k.logs(&target, None, false)));
-                    }
-                    ui.separator();
-                    inspect_items(ui, k, &target, &job.name, out);
-                    ui.separator();
-                    if ui.button("Delete Job…").clicked() {
-                        *out = Some(Do::Confirm {
+                row_menu(ui, &row, ("job", &job.name), out, |menu| {
+                    menu.action("Follow Logs", Do::Tab(k.logs(&target, None, false)));
+                    menu.separator();
+                    inspect_items(menu, k, &target, &job.name);
+                    menu.separator();
+                    menu.action(
+                        "Delete Job…",
+                        Do::Confirm {
                             title: format!("Delete job {}?", job.name),
                             info: "Its pods are deleted too.",
                             button: "Delete",
                             args: args(&["delete", "job", &job.name, "--wait=false"]),
-                        });
-                    }
+                        },
+                    );
                 });
             }
         }
@@ -480,9 +485,10 @@ fn draw_section(
                 }
                 let color = if cron.suspended { theme.muted } else { theme.green };
                 let row = item_row(ui, theme, color, &cron.name, &subtitle, &age(&cron.last_schedule, now));
-                row.context_menu(|ui| {
-                    if ui.button("Run Now…").clicked() {
-                        *out = Some(Do::Confirm {
+                row_menu(ui, &row, ("cronjob", &cron.name), out, |menu| {
+                    menu.action(
+                        "Run Now…",
+                        Do::Confirm {
                             title: format!("Run cronjob {} now?", cron.name),
                             info: "",
                             button: "Run",
@@ -492,15 +498,13 @@ fn draw_section(
                                 &model::manual_job_name(&cron.name, now),
                                 &format!("--from=cronjob/{}", cron.name),
                             ]),
-                        });
-                    }
+                        },
+                    );
                     let (label, suspend) = if cron.suspended { ("Resume", false) } else { ("Suspend", true) };
-                    if ui.button(label).clicked() {
-                        let patch = format!("{{\"spec\":{{\"suspend\":{suspend}}}}}");
-                        *out = Some(Do::Run(args(&["patch", "cronjob", &cron.name, "--type=merge", "-p", &patch])));
-                    }
-                    ui.separator();
-                    inspect_items(ui, k, &target, &cron.name, out);
+                    let patch = format!("{{\"spec\":{{\"suspend\":{suspend}}}}}");
+                    menu.action(label, Do::Run(args(&["patch", "cronjob", &cron.name, "--type=merge", "-p", &patch])));
+                    menu.separator();
+                    inspect_items(menu, k, &target, &cron.name);
                 });
             }
         }
@@ -517,19 +521,17 @@ fn draw_section(
                         *out = Some(port_forward(k, &target, port.port));
                     }
                 }
-                row.context_menu(|ui| {
+                row_menu(ui, &row, ("service", &svc.name), out, |menu| {
                     if !svc.ports.is_empty() {
-                        ui.menu_button("Port-Forward", |ui| {
+                        menu.submenu("Port-Forward", |m| {
                             for port in &svc.ports {
                                 let label = format!("localhost:{} → {}", model::local_port(port.port), port.port);
-                                if ui.button(label).clicked() {
-                                    *out = Some(port_forward(k, &target, port.port));
-                                }
+                                m.action(label, port_forward(k, &target, port.port));
                             }
                         });
-                        ui.separator();
+                        menu.separator();
                     }
-                    inspect_items(ui, k, &target, &svc.name, out);
+                    inspect_items(menu, k, &target, &svc.name);
                 });
             }
         }
@@ -546,18 +548,16 @@ fn draw_section(
                         *out = Some(Do::Open(url));
                     }
                 }
-                row.context_menu(|ui| {
+                row_menu(ui, &row, ("ingress", &ing.name), out, |menu| {
                     for host in &ing.hosts {
                         if let Some(url) = ing.url(host) {
-                            if ui.button(format!("Open {host}")).clicked() {
-                                *out = Some(Do::Open(url));
-                            }
+                            menu.action(format!("Open {host}"), Do::Open(url));
                         }
                     }
                     if !ing.hosts.is_empty() {
-                        ui.separator();
+                        menu.separator();
                     }
-                    inspect_items(ui, k, &target, &ing.name, out);
+                    inspect_items(menu, k, &target, &ing.name);
                 });
             }
         }
@@ -588,31 +588,25 @@ impl Plugin for KubePlugin {
         self.poll_namespaces(cx.host.waker());
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+    /// Draws the pinned header with the context and namespace menus and the events button.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
         let waker = poll::waker(ui.ctx());
-        self.settle_actions(cx.host);
-        self.poll_config(Some(waker.clone()));
-        self.poll_namespaces(Some(waker.clone()));
-        self.poll_lists(Some(waker.clone()));
         let theme = cx.theme;
-
-        let Some(state) = self.state().cloned() else {
-            ui::empty(ui, theme, "Loading…");
-            return;
-        };
-        let Some(context) = state.context().map(String::from) else {
-            let text = if state.kubectl.is_none() { "kubectl not found" } else { "No current kube context" };
-            ui::empty(ui, theme, text);
-            return;
-        };
+        // The header shows in every state; the rest needs a context.
+        let ready = self.state().cloned().and_then(|s| Some((s.context()?.to_string(), s)));
+        let mut events = false;
+        ui::Header::new("Kubernetes").show(ui, theme, |bar| {
+            if ready.is_some() {
+                events = bar.button(Icon::ScrollText, "Watch events in a new tab").clicked();
+            }
+        });
+        let Some((context, state)) = ready else { return };
         let namespace = state.namespace().to_string();
         let k = self.command_builder();
 
-        // Header: context / namespace menus and the events button.
         let mut switch_context = None;
         let mut switch_namespace = None;
-        let mut events = false;
-        ui.horizontal(|ui| {
+        ui::toolbar(ui, |ui| {
             let mut picked = context.clone();
             let contexts = state.info.iter().flat_map(|i| &i.contexts).map(|name| (name.clone(), name.clone()));
             let mut select = Select::new("kube.context", &mut picked).options(contexts).size(ButtonSize::Sm);
@@ -627,7 +621,7 @@ impl Plugin for KubePlugin {
             if ui.add(select).on_hover_text(tip).changed() {
                 switch_context = Some(picked);
             }
-            ui.label(RichText::new("/").color(theme.muted));
+            ui.label(RichText::new("/").color(theme.text_secondary));
             let mut picked = namespace.clone();
             let mut names = self.namespaces.value().cloned().unwrap_or_default();
             if names.is_empty() {
@@ -639,9 +633,6 @@ impl Plugin for KubePlugin {
             if ui.add(select).on_hover_text("Switch namespace").changed() {
                 switch_namespace = Some(picked);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                events = ui::tool_button(ui, Icon::ScrollText, "Watch events in a new tab").clicked();
-            });
         });
         if let Some(name) = switch_context {
             self.use_context(&name, Some(waker.clone()));
@@ -652,6 +643,26 @@ impl Plugin for KubePlugin {
         if events {
             cx.host.new_tab(None, Some(&k.events()));
         }
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let waker = poll::waker(ui.ctx());
+        self.settle_actions(cx.host);
+        self.poll_config(Some(waker.clone()));
+        self.poll_namespaces(Some(waker.clone()));
+        self.poll_lists(Some(waker.clone()));
+        let theme = cx.theme;
+
+        let Some(state) = self.state().cloned() else {
+            ui::loading(ui, theme, "Loading…");
+            return;
+        };
+        if state.context().is_none() {
+            let text = if state.kubectl.is_none() { "kubectl not found" } else { "No current kube context" };
+            ui::empty(ui, theme, text);
+            return;
+        }
+        let k = self.command_builder();
 
         ui::search(ui, &mut self.filter, "Filter");
         if let Some(message) = state.error.clone() {
@@ -683,9 +694,11 @@ impl Plugin for KubePlugin {
                 continue;
             }
             match list {
-                None => ui::empty(ui, theme, "Loading…"),
+                None => ui::loading(ui, theme, "Loading…"),
                 Some(Err(e)) => ui::error(ui, theme, e),
-                Some(Ok(items)) if items.is_empty() => ui::empty(ui, theme, "None"),
+                Some(Ok(items)) if items.is_empty() => {
+                    ui::empty(ui, theme, &format!("No {}", kind.title().to_lowercase()))
+                }
                 Some(Ok(items)) => draw_section(ui, theme, kind, items, &self.filter, &k, &mut action),
             }
         }

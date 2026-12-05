@@ -44,6 +44,8 @@ ahash = { version = "0.8", default-features = false }
 alacritty_terminal = "0.26"
 # System font discovery by family name (profile font families); pure Rust.
 fontdb = "0.24"
+# Maps the system colour emoji font (Apple Color Emoji is ~180 MB) instead of reading it.
+memmap2 = "0.9"
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11", "clipboard"] }
 # Bundled monochrome Noto Emoji: plugin icons look the same on every OS.
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
@@ -64,11 +66,11 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 libc = "0.2"
 
 # macOS: the window material (an NSVisualEffectView behind the window), and
-# a window AppKit does not move on its own (`native::window::hold_still`).
+# a window AppKit does not move on its own (`native::window::hold_still`). NSString for the dock badge.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSAppearance", "NSApplication", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
 
 # The window material on Windows: Mica (Windows 11) or Acrylic (Windows 10).
 [target.'cfg(windows)'.dependencies]
@@ -105,7 +107,7 @@ tab-groups = []
 # The windowMaterial setting: a blurred, translucent window background
 # (NSVisualEffectView on macOS, Mica or Acrylic on Windows, plain
 # translucency on Linux where the compositor allows it).
-vibrancy = ["dep:objc2-foundation", "dep:window-vibrancy"]
+vibrancy = ["dep:window-vibrancy"]
 # Every plugin. A slim build: `--no-default-features --features git,viewer-editor`.
 all-plugins = ["windows", "agents", "file-tree", "bookmarks", "git", "docker", "kube", "system-info", "hosts", "notes", "snippets", "tasks", "onepassword", "remote-explorer", "viewer-editor", "viewer-markdown", "viewer-image", "viewer-media", "viewer-browser", "debug", "update"]
 windows = ["dep:boo-plugin-windows"]

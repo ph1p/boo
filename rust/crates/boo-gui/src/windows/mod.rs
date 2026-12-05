@@ -41,8 +41,8 @@ pub enum KeyRoute {
     /// The window or the app runs the action (close, cycle tabs, font size,
     /// attach, the quick terminal).
     Run(Action),
-    /// The window's terminal runs the action (clear, prompt jumps, copy
-    /// the last output).
+    /// The window's terminal runs the action (clear, scroll to top or bottom, prompt
+    /// jumps, copy the last output).
     View(Action),
     /// Encode the key for the terminal.
     Terminal,
@@ -66,12 +66,16 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::FontSmaller
         | Action::FontReset
         | Action::AttachPane
+        | Action::CloseWindow
         | Action::ToggleQuickTerminal
         | Action::ToggleSecureKeyboardEntry
         | Action::Welcome { .. } => KeyRoute::Run(action),
-        Action::ClearScreen | Action::ClearScrollback | Action::JumpToPrompt { .. } | Action::CopyLastOutput => {
-            KeyRoute::View(action)
-        }
+        Action::ClearScreen
+        | Action::ClearScrollback
+        | Action::JumpToPrompt { .. }
+        | Action::CopyLastOutput
+        | Action::ScrollToTop
+        | Action::ScrollToBottom => KeyRoute::View(action),
         Action::NewTab
         | Action::SplitRight
         | Action::SplitDown
@@ -85,6 +89,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::QuickSelect
         | Action::DetachPane
         | Action::QuickSwitcher
+        | Action::ToggleCheatsheet
         | Action::CycleWorkspaces { .. }
         | Action::MoveWorkspace { .. }
         | Action::ToggleFrameHud
@@ -97,6 +102,10 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::ClosePane
         | Action::ZoomPane
         | Action::EqualizeSplits
+        | Action::FloatPane
+        | Action::DockPane
+        | Action::MinimisePane
+        | Action::RestoreMinimised
         | Action::ToggleFullScreen
         | Action::NewWindow
         | Action::MoveWorkspaceToNewWindow
@@ -390,6 +399,9 @@ mod tests {
         // The window's own terminal clears, jumps and copies.
         assert_eq!(route(Some(Action::ClearScrollback)), KeyRoute::View(Action::ClearScrollback));
         assert_eq!(route(Some(Action::CopyLastOutput)), KeyRoute::View(Action::CopyLastOutput));
+        assert_eq!(route(Some(Action::ScrollToTop)), KeyRoute::View(Action::ScrollToTop));
+        assert_eq!(route(Some(Action::ScrollToBottom)), KeyRoute::View(Action::ScrollToBottom));
+        assert_eq!(route(Some(Action::CloseWindow)), KeyRoute::Run(Action::CloseWindow));
     }
 
     #[test]

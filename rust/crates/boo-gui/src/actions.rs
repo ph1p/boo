@@ -10,11 +10,12 @@ pub fn new_workspace(folder: &str) -> Workspace {
     Workspace::new(folder, SidebarWorkspaceState::default())
 }
 
-/// Every tab id, in layout order.
+/// Every tab id, in layout order, then those of floating and minimised panes.
 pub fn tab_ids(ws: &Workspace) -> Vec<Id> {
     ws.split_tree()
         .leaf_ids()
         .into_iter()
+        .chain(ws.out_of_layout_ids())
         .filter_map(|pane| ws.pane(pane))
         .flat_map(|pane| pane.tabs().iter().map(|tab| tab.id))
         .collect()

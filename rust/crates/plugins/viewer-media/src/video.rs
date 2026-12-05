@@ -86,7 +86,7 @@ impl VideoTab {
             kit::section(ui, &theme, "Video");
             egui::Grid::new(ui.make_persistent_id("video-info")).num_columns(2).show(ui, |ui| {
                 let mut row = |key: &str, value: String| {
-                    ui.label(Type::Body.rich(key).color(theme.muted));
+                    ui.label(Type::Body.rich(key).color(theme.text_secondary));
                     ui.label(value);
                     ui.end_row();
                 };
@@ -103,7 +103,7 @@ impl VideoTab {
             });
             ui.add_space(Space::MD);
             let note = "Boo does not play video inline yet. Open it in your default player.";
-            ui.label(Type::Caption.rich(note).color(theme.muted));
+            ui.label(Type::Caption.rich(note).color(theme.text_secondary));
         });
     }
 }

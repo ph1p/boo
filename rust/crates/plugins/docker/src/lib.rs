@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::{
-    Command, Host, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, SettingField, StatusItem, Task,
+    ui, Command, Host, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, SettingField, StatusItem, Task,
     TerminalContext, Tone,
 };
 
@@ -208,6 +208,16 @@ impl Plugin for DockerPlugin {
         self.drive();
     }
 
+    /// Pinned header: title, running-action status and refresh.
+    fn sidebar_header(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        let mut intents = Vec::new();
+        let running = self.running.as_ref().map(Action::label);
+        view::panel_header(ui, cx.theme, running.as_deref(), &mut intents);
+        for intent in intents {
+            self.handle(intent, cx);
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
         if self.waker.is_none() {
             self.waker = Some(poll::waker(ui.ctx()));
@@ -218,9 +228,7 @@ impl Plugin for DockerPlugin {
         let Some(snapshot) = self.snapshot.clone() else {
             match &self.connect_error {
                 Some(e) => view::disconnected(ui, cx.theme, e, &mut intents),
-                None => {
-                    ui.spinner();
-                }
+                None => ui::loading(ui, cx.theme, "Loading…"),
             }
             for intent in intents {
                 self.handle(intent, cx);
@@ -233,14 +241,12 @@ impl Plugin for DockerPlugin {
         let (projects, loose): (Vec<ComposeProject>, _) =
             model::group(&snapshot.containers, pinned.as_deref(), canonical);
         let busy = self.busy_projects();
-        let running = self.running.as_ref().map(Action::label);
         let error = self.last_error.clone();
         let panel = Panel {
             snapshot: &snapshot,
             projects: &projects,
             loose: &loose,
             busy_projects: &busy,
-            running: running.as_deref(),
             error: error.as_deref(),
             has_cli: self.has_cli(),
             now: now(),

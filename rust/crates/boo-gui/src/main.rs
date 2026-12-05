@@ -20,7 +20,8 @@ fn parse_args(paths: BooPaths) -> Result<Options, String> {
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--socket" => options.socket = Some(PathBuf::from(iter.next().ok_or("--socket needs a path")?)),
+            // Absolute: terminals get it as `BOO_SOCK`, and agent hooks run elsewhere.
+            "--socket" => options.socket = Some(absolute(iter.next().ok_or("--socket needs a path")?)?),
             "--session" => options.session = Some(PathBuf::from(iter.next().ok_or("--session needs a path")?)),
             "--save" => options.save = true,
             "--shell" => options.shell = Some(iter.next().ok_or("--shell needs a program")?),
@@ -29,6 +30,10 @@ fn parse_args(paths: BooPaths) -> Result<Options, String> {
         }
     }
     Ok(options)
+}
+
+fn absolute(path: String) -> Result<PathBuf, String> {
+    std::path::absolute(&path).map_err(|e| format!("--socket {path}: {e}"))
 }
 
 fn main() -> ExitCode {

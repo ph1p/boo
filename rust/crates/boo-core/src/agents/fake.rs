@@ -16,6 +16,8 @@ pub(crate) struct FakeHost {
     pub shells: BTreeMap<i32, BTreeSet<i32>>,
     pub terminals_open: bool,
     pub at_shell: Option<bool>,
+    /// Every tab runs on another machine.
+    pub remote: bool,
     pub screens: BTreeMap<Id, String>,
     pub recent: BTreeMap<Id, String>,
     pub tasks: BTreeMap<Id, String>,
@@ -41,6 +43,7 @@ impl Default for FakeHost {
             shells: BTreeMap::new(),
             terminals_open: true,
             at_shell: None,
+            remote: false,
             screens: BTreeMap::new(),
             recent: BTreeMap::new(),
             tasks: BTreeMap::new(),
@@ -117,6 +120,10 @@ impl Terminals for FakeHost {
 
     fn at_shell(&self, _tab: Id) -> Option<bool> {
         self.at_shell
+    }
+
+    fn is_remote(&self, _tab: Id) -> bool {
+        self.remote
     }
 }
 

@@ -41,6 +41,12 @@ pub struct SessionTab {
     /// The profile picked by hand for the tab.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_override: Option<String>,
+    /// The `boo-ptyd` terminal running the tab's shell, so a later start can reattach to it.
+    #[serde(rename = "terminalID", default, skip_serializing_if = "Option::is_none")]
+    pub terminal_id: Option<String>,
+    /// The SSH host whose `boo-ptyd` runs the tab (`terminalID` is a terminal of that server).
+    #[serde(rename = "remoteHost", default, skip_serializing_if = "Option::is_none")]
+    pub remote_host: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_visible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -82,6 +88,60 @@ pub struct SessionPane {
     pub extra: Map<String, Value>,
 }
 
+/// Where a floating pane sits: fractions (0 to 1) of the pane area.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionFloatRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// Split axis of a saved slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionAxis {
+    /// Side by side.
+    Horizontal,
+    /// Top and bottom.
+    Vertical,
+}
+
+/// Where a hidden pane sat in the split tree: it shared a split with the
+/// subtree made of `siblings`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSlot {
+    /// Leaves of the subtree it shared its split with.
+    pub siblings: Vec<Id>,
+    pub axis: SessionAxis,
+    /// Whether it was the first (left or top) child.
+    pub before: bool,
+    pub ratio: f64,
+}
+
+/// A pane folded away, with its tabs (flattened: older files hold a bare pane).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMinimisedPane {
+    #[serde(flatten)]
+    pub pane: SessionPane,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<SessionSlot>,
+}
+
+/// A pane floating above the layout, with its tabs. Lists keep z order,
+/// bottom first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFloatingPane {
+    pub pane: SessionPane,
+    pub rect: SessionFloatRect,
+    /// Where it sat in the split tree, for docking it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<SessionSlot>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionWorkspace {
@@ -102,6 +162,12 @@ pub struct SessionWorkspace {
     pub panes: Vec<SessionPane>,
     #[serde(rename = "activePaneID")]
     pub active_pane_id: Id,
+    /// Panes floating above the layout (not in `split_tree` or `panes`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub floating_panes: Vec<SessionFloatingPane>,
+    /// Panes folded away, in the order they were minimised.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub minimised_panes: Vec<SessionMinimisedPane>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_is_visible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,7 +180,11 @@ pub struct SessionWorkspace {
 
 impl SessionWorkspace {
     pub fn pane(&self, id: Id) -> Option<&SessionPane> {
-        self.panes.iter().find(|pane| pane.id == id)
+        self.panes
+            .iter()
+            .chain(self.floating_panes.iter().map(|floating| &floating.pane))
+            .chain(self.minimised_panes.iter().map(|minimised| &minimised.pane))
+            .find(|pane| pane.id == id)
     }
 }
 
@@ -297,8 +367,7 @@ pub fn default_path(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(path) = env("BOO_SESSION_FILE").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    let home = env("HOME").filter(|home| !home.is_empty()).or_else(|| env("USERPROFILE"))?;
-    Some(Path::new(&home).join(".boo").join("session.json"))
+    Some(crate::path::boo_dir(env)?.join("session.json"))
 }
 
 #[derive(Debug)]
@@ -363,6 +432,8 @@ mod tests {
                 extra: Map::new(),
             }],
             active_pane_id: pane,
+            floating_panes: Vec::new(),
+            minimised_panes: Vec::new(),
             sidebar_is_visible: None,
             sidebar_width: None,
             settings: None,

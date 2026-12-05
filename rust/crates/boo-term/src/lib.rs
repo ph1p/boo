@@ -1,10 +1,13 @@
 //! Terminal layer for Boo frontends: a cross-platform PTY ([`Pty`]), an
 //! `alacritty_terminal` emulator ([`Terminal`]) and a [`Session`] tying both.
 
+mod backend;
 mod pty;
 mod session;
 mod terminal;
 
+#[cfg(unix)]
+pub use backend::{connect_or_start, DaemonClient};
 pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{

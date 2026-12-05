@@ -1,6 +1,15 @@
 //! Path string helpers with Foundation's `NSString` semantics, so names and
 //! folders come out as the Swift app makes them.
 
+use std::path::{Path, PathBuf};
+
+/// `~/.boo`, from `HOME` (or `USERPROFILE`) in `env`; None when neither is set.
+pub fn boo_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |key: &str| env(key).filter(|value| !value.is_empty());
+    let home = set("HOME").or_else(|| set("USERPROFILE"))?;
+    Some(Path::new(&home).join(".boo"))
+}
+
 /// Last component: `/a/b/` gives `b`, `/` gives `/`, `` gives ``.
 pub fn last_path_component(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
@@ -83,7 +92,8 @@ pub fn file_url_path(url: &str) -> Option<String> {
     Some(if trimmed.is_empty() && decoded.starts_with('/') { "/".into() } else { trimmed.to_string() })
 }
 
-fn percent_decode(text: &str) -> String {
+/// Decodes `%XX` escapes (UTF-8, lossy); a malformed escape stays as written.
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

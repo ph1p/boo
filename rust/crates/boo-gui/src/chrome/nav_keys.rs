@@ -1,76 +1,37 @@
 //! Navigation shortcuts: windows, Undo Close, pane picking and cycling,
 //! focus history, tab and workspace stepping, bookmarks.
 //!
-//! Most sit on the "HUD" modifiers (Cmd+Opt on macOS, Ctrl+Shift+Alt
-//! elsewhere) with keys that stay put on QWERTZ: letters, digits by their
-//! physical key, arrows and Page Up/Down. Swift's Cmd+[ ] for focus history
-//! and Cmd+Opt+[ ] for panes need keys QWERTZ moves, so they become arrows
-//! and Page keys here.
+//! The keys live in the one keymap ([`crate::keymap`]); this is the slice of
+//! it the app routes through the navigation path. Most sit on the "HUD"
+//! modifiers (Cmd+Opt on macOS, Ctrl+Shift+Alt elsewhere) with keys that stay
+//! put on QWERTZ: letters, digits by their physical key, arrows and Page
+//! Up/Down.
 
 use eframe::egui::{Key, Modifiers};
 
 use crate::keys::Action;
 
-/// The digit `1..=9` a key stands for, by its physical key when known so
-/// layouts whose digit row needs Shift still match.
-fn digit(key: Key, physical: Option<Key>) -> Option<u8> {
-    let of = |key: Key| match key {
-        Key::Num1 => Some(1),
-        Key::Num2 => Some(2),
-        Key::Num3 => Some(3),
-        Key::Num4 => Some(4),
-        Key::Num5 => Some(5),
-        Key::Num6 => Some(6),
-        Key::Num7 => Some(7),
-        Key::Num8 => Some(8),
-        Key::Num9 => Some(9),
-        _ => None,
-    };
-    physical.and_then(of).or_else(|| of(key))
+/// Whether `action` is one the navigation path runs.
+fn is_nav(action: Action) -> bool {
+    matches!(
+        action,
+        Action::SelectTab(_)
+            | Action::UndoClose
+            | Action::PickPane
+            | Action::BookmarkFolder
+            | Action::ToggleOrchestrator
+            | Action::NewWindow
+            | Action::CyclePanes { .. }
+            | Action::FocusHistory { .. }
+            | Action::StepWorkspace { .. }
+            | Action::JumpToBookmark(_)
+            | Action::ToggleBroadcast
+    )
 }
 
 /// The navigation action a key press runs, if any.
 pub fn nav_shortcut(key: Key, physical: Option<Key>, mods: Modifiers, mac: bool) -> Option<Action> {
-    let hud = if mac {
-        mods.mac_cmd && mods.alt && !mods.ctrl && !mods.shift
-    } else {
-        mods.ctrl && mods.shift && mods.alt && !mods.mac_cmd
-    };
-    if hud {
-        if let Some(n) = digit(key, physical) {
-            return Some(Action::SelectTab(n));
-        }
-        return match key {
-            Key::Z => Some(Action::UndoClose),
-            Key::P => Some(Action::PickPane),
-            Key::B => Some(Action::BookmarkFolder),
-            Key::O => Some(Action::ToggleOrchestrator),
-            Key::N if !mac => Some(Action::NewWindow),
-            Key::PageDown => Some(Action::CyclePanes { back: false }),
-            Key::PageUp => Some(Action::CyclePanes { back: true }),
-            Key::ArrowLeft => Some(Action::FocusHistory { back: true }),
-            Key::ArrowRight => Some(Action::FocusHistory { back: false }),
-            _ => None,
-        };
-    }
-    // New Window: Cmd+N on macOS, as in Swift.
-    if mac && mods.mac_cmd && !mods.ctrl && !mods.alt && !mods.shift && key == Key::N {
-        return Some(Action::NewWindow);
-    }
-    // Next / previous workspace in sidebar order: Ctrl+Alt+Page Down/Up.
-    if mods.ctrl && mods.alt && !mods.shift && !mods.mac_cmd {
-        return match key {
-            Key::PageDown => Some(Action::StepWorkspace { back: false }),
-            Key::PageUp => Some(Action::StepWorkspace { back: true }),
-            _ => None,
-        };
-    }
-    // Jump to bookmark: Ctrl+1..9 on macOS (elsewhere Ctrl+digit switches
-    // workspaces).
-    if mac && mods.ctrl && !mods.mac_cmd && !mods.alt && !mods.shift {
-        return digit(key, physical).map(Action::JumpToBookmark);
-    }
-    None
+    crate::keymap::keymap_for(mac).resolve(key, physical, mods).filter(|action| is_nav(*action))
 }
 
 #[cfg(test)]
@@ -86,14 +47,24 @@ mod tests {
         let mac = mods(true, false, true, false);
         let other = mods(false, true, true, true);
         for (m, is_mac) in [(mac, true), (other, false)] {
-            assert_eq!(nav_shortcut(Key::Z, None, m, is_mac), Some(Action::UndoClose));
             assert_eq!(nav_shortcut(Key::P, None, m, is_mac), Some(Action::PickPane));
             assert_eq!(nav_shortcut(Key::PageUp, None, m, is_mac), Some(Action::CyclePanes { back: true }));
-            assert_eq!(nav_shortcut(Key::ArrowLeft, None, m, is_mac), Some(Action::FocusHistory { back: true }));
             assert_eq!(nav_shortcut(Key::B, None, m, is_mac), Some(Action::BookmarkFolder));
+            assert_eq!(nav_shortcut(Key::I, None, m, is_mac), Some(Action::ToggleBroadcast));
         }
+        // Undo Close: Cmd+Shift+T on macOS, Ctrl+Shift+Alt+Z elsewhere; Cmd+Opt+Z stays an alias.
+        assert_eq!(nav_shortcut(Key::T, None, mods(true, false, false, true), true), Some(Action::UndoClose));
+        assert_eq!(nav_shortcut(Key::Z, None, mac, true), Some(Action::UndoClose));
+        assert_eq!(nav_shortcut(Key::Z, None, other, false), Some(Action::UndoClose));
+        // Focus history sits on Cmd+Ctrl+Arrow on macOS, since Cmd+Opt+Arrow steps tabs.
+        assert_eq!(
+            nav_shortcut(Key::ArrowLeft, None, mods(true, true, false, false), true),
+            Some(Action::FocusHistory { back: true })
+        );
+        assert_eq!(nav_shortcut(Key::ArrowLeft, None, mac, true), None);
+        assert_eq!(nav_shortcut(Key::ArrowLeft, None, other, false), Some(Action::FocusHistory { back: true }));
         // Shift would be Cmd+Opt+Shift on macOS: no HUD key.
-        assert_eq!(nav_shortcut(Key::Z, None, mods(true, false, true, true), true), None);
+        assert_eq!(nav_shortcut(Key::P, None, mods(true, false, true, true), true), None);
     }
 
     #[test]
@@ -122,38 +93,46 @@ mod tests {
         assert_eq!(nav_shortcut(Key::Num2, Some(Key::Num2), ctrl, false), None);
     }
 
-    /// Nothing here shadows a key the main table already runs.
+    /// The navigation keys are the main keymap's: no chord is held twice.
     #[test]
     fn no_clash_with_the_key_table() {
-        let all = [
-            mods(true, false, true, false),
-            mods(false, true, true, true),
-            mods(true, false, false, false),
-            mods(false, true, true, false),
-            mods(false, true, false, false),
-        ];
-        let keys = [
-            Key::Z,
-            Key::P,
-            Key::B,
-            Key::O,
-            Key::N,
-            Key::PageDown,
-            Key::PageUp,
-            Key::ArrowLeft,
-            Key::ArrowRight,
-            Key::Num1,
-            Key::Num9,
-        ];
         for mac in [true, false] {
-            for m in all {
-                for key in keys {
-                    if nav_shortcut(key, Some(key), m, mac).is_some() {
-                        assert_eq!(crate::keys::shortcut(key, m, mac), None, "{key:?} {m:?} mac={mac}");
-                        assert_eq!(crate::keys::font_shortcut(key, Some(key), m, mac), None, "{key:?}");
-                        assert_eq!(crate::keys::workspace_shortcut(key, Some(key), m, mac), None, "{key:?}");
-                    }
-                }
+            assert_eq!(crate::keymap::conflicts(&crate::keymap::Keymap::defaults(mac)), vec![], "mac={mac}");
+        }
+    }
+
+    /// Plain Ctrl and Ctrl+Alt letters are the shell's (readline, AltGr) off
+    /// macOS: no command may take one, with or without the physical key.
+    #[test]
+    fn linux_readline_keys_stay_free() {
+        let readline = [
+            Key::A,
+            Key::B,
+            Key::D,
+            Key::E,
+            Key::F,
+            Key::H,
+            Key::K,
+            Key::L,
+            Key::N,
+            Key::P,
+            Key::R,
+            Key::T,
+            Key::U,
+            Key::W,
+            Key::Y,
+            Key::C,
+            Key::Z,
+            Key::Num1,
+            Key::Num5,
+        ];
+        let ctrl = mods(false, true, false, false);
+        let ctrl_alt = mods(false, true, true, false);
+        for key in readline {
+            for m in [ctrl, ctrl_alt] {
+                let resolved = crate::keymap::keymap_for(false).resolve(key, Some(key), m);
+                let allowed = matches!(resolved, Some(Action::SwitchWorkspace(_)));
+                assert!(resolved.is_none() || allowed, "{key:?} {m:?} -> {resolved:?}");
             }
         }
     }

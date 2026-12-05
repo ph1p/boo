@@ -17,10 +17,12 @@ use boo_core::agents::State;
 use boo_core::content::ContentType;
 use boo_core::pane::{Pane, TabGroup};
 use boo_core::Id;
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, PointerButton, Pos2, Sense, Shape, Stroke, Vec2};
 
 use super::edge_fade::EdgeFade;
+use super::key_hints::{self, Place};
 use super::{ChromeAction, Cx};
 use crate::actions;
 use crate::keys::Action;
@@ -242,7 +244,7 @@ impl TabBar for HorizontalTabBar {
         let more = egui::Rect::from_center_size(pos2(bar.right() - STRIP_PAD - BUTTON / 2.0, mid), Vec2::splat(BUTTON));
         let down = more.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
         let split = down.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
-        pane_buttons(ui, PaneButtons { right: split, down, more }, pane, cx, &mut actions);
+        pane_buttons(ui, PaneButtons { right: split, down, more }, pane, focused, cx, &mut actions);
 
         let items = strip_items(pane, GROUPS);
         let widths: Vec<(Id, f32)> = items
@@ -362,6 +364,9 @@ impl TabBar for HorizontalTabBar {
                     if rect.intersects(view) {
                         slots.push((index, rect));
                     }
+                    if focused && slid.intersects(view) {
+                        key_hints::register_tab(&ctx, slid.intersect(view), index, pane.tabs().len(), cx.model.mac);
+                    }
                     if !slid.intersects(view) {
                         continue;
                     }
@@ -388,6 +393,9 @@ impl TabBar for HorizontalTabBar {
         let after = (view.left() + layout.content - scroll.offset).min(view.right()) + PILL_GAP;
         let plus = egui::Rect::from_min_size(pos2(after, mid - BUTTON / 2.0), Vec2::splat(BUTTON));
         let response = ui.put(plus, icon_button(Icon::Plus, "New Tab"));
+        if focused {
+            key_hints::register_action(&ctx, plus, Action::NewTab, cx.model.mac, Place::Bottom);
+        }
         if response.clicked() {
             actions.push(ChromeAction::FocusPane(pane.id));
             actions.push(ChromeAction::Run(Action::NewTab));
@@ -429,7 +437,19 @@ struct PaneButtons {
 /// The pane's own buttons at the end of the bar: split right (a vertical
 /// divider), split down (a horizontal one), and a menu of the rest. Each
 /// acts on this pane, so it takes focus first.
-fn pane_buttons(ui: &mut egui::Ui, at: PaneButtons, pane: &Pane, cx: &Cx, actions: &mut Vec<ChromeAction>) {
+fn pane_buttons(
+    ui: &mut egui::Ui,
+    at: PaneButtons,
+    pane: &Pane,
+    focused: bool,
+    cx: &Cx,
+    actions: &mut Vec<ChromeAction>,
+) {
+    if focused {
+        let (ctx, mac) = (ui.ctx(), cx.model.mac);
+        key_hints::register_action(ctx, at.right, Action::SplitRight, mac, Place::Bottom);
+        key_hints::register_action(ctx, at.down, Action::SplitDown, mac, Place::Bottom);
+    }
     let run = |actions: &mut Vec<ChromeAction>, action: Action| {
         actions.push(ChromeAction::FocusPane(pane.id));
         actions.push(ChromeAction::Run(action));
@@ -441,38 +461,48 @@ fn pane_buttons(ui: &mut egui::Ui, at: PaneButtons, pane: &Pane, cx: &Cx, action
         run(actions, Action::SplitDown);
     }
     let response = ui.put(at.more, icon_button(Icon::Ellipsis, "More"));
-    egui::Popup::menu(&response).show(|ui| {
-        let mut item = |ui: &mut egui::Ui, label: &str, action: Action| {
-            if ui.add(egui::Button::new(Type::Body.rich(label))).clicked() {
-                run(actions, action);
-            }
+    let owner = egui::Id::unique(("boo.pane_more", pane.id));
+    if response.clicked() {
+        let mac = cx.model.mac;
+        let mut menu = ActionMenu::new();
+        let item = |menu: &mut ActionMenu<Action>, action: Action, icon: Icon| {
+            menu.add(super::pane_menu::entry(action, mac).icon(icon), action);
         };
-        item(ui, "New Tab", Action::NewTab);
-        ui.separator();
-        item(ui, "Split Right", Action::SplitRight);
-        item(ui, "Split Down", Action::SplitDown);
+        item(&mut menu, Action::NewTab, Icon::Plus);
+        menu.separator();
+        item(&mut menu, Action::SplitRight, Icon::Columns2);
+        item(&mut menu, Action::SplitDown, Icon::Rows2);
         #[cfg(feature = "detached-panes")]
-        item(ui, "Move to New Window", Action::DetachPane);
+        item(&mut menu, Action::DetachPane, Icon::AppWindow);
         if pane.active_tab().is_some() {
-            ui.separator();
-            item(ui, "Close Tab", Action::CloseTab);
+            menu.separator();
+            item(&mut menu, Action::CloseTab, Icon::X);
         }
-    });
-    let _ = cx;
+        menu.show_for(ui.ctx(), owner, &response);
+    }
+    if let Some(action) = ActionMenu::<Action>::take(ui.ctx(), owner) {
+        run(actions, action);
+    }
 }
 
 /// The chevron after an overflowing strip: a menu of every tab.
 fn overflow_menu(ui: &mut egui::Ui, rect: egui::Rect, pane: &Pane, actions: &mut Vec<ChromeAction>) {
     let response = ui.put(rect, icon_button(Icon::ChevronDown, "All Tabs"));
-    egui::Popup::menu(&response).show(|ui| {
+    let owner = egui::Id::unique(("boo.tab_overflow", pane.id));
+    if response.clicked() {
+        let mut menu = ActionMenu::new();
         for (index, tab) in pane.tabs().iter().enumerate() {
             let active = pane.active_tab_index() == Some(index);
-            let kind = if active { Type::BodyStrong } else { Type::Body };
-            if ui.add(egui::Button::selectable(active, kind.rich(actions::tab_label(tab)))).clicked() {
-                actions.push(ChromeAction::SelectTab { pane: pane.id, index });
-            }
+            menu.add(
+                MenuItem::new("", actions::tab_label(tab)).checked(active),
+                ChromeAction::SelectTab { pane: pane.id, index },
+            );
         }
-    });
+        menu.show_for(ui.ctx(), owner, &response);
+    }
+    if let Some(action) = ActionMenu::<ChromeAction>::take(ui.ctx(), owner) {
+        actions.push(action);
+    }
 }
 
 /// The tab bar the standard chrome uses: horizontal, or the vertical list

@@ -2,11 +2,9 @@
 //! on the app; it returns [`Intent`]s the plugin carries out.
 
 use boo_plugin::egui::{self, pos2, vec2, Color32, Rect, Sense, Ui};
-use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Size, Space, Type};
+use boo_plugin::menu::{ActionMenu, MenuItem};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Size, Space};
 use boo_plugin::{ui, Theme};
-
-/// The hit width of a button painted over a row.
-const ROW_BUTTON_WIDTH: f32 = 20.0;
 
 use crate::fetch::{Action, ContainerOp, Snapshot};
 use crate::model::{self, ComposeAction, ComposeProject, Container, ContainerState};
@@ -68,8 +66,6 @@ pub struct Panel<'a> {
     pub loose: &'a [Container],
     /// Ids of compose projects with an action queued or running.
     pub busy_projects: &'a [String],
-    /// The label of the running action.
-    pub running: Option<&'a str>,
     pub error: Option<&'a str>,
     pub has_cli: bool,
     /// Unix seconds, for container ages.
@@ -103,7 +99,10 @@ fn row_buttons(ui: &Ui, theme: &Theme, row: Rect, key: &str, buttons: &[(Icon, &
     let mut right = row.right() - Space::XS;
     let mut clicked = None;
     for (i, (icon, tip)) in buttons.iter().enumerate().rev() {
-        let rect = Rect::from_min_max(pos2(right - ROW_BUTTON_WIDTH, row.top()), pos2(right, row.bottom()));
+        let rect = Rect::from_center_size(
+            pos2(right - Size::CONTROL_SM / 2.0, row.center().y),
+            vec2(Size::CONTROL_SM, Size::CONTROL_SM),
+        );
         if overlay_button(ui, theme, rect, ui.scope_id().with(("docker-btn", key, i)), *icon, tip) {
             clicked = Some(i);
         }
@@ -120,110 +119,103 @@ fn header(ui: &mut Ui, theme: &Theme, title: &str, open: &mut bool) {
     }
 }
 
+/// The pinned panel header: title, running-action status and refresh.
+pub fn panel_header(ui: &mut Ui, theme: &Theme, status: Option<&str>, out: &mut Vec<Intent>) {
+    ui::Header::new("Docker").status(status).show(ui, theme, |bar| {
+        if bar.button(Icon::RefreshCw, "Refresh").clicked() {
+            out.push(Intent::Refresh);
+        }
+    });
+}
+
 /// Draws the panel. Returns whether the error bar was dismissed.
 pub fn draw(ui: &mut Ui, theme: &Theme, panel: &Panel, state: &mut ViewState, out: &mut Vec<Intent>) -> bool {
     let mut dismiss = false;
-    ui.horizontal(|ui| {
-        if let Some(label) = panel.running {
-            ui.spinner();
-            ui.label(Type::Caption.rich(label).color(theme.muted));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui::tool_button(ui, Icon::RefreshCw, "Refresh").clicked() {
-                out.push(Intent::Refresh);
-            }
-        });
-    });
     if let Some(error) = panel.error {
-        ui.horizontal(|ui| {
-            ui::error(ui, theme, error);
-            if ui::tool_button(ui, Icon::X, "Dismiss").clicked() {
-                dismiss = true;
+        dismiss = ui::error_card(ui, theme, error, true);
+    }
+    ui::rows(ui, |ui| {
+        let containers = &panel.snapshot.containers;
+        header(ui, theme, &model::containers_title(containers), &mut state.containers);
+        if state.containers {
+            if containers.is_empty() && panel.projects.is_empty() {
+                ui::empty(ui, theme, "No containers");
             }
-        });
-    }
-    let containers = &panel.snapshot.containers;
-    header(ui, theme, &model::containers_title(containers), &mut state.containers);
-    if state.containers {
-        if containers.is_empty() && panel.projects.is_empty() {
-            ui::empty(ui, theme, "No containers");
+            for project in panel.projects {
+                compose_project(ui, theme, panel, project, state, out);
+            }
+            let (up, down): (Vec<&Container>, Vec<&Container>) = panel.loose.iter().partition(|c| c.state.is_up());
+            for c in &up {
+                container_row(ui, theme, panel, c, 0, state, out);
+            }
+            if !up.is_empty() && !down.is_empty() {
+                ui.separator();
+            }
+            for c in &down {
+                container_row(ui, theme, panel, c, 0, state, out);
+            }
         }
-        for project in panel.projects {
-            compose_project(ui, theme, panel, project, state, out);
-        }
-        let (up, down): (Vec<&Container>, Vec<&Container>) = panel.loose.iter().partition(|c| c.state.is_up());
-        for c in &up {
-            container_row(ui, theme, panel, c, state, out);
-        }
-        if !up.is_empty() && !down.is_empty() {
-            ui.separator();
-        }
-        for c in &down {
-            container_row(ui, theme, panel, c, state, out);
-        }
-    }
 
-    let snap = panel.snapshot;
-    header(ui, theme, &model::counted("Images", snap.images.len()), &mut state.images);
-    if state.images {
-        if snap.images.is_empty() {
-            ui::empty(ui, theme, "No images");
+        let snap = panel.snapshot;
+        header(ui, theme, &model::counted("Images", snap.images.len()), &mut state.images);
+        if state.images {
+            if snap.images.is_empty() {
+                ui::empty(ui, theme, "No images");
+            }
+            for image in &snap.images {
+                let action = Action::RemoveImage { id: image.id.clone(), tag: image.repo_tag.clone() };
+                let confirm = Confirm::remove("image", &image.repo_tag, "the image", action);
+                let copies = [("Copy Image ID", image.id.as_str()), ("Copy Tag", image.repo_tag.as_str())];
+                let tip = format!("{}\n{}", image.id, ui::human_bytes(image.size));
+                resource_row(
+                    ui,
+                    theme,
+                    ("img", &image.id),
+                    &image.repo_tag,
+                    &ui::human_bytes(image.size),
+                    &tip,
+                    confirm,
+                    &copies,
+                    state,
+                    out,
+                );
+            }
         }
-        for image in &snap.images {
-            let action = Action::RemoveImage { id: image.id.clone(), tag: image.repo_tag.clone() };
-            let confirm = Confirm::remove("image", &image.repo_tag, "the image", action);
-            let copies = [("Copy Image ID", image.id.as_str()), ("Copy Tag", image.repo_tag.as_str())];
-            let tip = format!("{}\n{}", image.id, ui::human_bytes(image.size));
-            resource_row(
-                ui,
-                theme,
-                ("img", &image.id),
-                &image.repo_tag,
-                &ui::human_bytes(image.size),
-                &tip,
-                confirm,
-                &copies,
-                state,
-                out,
-            );
+        header(ui, theme, &model::counted("Networks", snap.networks.len()), &mut state.networks);
+        if state.networks {
+            if snap.networks.is_empty() {
+                ui::empty(ui, theme, "No networks");
+            }
+            for net in &snap.networks {
+                let action = Action::RemoveNetwork { id: net.id.clone(), name: net.name.clone() };
+                let confirm = Confirm::remove("network", &net.name, "the network", action);
+                let copies = [("Copy Network ID", net.id.as_str()), ("Copy Name", net.name.as_str())];
+                let tip = format!("{}\n{} \u{00B7} {}", net.id, net.driver, net.scope);
+                resource_row(ui, theme, ("net", &net.id), &net.name, &net.driver, &tip, confirm, &copies, state, out);
+            }
         }
-    }
-    header(ui, theme, &model::counted("Networks", snap.networks.len()), &mut state.networks);
-    if state.networks {
-        if snap.networks.is_empty() {
-            ui::empty(ui, theme, "No networks");
+        header(ui, theme, &model::counted("Volumes", snap.volumes.len()), &mut state.volumes);
+        if state.volumes {
+            if snap.volumes.is_empty() {
+                ui::empty(ui, theme, "No volumes");
+            }
+            for vol in &snap.volumes {
+                let action = Action::RemoveVolume { name: vol.name.clone() };
+                let confirm = Confirm::remove("volume", &vol.name, "the volume and all its data", action);
+                let copies = [("Copy Name", vol.name.as_str()), ("Copy Mountpoint", vol.mountpoint.as_str())];
+                let tip = format!("{}\n{}", vol.driver, vol.mountpoint);
+                resource_row(ui, theme, ("vol", &vol.name), &vol.name, &vol.driver, &tip, confirm, &copies, state, out);
+            }
         }
-        for net in &snap.networks {
-            let action = Action::RemoveNetwork { id: net.id.clone(), name: net.name.clone() };
-            let confirm = Confirm::remove("network", &net.name, "the network", action);
-            let copies = [("Copy Network ID", net.id.as_str()), ("Copy Name", net.name.as_str())];
-            let tip = format!("{}\n{} \u{00B7} {}", net.id, net.driver, net.scope);
-            resource_row(ui, theme, ("net", &net.id), &net.name, &net.driver, &tip, confirm, &copies, state, out);
-        }
-    }
-    header(ui, theme, &model::counted("Volumes", snap.volumes.len()), &mut state.volumes);
-    if state.volumes {
-        if snap.volumes.is_empty() {
-            ui::empty(ui, theme, "No volumes");
-        }
-        for vol in &snap.volumes {
-            let action = Action::RemoveVolume { name: vol.name.clone() };
-            let confirm = Confirm::remove("volume", &vol.name, "the volume and all its data", action);
-            let copies = [("Copy Name", vol.name.as_str()), ("Copy Mountpoint", vol.mountpoint.as_str())];
-            let tip = format!("{}\n{}", vol.driver, vol.mountpoint);
-            resource_row(ui, theme, ("vol", &vol.name), &vol.name, &vol.driver, &tip, confirm, &copies, state, out);
-        }
-    }
+    });
     dismiss
 }
 
 /// The panel when the daemon cannot be reached.
 pub fn disconnected(ui: &mut Ui, theme: &Theme, error: &str, out: &mut Vec<Intent>) {
     ui.add_space(Space::MD);
-    ui.label(Type::ControlStrong.rich("Docker Disconnected").color(theme.foreground));
-    ui::error(ui, theme, error);
-    ui::empty(ui, theme, "Set the socket path in Settings > Plugins > Docker");
-    if ui.add(Button::secondary("Retry").icon(Icon::RefreshCw)).clicked() {
+    let body = format!("{error}\nSet the socket path in Settings > Plugins > Docker");
+    if ui::notice(ui, theme, "Docker Disconnected", &body, Some("Retry")) {
         out.push(Intent::Refresh);
     }
 }
@@ -285,40 +277,33 @@ fn compose_project(
     if !panel.has_cli {
         tip = format!("{tip}\ndocker CLI not found");
     }
-    response.on_hover_text(tip.trim()).context_menu(|ui| {
-        ui.add_enabled_ui(panel.has_cli && !busy, |ui| {
-            for (label, action) in
-                [("Up", ComposeAction::Up), ("Restart", ComposeAction::Restart), ("Stop", ComposeAction::Stop)]
-            {
-                if ui.button(label).clicked() {
-                    out.push(compose(project, action));
-                }
-            }
-            if ui.button("Down\u{2026}").clicked() {
-                state.confirm = Some(down_confirm(project));
-            }
-            ui.separator();
-            if ui.button("Follow Logs").clicked() {
-                out.push(Intent::Tab {
-                    cwd: project.working_dir.clone(),
-                    command: project.shell_command("logs --tail 100 -f"),
-                });
-            }
-        });
+    let response = response.on_hover_text(tip.trim());
+    let owner = egui::Id::unique(("docker.compose_menu", &id));
+    if response.secondary_clicked() {
+        let enabled = panel.has_cli && !busy;
+        let mut menu = ActionMenu::new();
+        for (label, action) in
+            [("Up", ComposeAction::Up), ("Restart", ComposeAction::Restart), ("Stop", ComposeAction::Stop)]
+        {
+            menu.add(MenuItem::new("", label).enabled(enabled), Pick::Do(compose(project, action)));
+        }
+        menu.add(MenuItem::new("", "Down\u{2026}").enabled(enabled), Pick::Ask(down_confirm(project)));
+        menu.separator();
+        let logs =
+            Intent::Tab { cwd: project.working_dir.clone(), command: project.shell_command("logs --tail 100 -f") };
+        menu.add(MenuItem::new("", "Follow Logs").enabled(enabled), Pick::Do(logs));
         if let Some(dir) = &project.working_dir {
-            if ui.button("Copy Project Folder").clicked() {
-                out.push(Intent::Copy(dir.clone()));
-            }
+            menu.add(MenuItem::new("", "Copy Project Folder"), Pick::Do(Intent::Copy(dir.clone())));
         }
         if !panel.has_cli {
-            ui.label(Type::Caption.rich("docker CLI not found").color(theme.muted));
+            menu.add(MenuItem::new("", "docker CLI not found").enabled(false), Pick::Do(Intent::Refresh));
         }
-    });
-    ui.indent(("docker-compose", &id), |ui| {
-        for container in &project.containers {
-            container_row(ui, theme, panel, container, state, out);
-        }
-    });
+        menu.show(ui.ctx(), owner);
+    }
+    take_pick(ui, owner, state, out);
+    for container in &project.containers {
+        container_row(ui, theme, panel, container, 1, state, out);
+    }
 }
 
 fn op(container: &Container, op: ContainerOp) -> Intent {
@@ -354,6 +339,7 @@ fn container_row(
     theme: &Theme,
     panel: &Panel,
     c: &Container,
+    depth: usize,
     state: &mut ViewState,
     out: &mut Vec<Intent>,
 ) {
@@ -365,7 +351,7 @@ fn container_row(
     };
     let age = model::relative_age(c.created, panel.now).unwrap_or_default();
     let detail = if hovered { String::new() } else { age };
-    let response = ui::row_colored(ui, theme, Icon::Circle, state_color(theme, c.state), label, &detail, false);
+    let response = ui::tree_row(ui, theme, depth, Icon::Circle, state_color(theme, c.state), label, &detail, false);
     let mut button_clicked = false;
     if hovered {
         let buttons = hover_buttons(c.state);
@@ -394,53 +380,73 @@ fn container_row(
             _ => {}
         }
     }
-    response.context_menu(|ui| {
-        let mut item = |ui: &mut Ui, label: &str, intent: Intent| {
-            if ui.button(label).clicked() {
-                out.push(intent);
-            }
+    let owner = egui::Id::unique(("docker.container_menu", &c.id));
+    if response.secondary_clicked() {
+        let mut menu = ActionMenu::new();
+        let mut item = |label: &str, intent: Intent| {
+            menu.action(label, Pick::Do(intent));
         };
         match c.state {
             ContainerState::Running => {
-                item(ui, "Exec into container", tab(model::exec_command(&c.name)));
-                item(ui, "View logs", tab(model::logs_command(&c.name)));
-                item(ui, "Inspect", tab(model::inspect_command(&c.name)));
+                item("Exec into container", tab(model::exec_command(&c.name)));
+                item("View logs", tab(model::logs_command(&c.name)));
+                item("Inspect", tab(model::inspect_command(&c.name)));
                 if let Some(port) = c.first_public_port() {
-                    item(
-                        ui,
-                        &format!("Open in Browser (:{port})"),
-                        Intent::OpenUrl(format!("http://localhost:{port}")),
-                    );
+                    item(&format!("Open in Browser (:{port})"), Intent::OpenUrl(format!("http://localhost:{port}")));
                 }
-                ui.separator();
-                item(ui, "Pause", op(c, ContainerOp::Pause));
-                item(ui, "Stop", op(c, ContainerOp::Stop));
-                item(ui, "Restart", op(c, ContainerOp::Restart));
+                menu.separator();
+                let mut item = |label: &str, intent: Intent| {
+                    menu.action(label, Pick::Do(intent));
+                };
+                item("Pause", op(c, ContainerOp::Pause));
+                item("Stop", op(c, ContainerOp::Stop));
+                item("Restart", op(c, ContainerOp::Restart));
             }
             ContainerState::Paused => {
-                item(ui, "View logs", tab(model::logs_command(&c.name)));
-                item(ui, "Inspect", tab(model::inspect_command(&c.name)));
-                ui.separator();
-                item(ui, "Unpause", op(c, ContainerOp::Unpause));
-                item(ui, "Stop", op(c, ContainerOp::Stop));
-                item(ui, "Restart", op(c, ContainerOp::Restart));
+                item("View logs", tab(model::logs_command(&c.name)));
+                item("Inspect", tab(model::inspect_command(&c.name)));
+                menu.separator();
+                let mut item = |label: &str, intent: Intent| {
+                    menu.action(label, Pick::Do(intent));
+                };
+                item("Unpause", op(c, ContainerOp::Unpause));
+                item("Stop", op(c, ContainerOp::Stop));
+                item("Restart", op(c, ContainerOp::Restart));
             }
             _ => {
-                item(ui, "Inspect", tab(model::inspect_command(&c.name)));
-                ui.separator();
-                item(ui, "Start", op(c, ContainerOp::Start));
-                if ui.button("Remove\u{2026}").clicked() {
-                    state.confirm = Some(remove_confirm(c));
-                }
+                item("Inspect", tab(model::inspect_command(&c.name)));
+                menu.separator();
+                menu.action("Start", Pick::Do(op(c, ContainerOp::Start)));
+                menu.action("Remove\u{2026}", Pick::Ask(remove_confirm(c)));
             }
         }
-        ui.separator();
-        item(ui, "Copy Container ID", Intent::Copy(c.id.clone()));
-        item(ui, "Copy Name", Intent::Copy(c.name.clone()));
+        menu.separator();
+        menu.action("Copy Container ID", Pick::Do(Intent::Copy(c.id.clone())));
+        menu.action("Copy Name", Pick::Do(Intent::Copy(c.name.clone())));
         if !c.ports.is_empty() {
-            item(ui, "Copy Ports", Intent::Copy(c.ports.clone()));
+            menu.action("Copy Ports", Pick::Do(Intent::Copy(c.ports.clone())));
         }
-    });
+        menu.show(ui.ctx(), owner);
+    }
+    take_pick(ui, owner, state, out);
+}
+
+/// What a context-menu row chose: an intent to send, or a confirmation to
+/// ask for first.
+#[derive(Clone)]
+enum Pick {
+    Do(Intent),
+    Ask(Confirm),
+}
+
+/// Applies the choice made in `owner`'s native context menu since the
+/// last frame.
+fn take_pick(ui: &Ui, owner: egui::Id, state: &mut ViewState, out: &mut Vec<Intent>) {
+    match ActionMenu::<Pick>::take(ui.ctx(), owner) {
+        Some(Pick::Do(intent)) => out.push(intent),
+        Some(Pick::Ask(confirm)) => state.confirm = Some(confirm),
+        None => {}
+    }
 }
 
 /// An image, network or volume: a trash button on hover, copy items in the
@@ -464,17 +470,18 @@ fn resource_row(
     if hovered && row_buttons(ui, theme, rect, &format!("{}{}", key.0, key.1), &[(Icon::X, "Remove")]).is_some() {
         state.confirm = Some(confirm.clone());
     }
-    response.on_hover_text(tip).context_menu(|ui| {
+    let response = response.on_hover_text(tip);
+    let owner = egui::Id::unique(("docker.resource_menu", key.0, key.1));
+    if response.secondary_clicked() {
+        let mut menu = ActionMenu::new();
         for (label, value) in copies {
-            if ui.button(*label).clicked() {
-                out.push(Intent::Copy(value.to_string()));
-            }
+            menu.action(*label, Pick::Do(Intent::Copy(value.to_string())));
         }
-        ui.separator();
-        if ui.button("Remove\u{2026}").clicked() {
-            state.confirm = Some(confirm.clone());
-        }
-    });
+        menu.separator();
+        menu.action("Remove\u{2026}", Pick::Ask(confirm.clone()));
+        menu.show(ui.ctx(), owner);
+    }
+    take_pick(ui, owner, state, out);
 }
 
 #[cfg(test)]
@@ -518,7 +525,6 @@ mod tests {
                 projects: &[],
                 loose: &snapshot.containers,
                 busy_projects: &[],
-                running: Some("Stop web"),
                 error: Some("boom"),
                 has_cli: false,
                 now: 0,

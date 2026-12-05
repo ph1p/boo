@@ -132,16 +132,99 @@ pub fn page_title(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.label(Type::Title.rich(text).color(theme.text));
 }
 
+/// What a group's heading shows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Head<'a> {
+    pub title: &'a str,
+    /// A muted line of text under the title (a plugin's description).
+    pub subtitle: &'a str,
+    /// A link at the right end of the heading ("Go to page").
+    pub link: Option<&'a str>,
+    /// `Some(open)`: the heading folds the group; a closed group shows no rows.
+    pub fold: Option<bool>,
+}
+
+/// What [`group_with`] drew and what was clicked.
+#[derive(Debug)]
+pub struct Shown<R> {
+    /// The rows' result; `None` while the group is folded.
+    pub inner: Option<R>,
+    pub link_clicked: bool,
+    pub fold_clicked: bool,
+}
+
 /// A grouped form: `title` over a rounded `raised` group whose rows are
 /// split by hairlines. Add rows with [`Group::row`] and [`Group::item`].
 pub fn group<R>(ui: &mut Ui, theme: &Theme, title: &str, add: impl FnOnce(&mut Group) -> R) -> R {
-    ui.add_space(Space::XL);
-    if !title.is_empty() {
-        ui.horizontal(|ui| {
-            ui.add_space(Space::XXS);
-            ui.label(Type::Section.rich(title).color(theme.text_secondary));
+    group_with(ui, theme, Head { title, ..Head::default() }, add).inner.expect("a group without a fold is drawn")
+}
+
+/// The heading of a group: an optional chevron, the title, a link on the
+/// right. Returns `(link clicked, fold clicked)`.
+fn heading(ui: &mut Ui, theme: &Theme, head: &Head) -> (bool, bool) {
+    if head.title.is_empty() && head.subtitle.is_empty() && head.link.is_none() && head.fold.is_none() {
+        return (false, false);
+    }
+    let (mut link_clicked, mut fold_clicked) = (false, false);
+    if !head.title.is_empty() || head.link.is_some() || head.fold.is_some() {
+        let title = egui::WidgetText::from(Type::Section.rich(head.title).color(theme.text_secondary)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Body,
+        );
+        let line = title.size().y.max(IconSize::INLINE);
+        let sense = if head.fold.is_some() { Sense::click() } else { Sense::hover() };
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), line), sense);
+        let y = rect.center().y;
+        let mut x = rect.left() + Space::XXS;
+        if let Some(open) = head.fold {
+            let icon = if open { Icon::ChevronDown } else { Icon::ChevronRight };
+            paint_icon(
+                ui.painter(),
+                egui::pos2(x + IconSize::INLINE / 2.0, y),
+                icon,
+                IconSize::INLINE,
+                theme.text_secondary,
+            );
+            x += IconSize::INLINE + Space::XS;
+            fold_clicked = response.clicked();
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
+        ui.painter().galley(egui::pos2(x, y - title.size().y / 2.0), title, theme.text_secondary);
+        if let Some(link) = head.link {
+            let galley = ui.painter().layout_no_wrap(link.to_string(), SECONDARY.font(), theme.accent);
+            let size = galley.size();
+            let link_rect = Rect::from_min_size(egui::pos2(rect.right() - Space::XXS - size.x, y - size.y / 2.0), size);
+            let id = ui.make_persistent_id(("boo.form.link", head.title));
+            let response = ui.interact(link_rect.expand(Space::XXS), id, Sense::click());
+            let color = if response.hovered() { theme.text } else { theme.accent };
+            ui.painter().galley(link_rect.min, galley, color);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            link_clicked = response.clicked();
+        }
+        ui.add_space(Space::XS);
+    }
+    if !head.subtitle.is_empty() {
+        egui::Frame::NONE.inner_margin(egui::Margin { left: Space::XXS as i8, ..Default::default() }).show(ui, |ui| {
+            ui.label(SECONDARY.rich(head.subtitle).color(theme.text_secondary));
         });
         ui.add_space(Space::XS);
+    }
+    (link_clicked, fold_clicked)
+}
+
+/// A group with a full [`Head`]: subtitle, link, fold. `add` runs unless the
+/// group is folded.
+pub fn group_with<R>(ui: &mut Ui, theme: &Theme, head: Head, add: impl FnOnce(&mut Group) -> R) -> Shown<R> {
+    ui.add_space(Space::XL);
+    let (link_clicked, fold_clicked) = heading(ui, theme, &head);
+    if head.fold == Some(false) {
+        return Shown { inner: None, link_clicked, fold_clicked };
     }
     let width = ui.available_width();
     // Paint the background behind rows drawn after it.
@@ -177,7 +260,7 @@ pub fn group<R>(ui: &mut Ui, theme: &Theme, title: &str, add: impl FnOnce(&mut G
         ]),
     );
     ui.advance_cursor_after_rect(rect);
-    inner.inner
+    Shown { inner: Some(inner.inner), link_clicked, fold_clicked }
 }
 
 /// The rows of a [`group`].
@@ -214,12 +297,18 @@ impl Group<'_> {
     /// A form row: `label` (and `help` under it) on the left, the control on
     /// the right, centered on the label.
     pub fn row<R>(&mut self, label: &str, help: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+        self.row_with(Row { label, help, ..Row::default() }, control)
+    }
+
+    /// A [`row`](Self::row) with a modified mark, an "applies on restart"
+    /// pill and an error line under the help.
+    pub fn row_with<R>(&mut self, row: Row, control: impl FnOnce(&mut Ui) -> R) -> R {
         self.separator();
         let theme = self.theme;
         let ui = &mut *self.ui;
         ui.add_space(ROW_PAD);
         let width = ui.available_width();
-        let label_width = (width * 0.55).max(140.0).min(width);
+        let label_width = (width - control_width(width) - Space::MD).max(140.0).min(width);
         let font = BODY.font();
         // The control centers on the label's first line; help text runs below.
         let line = ui.fonts_mut(|f| f.row_height(&font));
@@ -229,10 +318,23 @@ impl Group<'_> {
                 ui.allocate_ui_with_layout(vec2(label_width, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_max_width(label_width);
                     ui.add_space((band - line) / 2.0);
-                    ui.label(BODY.rich(label).color(theme.text));
-                    if !help.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = Space::XS;
+                        ui.label(BODY.rich(row.label).color(theme.text));
+                        if row.modified {
+                            modified_dot(ui, theme);
+                        }
+                        if row.restart {
+                            restart_pill(ui, theme);
+                        }
+                    });
+                    if !row.help.is_empty() {
                         ui.add_space(Space::XXS);
-                        ui.label(SECONDARY.rich(help).color(theme.muted));
+                        ui.label(SECONDARY.rich(row.help).color(theme.text_secondary));
+                    }
+                    if let Some(problem) = row.problem {
+                        ui.add_space(Space::XXS);
+                        ui.label(SECONDARY.rich(problem).color(theme.error));
                     }
                 });
                 ui.allocate_ui_with_layout(
@@ -276,7 +378,7 @@ impl Group<'_> {
             }
             if !detail.is_empty() {
                 let font = SECONDARY.font();
-                painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, detail, font, theme.muted);
+                painter.text(egui::pos2(right, y), Align2::RIGHT_CENTER, detail, font, theme.text_secondary);
             }
         }
         response
@@ -286,9 +388,48 @@ impl Group<'_> {
     pub fn note(&mut self, text: &str) {
         self.separator();
         self.ui.add_space(ROW_PAD);
-        self.ui.label(BODY.rich(text).color(self.theme.muted));
+        self.ui.label(BODY.rich(text).color(self.theme.text_secondary));
         self.ui.add_space(ROW_PAD);
     }
+}
+
+/// What a form row shows besides its control.
+#[derive(Clone, Copy, Default)]
+pub struct Row<'a> {
+    pub label: &'a str,
+    pub help: &'a str,
+    /// The value differs from its default: a small accent dot after the label.
+    pub modified: bool,
+    /// The change takes effect after a restart: a pill after the label.
+    pub restart: bool,
+    /// An error under the help, in the error colour.
+    pub problem: Option<&'a str>,
+}
+
+/// The width of a row's control for a group `total` wide: 40% of it, kept
+/// between 160 and 280 points.
+pub fn control_width(total: f32) -> f32 {
+    (total * 0.4).clamp(160.0, 280.0)
+}
+
+fn modified_dot(ui: &mut Ui, theme: &Theme) {
+    let size = Space::XS + 1.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    ui.painter().circle_filled(rect.center(), size / 2.0, theme.accent);
+    response.on_hover_text("Changed from the default");
+}
+
+fn restart_pill(ui: &mut Ui, theme: &Theme) {
+    let galley = ui.painter().layout_no_wrap("Applies on restart".to_string(), SECONDARY.font(), theme.text_secondary);
+    let pad = vec2(Space::XS, Space::XXS);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
+    ui.painter().rect_stroke(
+        rect,
+        Radius::corners(rect.height() / 2.0),
+        Stroke::new(hairline(ui), theme.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.min + pad, galley, theme.text_secondary);
 }
 
 /// A muted caption under a group: what its rows do, or how they apply.
@@ -296,7 +437,7 @@ pub fn footer(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.add_space(Space::XS);
     // A frame, not `horizontal_wrapped`: that indents only the first line.
     egui::Frame::NONE.inner_margin(egui::Margin { left: Space::XXS as i8, ..Default::default() }).show(ui, |ui| {
-        ui.label(SECONDARY.rich(text).color(theme.muted));
+        ui.label(SECONDARY.rich(text).color(theme.text_secondary));
     });
 }
 

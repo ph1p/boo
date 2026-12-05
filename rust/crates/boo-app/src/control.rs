@@ -9,13 +9,51 @@ use crate::themes;
 use boo_core::content::ContentType;
 use boo_core::path::expanding_tilde;
 use boo_core::settings::NewTabCwdMode;
+use boo_core::sync::lock;
 use boo_core::workspace::groups::group_for_member;
-use boo_core::workspace::{SidebarWorkspaceState, Workspace};
+use boo_core::workspace::{FloatRect, SidebarWorkspaceState, Workspace};
 use boo_core::{Id, PaneDirection, Rect, SplitDirection, SplitTree};
 use boo_ipc::server::{error_reply, ok_reply};
 use boo_ipc::{Message, MessageExt};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
+
+/// Panes and tabs opened over the socket by a caller inside Boo, mapped to
+/// the tab that opened them. An agent may close only what it opened; callers
+/// outside Boo (no token) are not limited.
+static OPENED: LazyLock<Mutex<HashMap<Id, Id>>> = LazyLock::new(Mutex::default);
+
+fn record_opened(id: Id, opener: Id) {
+    lock(&OPENED).insert(id, opener);
+}
+
+fn opened_by(id: Id) -> Option<Id> {
+    lock(&OPENED).get(&id).copied()
+}
+
+fn forget_opened(id: Id) {
+    lock(&OPENED).remove(&id);
+}
+
+/// Drops entries whose pane or tab is gone.
+fn prune_opened(state: &AppState) {
+    let mut live = HashSet::new();
+    for window in &state.windows {
+        for workspace in &window.workspaces {
+            for pane in workspace.panes().values() {
+                live.insert(pane.id);
+                live.extend(pane.tabs().iter().map(|tab| tab.id));
+            }
+        }
+    }
+    lock(&OPENED).retain(|id, _| live.contains(id));
+}
+
+/// Whether `caller` may close something `opener` opened: only its own.
+fn may_close(caller: Id, opener: Option<Id>) -> bool {
+    opener == Some(caller)
+}
 
 /// Most lines `get_screen` returns.
 pub const MAX_SCREEN_LINES: i64 = 5000;
@@ -44,6 +82,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "toggle_sidebar",
     "switch_workspace",
     "new_tab",
+    "remote_open",
     "new_workspace",
     "new_window",
     "send_text",
@@ -62,7 +101,13 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "swap_pane",
     "zoom_pane",
     "equalize_splits",
+    "float_pane",
+    "dock_pane",
+    "minimise_pane",
+    "restore_pane",
+    "move_floating_pane",
     "get_layout",
+    "whoami",
     "move_workspace_to_new_window",
     "merge_all_windows",
 ];
@@ -88,6 +133,7 @@ pub fn dispatch(
         control.run(cmd, message).unwrap_or_else(|error| error)
     };
     sync_terminals(state, frontend);
+    prune_opened(state);
     reply
 }
 
@@ -158,6 +204,14 @@ impl Control<'_> {
         if let Some(reply) = self.frontend.handle_command(cmd, message) {
             return Ok(reply);
         }
+        // A GUI frontend answers this above; headless Boo has no keymap.
+        if cmd == "list_shortcuts" {
+            let mut reply = Message::new();
+            reply.insert("ok".into(), Value::Bool(true));
+            reply.insert("shortcuts".into(), Value::Array(Vec::new()));
+            reply.insert("headless".into(), Value::Bool(true));
+            return Ok(reply);
+        }
         if self.state.window().is_none() {
             return Err(fail("no window"));
         }
@@ -166,6 +220,7 @@ impl Control<'_> {
             "toggle_sidebar" => self.toggle_sidebar(),
             "switch_workspace" => self.switch_workspace(message),
             "new_tab" => self.new_tab(message),
+            "remote_open" => self.remote_open(message),
             "new_workspace" => self.new_workspace(message),
             "new_window" => self.new_window(),
             "send_text" => self.send_text(message),
@@ -184,7 +239,13 @@ impl Control<'_> {
             "swap_pane" => self.swap_pane(message),
             "zoom_pane" => self.zoom_pane(message),
             "equalize_splits" => self.equalize_splits(message),
+            "float_pane" => self.float_pane(message),
+            "dock_pane" => self.dock_pane(message),
+            "minimise_pane" => self.minimise_pane(message),
+            "restore_pane" => self.restore_pane(message),
+            "move_floating_pane" => self.move_floating_pane(message),
             "get_layout" => self.get_layout(message),
+            "whoami" => self.whoami(message),
             "move_workspace_to_new_window" => self.move_workspace_to_new_window(message),
             "merge_all_windows" => Ok(self.merge_all_windows()),
             _ => Err(fail(format!("unknown control command: {cmd}"))),
@@ -283,6 +344,19 @@ impl Control<'_> {
         &mut self.window_mut().workspaces[index]
     }
 
+    /// The tab a request came from, by its `BOO_TOKEN`; None outside Boo.
+    fn caller(&self, message: &Message) -> Option<Id> {
+        message.str("token").and_then(|token| self.frontend.tab_for_token(token))
+    }
+
+    /// Side that splits `pane` along its longer edge, from its frame in the
+    /// container; right when the frame is unknown.
+    fn best_fit(&self, workspace: usize, pane: Id) -> PaneDirection {
+        let size = self.frontend.container_size();
+        let frames = self.workspace(workspace).split_tree().leaf_frames(Rect::new(0.0, 0.0, size.width, size.height));
+        frames.iter().find(|(id, _)| *id == pane).map_or(PaneDirection::Right, |(_, frame)| fit_direction(*frame))
+    }
+
     /// Swift's `ipcTargetPane`: `pane_id` in any workspace of this window,
     /// else the active pane.
     fn target_pane(&self, message: &Message) -> Result<(usize, Id), Message> {
@@ -315,12 +389,16 @@ impl Control<'_> {
             .ok_or_else(|| fail("pane has no running terminal"))
     }
 
+    /// Focuses a pane; a minimised one comes back and a floating one to the top.
     fn focus(&mut self, workspace: usize, pane: Id) {
         let ws = self.workspace_mut(workspace);
         if ws.zoomed_pane_id().is_some_and(|zoomed| zoomed != pane) {
             ws.set_zoomed_pane_id(None);
         }
         let changed = ws.active_pane_id() != pane;
+        // A minimised pane comes back to be focused; a floating one comes to the top.
+        ws.restore_minimised(pane);
+        ws.raise_floating(pane);
         ws.set_active_pane_id(pane);
         if changed {
             self.events.focus_changed(pane);
@@ -397,8 +475,47 @@ impl Control<'_> {
         let pane = self.workspace_mut(index).pane_mut(pane_id).ok_or_else(|| fail("no active pane"))?;
         let tab_index = pane.add_tab(&cwd, None);
         let tab = pane.tabs()[tab_index].id;
+        if let Some(caller) = self.caller(message) {
+            record_opened(tab, caller);
+        }
         crate::launch::prepare(self.state, self.frontend, tab, &cwd);
         self.frontend.open_terminal_in(tab, pane_id, &cwd, command.as_deref());
+        let mut reply = ok_reply();
+        reply.insert("tab_id".into(), json!(tab.to_string()));
+        Ok(reply)
+    }
+
+    /// A tab whose shell runs on `host` (an SSH destination): in the terminal
+    /// `terminal_id` of the host's `boo-ptyd` when given, else in a new login
+    /// shell in `cwd` (the host's default directory when absent). The tunnel
+    /// starts if it is not up; the tab connects as soon as it is.
+    #[cfg(not(unix))]
+    fn remote_open(&mut self, _message: &Message) -> Reply {
+        Err(fail("remote hosts need a Unix system"))
+    }
+
+    #[cfg(unix)]
+    fn remote_open(&mut self, message: &Message) -> Reply {
+        let host = message.str("host").ok_or_else(|| fail("missing host"))?;
+        if !crate::remote_hosts::valid_host(host) {
+            return Err(fail(format!("invalid host: {host:?}")));
+        }
+        let index = self.window().active_workspace.ok_or_else(|| fail("no active pane"))?;
+        let pane_id = self.workspace(index).active_pane_id();
+        let local = self.workspace(index).folder_path.clone();
+        let pane = self.workspace_mut(index).pane_mut(pane_id).ok_or_else(|| fail("no active pane"))?;
+        let tab_index = pane.add_tab(&local, Some(host));
+        let tab = pane.tabs()[tab_index].id;
+        let terminal = message.str("terminal_id").filter(|id| !id.is_empty()).map(str::to_string);
+        let cwd = message.str("cwd").filter(|cwd| !cwd.is_empty()).map(str::to_string);
+        crate::pty::set_remote_spec(tab, crate::pty::RemoteSpec { host: host.to_string(), cwd });
+        if let Some(terminal) = terminal {
+            crate::pty::set_terminal_id(tab, terminal);
+        }
+        if let Some(caller) = self.caller(message) {
+            record_opened(tab, caller);
+        }
+        self.frontend.open_terminal_in(tab, pane_id, &local, None);
         let mut reply = ok_reply();
         reply.insert("tab_id".into(), json!(tab.to_string()));
         Ok(reply)
@@ -494,7 +611,8 @@ impl Control<'_> {
             .collect();
         let mut panes = Vec::new();
         if let Some(workspace) = window.active() {
-            for id in workspace.split_tree().leaf_ids() {
+            let ids = workspace.split_tree().leaf_ids().into_iter().chain(workspace.out_of_layout_ids());
+            for id in ids {
                 let Some(pane) = workspace.pane(id) else { continue };
                 let tabs: Vec<Value> = pane
                     .tabs()
@@ -619,11 +737,12 @@ impl Control<'_> {
     // MARK: Layout commands (MainWindowController+IPCLayout)
 
     fn split_pane(&mut self, message: &Message) -> Reply {
+        let (index, target) = self.target_pane(message)?;
         let edge = match message.get("direction") {
             None => PaneDirection::Right,
+            Some(_) if message.str("direction") == Some("auto") => self.best_fit(index, target),
             Some(_) => direction(message)?,
         };
-        let (index, target) = self.target_pane(message)?;
         let command = launch_command(message);
         let home = self.home();
         let cwd = message.str("cwd").map(|cwd| expanding_tilde(cwd, &home));
@@ -633,6 +752,9 @@ impl Control<'_> {
             .workspace_mut(index)
             .split_pane_toward(target, edge, false, cwd.as_deref(), inherit)
             .ok_or_else(|| fail("pane not found"))?;
+        if let Some(caller) = self.caller(message) {
+            record_opened(new_id, caller);
+        }
         if focus {
             self.focus(index, new_id);
         }
@@ -652,9 +774,19 @@ impl Control<'_> {
 
     fn close_pane(&mut self, message: &Message) -> Reply {
         let (index, pane) = self.target_pane(message)?;
-        if self.workspace(index).split_tree().leaf_count() <= 1 {
+        if !self.workspace(index).can_close_pane(pane) {
             return Err(fail("cannot close the only pane"));
         }
+        if let Some(caller) = self.caller(message) {
+            let own = self.state.locate_tab(caller).is_some_and(|location| location.pane == pane);
+            if own {
+                return Err(fail("that is your own pane"));
+            }
+            if !may_close(caller, opened_by(pane)) {
+                return Err(fail("that pane was not opened by you"));
+            }
+        }
+        forget_opened(pane);
         let workspace = self.workspace_mut(index);
         workspace.close_pane(pane, true);
         let active = workspace.active_pane_id();
@@ -681,7 +813,7 @@ impl Control<'_> {
                     let size = self.frontend.container_size();
                     let workspace = self.workspace(index);
                     let active = workspace.active_pane_id();
-                    if let Some(next) = workspace.displayed_tree().neighbor_in(active, direction, size) {
+                    if let Some(next) = workspace.neighbor_in(active, direction, size) {
                         self.focus(index, next);
                     }
                 }
@@ -692,9 +824,12 @@ impl Control<'_> {
         Ok(reply)
     }
 
+    /// Next or previous pane: tiled ones, then the visible floating ones;
+    /// minimised panes are skipped. The pane it lands on is raised, so the
+    /// floating ones are ordered by id, not z, to visit each pane once.
     fn cycle_focus(&mut self, index: usize, step: isize) {
         let workspace = self.workspace(index);
-        let ids = workspace.split_tree().leaf_ids();
+        let ids = focus_cycle_order(workspace);
         let Some(position) = ids.iter().position(|id| *id == workspace.active_pane_id()) else { return };
         if ids.len() < 2 {
             return;
@@ -707,7 +842,7 @@ impl Control<'_> {
     fn resize_pane(&mut self, message: &Message) -> Reply {
         let direction = direction(message)?;
         let (index, pane) = self.on_screen_pane(message)?;
-        let amount = message.get("amount").and_then(Value::as_f64).unwrap_or(10.0);
+        let amount = message.float("amount").unwrap_or(10.0);
         let size = self.frontend.container_size();
         let workspace = self.workspace_mut(index);
         if workspace.zoomed_pane_id().is_none() {
@@ -753,10 +888,89 @@ impl Control<'_> {
         Ok(reply)
     }
 
+    /// Runs a layout change on the target pane. `op` returns false to refuse
+    /// with `refusal`; tells listeners when it moved focus.
+    fn pane_op(&mut self, message: &Message, refusal: &str, op: impl FnOnce(&mut Workspace, Id) -> bool) -> Reply {
+        let (index, pane) = self.on_screen_pane(message)?;
+        self.with_focus_report(index, |this| {
+            if op(this.workspace_mut(index), pane) {
+                Ok(ok_reply())
+            } else {
+                Err(fail(refusal))
+            }
+        })
+    }
+
+    /// Runs `run`, then tells listeners if the workspace's active pane moved.
+    fn with_focus_report(&mut self, index: usize, run: impl FnOnce(&mut Self) -> Reply) -> Reply {
+        let before = self.workspace(index).active_pane_id();
+        let reply = run(self);
+        let after = self.workspace(index).active_pane_id();
+        if after != before {
+            self.events.focus_changed(after);
+        }
+        reply
+    }
+
+    fn float_pane(&mut self, message: &Message) -> Reply {
+        let refusal = "that pane cannot float: it is the last tiled pane, floating already or minimised";
+        self.pane_op(message, refusal, |ws, pane| ws.float_pane(pane))
+    }
+
+    fn dock_pane(&mut self, message: &Message) -> Reply {
+        self.pane_op(message, "that pane is not floating", |ws, pane| ws.dock_pane(pane))
+    }
+
+    fn minimise_pane(&mut self, message: &Message) -> Reply {
+        let refusal = "that pane cannot be minimised: it is the last tiled pane, floating or minimised";
+        self.pane_op(message, refusal, |ws, pane| ws.minimise_pane(pane))
+    }
+
+    /// Brings back one minimised pane (`pane_id`), or all of them.
+    fn restore_pane(&mut self, message: &Message) -> Reply {
+        if message.str("pane_id").is_some() {
+            return self.pane_op(message, "that pane is not minimised", |ws, pane| ws.restore_minimised(pane));
+        }
+        let index = self.window().active_workspace.ok_or_else(|| fail("no active workspace"))?;
+        self.with_focus_report(index, |this| {
+            this.workspace_mut(index).restore_all_minimised();
+            Ok(ok_reply())
+        })
+    }
+
+    /// Moves or resizes a floating pane; `x`, `y`, `width` and `height` are
+    /// fractions of the pane area, and any left out stay as they are.
+    fn move_floating_pane(&mut self, message: &Message) -> Reply {
+        let (index, pane) = self.on_screen_pane(message)?;
+        let workspace = self.workspace_mut(index);
+        let Some(current) = workspace.floating_panes().iter().find(|f| f.id == pane).map(|f| f.rect) else {
+            return Err(fail("that pane is not floating"));
+        };
+        let rect = FloatRect {
+            x: message.float("x").unwrap_or(current.x),
+            y: message.float("y").unwrap_or(current.y),
+            width: message.float("width").unwrap_or(current.width),
+            height: message.float("height").unwrap_or(current.height),
+        };
+        workspace.set_floating_rect(pane, rect);
+        Ok(ok_reply())
+    }
+
     fn equalize_splits(&mut self, message: &Message) -> Reply {
         let (index, _) = self.on_screen_pane(message)?;
         self.workspace_mut(index).equalize_splits();
         Ok(ok_reply())
+    }
+
+    /// The tab and pane the caller's terminal (by `token`) is in now; a
+    /// reattached shell's `BOO_TAB_ID` can be stale.
+    fn whoami(&self, message: &Message) -> Reply {
+        let tab = self.caller(message).ok_or_else(|| fail("not a Boo terminal"))?;
+        let location = self.state.locate_tab(tab).ok_or_else(|| fail("tab not found"))?;
+        let mut reply = ok_reply();
+        reply.insert("tab_id".into(), json!(tab.to_string()));
+        reply.insert("pane_id".into(), json!(location.pane.to_string()));
+        Ok(reply)
     }
 
     fn get_layout(&self, message: &Message) -> Reply {
@@ -770,10 +984,15 @@ impl Control<'_> {
             let Value::Object(info) = pane else { continue };
             let id = info.get("id").and_then(Value::as_str).and_then(|raw| raw.parse::<Id>().ok());
             let frame = id.and_then(|id| frames.iter().find(|(leaf, _)| *leaf == id)).map(|(_, rect)| *rect);
+            // A floating pane has no leaf frame (`float_rect` places it) but shows with its workspace.
+            let floating = info.get("state").and_then(Value::as_str) == Some("floating");
             match frame.filter(|_| visible) {
                 Some(rect) => {
                     info.insert("visible".into(), json!(true));
                     info.insert("frame".into(), rect_value(rect));
+                }
+                None if floating => {
+                    info.insert("visible".into(), json!(visible));
                 }
                 None => {
                     info.insert("visible".into(), json!(false));
@@ -843,6 +1062,15 @@ impl Control<'_> {
     }
 }
 
+/// Right for a frame at least as wide as tall, else down.
+fn fit_direction(frame: Rect) -> PaneDirection {
+    if frame.width >= frame.height {
+        PaneDirection::Right
+    } else {
+        PaneDirection::Down
+    }
+}
+
 /// `direction` as Swift's `ipcDirection` reads it.
 fn direction(message: &Message) -> Result<PaneDirection, Message> {
     let error = || fail("direction must be left, right, up or down");
@@ -883,42 +1111,65 @@ pub fn key_text(key: &str) -> Option<&'static str> {
     })
 }
 
-/// Panes in leaf order with their tabs, as `get_layout` lists them.
 /// Swift's `AgentWorktree.looksLikeWorktree`: a linked worktree has a
 /// `.git` file, not a folder.
 fn looks_like_worktree(folder: &str) -> bool {
     !folder.is_empty() && std::path::Path::new(folder).join(".git").is_file()
 }
 
+/// Panes with their tabs, as `get_layout` lists them: tiled panes in leaf
+/// order, then floating panes (bottom first, with `float_rect` as fractions
+/// of the pane area), then minimised ones. `state` names which.
+/// Panes in focus-cycle order: tiled in layout order, then floating bottom to
+/// top. Minimised panes are left out.
+fn focus_cycle_order(workspace: &Workspace) -> Vec<Id> {
+    let mut ids = workspace.split_tree().leaf_ids();
+    let mut floating: Vec<Id> = workspace.floating_panes().iter().map(|floating| floating.id).collect();
+    floating.sort();
+    ids.extend(floating);
+    ids
+}
+
 fn pane_list(workspace: &Workspace, _with_frames: bool) -> Vec<Value> {
-    workspace
-        .split_tree()
-        .leaf_ids()
-        .into_iter()
-        .filter_map(|id| {
-            let pane = workspace.pane(id)?;
-            let tabs: Vec<Value> = pane
-                .tabs()
-                .iter()
-                .enumerate()
-                .map(|(index, tab)| {
-                    let mut info = Message::new();
-                    info.insert("id".into(), json!(tab.id.to_string()));
-                    info.insert("title".into(), json!(tab.title()));
-                    info.insert("type".into(), json!(tab.content_type().raw()));
-                    info.insert("active".into(), json!(pane.active_tab_index() == Some(index)));
-                    if tab.content_type() == ContentType::Terminal {
-                        info.insert("cwd".into(), json!(tab.working_directory()));
-                        if !tab.state.foreground_process.is_empty() {
-                            info.insert("process".into(), json!(tab.state.foreground_process));
-                        }
+    let entry = |id: Id, state: &str, float_rect: Option<FloatRect>| -> Option<Value> {
+        let pane = workspace.pane(id)?;
+        let tabs: Vec<Value> = pane
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let mut info = Message::new();
+                info.insert("id".into(), json!(tab.id.to_string()));
+                info.insert("title".into(), json!(tab.title()));
+                info.insert("type".into(), json!(tab.content_type().raw()));
+                info.insert("active".into(), json!(pane.active_tab_index() == Some(index)));
+                if tab.content_type() == ContentType::Terminal {
+                    info.insert("cwd".into(), json!(tab.working_directory()));
+                    if !tab.state.foreground_process.is_empty() {
+                        info.insert("process".into(), json!(tab.state.foreground_process));
                     }
-                    Value::Object(info)
-                })
-                .collect();
-            Some(json!({ "id": id.to_string(), "active": id == workspace.active_pane_id(), "tabs": tabs }))
-        })
-        .collect()
+                }
+                Value::Object(info)
+            })
+            .collect();
+        let mut info = Message::new();
+        info.insert("id".into(), json!(id.to_string()));
+        info.insert("active".into(), json!(id == workspace.active_pane_id()));
+        info.insert("state".into(), json!(state));
+        if let Some(rect) = float_rect {
+            info.insert(
+                "float_rect".into(),
+                json!({ "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height }),
+            );
+        }
+        info.insert("tabs".into(), json!(tabs));
+        Some(Value::Object(info))
+    };
+    let tiled = workspace.split_tree().leaf_ids().into_iter().filter_map(|id| entry(id, "tiled", None));
+    let floating =
+        workspace.floating_panes().iter().filter_map(|floating| entry(floating.id, "floating", Some(floating.rect)));
+    let minimised = workspace.minimised_panes().iter().filter_map(|minimised| entry(minimised.id, "minimised", None));
+    tiled.chain(floating).chain(minimised).collect()
 }
 
 /// Swift's `ipcTree`.
@@ -985,6 +1236,41 @@ mod tests {
     }
 
     #[test]
+    fn headless_has_no_shortcuts() {
+        let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+        let mut frontend = crate::HeadlessFrontend::new();
+        let events = crate::events::Events::default();
+        let reply = dispatch(&mut state, &mut frontend, &events, "list_shortcuts", &Message::new());
+        assert_eq!(reply.get("ok"), Some(&json!(true)));
+        assert_eq!(reply.get("shortcuts"), Some(&json!([])));
+        assert_eq!(reply.get("headless"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn auto_direction_splits_the_longer_edge() {
+        assert_eq!(fit_direction(Rect::new(0.0, 0.0, 800.0, 600.0)), PaneDirection::Right);
+        assert_eq!(fit_direction(Rect::new(0.0, 0.0, 500.0, 500.0)), PaneDirection::Right);
+        assert_eq!(fit_direction(Rect::new(0.0, 0.0, 400.0, 900.0)), PaneDirection::Down);
+    }
+
+    #[test]
+    fn only_the_opener_may_close() {
+        let (opener, other) = (Id::new(), Id::new());
+        assert!(may_close(opener, Some(opener)));
+        assert!(!may_close(other, Some(opener)));
+        assert!(!may_close(other, None), "not opened over the socket by anyone");
+    }
+
+    #[test]
+    fn opened_registry_records_and_forgets() {
+        let (pane, tab) = (Id::new(), Id::new());
+        record_opened(pane, tab);
+        assert_eq!(opened_by(pane), Some(tab));
+        forget_opened(pane);
+        assert_eq!(opened_by(pane), None);
+    }
+
+    #[test]
     fn other_pane_ids_and_unknown_callers_stay() {
         let state = state();
         let (pane, tab) = first_pane(&state, 0);
@@ -1000,5 +1286,41 @@ mod tests {
         assert!(no_pane.get("pane_id").is_none());
         let lost_tab = rebase_pane(&state, Some((Id::new(), spawned)), &message(Some(spawned)));
         assert_eq!(id(&lost_tab), Some(spawned.to_string()));
+    }
+
+    #[test]
+    fn focus_cycle_covers_tiled_then_floating_and_skips_minimised() {
+        let mut ws = Workspace::new("/tmp/a", SidebarWorkspaceState::default());
+        let tiled = ws.active_pane_id();
+        let f1 = ws.split_pane(tiled, SplitDirection::Horizontal, None, false).unwrap();
+        let f2 = ws.split_pane(tiled, SplitDirection::Vertical, None, false).unwrap();
+        let hidden = ws.split_pane(tiled, SplitDirection::Vertical, None, false).unwrap();
+        assert!(ws.float_pane(f1) && ws.float_pane(f2) && ws.minimise_pane(hidden));
+        let order = focus_cycle_order(&ws);
+        assert_eq!(order[0], tiled);
+        assert_eq!(order.len(), 3);
+        assert!(order.contains(&f1) && order.contains(&f2) && !order.contains(&hidden));
+        ws.raise_floating(f1);
+        assert_eq!(focus_cycle_order(&ws), order, "raising a pane keeps the cycle order");
+        // From the last floating pane the cycle wraps to the tiled ones.
+        assert_eq!(order[(2 + 1) % order.len()], tiled);
+    }
+
+    #[test]
+    fn pane_list_marks_floating_and_minimised_panes() {
+        let mut ws = Workspace::new("/tmp/a", SidebarWorkspaceState::default());
+        let tiled = ws.active_pane_id();
+        let floating = ws.split_pane(tiled, SplitDirection::Horizontal, None, false).unwrap();
+        let minimised = ws.split_pane(tiled, SplitDirection::Vertical, None, false).unwrap();
+        assert!(ws.float_pane(floating) && ws.minimise_pane(minimised));
+        ws.set_floating_rect(floating, FloatRect { x: 0.1, y: 0.2, width: 0.5, height: 0.4 });
+        let panes = pane_list(&ws, false);
+        let ids: Vec<&str> = panes.iter().map(|pane| pane["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, [tiled, floating, minimised].map(|id| id.to_string()));
+        let states: Vec<&str> = panes.iter().map(|pane| pane["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["tiled", "floating", "minimised"]);
+        assert!(panes[0].get("float_rect").is_none() && panes[2].get("float_rect").is_none());
+        assert_eq!(panes[1]["float_rect"], json!({ "x": 0.1, "y": 0.2, "width": 0.5, "height": 0.4 }));
+        assert!(panes.iter().all(|pane| !pane["tabs"].as_array().unwrap().is_empty()));
     }
 }

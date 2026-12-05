@@ -55,7 +55,7 @@ fn menu(selection: bool, mac: bool) -> ActionMenu<ChromeAction> {
 
 /// `action` under its command title, with its shortcut on macOS (elsewhere
 /// app shortcuts add Shift, which the plain spec would not show).
-fn entry(action: Action, mac: bool) -> MenuItem {
+pub(crate) fn entry(action: Action, mac: bool) -> MenuItem {
     let (title, spec) = crate::app_commands::title_and_shortcut(action).unwrap_or(("", ""));
     let item = MenuItem::new("", if title.is_empty() { format!("{action:?}") } else { title.to_string() });
     if mac && !spec.is_empty() {

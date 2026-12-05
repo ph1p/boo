@@ -6,8 +6,11 @@
 //! control commands run, and only with `Authorization: Bearer <token>`; the
 //! token is fresh on every start and travels in the URL fragment, which the
 //! browser never sends. The server stops itself after 30 minutes without an
-//! authorized request. `/api/stream` is not served: the web UI falls back to
-//! polling `get_screen`.
+//! authorized request. The web UI is a phone client: an agent inbox and a
+//! terminal view that renders `get_view` VT snapshots in colour with the
+//! ghostty-vt wasm (plain `get_screen` text if it fails to load). It can
+//! read and type but never resize: no size command is allow-listed.
+//! There is no `/api/stream`: the view polls snapshots.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -23,22 +26,8 @@ use serde_json::{json, Value};
 pub type Dispatch = Arc<dyn Fn(&str, &Message) -> Message + Send + Sync>;
 
 /// The commands a remote client may run.
-pub const ALLOWED_COMMANDS: [&str; 14] = [
-    "get_state",
-    "get_screen",
-    "get_view",
-    "send_text",
-    "send_key",
-    "switch_workspace",
-    "select_tab",
-    "new_tab",
-    "select_pane",
-    "split_pane",
-    "zoom_pane",
-    "close_pane",
-    "agent_respond",
-    "agent_jump",
-];
+pub const ALLOWED_COMMANDS: [&str; 8] =
+    ["get_state", "get_view", "get_screen", "send_text", "send_key", "agent_inbox", "agent_respond", "agent_jump"];
 
 /// The largest request body accepted; larger requests drop the connection.
 pub const MAX_BODY: usize = 65_536;
@@ -429,7 +418,6 @@ mod tests {
         let index = respond("GET /?x=1 HTTP/1.1", b"", "t", None, &none);
         assert_eq!((index.status, index.content_type), ("200 OK", "text/html; charset=utf-8"));
         assert_eq!(index.body, INDEX);
-        assert_eq!(respond("GET /ghostty-vt.wasm HTTP/1.1", b"", "t", None, &none).content_type, "application/wasm");
         assert_eq!(respond("GET /icon-512.png HTTP/1.1", b"", "t", None, &none).content_type, "image/png");
         assert_eq!(
             respond("GET /manifest.webmanifest HTTP/1.1", b"", "t", None, &none).content_type,
@@ -471,6 +459,34 @@ mod tests {
         assert_eq!(run(&post(Some("tok")), r#"{"cmd":1}"#).status, "400 Bad Request");
         let none = respond(&post(Some("tok")), br#"{"cmd":"get_state"}"#, "tok", None, &activity);
         assert_eq!(none.status, "503 Service Unavailable");
+    }
+
+    #[test]
+    fn the_phone_client_never_resizes() {
+        // No allow-listed command changes a terminal's size.
+        for cmd in ALLOWED_COMMANDS {
+            assert!(!cmd.contains("resize") && !cmd.contains("size") && !cmd.contains("viewport"), "{cmd}");
+        }
+        let none = || {};
+        let dispatch = echo();
+        for cmd in ["resize_pane", "set_viewport", "resize"] {
+            let body = format!(r#"{{"cmd":"{cmd}"}}"#);
+            let reply = respond(&post(Some("tok")), body.as_bytes(), "tok", Some(&dispatch), &none);
+            assert_eq!(reply.status, "403 Forbidden", "{cmd}");
+        }
+        // The page calls only allow-listed commands, none for size, and has no stream.
+        let page = std::str::from_utf8(INDEX).unwrap();
+        let mut called = Vec::new();
+        for part in page.split("api(\"").skip(1) {
+            called.push(part.split('"').next().unwrap());
+        }
+        assert!(!called.is_empty());
+        for cmd in called {
+            assert!(ALLOWED_COMMANDS.contains(&cmd), "page calls {cmd}");
+        }
+        assert!(!page.contains("/api/stream") && !page.contains("resize_pane"));
+        assert_eq!(respond("GET /ghostty-vt.wasm HTTP/1.1", b"", "t", None, &none).content_type, "application/wasm");
+        assert!(page.contains("/ghostty-vt.wasm") && page.contains("get_view"));
     }
 
     #[test]

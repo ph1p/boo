@@ -10,9 +10,9 @@ pub mod model;
 
 use std::time::{Duration, Instant};
 
-use boo_plugin::egui::{self, Color32, RichText, Sense, Stroke};
+use boo_plugin::egui::{self, Color32, Sense, Stroke};
 use boo_plugin::poll::Waker;
-use boo_plugin::style::{Radius, Space};
+use boo_plugin::style::{Radius, Size, Space, Type};
 use boo_plugin::{
     poll, ui, Manifest, Plugin, PluginContext, Poller, Registry, SettingField, StatusItem, TerminalContext, Theme, Tone,
 };
@@ -146,31 +146,30 @@ impl<'a> Tile<'a> {
     }
 }
 
-/// Draws `tile` with `chart` under its text. Returns its command when clicked.
+/// Draws `tile` on a [`ui::card`] with `chart` under its text. Returns its
+/// command when clicked.
 fn tile(ui: &mut egui::Ui, theme: &Theme, tile: Tile, chart: impl FnOnce(&mut egui::Ui)) -> Option<String> {
     let Tile { title, value, value_color, detail, command } = tile;
-    let frame = egui::Frame::new()
-        .fill(theme.surface)
-        .stroke(Stroke::new(1.0, theme.border))
-        .corner_radius(Radius::CONTROL)
-        .inner_margin(Space::margin(Space::MD));
-    let inner = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
+    let origin = ui.cursor().min;
+    ui::card(ui, theme, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(title).small().color(theme.muted));
+            ui.label(Type::Caption.rich(title).color(theme.text_secondary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !detail.is_empty() {
-                    ui.label(RichText::new(&detail).small().color(theme.muted));
+                    ui.label(Type::Caption.rich(&detail).color(theme.text_secondary));
                 }
             });
         });
         if !value.is_empty() {
-            ui.label(RichText::new(&value).strong().color(value_color.unwrap_or(theme.foreground)));
+            ui.label(Type::ControlStrong.rich(&value).color(value_color.unwrap_or(theme.foreground)));
         }
         chart(ui);
     });
     let command = command?;
-    let response = inner.response.interact(Sense::click()).on_hover_text(format!("Run {command}"));
+    let rect = egui::Rect::from_min_max(origin, egui::pos2(ui.max_rect().right(), ui.min_rect().bottom()));
+    let response = ui
+        .interact(rect, ui.make_persistent_id(("system-info.tile", title)), Sense::click())
+        .on_hover_text(format!("Run {command}"));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -179,7 +178,7 @@ fn tile(ui: &mut egui::Ui, theme: &Theme, tile: Tile, chart: impl FnOnce(&mut eg
 
 /// Line graphs of `series` (values 0-1), oldest left.
 fn sparkline(ui: &mut egui::Ui, series: &[(&[f64], Color32)]) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), Size::SPARKLINE), Sense::hover());
     let painter = ui.painter_at(rect);
     let slots = (model::HISTORY_LENGTH - 1) as f32;
     for (values, color) in series {
@@ -196,12 +195,12 @@ fn sparkline(ui: &mut egui::Ui, series: &[(&[f64], Color32)]) {
                 egui::pos2(x, y)
             })
             .collect();
-        painter.add(egui::Shape::line(points, Stroke::new(1.5, *color)));
+        painter.add(egui::Shape::line(points, Stroke::new(Size::CHART_STROKE, *color)));
     }
 }
 
 fn bar(ui: &mut egui::Ui, theme: &Theme, ratio: f64, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), Size::BAR), Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, Radius::SM, theme.highlight);
     let mut fill = rect;
@@ -234,8 +233,8 @@ fn draw(ui: &mut egui::Ui, theme: &Theme, s: &Stats) -> Option<String> {
     run = run.or(tile(ui, theme, Tile::new("Network", "", "").command(COMMANDS.net), |ui| {
         sparkline(ui, &[(&tx, theme.muted), (&rx, theme.accent)]);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("↓ {}", model::rate_label(s.rate_in))).small().color(theme.accent));
-            ui.label(RichText::new(format!("↑ {}", model::rate_label(s.rate_out))).small().color(theme.muted));
+            ui.label(Type::Caption.rich(format!("↓ {}", model::rate_label(s.rate_in))).color(theme.accent));
+            ui.label(Type::Caption.rich(format!("↑ {}", model::rate_label(s.rate_out))).color(theme.text_secondary));
         });
     }));
     let disk_tile = Tile::new(
@@ -297,6 +296,11 @@ impl Plugin for SystemInfoPlugin {
         self.sample(wanted, cx.host.waker());
     }
 
+    /// Pinned title-only header.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        ui::Header::new("System").show(ui, cx.theme, |_| {});
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
         self.panel_shown = Some(Instant::now());
         self.sample(true, Some(poll::waker(ui.ctx())));
@@ -306,7 +310,7 @@ impl Plugin for SystemInfoPlugin {
             return;
         }
         if self.stats.samples() == 0 {
-            ui::empty(ui, theme, "Loading…");
+            ui::loading(ui, theme, "Loading…");
             return;
         }
         if let Some(command) = draw(ui, theme, &self.stats) {

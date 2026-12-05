@@ -469,6 +469,9 @@ impl AgentCrew {
             return json!({ "ok": false, "error": format!("no open tab {helper}") });
         }
         let name = self.label(helper, inbox, host);
+        if self.links.get(&helper).map(|link| link.parent) != Some(caller) {
+            return json!({ "ok": false, "error": format!("{name} was not started by you") });
+        }
         if host.task_name(helper).is_some() {
             return json!({
                 "ok": false,

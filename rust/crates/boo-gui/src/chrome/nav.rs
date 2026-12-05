@@ -194,7 +194,7 @@ impl Nav {
 
     /// Whether each navigation action can run now, for the menus.
     pub fn enabled(&self, model: &Model) -> Vec<(Action, bool)> {
-        let panes = model.ws.split_tree().leaf_ids().len();
+        let panes = model.ws.split_tree().leaf_ids().len() + model.ws.floating_panes().len();
         let workspaces = model.workspaces.len();
         let movable = model.active.and_then(|i| model.workspaces.get(i)).is_some_and(|ws| !ws.pinned);
         let tabs = model.ws.pane(model.ws.active_pane_id()).map_or(0, |p| p.tabs().len());
@@ -284,9 +284,10 @@ impl Nav {
                 return false;
             }
             Action::CyclePanes { back } => {
-                let order = model.ws.split_tree().leaf_ids();
-                let Some(pane) = step_in(&order, model.ws.active_pane_id(), back) else { return false };
-                core.control("focus_pane", json!({ "pane_id": pane.to_string() }));
+                // The control command cycles tiled then floating panes, skipping
+                // minimised ones, and keeps floating z order stable while cycling.
+                let direction = if back { "previous" } else { "next" };
+                core.control("focus_pane", json!({ "direction": direction }));
             }
             Action::StepWorkspace { back } => {
                 let order: Vec<usize> = (0..model.workspaces.len()).collect();

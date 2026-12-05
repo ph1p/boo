@@ -17,6 +17,7 @@ use eframe::egui::{self, pos2, vec2, Sense, Stroke};
 use serde_json::Value;
 
 use crate::core::GuiCore;
+use crate::keymap::effective_spec;
 use crate::palette::Palette;
 
 /// Height of the sidebar's plugin tab strip.
@@ -59,6 +60,7 @@ fn switcher(room: f32, count: usize, selected: Option<usize>) -> Switcher {
     }
     Switcher { shown, cell: (room / slots as f32).min(TAB_CELL_WIDTH), overflow: true }
 }
+
 /// Height of the status bar.
 pub const STATUS_BAR_HEIGHT: f32 = boo_app::themes::chrome::metrics::STATUS_BAR_HEIGHT;
 
@@ -100,6 +102,41 @@ struct GuiHost<'a> {
 
 impl Host for GuiHost<'_> {
     fn control(&mut self, cmd: &str, args: Value) -> Message {
+        // Answered here: they need the GUI (fonts) or must not store anything.
+        match cmd {
+            "list_fonts" => {
+                let fonts = crate::fonts::system_families().into_iter().map(Value::String).collect();
+                let mut reply = Message::new();
+                reply.insert("ok".into(), Value::Bool(true));
+                reply.insert("fonts".into(), Value::Array(fonts));
+                return reply;
+            }
+            "search_themes" => {
+                let query = args.get("query").and_then(Value::as_str).unwrap_or_default();
+                let names = boo_app::themes::catalog::Catalog::shared().search(query, 40);
+                let mut reply = Message::new();
+                reply.insert("ok".into(), Value::Bool(true));
+                reply.insert("themes".into(), Value::Array(names.into_iter().map(Value::String).collect()));
+                return reply;
+            }
+            "import_theme" => {
+                // A file path, or the name of a bundled Ghostty theme.
+                let target = args.get("path").or_else(|| args.get("name")).and_then(Value::as_str).unwrap_or_default();
+                let mut reply = Message::new();
+                match boo_app::themes::import::import_path_or_name(target) {
+                    Ok(theme) => {
+                        reply.insert("ok".into(), Value::Bool(true));
+                        reply.insert("theme".into(), theme.to_json());
+                    }
+                    Err(e) => {
+                        reply.insert("ok".into(), Value::Bool(false));
+                        reply.insert("error".into(), Value::String(e.to_string()));
+                    }
+                }
+                return reply;
+            }
+            _ => {}
+        }
         self.requests.refresh = true;
         if NEEDS_APPROVAL.contains(&cmd) {
             self.core.control_detached(cmd, args);
@@ -264,8 +301,17 @@ pub struct PluginHost {
     /// The sidebar panel shown, by plugin id.
     selected: Option<String>,
     requests: Requests,
+    /// Fixed once the registry is built.
     manifests: Vec<Manifest>,
+    /// The commands of the active plugins, then `app_commands` with their
+    /// enabled state applied.
     commands: Vec<Command>,
+    /// How many of `commands` come from plugins.
+    plugin_commands: usize,
+    /// The app commands in `commands` follow `disabled`: out of date until set.
+    app_commands_stale: bool,
+    /// The theme `theme` was cloned from.
+    applied: Option<std::sync::Arc<crate::visuals::Applied>>,
     /// The plugin status items drawn last frame, for the settings lists.
     status: Vec<(String, String, bool)>,
     /// The tabs of the active workspace last frame.
@@ -298,16 +344,25 @@ macro_rules! with_frame {
 }
 
 impl PluginHost {
+    /// App and plugin commands with their enabled state, for the palettes.
+    pub fn command_list(&self) -> &[Command] {
+        &self.commands
+    }
+
     pub fn new(mut registry: Registry) -> Self {
         registry.set_native_chrome(native_chrome());
+        let manifests = registry.manifests();
         Self {
             registry,
             terminal: TerminalContext::default(),
             theme: Theme::default(),
             selected: None,
             requests: Requests::default(),
-            manifests: Vec::new(),
+            manifests,
             commands: Vec::new(),
+            plugin_commands: 0,
+            app_commands_stale: true,
+            applied: None,
             status: Vec::new(),
             tabs: HashSet::new(),
             command_seq: 0,
@@ -324,7 +379,11 @@ impl PluginHost {
 
     /// Takes which app actions can run now, for the palette to grey out.
     pub fn set_actions_enabled(&mut self, actions: &[(crate::keys::Action, bool)]) {
-        self.disabled = actions.iter().filter(|(_, on)| !on).map(|(action, _)| *action).collect();
+        let off = || actions.iter().filter(|(_, on)| !on).map(|(action, _)| action);
+        if !off().eq(self.disabled.iter()) {
+            self.disabled = off().copied().collect();
+            self.app_commands_stale = true;
+        }
     }
 
     pub fn theme(&self) -> &Theme {
@@ -339,20 +398,36 @@ impl PluginHost {
     /// last frame, runs `update`, then what plugins asked for. Returns
     /// whether the app should read the model again.
     pub fn begin_frame(&mut self, core: &GuiCore, ctx: &egui::Context, ws: &Workspace, _palette: &Palette) -> bool {
-        self.theme = crate::visuals::current(ctx, core).plugin.clone();
-        let mut terminal = terminal_context(ws);
-        terminal.git_root = if terminal.remote.is_some() {
-            None
-        } else if terminal.local_cwd == self.terminal.local_cwd && self.started {
-            self.terminal.git_root.clone()
-        } else {
-            git_root(&terminal.local_cwd)
-        };
-        let mut events = diff(&self.terminal, &terminal);
-        let tabs: HashSet<Id> = ws.panes().values().flat_map(|p| p.tabs().iter().map(|t| t.id)).collect();
-        if self.started {
-            events.extend(tabs.difference(&self.tabs).map(|&tab| PluginEvent::TerminalCreated { tab }));
-            events.extend(self.tabs.difference(&tabs).map(|&tab| PluginEvent::TerminalClosed { tab }));
+        let applied = crate::visuals::current(ctx, core);
+        if !self.applied.as_ref().is_some_and(|last| std::sync::Arc::ptr_eq(last, &applied)) {
+            self.theme = applied.plugin.clone();
+            self.applied = Some(applied);
+        }
+        let mut events = Vec::new();
+        // The usual frame: the same terminal and the same tabs as last frame,
+        // found without building either.
+        let tab_ids = || ws.panes().values().flat_map(|p| p.tabs().iter().map(|t| t.id));
+        let unchanged = self.started
+            && ContextView::of(ws).matches(&self.terminal)
+            && tab_ids().count() == self.tabs.len()
+            && tab_ids().all(|tab| self.tabs.contains(&tab));
+        if !unchanged {
+            let mut terminal = terminal_context(ws);
+            terminal.git_root = if terminal.remote.is_some() {
+                None
+            } else if terminal.local_cwd == self.terminal.local_cwd && self.started {
+                self.terminal.git_root.clone()
+            } else {
+                git_root(&terminal.local_cwd)
+            };
+            events = diff(&self.terminal, &terminal);
+            let tabs: HashSet<Id> = tab_ids().collect();
+            if self.started {
+                events.extend(tabs.difference(&self.tabs).map(|&tab| PluginEvent::TerminalCreated { tab }));
+                events.extend(self.tabs.difference(&tabs).map(|&tab| PluginEvent::TerminalClosed { tab }));
+            }
+            self.tabs = tabs;
+            self.terminal = terminal;
         }
         for record in core.command_log_since(self.command_seq) {
             self.command_seq = record.seq;
@@ -377,16 +452,21 @@ impl PluginHost {
                 }
             }
         }
-        self.tabs = tabs;
-        self.terminal = terminal;
         self.started = true;
-        self.manifests = self.registry.manifests();
-        self.commands = self.registry.commands();
-        let disabled = &self.disabled;
-        self.commands.extend(crate::app_commands::commands().into_iter().map(|command| {
-            let off = crate::app_commands::action(&command.id).is_some_and(|action| disabled.contains(&action));
-            command.enabled(!off)
-        }));
+        // A plugin's commands can follow its state, so they are asked for
+        // each frame; the app commands (the long part) only when `disabled`
+        // changed, and the list is replaced only when something differs.
+        let plugin_commands = self.registry.commands();
+        if self.app_commands_stale || self.commands[..self.plugin_commands] != plugin_commands[..] {
+            let disabled = &self.disabled;
+            self.plugin_commands = plugin_commands.len();
+            self.commands = plugin_commands;
+            self.commands.extend(crate::app_commands::command_table().iter().map(|command| {
+                let off = crate::app_commands::action(&command.id).is_some_and(|action| disabled.contains(&action));
+                command.clone().enabled(!off)
+            }));
+            self.app_commands_stale = false;
+        }
 
         with_frame!(self, core, ctx, |registry, frame| {
             registry.sync_enabled(&mut frame);
@@ -428,6 +508,11 @@ impl PluginHost {
         }
     }
 
+    /// The plugins' own commands (no `app.*` ones), for the keymap.
+    pub fn plugin_commands(&self) -> &[Command] {
+        &self.commands[..self.plugin_commands]
+    }
+
     /// The command bound to `key` with `mods`, if a plugin or window binds it.
     pub fn command_for(
         &self,
@@ -436,8 +521,11 @@ impl PluginHost {
         mods: egui::Modifiers,
         mac: bool,
     ) -> Option<String> {
+        let keymap = crate::keymap::current();
         self.commands.iter().find_map(|command| {
-            let shortcut = boo_plugin::Shortcut::parse(command.shortcut.as_deref()?)?;
+            let over = keymap.override_for(&command.id);
+            let spec = effective_spec(&command.id, command.shortcut.as_deref(), over)?;
+            let shortcut = boo_plugin::Shortcut::parse(spec)?;
             shortcut.matches(key, physical, mods, mac).then(|| command.id.clone())
         })
     }
@@ -520,6 +608,8 @@ impl PluginHost {
         let mut tabs: Vec<(String, String, Icon)> =
             builtin.iter().map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon))).collect();
         tabs.extend(self.panels().into_iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))));
+        let saved = core.read_settings(|s| s.sidebar_tab_order());
+        crate::chrome::sidebar_strip::sort_by_saved(&mut tabs, |t| t.0.as_str(), &saved);
         // Nothing picked yet: the first panel that is not the agents list
         // (an agent starting must not take the sidebar over).
         let selected = match &self.selected {
@@ -544,22 +634,33 @@ impl PluginHost {
                 vec2(layout.cell, STRIP_HEIGHT),
             )
         };
+        let mut drawn: Vec<(usize, egui::Rect)> = Vec::new();
         for (slot, &index) in layout.shown.iter().enumerate() {
             let (id, name, icon) = &tabs[index];
             let r = cell_at(slot);
             let response = ui
                 .interact(r, egui::Id::unique(("sidebar-tab", id)), Sense::click())
                 .on_hover_text(Type::Body.rich(name));
+            crate::chrome::sidebar_strip::drag().arm(&response, id.clone());
+            crate::chrome::sidebar_strip::context_menu(&ctx, &response, id, name);
+            drawn.push((index, r));
             let active = *id == selected;
             if active || response.hovered() {
                 painter.rect_filled(r.shrink(Space::XS), Radius::CONTROL, self.theme.highlight);
             }
             let color = if active { self.theme.foreground } else { self.theme.muted };
             paint_icon(&painter, r.center(), *icon, IconSize::STANDARD, color);
-            if response.clicked() {
+            if response.clicked() && crate::chrome::sidebar_strip::drag().dragged(&ctx).is_none() {
                 self.selected = Some(id.clone());
             }
         }
+        let order: Vec<String> = tabs.iter().map(|t| t.0.clone()).collect();
+        crate::chrome::sidebar_strip::finish(&ctx, core, strip, &order, &drawn, self.theme.accent, |p, r, id| {
+            if let Some((_, _, icon)) = tabs.iter().find(|t| t.0 == id) {
+                paint_icon(p, r.center(), *icon, IconSize::STANDARD, self.theme.foreground);
+            }
+        });
+        crate::chrome::sidebar_strip::take_hide(&ctx, core);
         // The tabs without a cell, in a native menu behind "…".
         let more = egui::Id::unique("boo.sidebar.more");
         if layout.overflow {
@@ -577,7 +678,7 @@ impl PluginHost {
                         menu.add(boo_plugin::menu::MenuItem::new("", name.clone()).icon(*icon), id.clone());
                     }
                 }
-                menu.show(&ctx, more);
+                menu.show_for(&ctx, more, &response);
             }
         }
         if let Some(id) = boo_plugin::menu::ActionMenu::<String>::take(&ctx, more) {
@@ -588,16 +689,34 @@ impl PluginHost {
         if let Some((id, _, _)) = builtin.iter().find(|(id, _, _)| *id == selected) {
             return SidebarOutcome { builtin: Some((id, body)), refresh: false };
         }
-        let mut child = ui.new_child(
-            egui::UiBuilder::new().max_rect(body.shrink2(vec2(Space::MD, Space::SM))).id_salt(("panel", &selected)),
-        );
-        child.set_clip_rect(body.intersect(ui.clip_rect()));
-        egui::ScrollArea::vertical().id_salt(("panel-scroll", &selected)).auto_shrink([false, false]).show(
-            &mut child,
-            |ui| {
+        // The header sits a small step below the card edge, so its title does
+        // not crowd the top.
+        let inner =
+            egui::Rect::from_min_max(body.min + vec2(Space::MD, Space::SM), body.max - vec2(Space::MD, Space::SM));
+        let clip = body.intersect(ui.clip_rect());
+        // The pinned top (header, toolbars) stays; the body scrolls under it.
+        let mut head = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("panel-head", &selected)));
+        head.set_clip_rect(clip);
+        with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar_header(&selected, &mut head, &mut frame));
+        let drawn = head.min_rect();
+        let top = if drawn.is_positive() { drawn.bottom().min(inner.bottom()) } else { inner.top() };
+        let scroll_rect = egui::Rect::from_min_max(pos2(inner.left(), top), inner.max);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect).id_salt(("panel", &selected)));
+        child.set_clip_rect(egui::Rect::from_min_max(pos2(clip.left(), top), clip.max).intersect(clip));
+        let scrolled = egui::ScrollArea::vertical()
+            .id_salt(("panel-scroll", &selected))
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
                 with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar(&selected, ui, &mut frame));
-            },
-        );
+            })
+            .state
+            .clamped_offset()
+            .y
+            > 0.0;
+        // A hairline under the pinned top once content slides under it.
+        if scrolled && drawn.is_positive() {
+            painter.hline(body.x_range(), top - 0.5, Stroke::new(1.0, self.theme.border));
+        }
         self.run_requests(core, &ctx);
         SidebarOutcome { builtin: None, refresh: std::mem::take(&mut self.requests.refresh) }
     }
@@ -706,7 +825,7 @@ impl PluginHost {
             ui.label(Type::Title.rich(&confirm.title).color(theme.foreground));
             if !confirm.message.is_empty() {
                 ui.add_space(Space::SM);
-                ui.label(Type::Control.rich(&confirm.message).color(theme.muted));
+                ui.label(Type::Control.rich(&confirm.message).color(theme.text_secondary));
             }
             if let Some(input) = &mut confirm.input {
                 ui.add_space(Space::LG);
@@ -784,29 +903,90 @@ fn native_chrome() -> boo_plugin::window::NativeChrome {
     }
 }
 
+/// The focused terminal of `ws`, borrowed from it: what [`terminal_context`]
+/// copies, so a frame can tell nothing changed without allocating.
+struct ContextView<'a> {
+    folder: &'a str,
+    workspace_id: Id,
+    name: &'a str,
+    pane: Id,
+    tab: Option<Id>,
+    title: &'a str,
+    process: &'a str,
+    remote: Option<&'a boo_core::remote::RemoteSessionType>,
+    local_cwd: &'a str,
+    remote_cwd: Option<&'a str>,
+    cwd: &'a str,
+}
+
+impl<'a> ContextView<'a> {
+    fn of(ws: &'a Workspace) -> Self {
+        let pane = ws.active_pane_id();
+        let mut view = ContextView {
+            folder: &ws.folder_path,
+            workspace_id: ws.id,
+            name: ws.custom_name.as_deref().unwrap_or_else(|| boo_core::path::last_path_component(&ws.folder_path)),
+            pane,
+            tab: None,
+            title: "",
+            process: "",
+            remote: None,
+            local_cwd: "",
+            remote_cwd: None,
+            cwd: "",
+        };
+        let Some(tab) = ws.pane(pane).and_then(|p| p.active_tab()) else { return view };
+        let state = &tab.state;
+        view.tab = Some(tab.id);
+        view.title = &state.title;
+        view.process = &state.foreground_process;
+        view.remote = state.remote_session.as_ref();
+        view.local_cwd = &state.working_directory;
+        view.remote_cwd = state.remote_session.as_ref().and(state.remote_working_directory.as_deref());
+        view.cwd = match (&state.remote_session, &state.remote_working_directory) {
+            (Some(_), Some(remote)) => remote,
+            _ => &state.working_directory,
+        };
+        view
+    }
+
+    /// Whether `context` already holds exactly this (its `git_root` and
+    /// `last_exit_code` are not part of the view).
+    fn matches(&self, context: &TerminalContext) -> bool {
+        context.tab == self.tab
+            && context.pane == Some(self.pane)
+            && context.workspace_id == Some(self.workspace_id)
+            && context.workspace_folder == self.folder
+            && context.workspace_name == self.name
+            && context.title == self.title
+            && context.process == self.process
+            && context.remote.as_ref() == self.remote
+            && context.local_cwd == self.local_cwd
+            && context.remote_cwd.as_deref() == self.remote_cwd
+            && context.cwd == self.cwd
+    }
+
+    fn to_context(&self) -> TerminalContext {
+        TerminalContext {
+            workspace_folder: self.folder.to_owned(),
+            workspace_id: Some(self.workspace_id),
+            workspace_name: self.name.to_owned(),
+            pane: Some(self.pane),
+            tab: self.tab,
+            title: self.title.to_owned(),
+            process: self.process.to_owned(),
+            remote: self.remote.cloned(),
+            local_cwd: self.local_cwd.to_owned(),
+            remote_cwd: self.remote_cwd.map(str::to_owned),
+            cwd: self.cwd.to_owned(),
+            ..TerminalContext::default()
+        }
+    }
+}
+
 /// The focused terminal of `ws`.
 pub fn terminal_context(ws: &Workspace) -> TerminalContext {
-    let pane_id = ws.active_pane_id();
-    let mut context = TerminalContext {
-        workspace_folder: ws.folder_path.clone(),
-        workspace_id: Some(ws.id),
-        workspace_name: ws.display_name(),
-        pane: Some(pane_id),
-        ..TerminalContext::default()
-    };
-    let Some(tab) = ws.pane(pane_id).and_then(|p| p.active_tab()) else { return context };
-    let state = &tab.state;
-    context.tab = Some(tab.id);
-    context.title = state.title.clone();
-    context.process = state.foreground_process.clone();
-    context.remote = state.remote_session.clone();
-    context.local_cwd = state.working_directory.clone();
-    context.remote_cwd = state.remote_session.as_ref().and(state.remote_working_directory.clone());
-    context.cwd = match (&state.remote_session, &state.remote_working_directory) {
-        (Some(_), Some(remote)) => remote.clone(),
-        _ => state.working_directory.clone(),
-    };
-    context
+    ContextView::of(ws).to_context()
 }
 
 /// The events that lead from `old` to `new`.
@@ -906,6 +1086,17 @@ pub(crate) fn notify(title: &str, body: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use boo_plugin::style::Size;
+
+    #[test]
+    fn plugin_shortcuts_honour_overrides() {
+        assert_eq!(effective_spec("git.pull", Some("Primary+L"), None), Some("Primary+L"));
+        assert_eq!(effective_spec("git.pull", Some("Primary+L"), Some("Primary+K")), Some("Primary+K"));
+        assert_eq!(effective_spec("git.pull", Some("Primary+L"), Some("")), None);
+        assert_eq!(effective_spec("git.pull", None, Some("Primary+K")), Some("Primary+K"));
+        assert_eq!(effective_spec("git.pull", None, None), None);
+        // The keymap owns app.* overrides.
+        assert_eq!(effective_spec("app.x", Some("Primary+L"), Some("")), Some("Primary+L"));
+    }
 
     #[test]
     fn switcher_tabs_shrink_before_they_overflow() {

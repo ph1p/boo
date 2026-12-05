@@ -80,19 +80,68 @@ pub fn frame(builder: ViewportBuilder, os: Os) -> ViewportBuilder {
 /// before egui saw a drag. Only [`DragArea`] moves the window then, from the
 /// bar's empty space. Call once a frame with the main window: winit makes
 /// the window movable again when it leaves simple full screen.
-pub fn hold_still(window: &impl raw_window_handle::HasWindowHandle) {
+///
+/// It also centers the traffic lights in the top bar last recorded with
+/// [`set_header`] for `viewport`.
+pub fn hold_still(ctx: &egui::Context, viewport: egui::ViewportId, window: &impl raw_window_handle::HasWindowHandle) {
     #[cfg(target_os = "macos")]
     if custom_title_bar() {
         mac::hold_still(window);
+        let fullscreen = ctx.input_for(viewport, |i| i.viewport().fullscreen.unwrap_or(false));
+        if let (false, Some(header)) = (fullscreen, header(ctx, viewport)) {
+            // AppKit lays the buttons out again after focus and size changes,
+            // often after this frame ran. Without another frame they would
+            // sit at AppKit's spot until the next input, so check again soon
+            // after any move and after any such change.
+            let moved = mac::place_traffic_lights(window, header, ctx.zoom_factor());
+            let (focus, size) = ctx.input_for(viewport, |i| {
+                let focus = i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(_)));
+                (focus, i.viewport().inner_rect.map(|r| r.size()))
+            });
+            let key = egui::Id::unique("boo.traffic-lights.size").with(viewport);
+            let resized = ctx.data_mut(|d| {
+                let last = d.get_temp::<Option<egui::Vec2>>(key);
+                d.insert_temp(key, size);
+                last != Some(size)
+            });
+            let changed = focus || resized;
+            if moved || changed {
+                ctx.request_repaint_after_for(std::time::Duration::from_millis(50), viewport);
+            }
+        }
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = window;
+    let _ = (ctx, viewport, window);
+}
+
+fn header_key(viewport: egui::ViewportId) -> egui::Id {
+    egui::Id::unique("boo.header-rect").with(viewport)
+}
+
+/// Records where `viewport`'s top bar landed this frame.
+pub fn set_header(ctx: &egui::Context, viewport: egui::ViewportId, header: Rect) {
+    ctx.data_mut(|data| data.insert_temp(header_key(viewport), header));
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn header(ctx: &egui::Context, viewport: egui::ViewportId) -> Option<Rect> {
+    ctx.data(|data| data.get_temp(header_key(viewport)))
+}
+
+/// Where the close button's top-left goes for a top bar `header` (points
+/// from the content's top-left), as Swift's `TrafficLightPositioner`:
+/// centered on the bar's height and inset from its left edge by the same
+/// margin. `button` is the button's size.
+pub fn traffic_light_origin(header: Rect, button: egui::Vec2) -> egui::Pos2 {
+    let inset = ((header.height() - button.y) / 2.0).max(0.0);
+    egui::pos2(header.left() + inset, header.center().y - button.y / 2.0)
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::NSView;
+    use objc2_app_kit::{NSView, NSWindowButton};
+    use objc2_foundation::{NSPoint, NSRect};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     pub fn hold_still(window: &impl HasWindowHandle) {
@@ -109,6 +158,51 @@ mod mac {
                 window.setMovable(false);
             }
         }
+    }
+
+    /// Moves the close, minimize and zoom buttons so they center in the top
+    /// bar `header` (egui points, times `zoom` for AppKit points). All three
+    /// shift by one offset, keeping AppKit's spacing. AppKit lays them out
+    /// again on resize and focus changes, so this runs every frame and does
+    /// nothing once they sit right.
+    /// Returns whether the buttons had to move.
+    pub fn place_traffic_lights(window: &impl HasWindowHandle, header: egui::Rect, zoom: f32) -> bool {
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
+        let Ok(handle) = window.window_handle() else { return false };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return false };
+        // SAFETY: as in `hold_still`.
+        let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+        let Some(window) = view.window() else { return false };
+        let buttons: Vec<_> =
+            [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
+                .into_iter()
+                .filter_map(|kind| window.standardWindowButton(kind))
+                .collect();
+        let Some(close) = buttons.first() else { return false };
+        // SAFETY: reading the button's superview on the main thread.
+        let Some(parent) = (unsafe { close.superview() }) else { return false };
+        let frame = close.frame();
+        let size = egui::vec2(frame.size.width as f32, frame.size.height as f32);
+        let header = egui::Rect::from_min_max(header.min * zoom, header.max * zoom);
+        let top_left = super::traffic_light_origin(header, size);
+        let y = if view.isFlipped() {
+            f64::from(top_left.y)
+        } else {
+            view.bounds().size.height - f64::from(top_left.y) - frame.size.height
+        };
+        let wanted = NSRect::new(NSPoint::new(f64::from(top_left.x), y), frame.size);
+        let target = parent.convertRect_fromView(wanted, Some(view));
+        let (dx, dy) = (target.origin.x - frame.origin.x, target.origin.y - frame.origin.y);
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return false;
+        }
+        for button in &buttons {
+            let origin = button.frame().origin;
+            button.setFrameOrigin(NSPoint::new(origin.x + dx, origin.y + dy));
+        }
+        true
     }
 }
 

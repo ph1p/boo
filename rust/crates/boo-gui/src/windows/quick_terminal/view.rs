@@ -194,7 +194,7 @@ impl QuickTerminalWindow {
                 BodyEvent::Run(Action::ToggleQuickTerminal) => self.toggle(ctx, core),
                 // The last tab closes: the shell goes and the window hides; the
                 // next show starts a new shell (Swift).
-                BodyEvent::Run(Action::CloseTab) => {
+                BodyEvent::Run(Action::CloseTab | Action::CloseWindow) => {
                     if let Some(session) = self.session.take() {
                         let _ = session.kill();
                     }

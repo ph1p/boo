@@ -6,7 +6,8 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 use boo_plugin::egui;
-use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::menu::ActionMenu;
+use boo_plugin::style::{Icon, Size};
 use boo_plugin::{
     ui, Command, Manifest, Plugin, PluginContext, PluginEvent, Registry, SettingField, StatusItem, TerminalContext,
 };
@@ -36,7 +37,19 @@ pub struct DebugPlugin {
     events: u64,
 }
 
+impl Entry {
+    /// The entry as one log line: time, event and detail.
+    pub fn line(&self) -> String {
+        format!("{} {} {}", self.at, self.event, self.detail)
+    }
+}
+
 impl DebugPlugin {
+    /// The whole log, oldest first, one entry per line.
+    fn log_text(&self) -> String {
+        self.entries.iter().map(Entry::line).collect::<Vec<_>>().join("\n")
+    }
+
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter()
     }
@@ -83,6 +96,14 @@ pub fn describe(event: &PluginEvent) -> (&'static str, String) {
     }
 }
 
+/// The rows `first..last` of `count` fixed-height rows that intersect the
+/// visible band `top..bottom` (relative to the first row).
+fn visible_range(top: f32, bottom: f32, row: f32, count: usize) -> (usize, usize) {
+    let first = ((top / row).floor().max(0.0) as usize).min(count);
+    let last = ((bottom / row).ceil().max(0.0) as usize).clamp(first, count);
+    (first, last)
+}
+
 fn context_rows(terminal: &TerminalContext) -> Vec<(&'static str, String)> {
     let or_dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
     vec![
@@ -111,28 +132,57 @@ impl Plugin for DebugPlugin {
         self.log(name, detail, max);
     }
 
+    /// Pinned header with the copy and clear buttons.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let mut clear = false;
+        let mut copy = false;
+        let status = format!("{} events", self.entries.len());
+        ui::Header::new("Debug").status(Some(&status)).show(ui, cx.theme, |bar| {
+            copy = bar.button(Icon::Copy, "Copy the event log").clicked();
+            clear = bar.button(Icon::Trash, "Clear the event log").clicked();
+        });
+        if copy {
+            cx.host.copy(&self.log_text());
+        }
+        if clear {
+            self.entries.clear();
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
         let theme = cx.theme.clone();
+        let menu_owner = egui::Id::unique("debug.entry_menu");
         ui::section(ui, &theme, "CONTEXT");
-        for (key, value) in context_rows(cx.terminal) {
-            ui.horizontal(|ui| {
-                ui.label(Type::Caption.rich(key).color(theme.muted));
-                ui.label(Type::MonoCaption.rich(value));
-            });
-        }
-        ui.add_space(Space::SM);
-        ui.horizontal(|ui| {
-            ui::section(ui, &theme, &format!("EVENTS ({})", self.entries.len()));
-            if ui::tool_button(ui, Icon::X, "Clear").clicked() {
-                self.entries.clear();
+        ui::rows(ui, |ui| {
+            for (key, value) in context_rows(cx.terminal) {
+                ui::row(ui, &theme, ui::Lead::None, key, &value, false);
             }
         });
+        ui::section(ui, &theme, &format!("EVENTS ({})", self.entries.len()));
         if self.entries.is_empty() {
             ui::empty(ui, &theme, "No events yet");
         }
-        for entry in self.entries.iter().rev() {
-            ui.label(Type::Caption.rich(&entry.event).color(theme.accent));
-            ui.label(Type::MonoCaption.rich(&entry.detail).color(theme.foreground));
+        let len = self.entries.len();
+        // Only the rows inside the clip rect are laid out; the rest is blank space.
+        let top = ui.cursor().top();
+        let clip = ui.clip_rect();
+        let (first, last) = visible_range(clip.top() - top, clip.bottom() - top, Size::ROW_TWO_LINE, len);
+        ui::rows(ui, |ui| {
+            ui.add_space(first as f32 * Size::ROW_TWO_LINE);
+            for i in first..last {
+                let entry = &self.entries[len - 1 - i];
+                let response = ui::two_line_row(ui, &theme, ui::Lead::None, &entry.event, &entry.detail, false)
+                    .on_hover_text(entry.line());
+                if response.secondary_clicked() {
+                    let mut menu = ActionMenu::new();
+                    menu.action("Copy Entry", entry.line());
+                    menu.show(ui.ctx(), menu_owner);
+                }
+            }
+            ui.add_space((len - last) as f32 * Size::ROW_TWO_LINE);
+        });
+        if let Some(line) = ActionMenu::<String>::take(ui.ctx(), menu_owner) {
+            cx.host.copy(&line);
         }
     }
 
@@ -178,6 +228,13 @@ mod tests {
         assert_eq!(plugin.status(&mut cx)[0].text, format!("{} 3", Icon::Bug));
         assert!(plugin.run_command(CLEAR, &mut cx));
         assert_eq!(plugin.entries().count(), 0);
+    }
+
+    #[test]
+    fn only_visible_rows_are_drawn() {
+        assert_eq!(visible_range(-50.0, 100.0, 40.0, 10), (0, 3));
+        assert_eq!(visible_range(85.0, 205.0, 40.0, 10), (2, 6));
+        assert_eq!(visible_range(500.0, 700.0, 40.0, 10), (10, 10));
     }
 
     #[test]

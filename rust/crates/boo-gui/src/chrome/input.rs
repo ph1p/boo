@@ -11,7 +11,7 @@ use boo_term::{SelectionKind, Side, TermSize};
 use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2};
 
 use super::{ChromeAction, Model, PaneLayout, TermMode};
-use crate::keys::{encode_key, encode_paste, encode_text, font_shortcut, shortcut, workspace_shortcut, Action};
+use crate::keys::{encode_key, encode_paste, encode_text, Action};
 use crate::layout::{autoscroll_lines, cell_at, CellHit, CellMetrics, Divider};
 use crate::mouse::{encode_mouse, Button, ClickCounter, MouseAction, MouseMods, MouseReport};
 use crate::term_view::TabView;
@@ -77,13 +77,10 @@ pub fn clipboard_action(event: &Event, gate: Gate) -> Option<Action> {
     }
 }
 
-/// The app shortcut for a key: navigation, font size, workspace digits,
-/// then the rest.
+/// The app shortcut for a key, from the keymap (defaults plus the user's
+/// overrides). `physical` is the key's US position.
 pub fn resolve_key(key: Key, physical: Option<Key>, mods: Modifiers, mac: bool) -> Option<Action> {
-    super::nav_keys::nav_shortcut(key, physical, mods, mac)
-        .or_else(|| font_shortcut(key, physical, mods, mac))
-        .or_else(|| workspace_shortcut(key, physical, mods, mac))
-        .or_else(|| shortcut(key, mods, mac))
+    crate::keymap::keymap_for(mac).resolve(key, physical, mods)
 }
 
 impl InputRouter {
@@ -210,7 +207,15 @@ impl InputRouter {
         if self.drag.is_some() {
             return Vec::new();
         }
-        if button == PointerButton::Primary {
+        if over_floating(model, pos) {
+            // The corner handle belongs to the floating pane's own widget.
+            if let Some(area) = model.area_at(pos).filter(|a| model.ws.is_floating(a.pane)) {
+                if super::panes::resize_handle(area.body).contains(pos) {
+                    return Vec::new();
+                }
+            }
+        }
+        if button == PointerButton::Primary && !over_floating(model, pos) {
             if let Some(divider) = cx.layout.divider_at(&model.dividers, pos) {
                 self.drag = Some(Drag::Divider(divider.clone()));
                 return Vec::new();
@@ -343,10 +348,26 @@ impl InputRouter {
             Some(Drag::Divider(divider)) => Some(divider.direction),
             _ => ctx
                 .input(|i| i.pointer.hover_pos())
+                .filter(|pos| !over_floating(model, *pos))
                 .and_then(|pos| layout.divider_at(&model.dividers, pos))
                 .map(|d| d.direction),
         }
     }
+}
+
+/// Whether a floating pane (frame, grip strip and all) covers `pos`, so the
+/// dividers of the tiled layout beneath must not react.
+fn over_floating(model: &Model, pos: Pos2) -> bool {
+    model.panes.iter().any(|a| {
+        model.ws.is_floating(a.pane)
+            && a.body
+                .union(a.bar)
+                .union(egui::Rect::from_min_size(
+                    a.bar.min - egui::vec2(0.0, super::panes::STRIP_HEIGHT),
+                    egui::vec2(a.bar.width(), super::panes::STRIP_HEIGHT),
+                ))
+                .contains(pos)
+    })
 }
 
 fn term_size(view: &TabView) -> TermSize {

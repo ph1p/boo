@@ -7,11 +7,14 @@
 
 use crate::content::{ContentState, ContentType, TerminalContentState};
 use crate::pane::{Pane, TabGroup, WorkspaceColor};
-use crate::session::{SessionPane, SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace};
-use crate::workspace::{ensure_unique_pane_ids, Rgb, SidebarWorkspaceState, Workspace, WorkspaceSettings};
-use crate::Id;
+use crate::session::{
+    SessionAxis, SessionFloatRect, SessionFloatingPane, SessionMinimisedPane, SessionPane, SessionSlot,
+    SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace,
+};
+use crate::workspace::{ensure_unique_pane_ids, FloatRect, Rgb, SidebarWorkspaceState, Workspace, WorkspaceSettings};
+use crate::{Id, Slot, SplitDirection};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 impl From<&TabGroup> for SessionTabGroup {
     fn from(group: &TabGroup) -> Self {
@@ -47,7 +50,18 @@ fn needs_file(kind: ContentType) -> bool {
     matches!(kind, ContentType::CastPlayer | ContentType::VideoPlayer)
 }
 
-fn session_pane(pane: &Pane, agents: &HashMap<Id, Value>) -> SessionPane {
+/// What the session file records per terminal tab besides its content, by tab id.
+#[derive(Default)]
+pub struct TabExtras {
+    /// The agent resume point of the tab's shell.
+    pub agents: HashMap<Id, Value>,
+    /// The `boo-ptyd` terminal the tab's shell lives in.
+    pub terminals: HashMap<Id, String>,
+    /// The SSH host whose daemon runs the tab, for a tab on another machine.
+    pub remotes: HashMap<Id, String>,
+}
+
+fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
     let tabs = pane
         .tabs()
         .iter()
@@ -66,8 +80,10 @@ fn session_pane(pane: &Pane, agents: &HashMap<Id, Value>) -> SessionPane {
                 selected_plugin_tab_id: state.selected_plugin_tab_id.clone(),
                 group_id: tab.group_id,
                 scrollback_id: terminal.then_some(tab.id),
-                agent: if terminal { agents.get(&tab.id).cloned() } else { None },
+                agent: if terminal { extras.agents.get(&tab.id).cloned() } else { None },
                 profile_override: if terminal { state.profile_override.clone() } else { None },
+                terminal_id: if terminal { extras.terminals.get(&tab.id).cloned() } else { None },
+                remote_host: if terminal { extras.remotes.get(&tab.id).cloned() } else { None },
                 sidebar_visible: state.sidebar_visible,
                 sidebar_width: state.sidebar_width,
                 extra: Map::new(),
@@ -83,7 +99,7 @@ fn session_pane(pane: &Pane, agents: &HashMap<Id, Value>) -> SessionPane {
     }
 }
 
-fn session_workspace(workspace: &mut Workspace, agents: &HashMap<Id, Value>) -> SessionWorkspace {
+fn session_workspace(workspace: &mut Workspace, extras: &TabExtras) -> SessionWorkspace {
     workspace.normalize_pane_state();
     // Swift writes panes in dictionary order; layout order keeps the file stable.
     let panes = workspace
@@ -91,7 +107,30 @@ fn session_workspace(workspace: &mut Workspace, agents: &HashMap<Id, Value>) -> 
         .leaf_ids()
         .iter()
         .filter_map(|id| workspace.pane(*id))
-        .map(|pane| session_pane(pane, agents))
+        .map(|pane| session_pane(pane, extras))
+        .collect();
+    // Floating and minimised panes keep their tabs like tiled ones.
+    let floating_panes = workspace
+        .floating_panes()
+        .iter()
+        .filter_map(|floating| {
+            let rect = floating.rect;
+            Some(SessionFloatingPane {
+                pane: session_pane(workspace.pane(floating.id)?, extras),
+                rect: SessionFloatRect { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+                slot: floating.slot().and_then(session_slot),
+            })
+        })
+        .collect();
+    let minimised_panes = workspace
+        .minimised_panes()
+        .iter()
+        .filter_map(|minimised| {
+            Some(SessionMinimisedPane {
+                pane: session_pane(workspace.pane(minimised.id)?, extras),
+                slot: minimised.slot().and_then(session_slot),
+            })
+        })
         .collect();
     let color = workspace.custom_color;
     SessionWorkspace {
@@ -106,6 +145,8 @@ fn session_workspace(workspace: &mut Workspace, agents: &HashMap<Id, Value>) -> 
         split_tree: workspace.split_tree().clone(),
         panes,
         active_pane_id: workspace.active_pane_id(),
+        floating_panes,
+        minimised_panes,
         sidebar_is_visible: workspace.sidebar_state.is_visible,
         sidebar_width: workspace.sidebar_state.width,
         settings: if workspace.settings.is_empty() { None } else { serde_json::to_value(&workspace.settings).ok() },
@@ -114,18 +155,15 @@ fn session_workspace(workspace: &mut Workspace, agents: &HashMap<Id, Value>) -> 
 }
 
 /// One window's session entry. tmux workspaces are left out (the next attach
-/// shows them again); every saved workspace is normalized first. `agents`
-/// maps a terminal tab id to its agent resume point.
-pub fn build_window(
-    workspaces: &mut [Workspace],
-    active_index: Option<usize>,
-    agents: &HashMap<Id, Value>,
-) -> SessionWindow {
+/// shows them again); every saved workspace is normalized first. `extras`
+/// records, per terminal tab id, its agent resume point, the daemon terminal
+/// its shell lives in and, for a tab on another machine, the SSH host.
+pub fn build_window(workspaces: &mut [Workspace], active_index: Option<usize>, extras: &TabExtras) -> SessionWindow {
     let active_id = active_index.and_then(|index| workspaces.get(index)).map(|workspace| workspace.id);
     let saved: Vec<SessionWorkspace> = workspaces
         .iter_mut()
         .filter(|workspace| workspace.tmux_window_id.is_none())
-        .map(|workspace| session_workspace(workspace, agents))
+        .map(|workspace| session_workspace(workspace, extras))
         .collect();
     let requested = active_index.map_or(-1, |index| index as i64);
     let active = active_id
@@ -138,9 +176,9 @@ pub fn build_window(
 pub fn build_snapshot(
     workspaces: &mut [Workspace],
     active_index: Option<usize>,
-    agents: &HashMap<Id, Value>,
+    extras: &TabExtras,
 ) -> SessionSnapshot {
-    SessionSnapshot::from_windows(vec![build_window(workspaces, active_index, agents)], 0)
+    SessionSnapshot::from_windows(vec![build_window(workspaces, active_index, extras)], 0)
 }
 
 /// What restoring needs from the app.
@@ -160,6 +198,10 @@ pub struct Restored {
     pub scrollback: Vec<(Id, Id)>,
     /// (agent resume point, new tab id): agents to resume in a terminal.
     pub agents: Vec<(Value, Id)>,
+    /// (daemon terminal id, new tab id): terminals to reattach instead of spawning.
+    pub terminals: Vec<(String, Id)>,
+    /// (SSH host, terminal id on its daemon, new tab id): tabs to reattach through a tunnel.
+    pub remotes: Vec<(String, String, Id)>,
 }
 
 /// The first window's workspaces.
@@ -221,8 +263,68 @@ fn restore_workspace(saved: &SessionWorkspace, options: &RestoreOptions, restore
         }
         workspace.restore_pane(pane);
     }
+    // Out-of-layout panes restore through the same tab path, so their
+    // terminals, agents and remote hosts reattach like tiled ones. A pane
+    // without tabs, or with an id already taken, is dropped.
+    let mut taken: HashSet<Id> = saved.split_tree.leaf_ids().into_iter().collect();
+    for floating in &saved.floating_panes {
+        if let Some(pane) = restore_out_of_layout_pane(&floating.pane, &mut taken, folder, options, restored) {
+            let saved_rect = floating.rect;
+            let rect = FloatRect { x: saved_rect.x, y: saved_rect.y, width: saved_rect.w, height: saved_rect.h };
+            workspace.restore_floating_at(pane, rect, floating.slot.as_ref().and_then(restore_slot));
+        }
+    }
+    for saved_minimised in &saved.minimised_panes {
+        if let Some(pane) = restore_out_of_layout_pane(&saved_minimised.pane, &mut taken, folder, options, restored) {
+            workspace.restore_minimised_pane_at(pane, saved_minimised.slot.as_ref().and_then(restore_slot));
+        }
+    }
     workspace.normalize_pane_state();
     workspace
+}
+
+/// A layout slot as saved; None when it names no sibling.
+fn session_slot(slot: &Slot) -> Option<SessionSlot> {
+    if slot.sibling_leaves.is_empty() {
+        return None;
+    }
+    let axis = match slot.direction {
+        SplitDirection::Horizontal => SessionAxis::Horizontal,
+        SplitDirection::Vertical => SessionAxis::Vertical,
+    };
+    Some(SessionSlot { siblings: slot.sibling_leaves.clone(), axis, before: slot.is_first, ratio: slot.ratio })
+}
+
+/// A saved slot as a layout slot; None when it names no sibling or has a bad ratio.
+fn restore_slot(saved: &SessionSlot) -> Option<Slot> {
+    if saved.siblings.is_empty() || !saved.ratio.is_finite() {
+        return None;
+    }
+    let direction = match saved.axis {
+        SessionAxis::Horizontal => SplitDirection::Horizontal,
+        SessionAxis::Vertical => SplitDirection::Vertical,
+    };
+    Some(Slot {
+        sibling_leaves: saved.siblings.clone(),
+        direction,
+        ratio: saved.ratio.clamp(0.1, 0.9),
+        is_first: saved.before,
+    })
+}
+
+fn restore_out_of_layout_pane(
+    saved: &SessionPane,
+    taken: &mut HashSet<Id>,
+    folder: &str,
+    options: &RestoreOptions,
+    restored: &mut Restored,
+) -> Option<Pane> {
+    if saved.tabs.is_empty() || !taken.insert(saved.id) {
+        return None;
+    }
+    let mut pane = Pane::new(saved.id);
+    restore_tabs(&mut pane, saved, folder, options, restored);
+    Some(pane)
 }
 
 fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &RestoreOptions, restored: &mut Restored) {
@@ -249,6 +351,13 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
         if let (Some(name), true) = (&tab.profile_override, terminal) {
             // The rule engine resolves the effective profile when the terminal registers.
             pane.set_profile(index, Some(name.clone()), None, None);
+        }
+        match (&tab.terminal_id, &tab.remote_host, terminal) {
+            (Some(id), Some(host), true) if !host.is_empty() => {
+                restored.remotes.push((host.clone(), id.clone(), tab_id));
+            }
+            (Some(id), _, true) => restored.terminals.push((id.clone(), tab_id)),
+            _ => {}
         }
         if let (Some(agent), true) = (&tab.agent, terminal) {
             restored.agents.push((agent.clone(), tab_id));

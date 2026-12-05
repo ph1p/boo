@@ -180,6 +180,7 @@ pub fn request_cancellable(
 pub trait MessageExt {
     fn str(&self, key: &str) -> Option<&str>;
     fn int(&self, key: &str) -> Option<i64>;
+    fn float(&self, key: &str) -> Option<f64>;
     fn bool(&self, key: &str) -> Option<bool>;
     fn object(&self, key: &str) -> Option<&Message>;
     fn objects(&self, key: &str) -> Option<Vec<&Message>>;
@@ -193,6 +194,10 @@ impl MessageExt for Message {
     fn int(&self, key: &str) -> Option<i64> {
         let value = self.get(key)?;
         value.as_i64().or_else(|| value.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+    }
+
+    fn float(&self, key: &str) -> Option<f64> {
+        self.get(key)?.as_f64()
     }
 
     fn bool(&self, key: &str) -> Option<bool> {

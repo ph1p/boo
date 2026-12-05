@@ -172,6 +172,18 @@ impl Frontend for GuiFrontend {
         self.inner.shell_pid(tab)
     }
 
+    fn foreground_process(&self, tab: Id) -> Option<boo_app::frontend::ForegroundProcess> {
+        self.inner.foreground_process(tab)
+    }
+
+    fn at_shell(&self, tab: Id) -> Option<bool> {
+        self.inner.at_shell(tab)
+    }
+
+    fn is_remote(&self, tab: Id) -> bool {
+        self.inner.is_remote(tab)
+    }
+
     fn tab_for_token(&self, token: &str) -> Option<Id> {
         self.inner.tab_for_token(token)
     }
@@ -208,6 +220,9 @@ impl Frontend for GuiFrontend {
     }
 
     fn handle_command(&mut self, cmd: &str, message: &Message) -> Option<Message> {
+        if cmd == "list_shortcuts" {
+            return Some(list_shortcuts());
+        }
         self.inner.handle_command(cmd, message)
     }
 
@@ -351,17 +366,33 @@ impl GuiCore {
         });
         let wake_shared = Arc::clone(&shared);
         let waker: Waker = Arc::new(move || wake_shared.wake());
+        let load = LoadOptions { save: options.save, session_file: options.session.clone() };
+        let mut state = AppState::load(options.paths.clone(), &load);
         let mut pty = PtyFrontend::new(Some(socket.clone())).with_waker(waker);
         if let Some(shell) = &options.shell {
             pty = pty.with_shell(shell.clone());
         }
+        // New browser tabs open on the home page.
+        state.settings.publish_new_tab_url();
+        // Terminals run in the background boo-ptyd, next to this executable, so they outlive the app.
+        #[cfg(unix)]
+        if state.settings.persistent_terminals() {
+            if let Some(daemon) =
+                std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("boo-ptyd")))
+            {
+                pty = pty.with_persistence(&mut state, &daemon);
+            }
+        }
         let frontend = GuiFrontend { inner: pty, shared: Arc::clone(&shared) };
-        let load = LoadOptions { save: options.save, session_file: options.session.clone() };
-        let state = AppState::load(options.paths.clone(), &load);
         for problem in &state.problems {
             eprintln!("boo-gui: {problem}");
         }
         let handler = AppHandler::new(state, Box::new(frontend));
+        // User scripts in ~/.boo/hooks react to events; ~/.boo/AGENTS.md tells agents how to change Boo.
+        handler.events().enable_hooks(options.paths.hooks_dir());
+        if let Err(e) = boo_app::agents_doc::ensure(&options.paths.config_dir()) {
+            eprintln!("boo-gui: could not write AGENTS.md: {e}");
+        }
         let observer_shared = Arc::clone(&shared);
         handler.observe(move || observer_shared.wake());
         let (server, socket_error) =
@@ -720,8 +751,12 @@ impl GuiCore {
             if index < p.tabs().len() {
                 p.set_active_tab(index);
             }
-            if ws.active_pane_id() != pane {
-                ws.set_active_pane_id(pane);
+            let changed = ws.active_pane_id() != pane;
+            // A minimised pane comes back to be shown; a floating one comes to the top.
+            ws.restore_minimised(pane);
+            ws.raise_floating(pane);
+            ws.set_active_pane_id(pane);
+            if changed {
                 events.focus_changed(pane);
             }
         });
@@ -793,6 +828,8 @@ impl GuiCore {
         if self.save {
             self.handler.save()?;
         }
+        #[cfg(unix)]
+        boo_app::remote_hosts::shutdown_all();
         Ok(())
     }
 }
@@ -807,6 +844,9 @@ impl Drop for GuiCore {
         if let Some(remote) = lock(&self.remote).take() {
             remote.stop();
         }
+        // Remote tunnels end with the app; their shells keep running on the hosts.
+        #[cfg(unix)]
+        boo_app::remote_hosts::shutdown_all();
     }
 }
 
@@ -889,8 +929,12 @@ impl GuiCore {
                 events.workspace_switched(window.workspaces[at.workspace].id);
             }
             let workspace = &mut window.workspaces[at.workspace];
-            if workspace.active_pane_id() != at.pane {
-                workspace.set_active_pane_id(at.pane);
+            let changed = workspace.active_pane_id() != at.pane;
+            // A minimised pane comes back to be shown; a floating one comes to the top.
+            workspace.restore_minimised(at.pane);
+            workspace.raise_floating(at.pane);
+            workspace.set_active_pane_id(at.pane);
+            if changed {
                 events.focus_changed(at.pane);
             }
             if let Some(pane) = workspace.pane_mut(at.pane) {
@@ -920,7 +964,12 @@ impl GuiCore {
 
     /// Changes the app settings; every setter writes `settings.json` when saving is on.
     pub fn write_settings<T>(&self, f: impl FnOnce(&mut AppSettings<MemoryStore>) -> T) -> T {
-        let result = self.handler.with_state(|state| f(&mut state.settings));
+        let result = self.handler.with_state(|state| {
+            let result = f(&mut state.settings);
+            // Cheap, and keeps new browser tabs on the current home page.
+            state.settings.publish_new_tab_url();
+            result
+        });
         self.shared.wake();
         result
     }
@@ -996,6 +1045,31 @@ fn shows(state: &ContentState, target: &str) -> bool {
         ContentState::Browser(b) => b.url == target,
         other => other.file_path().as_deref() == Some(target),
     }
+}
+
+/// The `list_shortcuts` reply: every command with its menu and the shortcut it
+/// has now in the live keymap (`shortcut` empty when unbound), for `boo shortcuts`.
+fn list_shortcuts() -> Message {
+    let mac = cfg!(target_os = "macos");
+    let rows: Vec<Value> = crate::keymap::current()
+        .entries()
+        .into_iter()
+        .map(|entry| {
+            let label = boo_plugin::Shortcut::parse(&entry.spec).map(|s| s.label(mac)).unwrap_or_default();
+            serde_json::json!({
+                "id": entry.id,
+                "title": entry.title,
+                "menu": entry.menu,
+                "shortcut": entry.spec,
+                "label": label,
+                "default": entry.default_spec,
+            })
+        })
+        .collect();
+    let mut reply = Message::new();
+    reply.insert("ok".into(), Value::Bool(true));
+    reply.insert("shortcuts".into(), Value::Array(rows));
+    reply
 }
 
 #[cfg(test)]

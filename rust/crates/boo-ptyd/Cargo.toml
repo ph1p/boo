@@ -1,0 +1,19 @@
+[package]
+name = "boo-ptyd"
+description = "Boo's PTY server: keeps terminals running while the app quits, updates or crashes"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "boo-ptyd"
+path = "src/main.rs"
+
+[dependencies]
+portable-pty = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

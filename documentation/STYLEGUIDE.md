@@ -40,6 +40,16 @@ same across the app:
 | `focusRing` | accent 70 % | Focused field border |
 | `success` `warning` `error` `info` | theme | Status only, never decoration |
 
+Muted versus secondary (also in the Rust port, `Theme` in `boo-plugin`):
+
+- `muted` is a palette colour, not a text colour. Use it for non-text: icon
+  tints, glyphs drawn from an icon font, strokes, dots, chevrons and fills.
+- Secondary text uses `textSecondary` (`theme.text_secondary`): labels,
+  captions, detail text, hints and dim paths.
+- Tertiary or disabled-looking text keeps `textTertiary`.
+- A colour passed to `RichText`, `Type::*.rich`, `painter.text` or a text galley
+  is a text colour. Never pass `muted` there.
+
 Rules:
 
 - Do not put a translucent stroke over a translucent fill. The two alphas stack
@@ -118,3 +128,50 @@ for example the `TextField` inside an `.alert`.
 - To check pages visually, run
   `BOO_SNAPSHOT_DIR=/some/dir swift test --filter SettingsSnapshotTests`. It
   writes one PNG per page.
+
+## Dialog patterns
+
+A small modal that edits one thing: Rename, New Group, Save as Recipe. In
+the Rust app it is `boo_plugin::ui::Dialog`
+(`rust/crates/boo-plugin/src/ui/dialog.rs`); its doc comment holds the same
+rules. Confirmations with no input (close workspace, discard changes) stay
+native alerts.
+
+- **Card**: `raised` fill on a dimmed backdrop, `card` radius (10), a
+  `separator` hairline and a soft shadow. Content is inset 16 (`xl`) on every
+  side, 300 wide.
+- **Title**: title type (17 semibold), naming the verb or the thing edited
+  ("Edit Workspace"). An optional `caption` subtitle in `textSecondary` says
+  what it applies to.
+- **Fields**: each field has a `caption` label in `textSecondary`, 4 (`xs`)
+  above it. Fields are 12 (`lg`) apart.
+  - Text input is `ui::text_field`: a `control` (28) high field with the
+    current value as its placeholder.
+  - Colours are a row of `ui::swatches`, 24 each and 4 apart. "No colour" is a
+    hollow dot with a slash, not a dark fill. The selection is a 2 pt `text`
+    ring and hover a `separator` ring.
+- **Footer**: 16 (`xl`) under the last field, right-aligned. Cancel
+  (secondary) comes first. The primary action sits rightmost, both large.
+  - The primary label is a verb: "Save", or "Create" for something new.
+  - The primary action is disabled while the input is invalid. Enter confirms
+    it; Escape and a click outside cancel.
+
+## Shared panel widgets
+
+Plugins build panels from `boo_plugin::ui`; none draws its own copy of these.
+
+- **`loading`**: a small spinner and a muted `body` line, for a load in
+  flight.
+- **`card`**: a full-width block, `surface` fill, `border` hairline, `control`
+  radius (7), 8 (`md`) inner margin. **`notice`** is a card with a title
+  (`body` semibold), a muted body and an optional secondary button.
+- **`error_card`**: error colour at 12% fill and 40% hairline, `inner` radius
+  (8), a circle-alert icon, wrapped text and an optional dismiss button. For a
+  failure that stays on screen; a one-line failure is `error`.
+- **`row_with_trailing`**: a `tree_row` with a 28 wide right slot for a
+  widget such as a run button. **`two_line_row`**: 40 high, name over a muted
+  mono `caption` line.
+- **`fill_remaining`**: the rest of the visible height under a list, so a
+  click on empty space can deselect. Never allocate `available_size` there.
+- Tokens: `Size::SPARKLINE` 28, `Size::BAR` 6, `Size::CHART_STROKE` 1.5,
+  `Size::HAIRLINE` 1, `Size::ROW_TWO_LINE` 40.

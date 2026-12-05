@@ -198,6 +198,8 @@ pub enum Action {
     ToggleQuickTerminal,
     /// Show or hide the frame-time HUD (fps, p50/p99 frame time).
     ToggleFrameHud,
+    /// Show or hide the shortcut cheatsheet (`chrome::cheatsheet`).
+    ToggleCheatsheet,
     /// Search the workspaces by name and branch (the quick switcher).
     QuickSwitcher,
     /// Step through the workspaces in recently used order while Ctrl is held
@@ -222,7 +224,7 @@ pub enum Action {
     AddRecordingMarker,
     StopAllRecordings,
     ShowRecordingsFolder,
-    /// Open the home page in a new browser tab (Swift: Cmd+Shift+T).
+    /// Open the home page in a new browser tab.
     NewBrowserTab,
     /// Close the focused pane with its tabs, unless it is the only one.
     ClosePane,
@@ -230,7 +232,21 @@ pub enum Action {
     ZoomPane,
     /// Give every split in the workspace equal room.
     EqualizeSplits,
+    /// Lift the focused pane out of the layout into a floating one.
+    FloatPane,
+    /// Put the focused floating pane back in the layout.
+    DockPane,
+    /// Fold the focused pane away to the strip at the bottom.
+    MinimisePane,
+    /// Bring every minimised pane back.
+    RestoreMinimised,
     ToggleFullScreen,
+    /// Close the window (asks first when it has running work).
+    CloseWindow,
+    /// Scroll the focused terminal to the top of its history.
+    ScrollToTop,
+    /// Scroll the focused terminal back to the live screen.
+    ScrollToBottom,
     /// Open a new window with one workspace (shown in place: one window at a time).
     NewWindow,
     /// Move the shown workspace into a window of its own.
@@ -283,132 +299,23 @@ pub enum Action {
     ToggleSecureKeyboardEntry,
 }
 
-/// The app shortcut for a key press, if any: Ctrl+Shift+letter everywhere, and on
-/// macOS also Cmd(+Shift)+letter. None of them needs `[ ] \``, which QWERTZ hides.
+/// The app shortcut for a key press, if any, from the keymap (see
+/// [`crate::keymap`]): the defaults of the platform and the user's overrides.
+/// Modifiers match exactly, so Cmd+D and Cmd+Shift+D are two keys. Keys QWERTZ
+/// moves only match through their physical position, which this entry point
+/// does not have: use `chrome::input::resolve_key` for those.
 pub fn shortcut(key: Key, mods: Modifiers, mac: bool) -> Option<Action> {
-    // The frame HUD: Cmd+Opt+F on macOS, Ctrl+Shift+Alt+F elsewhere. F sits
-    // in the same place on QWERTY and QWERTZ, and egui reports it as F even
-    // when Option makes the key type another character.
-    let hud =
-        if mac { mods.mac_cmd && mods.alt && !mods.ctrl && !mods.shift } else { mods.ctrl && mods.shift && mods.alt };
-    if hud && key == Key::F {
-        return Some(Action::ToggleFrameHud);
-    }
-    // A recording marker on the same modifiers; M too sits still on QWERTZ.
-    if hud && key == Key::M {
-        return Some(Action::AddRecordingMarker);
-    }
-    // A browser tab: Cmd+Shift+T on macOS; elsewhere Ctrl+Shift+T is New Tab, so Ctrl+Shift+Alt+T.
-    if !mac && mods.ctrl && mods.shift && mods.alt && key == Key::T {
-        return Some(Action::NewBrowserTab);
-    }
-    // Move the shown workspace: Cmd+Opt+Up/Down on macOS, Ctrl+Alt+Up/Down
-    // elsewhere. Arrows sit in the same place on QWERTY and QWERTZ.
-    let reorder = if mac { mods.mac_cmd && mods.alt && !mods.ctrl } else { mods.ctrl && mods.alt } && !mods.shift;
-    if reorder && matches!(key, Key::ArrowUp | Key::ArrowDown) {
-        return Some(Action::MoveWorkspace { down: key == Key::ArrowDown });
-    }
-    // The terminal's own keys on the HUD's modifiers: Cmd+Opt+K/C on macOS,
-    // Ctrl+Shift+Alt+K/C/L/Up/Down elsewhere. Swift's Cmd+Shift+K is the
-    // quick terminal here, and Cmd+Up/Down focus a pane.
-    if hud {
-        match key {
-            Key::K => return Some(Action::ClearScrollback),
-            Key::C => return Some(Action::CopyLastOutput),
-            Key::L if !mac => return Some(Action::ClearScreen),
-            Key::ArrowUp | Key::ArrowDown if !mac => {
-                return Some(Action::JumpToPrompt { back: key == Key::ArrowUp });
-            }
-            _ => {}
-        }
-    }
-    let ctrl_shift = mods.ctrl && mods.shift && !mods.alt && !mods.mac_cmd;
-    let cmd = mac && mods.mac_cmd && !mods.ctrl && !mods.alt;
-    if ctrl_shift || cmd {
-        let action = match key {
-            Key::T if cmd && mods.shift => Action::NewBrowserTab,
-            Key::T => Action::NewTab,
-            Key::W => Action::CloseTab,
-            Key::D => Action::SplitRight,
-            Key::E => Action::SplitDown,
-            Key::V => Action::Paste,
-            // Cmd+Shift+C on mac; on Linux Ctrl+Shift+C stays Copy.
-            Key::C if cmd && mods.shift => Action::CopyMode,
-            // Off macOS Ctrl+Shift+C is Copy, so Copy Mode moves to Ctrl+Shift+X.
-            Key::X if !mac && ctrl_shift => Action::CopyMode,
-            Key::C => Action::Copy,
-            Key::Space if mods.shift => Action::QuickSelect,
-            Key::N if mods.shift => Action::NewWorkspace,
-            Key::B => Action::ToggleSidebar,
-            Key::O if mods.shift => Action::OpenFolder,
-            Key::F => Action::Find,
-            Key::J if mods.shift => Action::DetachPane,
-            Key::M if mods.shift => Action::AttachPane,
-            Key::K if mods.shift => Action::ToggleQuickTerminal,
-            // Cmd+K as in Swift; off macOS Ctrl+Shift+K is the quick terminal.
-            Key::K if cmd => Action::ClearScreen,
-            // Cmd+Shift+Up/Down on macOS: plain Cmd+Up/Down focus a pane.
-            Key::ArrowUp | Key::ArrowDown if cmd && mods.shift => Action::JumpToPrompt { back: key == Key::ArrowUp },
-            // The quick switcher: Cmd+P on macOS. Elsewhere Ctrl+P is the
-            // shell's history-up and Ctrl+Shift+P the palette: Ctrl+Shift+G.
-            Key::P if cmd && !mods.shift => Action::QuickSwitcher,
-            Key::G if !mac && ctrl_shift => Action::QuickSwitcher,
-            // Ctrl+Shift+Tab steps back through recent workspaces.
-            Key::Tab if ctrl_shift => Action::CycleWorkspaces { back: true },
-            Key::ArrowLeft => Action::Focus(PaneDirection::Left),
-            Key::ArrowRight => Action::Focus(PaneDirection::Right),
-            Key::ArrowUp => Action::Focus(PaneDirection::Up),
-            Key::ArrowDown => Action::Focus(PaneDirection::Down),
-            Key::PageDown => Action::NextTab,
-            Key::PageUp => Action::PreviousTab,
-            _ => return None,
-        };
-        return Some(action);
-    }
-    if mods.ctrl && !mods.alt && !mods.shift {
-        return match key {
-            Key::PageDown => Some(Action::NextTab),
-            Key::PageUp => Some(Action::PreviousTab),
-            // Ctrl+Tab on every platform, like a browser's recent tabs.
-            Key::Tab if !mods.mac_cmd => Some(Action::CycleWorkspaces { back: false }),
-            _ => None,
-        };
-    }
-    if mods.shift && !mods.ctrl && !mods.alt && !mods.mac_cmd {
-        return match key {
-            Key::Insert => Some(Action::Paste),
-            Key::PageUp => Some(Action::ScrollPageUp),
-            Key::PageDown => Some(Action::ScrollPageDown),
-            _ => None,
-        };
-    }
-    None
+    crate::keymap::keymap_for(mac).resolve(key, None, mods)
 }
 
-/// Workspace switching: Ctrl+1..9, on macOS Cmd+1..9, without Shift or Alt.
-/// The digit comes from the key's US position when known, so layouts whose
-/// digit row needs Shift (AZERTY) still switch.
+/// Workspace switching (Cmd+1..9, Ctrl+1..9 elsewhere, or the HUD digits when
+/// `digitKeysSelect` is `tab`), from the keymap. The digit comes from the key's
+/// US position when known, so layouts whose digit row needs Shift (AZERTY)
+/// still switch.
 pub fn workspace_shortcut(key: Key, physical: Option<Key>, mods: Modifiers, mac: bool) -> Option<Action> {
-    if mods.alt || mods.shift {
-        return None;
-    }
-    let held = if mac { mods.mac_cmd && !mods.ctrl } else { mods.ctrl && !mods.mac_cmd };
-    if !held {
-        return None;
-    }
-    let digit = |key: Key| match key {
-        Key::Num1 => Some(1),
-        Key::Num2 => Some(2),
-        Key::Num3 => Some(3),
-        Key::Num4 => Some(4),
-        Key::Num5 => Some(5),
-        Key::Num6 => Some(6),
-        Key::Num7 => Some(7),
-        Key::Num8 => Some(8),
-        Key::Num9 => Some(9),
-        _ => None,
-    };
-    physical.and_then(digit).or_else(|| digit(key)).map(Action::SwitchWorkspace)
+    crate::keymap::keymap_for(mac)
+        .resolve(key, physical, mods)
+        .filter(|action| matches!(action, Action::SwitchWorkspace(_)))
 }
 
 /// Font size shortcuts: Ctrl+Shift+`=`/`-`/`0`, and on macOS Cmd+`+`/`-`/`0`.
@@ -530,16 +437,18 @@ mod tests {
         assert_eq!(encode_paste("a\x1bb", false), b"ab");
     }
 
+    const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ctrl: false, alt: false, shift: false };
+    const CTRL_SHIFT: Modifiers = Modifiers { ctrl: true, shift: true, command: true, mac_cmd: false, alt: false };
+
     #[test]
     fn shortcuts() {
-        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..NONE };
-        let cmd = Modifiers { mac_cmd: true, command: true, ..NONE };
-        assert_eq!(shortcut(Key::T, ctrl_shift, false), Some(Action::NewTab));
-        assert_eq!(shortcut(Key::W, ctrl_shift, false), Some(Action::CloseTab));
-        assert_eq!(shortcut(Key::D, ctrl_shift, false), Some(Action::SplitRight));
-        assert_eq!(shortcut(Key::E, ctrl_shift, false), Some(Action::SplitDown));
-        assert_eq!(shortcut(Key::V, ctrl_shift, false), Some(Action::Paste));
-        assert_eq!(shortcut(Key::ArrowLeft, ctrl_shift, false), Some(Action::Focus(PaneDirection::Left)));
+        let cmd = CMD;
+        assert_eq!(shortcut(Key::T, CTRL_SHIFT, false), Some(Action::NewTab));
+        assert_eq!(shortcut(Key::W, CTRL_SHIFT, false), Some(Action::CloseTab));
+        assert_eq!(shortcut(Key::D, CTRL_SHIFT, false), Some(Action::SplitRight));
+        assert_eq!(shortcut(Key::E, CTRL_SHIFT, false), Some(Action::SplitDown));
+        assert_eq!(shortcut(Key::V, CTRL_SHIFT, false), Some(Action::Paste));
+        assert_eq!(shortcut(Key::ArrowLeft, CTRL_SHIFT, false), Some(Action::Focus(PaneDirection::Left)));
         assert_eq!(shortcut(Key::PageDown, ctrl(), false), Some(Action::NextTab));
         assert_eq!(shortcut(Key::Insert, Modifiers::SHIFT, false), Some(Action::Paste));
         assert_eq!(shortcut(Key::T, cmd, true), Some(Action::NewTab));
@@ -552,92 +461,104 @@ mod tests {
     }
 
     #[test]
+    fn shift_picks_a_different_command() {
+        let cmd_shift = Modifiers { shift: true, ..CMD };
+        assert_eq!(shortcut(Key::D, CMD, true), Some(Action::SplitRight));
+        assert_eq!(shortcut(Key::D, cmd_shift, true), Some(Action::SplitDown));
+        assert_eq!(shortcut(Key::E, CMD, true), Some(Action::SplitDown));
+        assert_eq!(shortcut(Key::W, CMD, true), Some(Action::CloseTab));
+        assert_eq!(shortcut(Key::W, cmd_shift, true), Some(Action::CloseWindow));
+        assert_eq!(shortcut(Key::T, cmd_shift, true), Some(Action::UndoClose));
+        assert_eq!(shortcut(Key::T, Modifiers { alt: true, ..CMD }, true), Some(Action::NewBrowserTab));
+        // Shift does not turn Find or the sidebar toggle into themselves.
+        assert_eq!(shortcut(Key::F, cmd_shift, true), None);
+        assert_eq!(shortcut(Key::B, cmd_shift, true), None);
+        // Off macOS the unshifted Ctrl chord is not the shifted one's action.
+        assert_eq!(shortcut(Key::D, ctrl(), false), None);
+        assert_eq!(shortcut(Key::W, ctrl(), false), None);
+    }
+
+    #[test]
     fn frame_hud_shortcut() {
-        let cmd_opt = Modifiers { mac_cmd: true, command: true, alt: true, ..NONE };
-        let ctrl_shift_alt = Modifiers { ctrl: true, shift: true, alt: true, ..NONE };
+        let cmd_opt = Modifiers { alt: true, ..CMD };
+        let ctrl_shift_alt = Modifiers { alt: true, ..CTRL_SHIFT };
         assert_eq!(shortcut(Key::F, cmd_opt, true), Some(Action::ToggleFrameHud));
         assert_eq!(shortcut(Key::F, ctrl_shift_alt, false), Some(Action::ToggleFrameHud));
         // Cmd+F stays Find; Cmd+Opt+F needs the Mac.
-        assert_eq!(shortcut(Key::F, Modifiers { alt: false, ..cmd_opt }, true), Some(Action::Find));
+        assert_eq!(shortcut(Key::F, CMD, true), Some(Action::Find));
         assert_eq!(shortcut(Key::F, cmd_opt, false), None);
     }
 
     #[test]
     fn terminal_shortcuts_dodge_quick_terminal_and_focus() {
-        let cmd = Modifiers { mac_cmd: true, command: true, ..NONE };
-        let cmd_opt = Modifiers { alt: true, ..cmd };
-        let cmd_shift = Modifiers { shift: true, ..cmd };
-        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..NONE };
-        let ctrl_shift_alt = Modifiers { alt: true, ..ctrl_shift };
-        assert_eq!(shortcut(Key::K, cmd, true), Some(Action::ClearScreen));
+        let cmd_opt = Modifiers { alt: true, ..CMD };
+        let cmd_shift = Modifiers { shift: true, ..CMD };
+        let ctrl_shift_alt = Modifiers { alt: true, ..CTRL_SHIFT };
+        assert_eq!(shortcut(Key::K, CMD, true), Some(Action::ClearScreen));
         assert_eq!(shortcut(Key::K, cmd_shift, true), Some(Action::ToggleQuickTerminal));
         assert_eq!(shortcut(Key::K, cmd_opt, true), Some(Action::ClearScrollback));
         assert_eq!(shortcut(Key::C, cmd_opt, true), Some(Action::CopyLastOutput));
         assert_eq!(shortcut(Key::ArrowUp, cmd_shift, true), Some(Action::JumpToPrompt { back: true }));
         assert_eq!(shortcut(Key::ArrowDown, cmd_shift, true), Some(Action::JumpToPrompt { back: false }));
-        assert_eq!(shortcut(Key::ArrowUp, cmd, true), Some(Action::Focus(PaneDirection::Up)));
-        assert_eq!(shortcut(Key::K, ctrl_shift, false), Some(Action::ToggleQuickTerminal));
+        assert_eq!(shortcut(Key::ArrowUp, CMD, true), Some(Action::Focus(PaneDirection::Up)));
+        assert_eq!(shortcut(Key::K, CTRL_SHIFT, false), Some(Action::ToggleQuickTerminal));
         assert_eq!(shortcut(Key::L, ctrl_shift_alt, false), Some(Action::ClearScreen));
         assert_eq!(shortcut(Key::K, ctrl_shift_alt, false), Some(Action::ClearScrollback));
         assert_eq!(shortcut(Key::C, ctrl_shift_alt, false), Some(Action::CopyLastOutput));
         assert_eq!(shortcut(Key::ArrowUp, ctrl_shift_alt, false), Some(Action::JumpToPrompt { back: true }));
-        assert_eq!(shortcut(Key::ArrowUp, ctrl_shift, false), Some(Action::Focus(PaneDirection::Up)));
+        assert_eq!(shortcut(Key::ArrowUp, CTRL_SHIFT, false), Some(Action::Focus(PaneDirection::Up)));
         // Plain Ctrl+L stays the shell's.
         assert_eq!(shortcut(Key::L, ctrl(), false), None);
     }
 
     #[test]
     fn workspace_navigation_shortcuts() {
-        let cmd = Modifiers { mac_cmd: true, command: true, ..NONE };
         let ctrl = Modifiers { ctrl: true, command: true, ..NONE };
-        let ctrl_shift = Modifiers { shift: true, ..ctrl };
         let mac_ctrl = Modifiers { ctrl: true, ..NONE };
         // Quick switcher: Cmd+P on macOS, Ctrl+Shift+G elsewhere.
-        assert_eq!(shortcut(Key::P, cmd, true), Some(Action::QuickSwitcher));
-        assert_eq!(shortcut(Key::G, ctrl_shift, false), Some(Action::QuickSwitcher));
+        assert_eq!(shortcut(Key::P, CMD, true), Some(Action::QuickSwitcher));
+        assert_eq!(shortcut(Key::G, CTRL_SHIFT, false), Some(Action::QuickSwitcher));
         // Ctrl+P stays the shell's; Cmd+Shift+P and Ctrl+Shift+P stay the palette's.
         assert_eq!(shortcut(Key::P, ctrl, false), None);
-        assert_eq!(shortcut(Key::P, Modifiers { shift: true, ..cmd }, true), None);
-        assert_eq!(shortcut(Key::P, ctrl_shift, false), None);
+        assert_eq!(shortcut(Key::P, Modifiers { shift: true, ..CMD }, true), None);
+        assert_eq!(shortcut(Key::P, CTRL_SHIFT, false), None);
         // Ctrl+Tab cycles forward, Ctrl+Shift+Tab back, on every platform.
         assert_eq!(shortcut(Key::Tab, ctrl, false), Some(Action::CycleWorkspaces { back: false }));
         assert_eq!(shortcut(Key::Tab, mac_ctrl, true), Some(Action::CycleWorkspaces { back: false }));
-        assert_eq!(shortcut(Key::Tab, ctrl_shift, false), Some(Action::CycleWorkspaces { back: true }));
+        assert_eq!(shortcut(Key::Tab, CTRL_SHIFT, false), Some(Action::CycleWorkspaces { back: true }));
         assert_eq!(
             shortcut(Key::Tab, Modifiers { shift: true, ..mac_ctrl }, true),
             Some(Action::CycleWorkspaces { back: true })
         );
         assert_eq!(shortcut(Key::Tab, NONE, false), None);
-        assert_eq!(shortcut(Key::Tab, cmd, true), None);
+        assert_eq!(shortcut(Key::Tab, CMD, true), None);
         // Next tab keeps Ctrl+PageDown.
         assert_eq!(shortcut(Key::PageDown, ctrl, false), Some(Action::NextTab));
         // Move workspace: Cmd+Opt+Up/Down on macOS, Ctrl+Alt+Up/Down elsewhere.
-        let cmd_opt = Modifiers { alt: true, ..cmd };
+        let cmd_opt = Modifiers { alt: true, ..CMD };
         let ctrl_alt = Modifiers { alt: true, ..ctrl };
         assert_eq!(shortcut(Key::ArrowUp, cmd_opt, true), Some(Action::MoveWorkspace { down: false }));
         assert_eq!(shortcut(Key::ArrowDown, cmd_opt, true), Some(Action::MoveWorkspace { down: true }));
         assert_eq!(shortcut(Key::ArrowUp, ctrl_alt, false), Some(Action::MoveWorkspace { down: false }));
         assert_eq!(shortcut(Key::ArrowDown, ctrl_alt, false), Some(Action::MoveWorkspace { down: true }));
         // Cmd+Up still focuses the pane above.
-        assert_eq!(shortcut(Key::ArrowUp, cmd, true), Some(Action::Focus(PaneDirection::Up)));
+        assert_eq!(shortcut(Key::ArrowUp, CMD, true), Some(Action::Focus(PaneDirection::Up)));
         assert_eq!(shortcut(Key::ArrowUp, cmd_opt, false), None);
     }
 
     #[test]
     fn workspace_shortcuts() {
-        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..NONE };
-        let cmd = Modifiers { mac_cmd: true, command: true, ..NONE };
+        let cmd = CMD;
         let cmd_shift = Modifiers { shift: true, ..cmd };
-        assert_eq!(shortcut(Key::N, ctrl_shift, false), Some(Action::NewWorkspace));
+        assert_eq!(shortcut(Key::N, CTRL_SHIFT, false), Some(Action::NewWorkspace));
         assert_eq!(shortcut(Key::N, cmd_shift, true), Some(Action::NewWorkspace));
-        assert_eq!(shortcut(Key::N, cmd, true), None);
         assert_eq!(shortcut(Key::N, ctrl(), false), None);
-        assert_eq!(shortcut(Key::B, ctrl_shift, false), Some(Action::ToggleSidebar));
+        assert_eq!(shortcut(Key::B, CTRL_SHIFT, false), Some(Action::ToggleSidebar));
         assert_eq!(shortcut(Key::B, cmd, true), Some(Action::ToggleSidebar));
-        assert_eq!(shortcut(Key::O, ctrl_shift, false), Some(Action::OpenFolder));
+        assert_eq!(shortcut(Key::O, CTRL_SHIFT, false), Some(Action::OpenFolder));
         assert_eq!(shortcut(Key::O, cmd_shift, true), Some(Action::OpenFolder));
         assert_eq!(shortcut(Key::O, cmd, true), None);
-        assert_eq!(shortcut(Key::F, ctrl_shift, false), Some(Action::Find));
+        assert_eq!(shortcut(Key::F, CTRL_SHIFT, false), Some(Action::Find));
         assert_eq!(shortcut(Key::F, cmd, true), Some(Action::Find));
         assert_eq!(shortcut(Key::F, ctrl(), false), None);
         assert_eq!(shortcut(Key::B, ctrl(), false), None);
@@ -648,31 +569,31 @@ mod tests {
         assert_eq!(ws(Key::Num3, Some(Key::Num3), cmd, true), Some(Action::SwitchWorkspace(3)));
         // A layout without digits on that row still switches by position.
         assert_eq!(ws(Key::A, Some(Key::Num2), ctrl(), false), Some(Action::SwitchWorkspace(2)));
-        // On macOS Ctrl+digit stays with the program; elsewhere Cmd does nothing.
+        // On macOS Ctrl+digit is a bookmark, not a workspace; elsewhere Cmd does nothing.
         assert_eq!(ws(Key::Num1, Some(Key::Num1), ctrl(), true), None);
         assert_eq!(ws(Key::Num1, Some(Key::Num1), cmd, false), None);
         assert_eq!(ws(Key::Num0, Some(Key::Num0), ctrl(), false), None);
-        assert_eq!(ws(Key::Num1, Some(Key::Num1), ctrl_shift, false), None);
+        assert_eq!(ws(Key::Num1, Some(Key::Num1), CTRL_SHIFT, false), None);
         assert_eq!(ws(Key::Num1, Some(Key::Num1), Modifiers { alt: true, ..ctrl() }, false), None);
         assert_eq!(ws(Key::Num1, Some(Key::Num1), NONE, false), None);
     }
 
     #[test]
     fn copy_and_scroll_shortcuts() {
-        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..NONE };
-        let cmd = Modifiers { mac_cmd: true, command: true, ..NONE };
-        assert_eq!(shortcut(Key::C, ctrl_shift, false), Some(Action::Copy));
+        let cmd = CMD;
+        assert_eq!(shortcut(Key::C, CTRL_SHIFT, false), Some(Action::Copy));
         assert_eq!(shortcut(Key::C, cmd, true), Some(Action::Copy));
         assert_eq!(shortcut(Key::C, Modifiers { shift: true, ..cmd }, true), Some(Action::CopyMode));
         assert_eq!(shortcut(Key::Space, Modifiers { shift: true, ..cmd }, true), Some(Action::QuickSelect));
-        assert_eq!(shortcut(Key::Space, ctrl_shift, false), Some(Action::QuickSelect));
-        assert_eq!(shortcut(Key::X, ctrl_shift, false), Some(Action::CopyMode));
-        assert_eq!(shortcut(Key::X, Modifiers { shift: true, ..cmd }, true), None);
+        assert_eq!(shortcut(Key::Space, CTRL_SHIFT, false), Some(Action::QuickSelect));
+        assert_eq!(shortcut(Key::X, CTRL_SHIFT, false), Some(Action::CopyMode));
         assert_eq!(shortcut(Key::Space, cmd, true), None);
         assert_eq!(shortcut(Key::PageUp, Modifiers::SHIFT, false), Some(Action::ScrollPageUp));
         assert_eq!(shortcut(Key::PageDown, Modifiers::SHIFT, true), Some(Action::ScrollPageDown));
+        assert_eq!(shortcut(Key::Home, cmd, true), Some(Action::ScrollToTop));
+        assert_eq!(shortcut(Key::End, cmd, true), Some(Action::ScrollToBottom));
         // Ctrl+Shift+PageUp still switches tabs; plain PageUp goes to the program.
-        assert_eq!(shortcut(Key::PageUp, ctrl_shift, false), Some(Action::PreviousTab));
+        assert_eq!(shortcut(Key::PageUp, CTRL_SHIFT, false), Some(Action::PreviousTab));
         assert_eq!(shortcut(Key::PageUp, NONE, false), None);
     }
 

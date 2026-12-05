@@ -93,7 +93,7 @@ pub fn named(response: egui::Response, label: &str) -> egui::Response {
 
 /// A status line: a check or a warning sign, and `text`.
 pub fn status(ui: &mut Ui, theme: &Theme, ok: bool, text: &str) {
-    ui.label(form::SECONDARY.rich(text).color(theme.muted));
+    ui.label(form::SECONDARY.rich(text).color(theme.text_secondary));
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(IconSize::STANDARD), egui::Sense::hover());
     let (icon, color) = if ok { (Icon::CircleCheck, theme.success) } else { (Icon::TriangleAlert, theme.warning) };
     paint_icon(ui.painter(), rect.center(), icon, IconSize::STANDARD, color);

@@ -39,7 +39,7 @@ pub fn title(ui: &mut Ui, theme: &Theme, text: &str) {
 
 /// Secondary text.
 pub fn muted(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(Type::Body.rich(text).color(theme.muted));
+    ui.label(Type::Body.rich(text).color(theme.text_secondary));
 }
 
 /// A key cap: a shortcut label in a rounded box.
@@ -96,12 +96,12 @@ pub fn match_row(
         let detail_width = if detail.is_empty() {
             0.0
         } else {
-            let galley = painter.layout_no_wrap(detail.to_string(), Type::Body.font(), theme.muted);
+            let galley = painter.layout_no_wrap(detail.to_string(), Type::Body.font(), theme.text_secondary);
             let w = galley.size().x;
             painter.galley(
                 egui::pos2(rect.right() - Space::MD - w, rect.center().y - galley.size().y / 2.0),
                 galley,
-                theme.muted,
+                theme.text_secondary,
             );
             w + Space::XL
         };

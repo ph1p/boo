@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use boo_plugin::egui::{self, Key, Ui};
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, Icon, Space, Type};
+use boo_plugin::style::{Button, Icon, Size, Space, Type};
 use boo_plugin::{
     ui as kit, Command, ContentState, ContentType, ContentViewer, Id, Manifest, Plugin, PluginContext, Registry, Theme,
 };
@@ -217,7 +217,7 @@ struct BrowserTab {
 
 impl BrowserTab {
     fn new(url: &str) -> Self {
-        let shown = if url == "about:blank" { String::new() } else { url.to_string() };
+        let shown = page_address(url);
         let mut tab = Self {
             origin: url.to_string(),
             focus_bar: shown.is_empty(),
@@ -255,6 +255,8 @@ impl BrowserTab {
         let Some(url) = resolve_input(&self.input, &[]) else { return };
         self.input = url.clone();
         self.url = url;
+        // A new address gets a new try at making the view.
+        self.failed = false;
         if self.embedded(ui.ctx()) {
             // A tab without a view yet makes one on this URL when drawn.
             self.title = None;
@@ -318,12 +320,8 @@ impl BrowserTab {
     fn find_bar(&mut self, ui: &mut Ui, tab: Id, theme: &Theme) {
         let mut step = None;
         let mut close = false;
-        ui.horizontal(|ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.find.query)
-                    .hint_text("Find in page")
-                    .desired_width(FIND_FIELD_WIDTH),
-            );
+        bar_row(ui, |ui| {
+            let response = ui.add(bar_field(&mut self.find.query, "Find in page").desired_width(FIND_FIELD_WIDTH));
             if std::mem::take(&mut self.find.focus) {
                 response.request_focus();
             }
@@ -337,7 +335,7 @@ impl BrowserTab {
             if (response.has_focus() || response.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)) {
                 close = true;
             }
-            let color = if self.find.total == 0 { theme.red } else { theme.muted };
+            let color = if self.find.total == 0 { theme.red } else { theme.text_secondary };
             ui.label(Type::Body.rich(page::find_label(self.find.selected, self.find.total)).color(color));
             if kit::tool_button(ui, Icon::ArrowUp, "Previous (Shift+Return)").clicked() {
                 step = Some(false);
@@ -387,17 +385,35 @@ impl BrowserTab {
                 self.open_find();
             }
         }
-        ui.horizontal(|ui| {
+        bar_row(ui, |ui| {
             if embedded {
                 self.history_buttons(ui, tab);
             }
-            let width = (ui.available_width() - URL_BAR_RESERVE).max(URL_BAR_MIN_WIDTH);
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.input)
-                    .id(bar_id)
-                    .hint_text("Search or enter address")
-                    .desired_width(width),
-            );
+            // The buttons at the right are added first, right to left, so the
+            // field takes exactly the room between the two groups.
+            let response = ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = Space::BAR_GAP;
+                    if kit::tool_button(ui, Icon::Copy, "Copy URL").clicked() && !self.url.is_empty() {
+                        cx.host.copy(&self.url);
+                        cx.host.toast("Copied");
+                    }
+                    if embedded {
+                        if kit::tool_button(ui, Icon::ExternalLink, "Open in system browser").clicked()
+                            && !self.url.is_empty()
+                        {
+                            cx.host.open_external(&self.url);
+                        }
+                    } else if ui
+                        .add(Button::secondary("Open in browser").enabled(!self.input.trim().is_empty()))
+                        .clicked()
+                    {
+                        self.navigate(ui, tab, cx);
+                    }
+                    let width = ui.available_width().max(URL_BAR_MIN_WIDTH);
+                    ui.add(bar_field(&mut self.input, "Search or enter address").id(bar_id).desired_width(width))
+                })
+                .inner;
             if std::mem::take(&mut self.focus_bar) {
                 response.request_focus();
                 if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), bar_id) {
@@ -414,18 +430,6 @@ impl BrowserTab {
             }
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.input = self.url.clone();
-            }
-            if embedded {
-                if kit::tool_button(ui, Icon::ExternalLink, "Open in system browser").clicked() && !self.url.is_empty()
-                {
-                    cx.host.open_external(&self.url);
-                }
-            } else if ui.add(Button::secondary("Open in browser").enabled(!self.input.trim().is_empty())).clicked() {
-                self.navigate(ui, tab, cx);
-            }
-            if kit::tool_button(ui, Icon::Copy, "Copy URL").clicked() && !self.url.is_empty() {
-                cx.host.copy(&self.url);
-                cx.host.toast("Copied");
             }
         });
         if embedded && self.find.open {
@@ -459,6 +463,17 @@ impl BrowserTab {
         }
     }
 
+    /// What the body says when no page is drawn here.
+    fn note(&self, ctx: &egui::Context) -> &'static str {
+        if self.failed {
+            "Boo could not create the web view, so it shows pages in your system browser. This tab keeps the address."
+        } else if embed::ready(ctx) {
+            "Type an address or a search above and press Return."
+        } else {
+            "This window cannot embed web pages, so Boo shows them in your system browser. This tab keeps the address."
+        }
+    }
+
     fn body(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
         ui.vertical_centered(|ui| {
             ui.set_max_width(BODY_MAX_WIDTH);
@@ -466,7 +481,7 @@ impl BrowserTab {
                 ui.label(Type::Display.rich(title).color(theme.foreground));
             }
             if !self.url.is_empty() {
-                ui.label(Type::MonoBody.rich(&self.url).color(theme.muted));
+                ui.label(Type::MonoBody.rich(&self.url).color(theme.text_secondary));
                 ui.add_space(Space::LG);
                 ui.horizontal(|ui| {
                     if ui.add(Button::primary("Open in system browser").icon(Icon::ExternalLink)).clicked() {
@@ -483,25 +498,49 @@ impl BrowserTab {
                 });
                 ui.add_space(Space::XL);
             }
-            ui.label(
-                Type::Body
-                    .rich(
-                        "This window cannot embed web pages, so Boo shows them in your system \
-                     browser. This tab keeps the address.",
-                    )
-                    .color(theme.muted),
-            );
+            ui.label(Type::Body.rich(self.note(ui.ctx())).color(theme.text_secondary));
         });
     }
 }
 
-/// Room the URL bar leaves for the buttons beside it.
-const URL_BAR_RESERVE: f32 = 150.0;
+/// The narrowest the URL field gets.
 const URL_BAR_MIN_WIDTH: f32 = 120.0;
 /// The find in page field.
 const FIND_FIELD_WIDTH: f32 = 220.0;
 /// The widest the centred page summary grows.
 const BODY_MAX_WIDTH: f32 = 520.0;
+
+/// The address a tab shows for the URL the host gave it: blank for a new tab,
+/// else a full URL. A web view refuses a bare host such as `example.com`, which
+/// would leave the tab on the fallback, so it goes through the address bar's
+/// rules.
+fn page_address(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() || url == "about:blank" {
+        return String::new();
+    }
+    resolve_input(url, &[]).unwrap_or_else(|| url.to_string())
+}
+
+/// A toolbar row: [`Size::CONTROL`] tall, its controls on one centre line and
+/// [`Space::BAR_GAP`] apart, like the buttons beside the URL field.
+fn bar_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = egui::vec2(ui.available_width(), Size::CONTROL);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(size);
+        ui.spacing_mut().item_spacing.x = Space::BAR_GAP;
+        add(ui)
+    })
+    .inner
+}
+
+/// A single line field as tall as the buttons beside it (its text sits centred).
+fn bar_field<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    egui::TextEdit::singleline(text)
+        .hint_text(hint)
+        .margin(egui::Margin::symmetric(Space::MD as i8, 0))
+        .min_size(egui::vec2(0.0, Size::CONTROL))
+}
 
 /// A short tab title for a page without one: its host, or the file name.
 fn url_label(url: &str) -> String {
@@ -516,7 +555,16 @@ fn url_label(url: &str) -> String {
 
 #[cfg(test)]
 mod label_tests {
-    use super::url_label;
+    use super::{page_address, url_label};
+
+    #[test]
+    fn blank_and_bare_addresses_become_urls() {
+        assert_eq!(page_address("about:blank"), "");
+        assert_eq!(page_address("  "), "");
+        assert_eq!(page_address("https://example.com/a"), "https://example.com/a");
+        assert_eq!(page_address("example.com"), "https://example.com");
+        assert_eq!(page_address("localhost:3000"), "http://localhost:3000");
+    }
 
     #[test]
     fn labels_name_the_host() {

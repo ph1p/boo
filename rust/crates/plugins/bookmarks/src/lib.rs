@@ -8,8 +8,9 @@
 pub mod model;
 
 use boo_core::remote::RemoteSessionType;
-use boo_plugin::egui::{self, pos2, vec2, Align2, Key, Sense, Ui};
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::egui::{self, Key, Ui};
+use boo_plugin::menu::{ActionMenu, MenuItem};
+use boo_plugin::style::{Icon, Space, Type};
 use boo_plugin::{ui as widgets, Command, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, TerminalContext};
 
 use crate::model::{Bookmark, Bookmarks, LOCAL};
@@ -155,20 +156,14 @@ impl BookmarksPlugin {
         let theme = cx.theme;
         let cwd = &cx.terminal.cwd;
         let bookmarked = self.store(cx).contains(cwd, ns);
-        ui.horizontal(|ui| {
-            if ns != LOCAL {
-                ui.label(Type::Caption.rich(ns).color(theme.accent));
+        // Another namespace (a remote host) shows in the accent colour.
+        let context = if ns == LOCAL { "" } else { ns };
+        widgets::Header::new("Bookmarks").context(context, None).accent(true).show(ui, theme, |bar| {
+            let (icon, tip) =
+                if bookmarked { (Icon::Minus, "Remove bookmark") } else { (Icon::Plus, "Bookmark current directory") };
+            if !cwd.is_empty() && bar.toggle(icon, tip, bookmarked).clicked() {
+                actions.push(Action::ToggleCurrent);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (icon, tip) = if bookmarked {
-                    (Icon::Minus, "Remove bookmark")
-                } else {
-                    (Icon::Plus, "Bookmark current directory")
-                };
-                if !cwd.is_empty() && widgets::tool_button(ui, icon, tip).clicked() {
-                    actions.push(Action::ToggleCurrent);
-                }
-            });
         });
     }
 
@@ -183,7 +178,12 @@ impl BookmarksPlugin {
     ) {
         let theme = cx.theme;
         if let Some(rename) = self.rename.as_mut().filter(|r| r.id == bookmark.id) {
-            let response = ui.add(egui::TextEdit::singleline(&mut rename.text).desired_width(f32::INFINITY));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut rename.text)
+                    .font(Type::Body.font())
+                    .margin(Space::margin_xy(Space::SM, Space::XS))
+                    .desired_width(f32::INFINITY),
+            );
             if !rename.focused {
                 response.request_focus();
                 rename.focused = true;
@@ -197,55 +197,38 @@ impl BookmarksPlugin {
             return;
         }
         let current = bookmark.path == cx.terminal.cwd;
-        let height = widgets::ROW_HEIGHT + Space::LG;
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-        if ui.is_rect_visible(rect) {
-            let painter = ui.painter_at(rect);
-            if current || response.hovered() {
-                painter.rect_filled(rect, Radius::SM, theme.highlight);
-            }
-            let color = if current { theme.accent } else { theme.foreground };
-            let icon = if current { Icon::Check } else { Icon::Bookmark };
-            let x = rect.left() + Space::SM;
-            paint_icon(&painter, pos2(x + IconSize::INLINE / 2.0, rect.center().y), icon, IconSize::INLINE, color);
-            let text_x = x + IconSize::INLINE + Space::ICON_GAP;
-            let clip = egui::Rect::from_min_max(pos2(text_x, rect.top()), rect.right_bottom());
-            let painter = painter.with_clip_rect(clip);
-            painter.text(
-                pos2(text_x, rect.top() + Space::XS),
-                Align2::LEFT_TOP,
-                &bookmark.name,
-                Type::Body.font(),
-                color,
-            );
-            painter.text(
-                pos2(text_x, rect.bottom() - Space::XS),
-                Align2::LEFT_BOTTOM,
-                model::abbreviate(&bookmark.path, &home_dir()),
-                Type::Caption.font(),
-                theme.muted,
-            );
-        }
+        let icon = if current { Icon::Check } else { Icon::Bookmark };
+        let response = widgets::two_line_row(
+            ui,
+            theme,
+            icon,
+            &bookmark.name,
+            &model::abbreviate(&bookmark.path, &home_dir()),
+            current,
+        );
         let response = response.on_hover_text_at_pointer(&bookmark.path);
         if response.clicked() {
             actions.push(Action::Go(bookmark.path.clone()));
         }
-        response.context_menu(|ui| {
-            let mut item = |ui: &mut Ui, label: &str, enabled: bool, action: Action| {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                    actions.push(action);
-                    ui.close();
-                }
-            };
+        let owner = egui::Id::unique(("bookmarks.row_menu", &bookmark.id));
+        if response.secondary_clicked() {
             let id = bookmark.id.clone();
-            item(ui, "Go to bookmark", true, Action::Go(bookmark.path.clone()));
-            item(ui, "Rename\u{2026}", true, Action::StartRename(id.clone()));
-            ui.separator();
-            item(ui, "Move Up", index > 0, Action::Shift { id: id.clone(), up: true });
-            item(ui, "Move Down", index + 1 < count, Action::Shift { id: id.clone(), up: false });
-            ui.separator();
-            item(ui, "Remove", true, Action::Remove(id));
-        });
+            let mut menu = ActionMenu::new();
+            menu.action("Go to bookmark", Action::Go(bookmark.path.clone()));
+            menu.action("Rename\u{2026}", Action::StartRename(id.clone()));
+            menu.separator();
+            menu.add(MenuItem::new("", "Move Up").enabled(index > 0), Action::Shift { id: id.clone(), up: true });
+            menu.add(
+                MenuItem::new("", "Move Down").enabled(index + 1 < count),
+                Action::Shift { id: id.clone(), up: false },
+            );
+            menu.separator();
+            menu.action("Remove", Action::Remove(id));
+            menu.show(ui.ctx(), owner);
+        }
+        if let Some(action) = ActionMenu::<Action>::take(ui.ctx(), owner) {
+            actions.push(action);
+        }
     }
 }
 
@@ -268,17 +251,27 @@ impl Plugin for BookmarksPlugin {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+    /// Pinned header: title, remote context and the bookmark toggle.
+    fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         let ns = namespace(cx.terminal);
         let mut actions = Vec::new();
         self.header(ui, cx, &ns, &mut actions);
+        for action in actions {
+            self.apply(action, cx);
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        let mut actions = Vec::new();
         let list = self.visible(cx);
         if list.is_empty() {
             widgets::empty(ui, cx.theme, "No bookmarks yet");
         }
-        for (index, bookmark) in list.iter().enumerate() {
-            self.row(ui, cx, bookmark, index, list.len(), &mut actions);
-        }
+        widgets::rows(ui, |ui| {
+            for (index, bookmark) in list.iter().enumerate() {
+                self.row(ui, cx, bookmark, index, list.len(), &mut actions);
+            }
+        });
         for action in actions {
             self.apply(action, cx);
         }

@@ -111,13 +111,67 @@ fn install_bold_mono(fonts: &mut FontDefinitions) -> bool {
     true
 }
 
+/// The system colour emoji font, ahead of egui's monochrome Noto Emoji: it
+/// covers newer emoji and draws them in colour (epaint rasterizes `sbix`,
+/// `CBDT` and `COLR` glyphs).
+pub const EMOJI_FONT: &str = "boo-emoji";
+
+/// egui's bundled monochrome emoji font, which [`EMOJI_FONT`] goes ahead of.
+const NOTO_EMOJI: &str = "NotoEmoji-Regular";
+
+fn emoji_candidates() -> Vec<PathBuf> {
+    if cfg!(target_os = "windows") {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        vec![Path::new(&root).join("Fonts").join("seguiemj.ttf")]
+    } else if cfg!(target_os = "macos") {
+        vec![PathBuf::from("/System/Library/Fonts/Apple Color Emoji.ttc")]
+    } else {
+        [
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+            "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+            "/usr/share/fonts/TTF/NotoColorEmoji.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+}
+
+/// Where `name` goes in a family chain: the colour emoji ahead of Noto Emoji,
+/// every other fallback behind egui's fonts and ahead of the icon font.
+fn fallback_slot(chain: &[String], name: &str) -> usize {
+    let before = if name == EMOJI_FONT { NOTO_EMOJI } else { boo_plugin::style::ICON_FONT };
+    chain.iter().position(|n| n == before).unwrap_or(chain.len())
+}
+
+/// Maps the system colour emoji font into both families, if there is one.
+fn install_color_emoji(fonts: &mut FontDefinitions) -> bool {
+    let candidates = emoji_candidates();
+    let Some(path) = first_existing(&candidates) else { return false };
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    // SAFETY: a system font file, which nothing rewrites while Boo runs.
+    let Ok(map) = (unsafe { memmap2::Mmap::map(&file) }) else { return false };
+    let blob: eframe::epaint::text::Blob = std::sync::Arc::new(map);
+    fonts.font_data.insert(EMOJI_FONT.to_owned(), FontData::from_blob(blob, 0).into());
+    for family in [FontFamily::Monospace, FontFamily::Proportional] {
+        let chain = fonts.families.entry(family).or_default();
+        let at = fallback_slot(chain, EMOJI_FONT);
+        chain.insert(at, EMOJI_FONT.to_owned());
+    }
+    true
+}
+
 /// First file of `candidates` that exists.
 pub fn first_existing(candidates: &[PathBuf]) -> Option<&Path> {
     candidates.iter().map(PathBuf::as_path).find(|path| path.is_file())
 }
 
-/// Appends every system fallback font found to both families; returns their names.
-pub fn install_fallbacks(ctx: &egui::Context) -> Vec<&'static str> {
+/// egui's fonts plus every system fallback font found, appended to both
+/// families; with the names added. Reads the font files: slow, so the app
+/// calls it on a worker ([`start_fallbacks`]).
+fn fallback_definitions() -> (FontDefinitions, Vec<&'static str>) {
     let mut fonts = FontDefinitions::default();
     let mut added = Vec::new();
     // The system UI font goes first in the proportional family; the
@@ -134,14 +188,119 @@ pub fn install_fallbacks(ctx: &egui::Context) -> Vec<&'static str> {
         }
         added.push(name);
     }
+    if install_color_emoji(&mut fonts) {
+        added.push(EMOJI_FONT);
+    }
     if install_bold_mono(&mut fonts) {
         added.push(MONO_BOLD_FAMILY);
     }
+    (fonts, added)
+}
+
+/// Appends every system fallback font found to both families; returns their
+/// names. Blocks while the files are read (tests and dialogs; the app uses
+/// [`start_fallbacks`]).
+pub fn install_fallbacks(ctx: &egui::Context) -> Vec<&'static str> {
+    let (mut fonts, added) = fallback_definitions();
     // The icon font and the weight families, after the UI font so a
     // weight family can start with its face.
     boo_plugin::style::install_fonts(&mut fonts);
     ctx.set_fonts(fonts);
     added
+}
+
+/// What the first frames draw with: egui's fonts and the icon font, which
+/// is bundled and cheap. Pair with [`start_fallbacks`].
+pub fn install_base_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    boo_plugin::style::install_fonts(&mut fonts);
+    ctx.set_fonts(fonts);
+}
+
+/// Reads the system fallback fonts on a worker thread; hand the receiver to
+/// [`poll_fallbacks`] every frame. The window repaints when they are in.
+pub fn start_fallbacks(ctx: &egui::Context) -> Option<std::sync::mpsc::Receiver<FontDefinitions>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = ctx.clone();
+    std::thread::Builder::new()
+        .name("boo-font-fallbacks".into())
+        .spawn(move || {
+            let _ = tx.send(fallback_definitions().0);
+            wake.request_repaint();
+        })
+        .ok()?;
+    Some(rx)
+}
+
+/// Puts the fallbacks read by [`start_fallbacks`] into egui once they are
+/// there; true on the frame it does. egui uses the new fonts from the next
+/// frame, so callers re-measure for a frame or two after.
+pub fn poll_fallbacks(ctx: &egui::Context, pending: &mut Option<std::sync::mpsc::Receiver<FontDefinitions>>) -> bool {
+    let Some(rx) = pending else { return false };
+    let built = match rx.try_recv() {
+        Ok(built) => built,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            *pending = None;
+            return false;
+        }
+    };
+    *pending = None;
+    let mut defs = ctx.fonts(|f| f.definitions().clone());
+    merge_fallbacks(&mut defs, built);
+    // Families found meanwhile were chained to the monospace family as it was.
+    if let Ok(named) = named_fonts().lock() {
+        for (name, face) in named.faces() {
+            register_named(&mut defs, name, face);
+        }
+    }
+    ctx.set_fonts(defs);
+    forget_app_font();
+    ctx.request_repaint();
+    true
+}
+
+const APP_FONT_PREFIX: &str = "boo-user:";
+
+/// Adds what `built` (see [`fallback_definitions`]) has over `current`: the
+/// fonts, their places in both families, the bold monospace family and the
+/// weight families. Whatever `current` gained since (the app font, user
+/// families) stays; the app font is taken off the front so the UI font can
+/// take it, and [`apply_app_font`] puts it back.
+fn merge_fallbacks(current: &mut FontDefinitions, built: FontDefinitions) {
+    if let Some(chain) = current.families.get_mut(&FontFamily::Proportional) {
+        if chain.first().is_some_and(|name| name.starts_with(APP_FONT_PREFIX)) {
+            chain.remove(0);
+        }
+    }
+    let wanted: Vec<(FontFamily, Vec<String>)> = [FontFamily::Monospace, FontFamily::Proportional]
+        .into_iter()
+        .map(|family| {
+            let names = built.families.get(&family).cloned().unwrap_or_default();
+            (family, names)
+        })
+        .collect();
+    current.font_data.extend(built.font_data);
+    for (family, names) in wanted {
+        let chain = current.families.entry(family).or_default();
+        for name in names {
+            if chain.contains(&name) {
+                continue;
+            }
+            if name == crate::native::fonts::UI_FONT {
+                chain.insert(0, name);
+            } else {
+                let at = fallback_slot(chain, &name);
+                chain.insert(at, name);
+            }
+        }
+    }
+    if current.font_data.contains_key(MONO_BOLD_FAMILY) {
+        let mut chain = vec![MONO_BOLD_FAMILY.to_owned()];
+        chain.extend(current.families.get(&FontFamily::Monospace).into_iter().flatten().cloned());
+        current.families.insert(FontFamily::Name(MONO_BOLD_FAMILY.into()), chain);
+    }
+    boo_plugin::style::install_fonts(current);
 }
 
 /// A font family found on the system: the regular face and, when the family
@@ -334,9 +493,102 @@ pub fn ensure_family(ctx: &egui::Context, name: &str) -> Option<FontFamily> {
     None
 }
 
+/// Every installed family name, sorted and without repeats, for the family
+/// pickers in Settings. The first call scans the system fonts (slow): run it
+/// off the UI thread, or call [`warm_system_families`] early.
+pub fn system_families() -> Vec<String> {
+    tidy_families(system_db().faces().flat_map(|face| face.families.first().map(|(name, _)| name.clone())).collect())
+}
+
+/// Sorts family names, drops repeats and the private system families
+/// (macOS names those with a leading dot, such as `.SF NS`).
+fn tidy_families(mut names: Vec<String>) -> Vec<String> {
+    names.retain(|name| !name.starts_with('.'));
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
+/// Starts the system font scan on a thread so the first picker opens fast.
+pub fn warm_system_families() {
+    std::thread::spawn(|| {
+        system_db();
+    });
+}
+
+/// The family a font setting stands for: a generic name, a registered
+/// family, or the installed font of that name. `fallback` while the font is
+/// being looked up, when the name is empty, or when no such font exists.
+pub fn family_or(ctx: &egui::Context, name: &str, fallback: &FontFamily) -> FontFamily {
+    crate::profile_look::resolve_family(ctx, name, fallback)
+}
+
+/// The terminal family for the `fontName` setting. Call each frame; it is
+/// the monospace family until the font is loaded. Its bold face, when it
+/// has one, is found by `FontParts::measure` with `with_bold` true.
+pub fn terminal_family(ctx: &egui::Context, font_name: &str) -> FontFamily {
+    family_or(ctx, font_name, &FontFamily::Monospace)
+}
+
+/// The app font name the last [`apply_app_font`] settled on: shown, or reset
+/// for an empty name. While it equals the setting, the call does nothing.
+fn settled_app_font() -> &'static std::sync::Mutex<Option<String>> {
+    static SETTLED: std::sync::OnceLock<std::sync::Mutex<Option<String>>> = std::sync::OnceLock::new();
+    SETTLED.get_or_init(Default::default)
+}
+
+/// Makes [`apply_app_font`] look at the fonts again (they were rebuilt).
+fn forget_app_font() {
+    if let Ok(mut settled) = settled_app_font().lock() {
+        *settled = None;
+    }
+}
+
+/// Makes the user font `name` the first of egui's proportional family, so
+/// all interface text uses it (glyphs it lacks fall through to the UI font).
+/// An empty name, or one with no installed font, restores the default. Idempotent: call
+/// each frame; once settled on `name` it neither allocates nor touches the
+/// fonts, and while the font is still loading it keeps asking.
+pub fn apply_app_font(ctx: &egui::Context, name: &str) {
+    let name = name.trim();
+    if settled_app_font().lock().is_ok_and(|settled| settled.as_deref() == Some(name)) {
+        return;
+    }
+    let wanted =
+        if name.is_empty() { None } else { ensure_family(ctx, name).map(|_| format!("{APP_FONT_PREFIX}{name}")) };
+    // A lookup in flight keeps what is shown; only an empty name resets.
+    if wanted.is_none() && !name.is_empty() {
+        return;
+    }
+    let current =
+        ctx.fonts(|f| f.definitions().families.get(&FontFamily::Proportional).and_then(|chain| chain.first().cloned()));
+    let current = current.filter(|first| first.starts_with(APP_FONT_PREFIX));
+    if current != wanted {
+        let mut defs = ctx.fonts(|f| f.definitions().clone());
+        let chain = defs.families.entry(FontFamily::Proportional).or_default();
+        if current.is_some() {
+            chain.remove(0);
+        }
+        if let Some(face) = wanted {
+            chain.insert(0, face);
+        }
+        ctx.set_fonts(defs);
+        ctx.request_repaint();
+    }
+    if let Ok(mut settled) = settled_app_font().lock() {
+        *settled = Some(name.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn family_list_drops_private_names_and_repeats() {
+        let names = ["Zapfino", ".SF NS", "menlo", "Menlo", ".AppleSystemUIFont"].map(String::from).to_vec();
+        assert_eq!(tidy_families(names), ["menlo", "Zapfino"]);
+    }
 
     fn face() -> FontFace {
         FontFace { regular: (vec![1], 0), bold: Some((vec![2], 1)) }
@@ -426,5 +678,30 @@ mod tests {
     #[test]
     fn every_platform_has_a_cjk_group() {
         assert!(candidate_groups().iter().any(|(name, files)| *name == "boo-cjk" && !files.is_empty()));
+    }
+
+    #[test]
+    fn late_fallbacks_merge_behind_the_app_font_state() {
+        let mut current = FontDefinitions::default();
+        boo_plugin::style::install_fonts(&mut current);
+        current.font_data.insert("boo-user:X".into(), FontData::from_owned(vec![1]).into());
+        current.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "boo-user:X".into());
+        let mut built = FontDefinitions::default();
+        built.font_data.insert(MONO_BOLD_FAMILY.into(), FontData::from_owned(vec![2]).into());
+        built.font_data.insert("boo-cjk".into(), FontData::from_owned(vec![3]).into());
+        for family in [FontFamily::Monospace, FontFamily::Proportional] {
+            built.families.get_mut(&family).unwrap().push("boo-cjk".into());
+        }
+        merge_fallbacks(&mut current, built);
+        let proportional = &current.families[&FontFamily::Proportional];
+        assert!(!proportional.iter().any(|n| n.starts_with(APP_FONT_PREFIX)), "app font is re-applied later");
+        let cjk = proportional.iter().position(|n| n == "boo-cjk").unwrap();
+        let icon = proportional.iter().position(|n| n == boo_plugin::style::ICON_FONT).unwrap();
+        assert!(cjk < icon);
+        assert_eq!(current.families[&FontFamily::Name(MONO_BOLD_FAMILY.into())][0], MONO_BOLD_FAMILY);
+        // A second merge changes nothing.
+        let before = current.families.clone();
+        merge_fallbacks(&mut current, FontDefinitions::default());
+        assert_eq!(current.families, before);
     }
 }

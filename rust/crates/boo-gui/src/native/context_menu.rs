@@ -69,7 +69,7 @@ impl ContextMenus {
     }
 
     /// Shows the menu requested this frame in the window it came from
-    /// (`window_of` gives a viewport's OS window): natively at the click when
+    /// (`window_of` gives a let height = unsafe { appkit.ns_view.cast::<objc2_app_kit::NSView>().as_ref() }.frame().size.height;port's OS window): natively at the click when
     /// `native` and the platform has one, else as that window's egui popup.
     /// Then draws the current window's popup. Call from the root pass, after
     /// every window was drawn; other windows draw their popup themselves
@@ -109,7 +109,8 @@ impl ContextMenus {
         // The click point in the window's content view, in logical points
         // from its top-left corner: the menu opens there, in that window.
         let at = request.pos * ctx.zoom_factor();
-        let at = Some(muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(f64::from(at.x), f64::from(at.y))));
+        let (x, y) = (f64::from(at.x), f64::from(at.y));
+        let position = |y: f64| Some(muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(x, y)));
         match handle.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(appkit) => {
@@ -117,12 +118,18 @@ impl ContextMenus {
                 // window, on the main thread. The popup runs its own loop and
                 // returns when the menu closes; its click arrives through the
                 // menu bar's event handler.
-                unsafe { built.show_context_menu_for_nsview(appkit.ns_view.as_ptr(), at) };
+                let view = appkit.ns_view.as_ptr();
+                // muda mirrors y against the view height (it assumes an
+                // unflipped view), but winit's view is flipped: pass the
+                // mirrored y so the two flips cancel.
+                let height = unsafe { view.cast::<objc2_app_kit::NSView>().as_ref() }
+                    .map_or(0.0, |view| view.frame().size.height);
+                unsafe { built.show_context_menu_for_nsview(view, position(height - y)) };
             }
             #[cfg(windows)]
             RawWindowHandle::Win32(win32) => {
                 // SAFETY: the handle is the menu's live window, on its thread.
-                unsafe { built.show_context_menu_for_hwnd(win32.hwnd.get(), at) };
+                unsafe { built.show_context_menu_for_hwnd(win32.hwnd.get(), position(y)) };
             }
             _ => return false,
         }

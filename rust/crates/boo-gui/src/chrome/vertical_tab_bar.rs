@@ -8,6 +8,7 @@ use boo_core::pane::Pane;
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Sense};
 
+use super::key_hints::{self, Place};
 use super::tab_bar::{
     action_tooltip, draw_chip, draw_tab, icon_button, pill_rect, strip_items, StripItem, TabBar, TabCell, GROUPS,
 };
@@ -103,6 +104,15 @@ impl TabBar for VerticalTabBar {
                     tab += 1;
                     draw_tab(&mut list, TabCell { pane, index, rect: slid, focused, vertical: true }, cx, &mut actions);
                     slots.push((index, rect));
+                    if focused {
+                        let count = pane.tabs().len();
+                        let ctx = ui.ctx();
+                        let visible = rect.intersect(list_rect);
+                        let mac = cx.model.mac;
+                        if let Some(digit) = key_hints::tab_digit(index, count) {
+                            key_hints::register_action(ctx, visible, Action::SelectTab(digit), mac, Place::End);
+                        }
+                    }
                     y = rect.bottom();
                 }
             }
@@ -112,6 +122,9 @@ impl TabBar for VerticalTabBar {
         // right (a vertical divider) and split down (a horizontal one).
         let row = egui::Rect::from_min_size(pos2(bar.left(), new_tab_top), vec2(bar.width(), self.row_height));
         let mut pill = pill_rect(row, true);
+        if focused {
+            key_hints::register_action(ui.ctx(), pill, Action::NewTab, cx.model.mac, Place::End);
+        }
         let button = Size::CONTROL_SM;
         let room = 2.0 * button + Space::XXS;
         let mut run = |action: Action| {
@@ -123,6 +136,11 @@ impl TabBar for VerticalTabBar {
             let down =
                 egui::Rect::from_center_size(pos2(pill.right() - button / 2.0, pill.center().y), vec2(button, button));
             let right = down.translate(vec2(-(button + Space::XXS), 0.0));
+            if focused {
+                let mac = cx.model.mac;
+                key_hints::register_action(ui.ctx(), right, Action::SplitRight, mac, Place::Bottom);
+                key_hints::register_action(ui.ctx(), down, Action::SplitDown, mac, Place::Bottom);
+            }
             pill.max.x = right.left() - Space::XXS;
             if ui.put(right, icon_button(Icon::Columns2, &action_tooltip("Split Right", Action::SplitRight))).clicked()
             {

@@ -1,0 +1,9 @@
+#!/bin/sh
+# AppImage entry: run the GUI, or another bundled program named in $1
+# when the AppImage is invoked through a symlink named boo, boo-mcp, ...
+here="$(dirname "$(readlink -f "$0")")"
+export PATH="$here/usr/bin:$PATH"
+case "$(basename "${ARGV0:-}")" in
+  boo | boo-mcp | boo-headless) exec "$here/usr/bin/$(basename "$ARGV0")" "$@" ;;
+esac
+exec "$here/usr/bin/boo-gui" "$@"

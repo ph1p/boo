@@ -3,22 +3,22 @@
 //! App settings go through `Host::app_setting`, plugin settings through
 //! `Host::plugin_setting`, with the defaults `AppSettings` uses.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use boo_core::status_layout::{self, Arrangement};
 use boo_plugin::egui::{self, vec2, Rect};
 use boo_plugin::serde_json::Value;
-use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space};
+use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Select, Size, Space, Type};
 use boo_plugin::{
-    Command, FieldKind, Host, Manifest, NativeFrame, NativeWindow, PluginContext, SettingField, Theme, ThemePreview,
-    Window,
+    Command, FieldKind, FilePick, Host, Manifest, NativeFrame, NativeWindow, PluginContext, SettingField, Theme,
+    ThemePreview, Window,
 };
 
 use crate::form;
 use crate::settings_model::{self as model, Field, Kind, Section};
 use crate::settings_pages;
-use crate::style;
+use crate::shortcuts::{self, Capture, Rule};
 use crate::theme_cards;
 use crate::themes::{self, ThemeName};
 
@@ -60,25 +60,10 @@ pub fn plugin_value(host: &dyn Host, plugin: &str, field: &SettingField) -> Valu
     }
 }
 
-/// The commands with a shortcut, as `(title, shortcut label)`, sorted by
-/// menu and title.
-pub fn shortcut_rows(commands: &[Command], mac: bool) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String, String)> = commands
-        .iter()
-        .filter_map(|c| {
-            let label = boo_plugin::Shortcut::parse(c.shortcut.as_deref()?)?.label(mac);
-            let menu = c.menu.clone().unwrap_or_default();
-            let title = if menu.is_empty() { c.title.clone() } else { format!("{menu} \u{25B8} {}", c.title) };
-            Some((menu, title, label))
-        })
-        .collect();
-    rows.sort_by(|a, b| (a.0.is_empty(), &a.0, &a.1).cmp(&(b.0.is_empty(), &b.0, &b.1)));
-    rows.into_iter().map(|(_, title, label)| (title, label)).collect()
-}
-
 /// The sidebar: Swift's section groups, in its order.
 const SIDEBAR: &[(&str, &[Section])] = &[
-    ("General", &[Section::General, Section::Shortcuts, Section::Notifications, Section::Permissions]),
+    ("General", &[Section::General, Section::Notifications, Section::Permissions]),
+    ("Keyboard", &[Section::Shortcuts]),
     ("Terminal", &[Section::Terminal, Section::Profiles, Section::Rules, Section::Recordings]),
     ("Appearance", &[Section::Theme, Section::Fonts, Section::Layout, Section::StatusBar]),
     ("Apps", &[Section::Editor, Section::Browser]),
@@ -102,6 +87,13 @@ pub struct SettingsWindow {
     plugins: Vec<Manifest>,
     /// Text fields being edited, by key; written when they lose focus.
     editing: HashMap<String, String>,
+    /// Installed font families, asked of the host once (empty when it cannot list them).
+    fonts: Vec<String>,
+    fonts_loaded: bool,
+    /// The font field whose suggestions stay up while the pointer is down on one.
+    font_hold: Option<String>,
+    /// Plugin groups folded on the Plugins page, by plugin id.
+    folded: HashSet<String>,
     /// The pages that keep their own state (profiles, rules, recordings...).
     pages: settings_pages::Pages,
 }
@@ -183,7 +175,8 @@ impl SettingsWindow {
         }
         let home = self.pages.home();
         match section {
-            Section::Shortcuts => self.shortcut_list(ui, theme, ""),
+            Section::Shortcuts => self.shortcut_list(ui, theme, host, ""),
+            Section::General => self.settings_file(ui, theme, host, &home),
             Section::Permissions => self.pages.permissions.show(ui, theme, host, &home),
             Section::Profiles => self.pages.profiles.show(ui, theme, host),
             Section::Rules => self.pages.rules.show(ui, theme, host),
@@ -203,91 +196,228 @@ impl SettingsWindow {
         }
     }
 
+    /// General › Settings File: open `settings.json` in the editor or show
+    /// it in the file manager.
+    fn settings_file(&mut self, ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host, home: &std::path::Path) {
+        let path = settings_pages::boo_dir(home).join("settings.json");
+        let shown = path.to_string_lossy().into_owned();
+        form::group(ui, theme, "Settings File", |g| {
+            g.row("Open settings.json", &shown, |ui| {
+                reset_button(ui, false);
+                if ui.add(Button::secondary("Open").size(ButtonSize::Sm)).clicked() {
+                    host.open_in_editor(&shown);
+                }
+            });
+            let label = if cfg!(target_os = "macos") { "Reveal in Finder" } else { "Show in File Manager" };
+            g.row(label, "", |ui| {
+                reset_button(ui, false);
+                if ui.add(Button::secondary("Reveal").size(ButtonSize::Sm)).clicked() {
+                    host.reveal(&shown);
+                }
+            });
+        });
+    }
+
     fn search_results(&mut self, ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host) {
         let query = self.query.trim().to_lowercase();
         let mut any = false;
-        for section in Section::ALL {
-            let fields: Vec<&Field> = section
-                .groups()
-                .iter()
-                .flat_map(|g| g.fields.iter())
-                .filter(|f| model::matches(f, &query) || section.title().to_lowercase().contains(&query))
-                .collect();
-            if fields.is_empty() {
-                continue;
-            }
+        let mut jump: Option<Section> = None;
+        for hit in model::search(&query) {
             any = true;
-            form::group(ui, theme, section.title(), |g| {
-                for field in fields {
+            let head = form::Head { title: &hit.title(), link: Some("Go to page"), ..form::Head::default() };
+            let shown = form::group_with(ui, theme, head, |g| {
+                for field in &hit.fields {
                     self.field(g, host, field);
                 }
             });
+            if shown.link_clicked {
+                jump = Some(hit.section);
+            }
         }
         for manifest in self.plugins.clone() {
             let fields: Vec<&SettingField> = manifest
                 .settings
                 .iter()
-                .filter(|f| [f.label, f.help, f.key].iter().any(|s| s.to_lowercase().contains(&query)))
+                .filter(|f| {
+                    manifest.name.to_lowercase().contains(&query)
+                        || [f.label, f.help, f.key].iter().any(|s| s.to_lowercase().contains(&query))
+                })
                 .collect();
             if fields.is_empty() {
                 continue;
             }
             any = true;
-            form::group(ui, theme, manifest.name, |g| {
+            let title = format!("{} \u{203A} {}", Section::Plugins.title(), manifest.name);
+            let head = form::Head { title: &title, link: Some("Go to page"), ..form::Head::default() };
+            let shown = form::group_with(ui, theme, head, |g| {
                 for field in fields {
                     self.plugin_field(g, host, manifest.id, field);
                 }
             });
+            if shown.link_clicked {
+                jump = Some(Section::Plugins);
+            }
         }
-        let shortcuts = shortcut_rows(&self.commands, cfg!(target_os = "macos"));
-        if shortcuts.iter().any(|(t, l)| t.to_lowercase().contains(&query) || l.to_lowercase().contains(&query)) {
+        let mac = cfg!(target_os = "macos");
+        let overrides = shortcuts::read_overrides(host);
+        let rows = shortcuts::entries(&self.commands, &overrides);
+        if rows.iter().any(|e| shortcuts::matches(e, &query, mac)) {
             any = true;
-            self.shortcut_list(ui, theme, &query);
+            self.shortcut_list(ui, theme, host, &query);
         }
         if !any {
             form::group(ui, theme, "", |g| g.note("No matching settings"));
         }
+        if let Some(section) = jump {
+            self.section = Some(section);
+            self.query.clear();
+        }
     }
 
-    /// One form row for an app or plugin-scoped field.
+    /// One form row for an app or plugin-scoped field: the control, a reset
+    /// button while the value differs from the default, and the badges.
     fn field(&mut self, g: &mut form::Group, host: &mut dyn Host, field: &Field) {
         let value = field.read(host);
         let id = format!("{:?}.{}", field.scope, field.key);
+        let modified = field.is_modified(&value);
+        let theme = g.theme().clone();
+        let home = self.pages.home();
         let mut new: Option<Value> = None;
-        g.row(field.label, field.help, |ui| match field.kind {
-            Kind::Bool(_) => {
-                let mut on = value.as_bool().unwrap_or(false);
-                if form::switch(ui, &mut on, field.label).changed() {
-                    new = Some(Value::Bool(on));
+        let mac = cfg!(target_os = "macos");
+        if matches!(field.kind, Kind::Font { .. }) {
+            self.load_fonts(host);
+        }
+        // The text being typed, not the stored one, decides the error line.
+        let live = match self.editing.get(&id) {
+            Some(text) => text.clone(),
+            None => value.as_str().unwrap_or_default().to_string(),
+        };
+        let problem = field
+            .problem(&live, &home)
+            .or_else(|| matches!(field.kind, Kind::Hotkey { .. }).then(|| shortcuts::problem(&id)).flatten());
+        let row = form::Row {
+            label: field.label,
+            help: field.help,
+            modified,
+            restart: field.restart,
+            problem: problem.as_deref(),
+        };
+        g.row_with(row, |ui| {
+            if reset_button(ui, modified) {
+                new = Some(field.default_value());
+                self.editing.remove(&id);
+            }
+            let width = control_width(ui);
+            match field.kind {
+                Kind::Bool(_) => {
+                    let mut on = value.as_bool().unwrap_or(false);
+                    if form::switch(ui, &mut on, field.label).changed() {
+                        new = Some(Value::Bool(on));
+                    }
                 }
-            }
-            Kind::IntChoice { options, .. } => {
-                let current = value.as_i64().unwrap_or_default();
-                new = choice(ui, &id, options.iter().map(|(raw, name)| (Value::from(*raw), *name, *raw == current)));
-            }
-            Kind::StrChoice { options, .. } => {
-                let current = value.as_str().unwrap_or_default();
-                new = choice(ui, &id, options.iter().map(|(raw, name)| (Value::from(*raw), *name, *raw == current)));
-            }
-            Kind::Int { min, max, .. } => {
-                let mut v = value.as_i64().unwrap_or_default();
-                if settings_pages::named(ui.add(egui::DragValue::new(&mut v).range(min..=max)), field.label).changed() {
-                    new = Some(Value::from(v));
+                Kind::IntChoice { options, .. } => {
+                    let current = value.as_i64().unwrap_or_default();
+                    let items = options.iter().map(|(raw, name)| (Value::from(*raw), *name, *raw == current));
+                    new = choice(ui, &id, width, items).or(new.take());
                 }
-            }
-            Kind::Size { min, max, .. } => {
-                let mut v = value.as_f64().unwrap_or_default();
-                let speed = if max <= 1.0 { 0.01 } else { 0.25 };
-                let decimals = if max <= 1.0 { 2 } else { 1 };
-                let drag = egui::DragValue::new(&mut v).range(min..=max).speed(speed).max_decimals(decimals);
-                if settings_pages::named(ui.add(drag), field.label).changed() {
-                    new = Some(Value::from(v));
+                Kind::StrChoice { options, .. } => {
+                    let current = value.as_str().unwrap_or_default();
+                    let items = options.iter().map(|(raw, name)| (Value::from(*raw), *name, *raw == current));
+                    new = choice(ui, &id, width, items).or(new.take());
                 }
-            }
-            Kind::Text { placeholder, .. } => {
-                let shown = value.as_str().unwrap_or_default().to_string();
-                if let Some(text) = self.text_edit(ui, &id, shown, placeholder) {
-                    new = Some(Value::from(text));
+                Kind::Int { min, max, .. } => {
+                    let mut v = value.as_i64().unwrap_or_default();
+                    let response = if field.slider {
+                        ui.spacing_mut().slider_width = (width - SLIDER_VALUE).max(60.0);
+                        ui.add(egui::Slider::new(&mut v, min..=max).suffix(unit_suffix(field.unit)))
+                    } else {
+                        ui.add(egui::DragValue::new(&mut v).range(min..=max).suffix(unit_suffix(field.unit)))
+                    };
+                    if settings_pages::named(response, field.label).changed() {
+                        new = Some(Value::from(v));
+                    }
+                }
+                Kind::Size { min, max, .. } => {
+                    let mut v = value.as_f64().unwrap_or_default();
+                    let percent = field.unit == "%" && max <= 1.0;
+                    let response = if field.slider {
+                        ui.spacing_mut().slider_width = (width - SLIDER_VALUE).max(60.0);
+                        let mut slider =
+                            egui::Slider::new(&mut v, min..=max).max_decimals(if max <= 1.0 { 2 } else { 1 });
+                        slider = if percent {
+                            slider.custom_formatter(format_percent).custom_parser(parse_percent)
+                        } else {
+                            slider.suffix(unit_suffix(field.unit))
+                        };
+                        ui.add(slider)
+                    } else {
+                        let speed = if max <= 1.0 { 0.01 } else { 0.25 };
+                        let decimals = if max <= 1.0 { 2 } else { 1 };
+                        let mut drag =
+                            egui::DragValue::new(&mut v).range(min..=max).speed(speed).max_decimals(decimals);
+                        drag = if percent {
+                            drag.custom_formatter(format_percent).custom_parser(parse_percent)
+                        } else {
+                            drag.suffix(unit_suffix(field.unit))
+                        };
+                        ui.add(drag)
+                    };
+                    if settings_pages::named(response, field.label).changed() {
+                        new = Some(Value::from(v));
+                    }
+                }
+                Kind::Text { placeholder, .. } => {
+                    let shown = value.as_str().unwrap_or_default().to_string();
+                    if let Some(text) = self.text_edit(ui, &theme, &id, shown, placeholder, width, false) {
+                        new = Some(Value::from(text));
+                    }
+                }
+                Kind::Hotkey { .. } => {
+                    let shown = value.as_str().unwrap_or_default();
+                    let text = if shown.is_empty() {
+                        shortcuts::NOT_SET.to_string()
+                    } else {
+                        shortcuts::hotkey_label(shown, mac)
+                    };
+                    match shortcuts::record_cell(ui, &theme, &id, &text, Rule::Hotkey, mac) {
+                        Some(Capture::Chord(spec)) => new = Some(Value::from(spec)),
+                        Some(Capture::Unbind) => new = Some(Value::from("")),
+                        _ => {}
+                    }
+                }
+                Kind::Regex { placeholder, .. } => {
+                    let shown = value.as_str().unwrap_or_default().to_string();
+                    let invalid = problem.is_some();
+                    if let Some(text) = self.text_edit(ui, &theme, &id, shown, placeholder, width, invalid) {
+                        new = Some(Value::from(text));
+                    }
+                }
+                Kind::Path { placeholder, folder, .. } => {
+                    let shown = value.as_str().unwrap_or_default().to_string();
+                    if ui.add(Button::secondary("Browse\u{2026}").size(ButtonSize::Sm)).clicked() {
+                        let title = if folder { "Choose Folder" } else { "Choose File" };
+                        let mut pick = if folder { FilePick::folder(title) } else { FilePick::file(title) };
+                        let start = model::expand_home(&live, &home);
+                        if let Some(dir) =
+                            if folder { Some(start.clone()) } else { start.parent().map(|p| p.to_path_buf()) }
+                                .filter(|p| p.is_dir())
+                        {
+                            pick = pick.directory(dir);
+                        }
+                        if let Some(path) = host.pick_path(pick) {
+                            self.editing.remove(&id);
+                            new = Some(Value::from(path.to_string_lossy().into_owned()));
+                        }
+                    }
+                    let invalid = problem.is_some();
+                    let edit_width = (width - BROWSE_WIDTH - Space::XS).max(80.0);
+                    if let Some(text) = self.text_edit(ui, &theme, &id, shown, placeholder, edit_width, invalid) {
+                        new = Some(Value::from(text));
+                    }
+                }
+                Kind::Font { placeholder, .. } => {
+                    let shown = value.as_str().unwrap_or_default().to_string();
+                    new = self.font_edit(ui, &theme, &id, shown, placeholder, width).or(new.take());
                 }
             }
         });
@@ -296,16 +426,123 @@ impl SettingsWindow {
         }
     }
 
+    /// The installed families, asked of the host the first time a font field shows.
+    fn load_fonts(&mut self, host: &mut dyn Host) {
+        if self.fonts_loaded {
+            return;
+        }
+        self.fonts_loaded = true;
+        let reply = host.control("list_fonts", boo_plugin::serde_json::json!({}));
+        if let Some(list) = reply.get("fonts").and_then(Value::as_array) {
+            self.fonts = list.iter().filter_map(|f| f.as_str().map(str::to_string)).collect();
+        }
+    }
+
+    /// A family box: the text box, and while it is edited a dropdown of the
+    /// installed families that match what was typed. Up and Down move the
+    /// highlight, Enter or a click takes a family, Escape closes the list.
+    fn font_edit(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        id: &str,
+        stored: String,
+        placeholder: &str,
+        width: f32,
+    ) -> Option<Value> {
+        let query = self.editing.get(id).cloned().unwrap_or_else(|| stored.clone());
+        // Pressing a suggestion takes focus from the box first: keep the
+        // list up until the click has landed.
+        let holding =
+            self.font_hold.as_deref() == Some(id) && ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        let showing = self.editing.contains_key(id) || holding;
+        let state_id = egui::Id::unique(("boo.font_picker", id));
+        let mut state = ui.data(|d| d.get_temp::<FontPick>(state_id)).unwrap_or_default();
+        if state.query != query {
+            state = FontPick { query: query.clone(), ..FontPick::default() };
+        }
+        let suggestions: Vec<String> = if showing && !state.dismissed && !self.fonts.is_empty() {
+            model::font_suggestions(&self.fonts, &query, FONT_SUGGESTIONS).into_iter().map(str::to_string).collect()
+        } else {
+            Vec::new()
+        };
+        let mut picked: Option<String> = None;
+        let mut moved = false;
+        if !suggestions.is_empty() && self.editing.contains_key(id) {
+            use egui::{Key, Modifiers};
+            let (down, up, enter, escape) = ui.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                    i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                    i.consume_key(Modifiers::NONE, Key::Enter),
+                    i.consume_key(Modifiers::NONE, Key::Escape),
+                )
+            });
+            let last = suggestions.len() - 1;
+            if down {
+                state.cursor = (state.cursor + 1).min(last);
+            }
+            if up {
+                state.cursor = state.cursor.saturating_sub(1);
+            }
+            moved = down || up;
+            if enter {
+                picked = suggestions.get(state.cursor.min(last)).cloned();
+            }
+            if escape {
+                state.dismissed = true;
+            }
+        }
+        let mut new = None;
+        ui.vertical(|ui| {
+            if let Some(text) = self.text_edit(ui, theme, id, stored, placeholder, width, false) {
+                new = Some(Value::from(text));
+            }
+            let field = ui.min_rect();
+            if suggestions.is_empty() || state.dismissed {
+                return;
+            }
+            if let Some(name) =
+                font_dropdown(ui, state_id, field, &suggestions, state.cursor.min(suggestions.len() - 1), moved)
+            {
+                picked = Some(name);
+            }
+        });
+        if let Some(name) = picked {
+            new = Some(Value::from(name));
+            self.editing.remove(id);
+            state.dismissed = true;
+        }
+        ui.data_mut(|d| d.insert_temp(state_id, state));
+        self.font_hold = showing.then(|| id.to_string());
+        new
+    }
+
     /// A text box over a buffer, so the setting (and its file) is written
     /// once when editing ends, not on every keystroke. Returns the text to
     /// store.
-    fn text_edit(&mut self, ui: &mut egui::Ui, id: &str, stored: String, placeholder: &str) -> Option<String> {
+    #[allow(clippy::too_many_arguments)]
+    fn text_edit(
+        &mut self,
+        ui: &mut egui::Ui,
+        theme: &Theme,
+        id: &str,
+        stored: String,
+        placeholder: &str,
+        width: f32,
+        invalid: bool,
+    ) -> Option<String> {
         let mut text = self.editing.get(id).cloned().unwrap_or(stored.clone());
         let edit = egui::TextEdit::singleline(&mut text)
             .hint_text(placeholder)
-            .desired_width(TEXT_WIDTH)
+            .desired_width(width)
             .margin(Space::margin_xy(Space::SM, Space::XS));
         let response = ui.add(edit);
+        if invalid {
+            let radius = Radius::corners(Radius::CONTROL);
+            let stroke = egui::Stroke::new(1.0, theme.error);
+            ui.painter().rect_stroke(response.rect, radius, stroke, egui::StrokeKind::Inside);
+        }
         if response.changed() || response.has_focus() {
             self.editing.insert(id.to_string(), text.clone());
         }
@@ -319,38 +556,53 @@ impl SettingsWindow {
     fn plugin_field(&mut self, g: &mut form::Group, host: &mut dyn Host, plugin: &str, field: &SettingField) {
         let value = plugin_value(host, plugin, field);
         let id = format!("plugin.{plugin}.{}", field.key);
+        let theme = g.theme().clone();
+        let default = field.default_value();
+        let modified = match (value.as_f64(), default.as_f64()) {
+            (Some(a), Some(b)) if value.is_number() => (a - b).abs() > 1e-9,
+            _ => value != default,
+        };
         let mut new: Option<Value> = None;
-        g.row(field.label, field.help, |ui| match &field.kind {
-            FieldKind::Bool { .. } => {
-                let mut on = value.as_bool().unwrap_or(false);
-                if form::switch(ui, &mut on, field.label).changed() {
-                    new = Some(Value::Bool(on));
-                }
+        let row = form::Row { label: field.label, help: field.help, modified, ..form::Row::default() };
+        g.row_with(row, |ui| {
+            if reset_button(ui, modified) {
+                new = Some(default.clone());
+                self.editing.remove(&id);
             }
-            FieldKind::Text { placeholder, .. } => {
-                let shown = value.as_str().unwrap_or_default().to_string();
-                if let Some(text) = self.text_edit(ui, &id, shown, placeholder) {
-                    new = Some(Value::from(text));
-                }
-            }
-            FieldKind::Number { min, max, step, .. } => {
-                let mut v = value.as_f64().unwrap_or_default();
-                let speed = if *step > 0.0 { *step } else { 1.0 };
-                if settings_pages::named(
-                    ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(speed)),
-                    field.label,
-                )
-                .changed()
-                {
-                    if *step > 0.0 {
-                        v = ((v - min) / step).round() * step + min;
+            let width = control_width(ui);
+            match &field.kind {
+                FieldKind::Bool { .. } => {
+                    let mut on = value.as_bool().unwrap_or(false);
+                    if form::switch(ui, &mut on, field.label).changed() {
+                        new = Some(Value::Bool(on));
                     }
-                    new = Some(Value::from(v.clamp(*min, *max)));
                 }
-            }
-            FieldKind::Choice { options, .. } => {
-                let current = value.as_str().unwrap_or_default();
-                new = choice(ui, &id, options.iter().map(|o| (Value::from(*o), *o, *o == current)));
+                FieldKind::Text { placeholder, .. } => {
+                    let shown = value.as_str().unwrap_or_default().to_string();
+                    if let Some(text) = self.text_edit(ui, &theme, &id, shown, placeholder, width, false) {
+                        new = Some(Value::from(text));
+                    }
+                }
+                FieldKind::Number { min, max, step, .. } => {
+                    let mut v = value.as_f64().unwrap_or_default();
+                    let speed = if *step > 0.0 { *step } else { 1.0 };
+                    if settings_pages::named(
+                        ui.add(egui::DragValue::new(&mut v).range(*min..=*max).speed(speed)),
+                        field.label,
+                    )
+                    .changed()
+                    {
+                        if *step > 0.0 {
+                            v = ((v - min) / step).round() * step + min;
+                        }
+                        new = Some(Value::from(v.clamp(*min, *max)));
+                    }
+                }
+                FieldKind::Choice { options, .. } => {
+                    let current = value.as_str().unwrap_or_default();
+                    new = choice(ui, &id, width, options.iter().map(|o| (Value::from(*o), *o, *o == current)))
+                        .or(new.take());
+                }
             }
         });
         if let Some(value) = new {
@@ -392,24 +644,61 @@ impl SettingsWindow {
         }
     }
 
-    fn shortcut_list(&self, ui: &mut egui::Ui, theme: &Theme, query: &str) {
-        let rows = shortcut_rows(&self.commands, cfg!(target_os = "macos"));
-        form::group(ui, theme, "Command Shortcuts", |g| {
+    /// The Shortcuts page: every command with its effective shortcut as a
+    /// recorder cell, a reset on changed rows, conflicts in red, and "Reset
+    /// all" in the heading.
+    fn shortcut_list(&self, ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host, query: &str) {
+        let mac = cfg!(target_os = "macos");
+        let overrides = shortcuts::read_overrides(host);
+        let rows = shortcuts::entries(&self.commands, &overrides);
+        let conflicts = shortcuts::conflicts(&rows, mac);
+        let mut next = overrides.clone();
+        let head = form::Head {
+            title: "Command Shortcuts",
+            link: (!overrides.is_empty()).then_some("Reset all"),
+            ..form::Head::default()
+        };
+        let shown = form::group_with(ui, theme, head, |g| {
             let mut any = false;
-            for (title, shortcut) in rows {
-                if !query.is_empty()
-                    && !title.to_lowercase().contains(query)
-                    && !shortcut.to_lowercase().contains(query)
-                {
-                    continue;
-                }
+            for entry in rows.iter().filter(|e| shortcuts::matches(e, query, mac)) {
                 any = true;
-                g.row(&title, "", |ui| style::key_cap(ui, theme, &shortcut));
+                let key = format!("shortcut.{}", entry.id);
+                let line = conflicts
+                    .get(&entry.id)
+                    .map(|others| shortcuts::conflict_line(others))
+                    .or_else(|| shortcuts::problem(&key));
+                let row = form::Row {
+                    label: &entry.title,
+                    modified: entry.modified,
+                    problem: line.as_deref(),
+                    ..form::Row::default()
+                };
+                g.row_with(row, |ui| {
+                    let text = shortcuts::entry_label(entry, mac);
+                    if reset_button(ui, entry.modified) {
+                        next.remove(&entry.id);
+                    }
+                    match shortcuts::record_cell(ui, theme, &key, &text, Rule::Command, mac) {
+                        Some(Capture::Chord(spec)) => {
+                            shortcuts::apply_override(&mut next, &entry.id, entry.default.as_deref(), Some(&spec), mac)
+                        }
+                        Some(Capture::Unbind) => {
+                            shortcuts::apply_override(&mut next, &entry.id, entry.default.as_deref(), None, mac)
+                        }
+                        _ => {}
+                    }
+                });
             }
             if !any {
-                g.note("No commands with shortcuts");
+                g.note("No matching commands");
             }
         });
+        if shown.link_clicked {
+            next.clear();
+        }
+        if next != overrides {
+            shortcuts::write_overrides(host, &next);
+        }
     }
 
     fn plugin_list(&mut self, ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host) {
@@ -435,10 +724,23 @@ impl SettingsWindow {
         let profiles: Vec<String> = self.pages.profiles.profiles().iter().map(|p| p.name.clone()).collect();
         for manifest in plugins {
             let tasks = manifest.id == "agents";
-            if (manifest.settings.is_empty() && !tasks) || !host.is_plugin_enabled(manifest.id) {
+            if manifest.settings.is_empty() && !tasks {
                 continue;
             }
-            form::group(ui, theme, manifest.name, |g| {
+            // A disabled plugin keeps its group, greyed: its settings stay
+            // readable but do nothing until it is switched on.
+            let enabled = host.is_plugin_enabled(manifest.id);
+            let open = !self.folded.contains(manifest.id);
+            let head = form::Head {
+                title: manifest.name,
+                subtitle: manifest.description,
+                fold: Some(open),
+                ..form::Head::default()
+            };
+            let shown = form::group_with(ui, theme, head, |g| {
+                if !enabled {
+                    g.ui.disable();
+                }
                 for field in manifest.settings {
                     self.plugin_field(g, host, manifest.id, field);
                 }
@@ -446,6 +748,9 @@ impl SettingsWindow {
                     task_profile_row(g, host, &profiles);
                 }
             });
+            if shown.fold_clicked && !self.folded.remove(manifest.id) {
+                self.folded.insert(manifest.id.to_string());
+            }
         }
     }
 
@@ -480,23 +785,144 @@ impl SettingsWindow {
     }
 }
 
-/// The width of a text field in a row.
-const TEXT_WIDTH: f32 = 220.0;
+/// The room a slider leaves for its value box.
+const SLIDER_VALUE: f32 = 72.0;
+/// The width of a Browse button, with its gap.
+const BROWSE_WIDTH: f32 = 76.0;
+
+/// The width of a row's control, from the room its slot has: it grows with
+/// the window between 160 and 280 points. The reset button's slot is left
+/// out.
+fn control_width(ui: &egui::Ui) -> f32 {
+    (ui.available_width() - Size::CONTROL_SM - Space::XS).clamp(160.0, 280.0)
+}
+
+/// The reset button at the right end of a row. Its slot is always kept so
+/// controls stay aligned; the button shows while `modified`. True when
+/// clicked.
+fn reset_button(ui: &mut egui::Ui, modified: bool) -> bool {
+    let side = Size::CONTROL_SM;
+    let clicked = if modified {
+        let button = Button::icon_only(Icon::RotateCcw).size(ButtonSize::Sm).tooltip("Reset to default");
+        settings_pages::named(ui.add(button), "Reset to default").clicked()
+    } else {
+        ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
+        false
+    };
+    ui.add_space(Space::XS);
+    clicked
+}
+
+/// A unit as it follows a number: " pt", or nothing.
+fn unit_suffix(unit: &str) -> String {
+    if unit.is_empty() || unit == "%" {
+        String::new()
+    } else {
+        format!(" {unit}")
+    }
+}
+
+/// A fraction shown as a percentage.
+fn format_percent(v: f64, _decimals: std::ops::RangeInclusive<usize>) -> String {
+    format!("{:.0}%", v * 100.0)
+}
+
+fn parse_percent(text: &str) -> Option<f64> {
+    text.trim().trim_end_matches('%').trim().parse::<f64>().ok().map(|v| v / 100.0)
+}
 
 /// A pop-up button over `options` (value, label, selected), with a native
 /// menu; the value picked.
 fn choice<'a>(
     ui: &mut egui::Ui,
     id: &str,
+    width: f32,
     options: impl Iterator<Item = (Value, &'a str, bool)> + Clone,
 ) -> Option<Value> {
     let mut current = options.clone().find(|(_, _, selected)| *selected).map_or(Value::Null, |(value, _, _)| value);
     let select = Select::new(id, &mut current).options(options.map(|(value, label, _)| (value, label)));
-    ui.add(select.width(CHOICE_WIDTH)).changed().then_some(current)
+    ui.add(select.width(width)).changed().then_some(current)
 }
 
-/// The width of a pop-up button in a row.
-const CHOICE_WIDTH: f32 = 180.0;
+/// How many matching families a font field suggests.
+const FONT_SUGGESTIONS: usize = 50;
+
+/// The keyboard and dismissal state of one family dropdown.
+#[derive(Clone, Default)]
+struct FontPick {
+    /// The text the state belongs to: typing starts it over.
+    query: String,
+    /// The highlighted row.
+    cursor: usize,
+    /// Escape or a pick closed the list for this text.
+    dismissed: bool,
+}
+
+/// The rows the dropdown shows before it scrolls.
+const FONT_ROWS: f32 = 8.0;
+
+/// A floating list of `names` under the text box `field`: full-width rows
+/// with the hover fill, scrolling past [`FONT_ROWS`]. Returns the family
+/// clicked. `cursor` is the keyboard highlight; `moved` scrolls it into view.
+fn font_dropdown(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    field: Rect,
+    names: &[String],
+    cursor: usize,
+    moved: bool,
+) -> Option<String> {
+    let theme = Theme::of(ui.ctx());
+    let margin = Space::XS;
+    let mut picked = None;
+    egui::Area::new(id.with("list"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(field.left_bottom() + vec2(0.0, Space::XXS))
+        .constrain(true)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::new()
+                .fill(theme.floating)
+                .stroke(egui::Stroke::new(1.0, theme.border))
+                .corner_radius(Radius::corners(Radius::ISLAND))
+                .shadow(ui.ctx().global_style().visuals.popup_shadow)
+                .inner_margin(Space::margin(margin))
+                .show(ui, |ui| {
+                    let width = (field.width() - 2.0 * margin).max(Size::ROW);
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    egui::ScrollArea::vertical().max_height(FONT_ROWS * Size::ROW).auto_shrink([false, true]).show(
+                        ui,
+                        |ui| {
+                            for (index, name) in names.iter().enumerate() {
+                                let (rect, response) =
+                                    ui.allocate_exact_size(vec2(width, Size::ROW), egui::Sense::click());
+                                if response.hovered() || index == cursor {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        egui::CornerRadius::same(Radius::CONTROL as u8),
+                                        theme.hover_fill,
+                                    );
+                                }
+                                if moved && index == cursor {
+                                    ui.scroll_to_rect(rect, None);
+                                }
+                                ui.painter().text(
+                                    rect.left_center() + vec2(Space::MD, 0.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    name,
+                                    Type::Body.font(),
+                                    theme.text,
+                                );
+                                if response.clicked() {
+                                    picked = Some(name.clone());
+                                }
+                            }
+                        },
+                    );
+                });
+        });
+    picked
+}
 
 /// The agents plugin's `taskProfile`: the profile new agent tasks start in.
 /// "None" clears the setting.
@@ -507,7 +933,8 @@ fn task_profile_row(g: &mut form::Group, host: &mut dyn Host, profiles: &[String
     let options = std::iter::once((Value::from(""), NONE, current.is_empty()))
         .chain(profiles.iter().map(|name| (Value::from(name.as_str()), name.as_str(), *name == current)));
     let picked = g.row("Profile for New Tasks", "Agent tasks start in this profile.", |ui| {
-        choice(ui, "plugin.agents.taskProfile", options)
+        let width = control_width(ui);
+        choice(ui, "plugin.agents.taskProfile", width, options)
     });
     if let Some(value) = picked {
         let value = if value.as_str().is_some_and(str::is_empty) { Value::Null } else { value };
@@ -695,21 +1122,6 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_rows_sort_by_menu() {
-        let commands = vec![
-            Command::new("b", "Zoom").shortcut("Primary+Equals"),
-            Command::new("a", "Split Right").menu("Pane").shortcut("Primary+D"),
-            Command::new("c", "No Key").menu("Pane"),
-            Command::new("d", "Bad").shortcut("Hyper+Q"),
-            Command::new("e", "Close").menu("File").shortcut("Primary+W"),
-        ];
-        let rows = shortcut_rows(&commands, true);
-        let titles: Vec<_> = rows.iter().map(|(t, _)| t.as_str()).collect();
-        assert_eq!(titles, vec!["File \u{25B8} Close", "Pane \u{25B8} Split Right", "Zoom"]);
-        assert_eq!(rows[1].1, "\u{2318}D");
-    }
-
-    #[test]
     fn open_at_picks_the_section() {
         let _lock = PENDING_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let mut host = RecordingHost::new();
@@ -763,7 +1175,9 @@ mod tests {
         let mut open = true;
         let mut cx = PluginContext::new("windows", &terminal, &theme, &mut host);
         draw_pass(&ctx, &mut window, &mut open, &mut cx);
-        assert!(host.calls.iter().all(|c| !c.starts_with("control")), "drawing changes nothing");
+        // Listing the installed fonts only reads.
+        let writes = host.calls.iter().filter(|c| c.starts_with("control") && !c.starts_with("control list_fonts"));
+        assert_eq!(writes.count(), 0, "drawing changes nothing");
         assert!(host.app_settings.len() == 1);
     }
 }

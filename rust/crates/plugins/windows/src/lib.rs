@@ -11,6 +11,7 @@ pub mod recorder;
 pub mod settings_model;
 pub mod settings_pages;
 pub mod settings_window;
+pub mod shortcuts;
 pub mod style;
 pub mod theme_cards;
 pub mod themes;

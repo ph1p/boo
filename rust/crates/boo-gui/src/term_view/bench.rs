@@ -163,3 +163,52 @@ fn unchanged_frames_are_cheap() {
         n.all_new
     );
 }
+
+/// A window edge drag: the screen width swings between 800 and 1400 points
+/// every frame. Compares resizing the terminal on every frame (what the app
+/// did) with holding it until the size settles (what it does now), then
+/// checks the settled terminal has the final size.
+#[test]
+#[ignore = "timing: run with --ignored --nocapture, ideally in --profile profiling"]
+fn resize_storm_bench() {
+    const STORM: usize = 120;
+    const SETTLE: usize = 10;
+    let bench = Bench::new();
+    let cell = bench.style.cell;
+    let width = |i: usize| 800.0 + 600.0 * ((i as f32 * 0.35).sin() * 0.5 + 0.5);
+    let grid = |w: f32| crate::layout::grid_size(w, 600.0, cell);
+    let frame = |bench: &Bench, term: &Terminal, w: f32| {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 600.0));
+        let start = Instant::now();
+        let mut output = bench.ctx.run_ui(input(rect), |ui| {
+            paint_terminal(ui.painter(), rect, term, &bench.style, true);
+        });
+        output.textures_delta.clear();
+        std::hint::black_box(bench.ctx.tessellate(output.shapes, output.pixels_per_point));
+        start.elapsed()
+    };
+
+    for (name, held) in [("resize every frame", false), ("held until settled", true)] {
+        let mut term = Terminal::new(TermSize::new(COLS, ROWS), 1000);
+        for seed in 0..3 {
+            full_screen(&mut term, seed);
+        }
+        let mut times = Vec::new();
+        for i in 0..STORM + SETTLE {
+            let w = if i < STORM { width(i) } else { width(STORM - 1) };
+            let start = Instant::now();
+            // Held: only the first settled frame fits, as the debounce does.
+            if !held || i == STORM + 1 {
+                term.resize(grid(w));
+            }
+            let resize = start.elapsed();
+            times.push(resize + frame(&bench, &term, w));
+        }
+        let storm: Duration = times[..STORM].iter().sum::<Duration>() / STORM as u32;
+        let worst = times.iter().max().copied().unwrap_or_default();
+        println!("resize_storm_bench {name}: storm avg {storm:?}  worst {worst:?}");
+        let last = grid(width(STORM - 1));
+        assert_eq!(term.size().cols, last.cols, "terminal not fitted to the final width after settle");
+        assert_eq!(term.size().rows, last.rows);
+    }
+}

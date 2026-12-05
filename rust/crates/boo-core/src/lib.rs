@@ -22,6 +22,7 @@ pub mod session_convert;
 pub mod settings;
 pub mod split_tree;
 pub mod status_layout;
+pub mod sync;
 pub mod tab_drop;
 pub mod tmux;
 pub mod workspace;

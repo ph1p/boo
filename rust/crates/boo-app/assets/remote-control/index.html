@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>Boo Remote Control</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Boo Remote</title>
 <!-- Home-screen install. The manifest has no start_url, so the installed app
      opens the URL it was added from, #token included. -->
 <link rel="manifest" href="/manifest.webmanifest">
@@ -12,384 +12,179 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Boo">
-<meta name="theme-color" content="#1b1d23">
-<!-- Plain, hand-written CSS. The page used to inline the Tailwind Play CDN
-     (~400 KB of JS that compiled styles in the browser and re-scanned the DOM
-     on every mutation, i.e. on every screen update). The server exposes only a
-     handful of paths and the phone may have no internet, so everything stays
-     in this one self-contained document. -->
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#16181d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
+<!-- Self-contained page, no CDN: the phone may have no internet. It only reads
+     screens and types text or keys; it never asks Boo to resize a terminal. -->
 <style>
   :root {
-    --bg: #16181d;
-    --panel: #1e2128;
-    --raised: #262a33;
-    --edge: #2c313a;
-    --text: #d8dee9;
-    --dim: #7a8391;
-    --accent: #7aa2f7;
-    --red: #f7768e;
-    --green: #9ece6a;
-    --yellow: #e0af68;
-    --blue: #7aa2f7;
-    --magenta: #bb9af7;
-    --cyan: #7dcfff;
-    --screen-bg: #16181d;
-    --screen-fg: #d8dee9;
+    color-scheme: dark light;
+    --bg: #16181d; --panel: #1e2128; --raised: #262a33; --edge: #2c313a;
+    --text: #d8dee9; --dim: #8a93a2; --accent: #7aa2f7; --on-accent: #101319;
+    --red: #f7768e; --green: #9ece6a; --yellow: #e0af68;
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --safe-b: env(safe-area-inset-bottom, 0px);
-    --safe-t: env(safe-area-inset-top, 0px);
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
   }
-
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f5f7; --panel: #ffffff; --raised: #eceef2; --edge: #d5d9e0;
+      --text: #1d2129; --dim: #5d6675; --accent: #2f5fd0; --on-accent: #ffffff;
+      --red: #c62b49; --green: #2f7d1f; --yellow: #9a6200;
+    }
+  }
   *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; margin: 0; }
   body {
     display: flex; flex-direction: column; overflow: hidden;
     background: var(--bg); color: var(--text);
-    font: 13px/1.4 var(--mono);
-    -webkit-font-smoothing: antialiased;
-    overscroll-behavior: none;
+    font: 15px/1.4 var(--sans); overscroll-behavior: none;
+    padding-left: var(--safe-l); padding-right: var(--safe-r);
   }
-  button, input { font: inherit; color: inherit; }
-  button { cursor: pointer; border: 0; background: none; padding: 0; }
-  button:disabled { opacity: 0.5; cursor: default; }
+  button, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation; }
+  button:disabled { opacity: 0.5; }
   .hidden { display: none !important; }
-  .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
-          stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-  .no-bar { scrollbar-width: none; }
-  .no-bar::-webkit-scrollbar { display: none; }
-  :focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* --- Header ------------------------------------------------------------ */
   header {
-    flex: none; display: flex; align-items: center; gap: 10px;
-    padding: calc(8px + var(--safe-t)) 12px 8px;
+    flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px;
+    padding: calc(6px + var(--safe-t)) 12px 6px;
     background: var(--panel); border-bottom: 1px solid var(--edge);
   }
-  .status { position: relative; width: 9px; height: 9px; flex: none; }
-  .status i { position: absolute; inset: 0; border-radius: 50%; background: var(--dim);
-              transition: background 300ms; }
-  .status.live i { background: var(--green); box-shadow: 0 0 8px var(--green); }
-  .status.err i { background: var(--red); box-shadow: 0 0 8px var(--red); }
-  .status.live::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
-                        background: var(--green); animation: ping 1.6s var(--ease) infinite; }
-  @keyframes ping { 70%, 100% { transform: scale(2.4); opacity: 0; } 0% { opacity: 0.5; } }
-  .brand { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
-  .brand b { font-size: 13px; letter-spacing: -0.01em; }
-  .brand span { font-size: 10.5px; color: var(--dim); overflow: hidden;
-                text-overflow: ellipsis; white-space: nowrap; }
-  .tools { display: flex; align-items: center; gap: 4px; flex: none; }
-  .fontlabel { width: 22px; text-align: center; font-size: 10px; color: var(--dim);
-               font-variant-numeric: tabular-nums; }
+  header h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 700;
+              overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
+  .dot.live { background: var(--green); }
+  .dot.err { background: var(--red); }
+  .hbtn { flex: none; min-width: 44px; height: 44px; padding: 0 12px; border-radius: 10px;
+          border: 1px solid var(--edge); background: var(--raised); font-weight: 600; }
+  .hbtn.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  #banner { flex: none; padding: 8px 12px; text-align: center; font-size: 13px; font-weight: 600;
+            background: var(--red); color: #fff; }
 
-  .iconbtn {
-    display: inline-flex; align-items: center; justify-content: center; flex: none;
-    width: 32px; height: 32px; border-radius: 8px;
-    border: 1px solid var(--edge); color: var(--dim);
-    background: color-mix(in srgb, var(--raised) 60%, transparent);
-    transition: transform 120ms var(--ease), background 120ms, color 120ms;
-  }
-  .iconbtn:active { transform: scale(0.9); background: var(--edge); }
-  .iconbtn.on { color: var(--screen-bg); background: var(--accent); border-color: transparent; }
+  /* --- Inbox ---------------------------------------------------------- */
+  #inbox { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+           padding: 8px 12px calc(16px + var(--safe-b)); }
+  .group h2 { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 12px;
+              text-transform: uppercase; letter-spacing: 0.07em; color: var(--dim); }
+  .group h2 .n { padding: 1px 8px; border-radius: 999px; background: var(--raised); color: var(--text); }
+  .group.needs h2 { color: var(--yellow); }
+  .group.failed h2 { color: var(--red); }
+  .row { display: block; width: 100%; margin-bottom: 8px; text-align: left; border-radius: 12px;
+         border: 1px solid var(--edge); background: var(--panel); padding: 12px; min-height: 56px; }
+  .row.needs { border-color: var(--yellow); }
+  .row.failed { border-color: var(--red); }
+  .row .top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+  .row .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .agent { flex: none; font-size: 12px; color: var(--dim); }
+  .row .msg { margin-top: 4px; color: var(--text); overflow-wrap: anywhere;
+              display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .row .meta { margin-top: 4px; font: 12px var(--mono); color: var(--dim);
+               overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1; min-height: 46px; padding: 0 14px; border-radius: 10px; font-weight: 700;
+         border: 1px solid var(--edge); background: var(--raised); }
+  .btn.ok { background: var(--green); color: #101319; border-color: transparent; }
+  .btn.no { background: var(--red); color: #101319; border-color: transparent; }
+  .empty { padding: 40px 16px; text-align: center; color: var(--dim); }
 
-  /* --- Strips (workspaces, tabs) ----------------------------------------- */
-  .strip {
-    flex: none; display: flex; align-items: center; gap: 6px; overflow-x: auto;
-    padding: 7px 12px; border-bottom: 1px solid var(--edge);
-    background: color-mix(in srgb, var(--panel) 70%, var(--bg));
-  }
-  .strip:empty { display: none; }
-  .strip .sep { flex: none; width: 1px; align-self: stretch; margin: 2px 2px; background: var(--edge); }
-  .strip .label { flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
-                  color: var(--dim); padding: 0 2px; }
-  .pill {
-    flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
-    padding: 5px 11px; border-radius: 999px; font-size: 12px; line-height: 16px;
-    border: 1px solid var(--edge); color: var(--dim); white-space: nowrap;
-    background: color-mix(in srgb, var(--raised) 60%, transparent);
-    transition: transform 120ms var(--ease), background 150ms, color 150ms;
-  }
-  .pill span { overflow: hidden; text-overflow: ellipsis; }
-  .pill:active { transform: scale(0.95); }
-  .pill.active { background: var(--accent); color: var(--screen-bg); font-weight: 600;
-                 border-color: transparent; box-shadow: 0 2px 10px -3px var(--accent); }
-  .pill .swatch { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  /* --- Terminal ------------------------------------------------------- */
+  #term { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #termbody { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #wrap { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+          background: #0f1115; color: #d8dee9; }
+  #screen { margin: 0; padding: 10px 12px; font: 12px/1.3 var(--mono);
+            white-space: pre-wrap; overflow-wrap: anywhere; }
+  #wrap.nowrap #screen { white-space: pre; overflow-wrap: normal; width: max-content; min-width: 100%; }
+  /* Colour render: the desktop's exact grid. It is scaled (Fit) or scrolled
+     sideways, never reflowed and never sent back as a size. */
+  #screen.color { white-space: pre; overflow-wrap: normal; width: max-content; min-width: 100%;
+                  min-height: 100%; line-height: 1.25; }
+  /* The ghostty HTML formatter emits an inline font-family on its wrapper. */
+  #screen.color > div { font-family: var(--mono) !important; }
+  #tobottom { position: absolute; right: 14px; bottom: 14px; width: 44px; height: 44px; border-radius: 50%;
+              background: var(--raised); border: 1px solid var(--edge); box-shadow: 0 4px 14px rgb(0 0 0 / 0.4); }
 
-  /* --- Pane toolbar ------------------------------------------------------ */
-  .panebar {
-    flex: none; display: flex; align-items: center; gap: 6px;
-    padding: 6px 12px; border-bottom: 1px solid var(--edge); background: var(--panel);
-  }
-  .panebar .tabs { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; }
-  .panebar .iconbtn { width: 30px; height: 30px; }
-  @media (max-width: 560px) {
-    .panebar { flex-wrap: wrap; row-gap: 6px; }
-    .panebar .tabs { order: 9; flex-basis: 100%; }
-    .panebar #viewmode { margin-right: auto; }
-  }
-  .minimap {
-    flex: none; display: flex; width: 44px; height: 30px; padding: 3px; gap: 2px;
-    border-radius: 8px; border: 1px solid var(--edge); background: var(--bg);
-  }
-  .minimap .mm-split { display: flex; flex: 1; gap: 2px; min-width: 0; min-height: 0; }
-  .minimap .mm-split.v { flex-direction: column; }
-  .minimap .mm-leaf { flex: 1; border-radius: 2px; background: var(--raised); min-width: 0; min-height: 0; }
-  .minimap .mm-leaf.active { background: var(--accent); }
+  #bottom { flex: none; background: var(--panel); border-top: 1px solid var(--edge);
+            padding: 8px 10px calc(8px + var(--safe-b)); }
+  #keys { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 8px; padding-bottom: 2px;
+          scrollbar-width: none; }
+  #keys::-webkit-scrollbar { display: none; }
+  .key { flex: none; min-width: 46px; height: 46px; padding: 0 12px; border-radius: 10px;
+         border: 1px solid var(--edge); background: var(--raised); font: 600 14px var(--mono);
+         user-select: none; -webkit-user-select: none; }
+  .key:active { background: var(--edge); }
+  #compose { display: flex; gap: 8px; align-items: flex-end; }
+  #text { flex: 1; min-width: 0; resize: none; max-height: 30vh; padding: 10px 12px; border-radius: 12px;
+          border: 1px solid var(--edge); background: var(--bg); font-size: 16px; line-height: 1.35; }
+  #sendcol { display: flex; flex-direction: column; gap: 6px; }
+  #send { min-width: 76px; height: 46px; border-radius: 12px; background: var(--accent);
+          color: var(--on-accent); font-weight: 700; }
+  #sendraw { min-width: 76px; height: 34px; border-radius: 10px; border: 1px solid var(--edge);
+             background: var(--raised); font-size: 12px; }
 
-  /* --- Agents ------------------------------------------------------------ */
-  #agents {
-    flex: none; display: flex; flex-direction: column; gap: 8px; max-height: 45vh; overflow-y: auto;
-    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--edge);
-  }
-  #agents:empty { display: none; }
-  .agent { display: flex; flex-direction: column; gap: 8px; min-width: 0;
-           padding: 10px; border-radius: 10px; border: 1px solid var(--edge); background: var(--raised); }
-  .agent.waiting { border-color: var(--yellow); }
-  .agent-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
-  .agent-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-head span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent pre { margin: 0; max-height: 12rem; overflow: auto; padding: 8px; border-radius: 6px;
-               background: var(--screen-bg); color: var(--screen-fg); font: 11px/1.35 var(--mono); }
-  .agent-actions { display: flex; gap: 8px; }
-  .agent-actions .key { flex: 1; font-weight: 600; }
-
-  /* --- Stage: split layout ----------------------------------------------- */
-  #stage { position: relative; flex: 1; min-height: 0; display: flex; background: var(--edge); }
-  .split { display: flex; flex: 1; min-width: 0; min-height: 0; gap: 1px; }
-  .split.v { flex-direction: column; }
-  .split > * { min-width: 0; min-height: 0; }
-  .pane {
-    position: relative; display: flex; flex-direction: column; flex: 1;
-    background: var(--screen-bg); overflow: hidden;
-  }
-  .pane::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    border: 1.5px solid transparent; transition: border-color 150ms;
-  }
-  .multi .pane.active::after { border-color: var(--accent); }
-  .multi .pane:not(.active) .screen { opacity: 0.72; }
-  .pane-head {
-    flex: none; display: flex; align-items: center; gap: 6px; min-width: 0;
-    padding: 3px 8px; font-size: 10.5px; color: var(--dim);
-    background: color-mix(in srgb, var(--panel) 85%, transparent);
-    border-bottom: 1px solid var(--edge);
-  }
-  .pane.active .pane-head { color: var(--text); }
-  .pane-head .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pane-head .n:empty { display: none; }
-  .pane-head .n { flex: none; font-size: 9.5px; padding: 0 5px; border-radius: 999px; background: var(--raised); }
-  .single .pane-head { display: none; }
-  .screen-wrap {
-    flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-  }
-  .screen {
-    min-height: 100%; width: max-content; min-width: 100%;
-    padding: 8px 10px calc(10px + var(--safe-b));
-    color: var(--screen-fg); white-space: pre;
-    font-family: var(--mono); line-height: 1.25;
-    transition: opacity 150ms;
-  }
-  .multi .screen { padding: 4px 6px; }
-  /* The ghostty HTML formatter emits an inline `font-family: monospace` on its
-     wrapper; ours must win so the measured cell width stays right. */
-  .screen > div { font-family: var(--mono) !important; }
-  .placeholder { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px;
-                 padding: 16px; color: var(--dim); font-size: 12px; text-align: center; }
-
-  /* Fallback highlighting when the wasm renderer is unavailable. */
-  .screen .err  { color: var(--red); }
-  .screen .warn { color: var(--yellow); }
-  .screen .good, .screen .add { color: var(--green); }
-  .screen .del  { color: var(--red); }
-  .screen .hunk { color: var(--magenta); }
-  .screen .prompt { color: var(--accent); font-weight: 700; }
-  .screen .url  { color: var(--blue); text-decoration: underline; }
-  .screen .path { color: var(--cyan); }
-
-  #tobottom { position: absolute; right: 12px; bottom: 12px; z-index: 5; width: 40px; height: 40px;
-              color: var(--text); background: var(--raised); box-shadow: 0 6px 18px -6px rgb(0 0 0 / 0.6); }
-
-  /* --- Footer: keys + input ---------------------------------------------- */
-  footer {
-    flex: none; padding: 8px 12px calc(8px + var(--safe-b));
-    background: var(--panel); border-top: 1px solid var(--edge);
-    box-shadow: 0 -8px 24px -12px rgb(0 0 0 / 0.45);
-  }
-  .cwd { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 10.5px; color: var(--dim); }
-  .cwd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-  .keys { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 8px; }
-  .key {
-    flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    min-width: 42px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 16px;
-    border: 1px solid var(--edge); background: var(--raised); color: var(--text);
-    box-shadow: 0 1px 0 0 var(--edge), 0 1px 2px rgb(0 0 0 / 0.25);
-    transition: transform 80ms var(--ease), background 80ms;
-    user-select: none; -webkit-user-select: none;
-  }
-  .key:active { transform: translateY(1px); background: var(--edge); box-shadow: none; }
-  .key.on { background: var(--accent); color: var(--screen-bg); border-color: transparent; }
-  .key b { font-weight: 600; }
-  form { display: flex; align-items: center; gap: 8px; }
-  .field { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
-  .field .icon { position: absolute; left: 11px; color: var(--dim); pointer-events: none; }
-  .field input {
-    width: 100%; padding: 10px 12px 10px 34px; border-radius: 12px;
-    border: 1px solid var(--edge); background: var(--bg); color: var(--text); font-size: 16px;
-    transition: border-color 150ms, box-shadow 150ms;
-  }
-  .field input::placeholder { color: color-mix(in srgb, var(--dim) 75%, transparent); }
-  .field input:focus { outline: none; border-color: var(--accent);
-                       box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
-  .send {
-    flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px;
-    border-radius: 12px; background: var(--accent); color: var(--screen-bg); font-weight: 700;
-    transition: transform 120ms var(--ease);
-  }
-  .send:active { transform: scale(0.95); }
-
-  /* --- Auth -------------------------------------------------------------- */
+  /* --- Auth ----------------------------------------------------------- */
   #auth { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
-          padding: 24px; background: color-mix(in srgb, var(--bg) 94%, transparent);
-          -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-  .auth-card { display: flex; flex-direction: column; align-items: center; gap: 16px; width: 100%;
-               max-width: 360px; padding: 28px; border-radius: 16px; text-align: center;
-               border: 1px solid var(--edge); background: var(--panel);
-               box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.5); }
-  .auth-card .hint { display: flex; gap: 8px; padding: 12px; border-radius: 12px; text-align: left;
-                     font-size: 11.5px; line-height: 1.55; color: var(--dim);
-                     border: 1px solid var(--edge); background: color-mix(in srgb, var(--raised) 50%, transparent); }
-  .auth-card input { width: 100%; padding: 10px 12px; border-radius: 12px; text-align: center; font-size: 16px;
-                     border: 1px solid var(--edge); background: var(--bg); }
-
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-  }
+          padding: 24px; background: var(--bg); }
+  .card { width: 100%; max-width: 380px; padding: 24px; border-radius: 16px; text-align: center;
+          border: 1px solid var(--edge); background: var(--panel); }
+  .card p { color: var(--dim); font-size: 14px; }
+  .card input { width: 100%; padding: 12px; border-radius: 12px; border: 1px solid var(--edge);
+                background: var(--bg); color: var(--text); font-size: 16px; text-align: center; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-
-  <svg class="hidden" aria-hidden="true">
-    <defs>
-      <symbol id="i-ghost" viewBox="0 0 24 24">
-        <path d="M12 2.75c-4 0-6.75 2.9-6.75 6.75v10.1c0 .9 1.05 1.36 1.7.74l1.3-1.24a1.2 1.2 0 0 1 1.68.03l.93.95a1.2 1.2 0 0 0 1.72 0l.93-.95a1.2 1.2 0 0 1 1.7-.02l1.32 1.24c.65.61 1.72.16 1.72-.75V9.5c0-3.85-2.75-6.75-6.75-6.75Z"/>
-        <path d="M9.5 10.5h.01M14.5 10.5h.01"/>
-      </symbol>
-      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-      <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></symbol>
-      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h7A1.5 1.5 0 0 1 19 10v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17V7.5Z"/></symbol>
-      <symbol id="i-split-h" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/></symbol>
-      <symbol id="i-split-v" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 12h17"/></symbol>
-      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15M12 12h8.5"/></symbol>
-      <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></symbol>
-      <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></symbol>
-      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-      <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
-      <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
-      <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
-      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
-      <symbol id="i-tab" viewBox="0 0 24 24"><path d="M4 8l4 4-4 4M10 12h8M20 6v12"/></symbol>
-      <symbol id="i-backspace" viewBox="0 0 24 24"><path d="M9 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9L3 12l6-7Z"/><path d="M14.5 9.5l-4 5M10.5 9.5l4 5"/></symbol>
-      <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12h13M11.5 6l6 6-6 6"/></symbol>
-      <symbol id="i-scroll-end" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
-      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.54 3.54 0 0 0-5-5l-1.5 1.5"/><path d="M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.54 3.54 0 0 0 5 5L12 17"/></symbol>
-    </defs>
-  </svg>
-
   <header>
-    <span class="status" id="status"><i></i></span>
-    <svg class="icon" style="width:20px;height:20px;color:var(--accent)"><use href="#i-ghost"/></svg>
-    <span class="brand">
-      <b>boo</b>
-      <span id="title">remote control</span>
-    </span>
-    <div class="tools">
-      <button id="fontdown" class="iconbtn" title="Smaller text" aria-label="Smaller text">
-        <svg class="icon"><use href="#i-minus"/></svg>
-      </button>
-      <span class="fontlabel" id="fontlabel">12</span>
-      <button id="fontup" class="iconbtn" title="Larger text" aria-label="Larger text">
-        <svg class="icon"><use href="#i-plus"/></svg>
-      </button>
-    </div>
+    <button id="back" class="hbtn hidden" aria-label="Back to inbox">&larr;</button>
+    <h1 id="title">Agents</h1>
+    <button id="wrapbtn" class="hbtn hidden" aria-label="Fit terminal to screen width" title="Fit to screen width">Fit</button>
+    <button id="fontbtn" class="hbtn hidden" aria-label="Text size">Aa</button>
+    <span id="dot" class="dot" role="status" aria-label="connection"></span>
   </header>
+  <div id="banner" class="hidden" role="alert">Disconnected. Retrying&hellip;</div>
 
-  <nav id="workspaces" class="strip no-bar" aria-label="Workspaces"></nav>
+  <main id="inbox" aria-live="polite"></main>
 
-  <div class="panebar">
-    <button id="viewmode" class="minimap" title="Show all panes / focus one" aria-label="Toggle split view"></button>
-    <nav id="tabs" class="tabs no-bar" aria-label="Tabs"></nav>
-    <button id="fit" class="iconbtn" title="Fit width" aria-label="Fit terminal to width">
-      <svg class="icon"><use href="#i-fit"/></svg>
-    </button>
-    <button id="splitright" class="iconbtn" title="Split right" aria-label="Split right">
-      <svg class="icon"><use href="#i-split-h"/></svg>
-    </button>
-    <button id="splitdown" class="iconbtn" title="Split down" aria-label="Split down">
-      <svg class="icon"><use href="#i-split-v"/></svg>
-    </button>
-    <button id="zoom" class="iconbtn hidden" title="Zoom pane in Boo" aria-label="Zoom pane in Boo">
-      <svg class="icon"><use href="#i-focus"/></svg>
-    </button>
-    <button id="closepane" class="iconbtn hidden" title="Close pane" aria-label="Close pane">
-      <svg class="icon"><use href="#i-close"/></svg>
-    </button>
-  </div>
-
-  <!-- Agents waiting for the user: permission prompts to approve or deny. -->
-  <section id="agents"></section>
-
-  <main id="stage" class="single">
-    <div class="placeholder">connecting…</div>
-  </main>
-
-  <footer>
-    <div class="cwd"><svg class="icon" style="width:13px;height:13px"><use href="#i-folder"/></svg><span id="cwd"></span></div>
-    <div class="keys no-bar">
-      <button class="key" data-key="escape"><b>esc</b></button>
-      <button class="key" data-key="tab" aria-label="Tab"><svg class="icon"><use href="#i-tab"/></svg></button>
-      <button class="key" id="ctrl" aria-pressed="false"><b>ctrl</b></button>
-      <button class="key" data-key="ctrl_c"><b>^C</b></button>
-      <button class="key" data-key="up" aria-label="Up"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
-      <button class="key" data-key="down" aria-label="Down"><svg class="icon"><use href="#i-arrow-down"/></svg></button>
-      <button class="key" data-key="left" aria-label="Left"><svg class="icon"><use href="#i-arrow-left"/></svg></button>
-      <button class="key" data-key="right" aria-label="Right"><svg class="icon"><use href="#i-arrow-right"/></svg></button>
-      <button class="key" data-key="enter"><b>⏎</b></button>
-      <button class="key" data-key="backspace" aria-label="Backspace"><svg class="icon"><use href="#i-backspace"/></svg></button>
-      <button class="key" data-key="ctrl_d"><b>^D</b></button>
-      <button class="key" data-key="ctrl_z"><b>^Z</b></button>
-      <button class="key" data-key="ctrl_l"><b>^L</b></button>
-      <button class="key" data-raw="\u0012"><b>^R</b></button>
-      <button class="key" data-raw="\u0001"><b>^A</b></button>
-      <button class="key" data-raw="\u0005"><b>^E</b></button>
-      <button class="key" data-raw="\u0015"><b>^U</b></button>
-      <button class="key" data-raw="\u001b[5~"><b>PgUp</b></button>
-      <button class="key" data-raw="\u001b[6~"><b>PgDn</b></button>
-      <button class="key" data-raw="|"><b>|</b></button>
-      <button class="key" data-raw="~"><b>~</b></button>
-      <button class="key" data-raw="/"><b>/</b></button>
-      <button class="key" data-raw="-"><b>-</b></button>
+  <section id="term" class="hidden">
+    <div id="termbody">
+      <div id="wrap"><pre id="screen" aria-live="off"></pre></div>
+      <button id="tobottom" class="hidden" aria-label="Scroll to bottom">&darr;</button>
     </div>
-    <form id="form">
-      <div class="field">
-        <svg class="icon"><use href="#i-type"/></svg>
-        <input id="cmd" type="text" autocomplete="off" autocapitalize="off" enterkeyhint="send"
-          autocorrect="off" spellcheck="false" placeholder="type a command, ⏎ to run">
+    <div id="bottom">
+      <div id="keys">
+        <button class="key" data-key="escape">Esc</button>
+        <button class="key" data-key="tab">Tab</button>
+        <button class="key" data-key="ctrl_c">^C</button>
+        <button class="key" data-key="ctrl_d">^D</button>
+        <button class="key" data-key="up" aria-label="Up">&uarr;</button>
+        <button class="key" data-key="down" aria-label="Down">&darr;</button>
+        <button class="key" data-key="left" aria-label="Left">&larr;</button>
+        <button class="key" data-key="right" aria-label="Right">&rarr;</button>
+        <button class="key" data-key="enter" aria-label="Enter">&crarr;</button>
+        <button class="key" data-text="y">y</button>
+        <button class="key" data-text="n">n</button>
+        <button class="key" data-text="/">/</button>
       </div>
-      <button class="send" type="submit" aria-label="Run command">run <svg class="icon"><use href="#i-send"/></svg></button>
-    </form>
-  </footer>
+      <form id="compose">
+        <textarea id="text" rows="2" placeholder="Message or command"
+          autocapitalize="sentences" autocorrect="on" autocomplete="off" spellcheck="true"
+          enterkeyhint="send" inputmode="text"></textarea>
+        <div id="sendcol">
+          <button id="send" type="submit">Send</button>
+          <button id="sendraw" type="button" title="Send without pressing Enter">No Enter</button>
+        </div>
+      </form>
+    </div>
+  </section>
 
   <div id="auth" class="hidden">
-    <div class="auth-card">
-      <svg class="icon" style="width:48px;height:48px;color:var(--accent)"><use href="#i-ghost"/></svg>
-      <div style="font-size:17px;font-weight:700">Session token required</div>
-      <div class="hint">
-        <svg class="icon" style="color:var(--accent);margin-top:2px"><use href="#i-link"/></svg>
-        <span>In Boo: <span style="color:var(--text)">Terminal → Copy Remote Control URL</span>,
-          then open that link or paste it below.</span>
-      </div>
+    <div class="card">
+      <h2>Session token required</h2>
+      <p>In Boo choose Terminal &rarr; Copy Remote Control URL, then open that link or paste it here.</p>
       <input id="tokeninput" type="text" placeholder="paste token or full URL"
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     </div>
@@ -399,10 +194,16 @@
 (() => {
   "use strict";
 
-  // --- Storage (per-viewer conveniences only; may throw in private mode) ---
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (_) { return d; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* ignore */ } }
+    set(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* private mode */ } }
+  };
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
   };
 
   let token = (location.hash || "").replace(/^#/, "") || store.get("boo_token", "");
@@ -411,64 +212,161 @@
     history.replaceState(null, "", location.pathname);
   }
 
-  const $ = (id) => document.getElementById(id);
-  const el = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = text;
-    return n;
-  };
-  const svgIcon = (id, cls) => {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("class", "icon" + (cls ? " " + cls : ""));
-    const use = document.createElementNS(ns, "use");
-    use.setAttribute("href", id);
-    svg.appendChild(use);
-    return svg;
-  };
+  // Poll loop state (declared early: showAuth and typed touch it).
+  let running = false, timer = null, busy = false, burst = 0, lastInbox = 0;
 
-  // --- Theme -----------------------------------------------------------
-
-  // Mix two #rrggbb colors: ratio 0 → a, 1 → b.
-  function mix(a, b, ratio) {
-    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-    const ch = (shift) => {
-      const va = (pa >> shift) & 0xff, vb = (pb >> shift) & 0xff;
-      return Math.round(va + (vb - va) * ratio);
-    };
-    return "#" + [16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("");
+  // --- API -----------------------------------------------------------------
+  // Every call is one of the allow-listed read or type commands. Nothing here
+  // can change a terminal's size.
+  class Unauthorized extends Error {}
+  async function api(cmd, extra) {
+    const res = await fetch("/api/cmd", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+      body: JSON.stringify(Object.assign({ cmd }, extra || {}))
+    });
+    if (res.status === 401) { showAuth(); throw new Unauthorized(); }
+    return res.json();
   }
 
-  let themeKey = "";
-  function applyTheme(t) {
-    if (!t || !t.background) return;
-    const key = t.name + t.background;
-    if (key === themeKey) return;
-    themeKey = key;
-    const r = document.documentElement.style;
-    const bg = t.background, fg = t.foreground;
-    r.setProperty("--screen-bg", bg);
-    r.setProperty("--screen-fg", fg);
-    r.setProperty("--bg", bg);
-    r.setProperty("--panel", mix(bg, fg, 0.05));
-    r.setProperty("--raised", mix(bg, fg, 0.09));
-    r.setProperty("--edge", mix(bg, fg, 0.14));
-    r.setProperty("--text", fg);
-    r.setProperty("--dim", mix(bg, fg, 0.55));
-    r.setProperty("--accent", t.accent || t.cursor);
-    const ansi = t.ansi || [];
-    // Prefer bright variants when the theme provides them (indices 9-14).
-    const pick = (normal, bright) => ansi[bright] || ansi[normal];
-    if (ansi.length >= 8) {
-      r.setProperty("--red", pick(1, 9));
-      r.setProperty("--green", pick(2, 10));
-      r.setProperty("--yellow", pick(3, 11));
-      r.setProperty("--blue", pick(4, 12));
-      r.setProperty("--magenta", pick(5, 13));
-      r.setProperty("--cyan", pick(6, 14));
+  function showAuth() { running = false; $("auth").classList.remove("hidden"); setConn(false); }
+  $("tokeninput").addEventListener("change", (e) => {
+    let v = e.target.value.trim();
+    const i = v.indexOf("#");
+    if (i >= 0) v = v.slice(i + 1);
+    if (!v) return;
+    token = v;
+    store.set("boo_token", token);
+    $("auth").classList.add("hidden");
+    start();
+  });
+
+  let connected = true;
+  function setConn(ok) {
+    connected = ok;
+    $("dot").className = "dot " + (ok ? "live" : "err");
+    $("banner").classList.toggle("hidden", ok);
+  }
+  window.addEventListener("offline", () => setConn(false));
+
+  // --- Inbox ---------------------------------------------------------------
+  let items = [];          // agent_inbox rows
+  let asks = new Map();    // tab_id -> get_state agent (asks_question, updated_at)
+  let terminals = [];      // [{id, title}] panes of the active workspace
+  let inboxKey = "";
+  let seenNeeds = new Set();
+
+  const GROUPS = [
+    { key: "needs", title: "Needs you", pick: (a) => a.state === "needs-input" },
+    { key: "failed", title: "Failed", pick: (a) => a.state === "error" },
+    { key: "done", title: "Done", pick: (a) => a.state === "done" },
+    { key: "working", title: "Working", pick: (a) => a.state === "working" }
+  ];
+
+  const rowName = (a) => a.name || a.handle || a.agent || "agent";
+  const tail = (s, n) => (s && s.length > n ? "…" + s.slice(-n) : s || "");
+
+  function agentRow(a, group) {
+    const row = el("div", "row " + group.key);
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    const top = el("div", "top");
+    top.append(el("span", "name", rowName(a)), el("span", "agent", a.agent || ""));
+    row.appendChild(top);
+    const text = a.message || a.reply || (a.tool ? "Using " + a.tool : "");
+    if (text) row.appendChild(el("div", "msg", text));
+    if (a.cwd) row.appendChild(el("div", "meta", "‎" + tail(a.cwd, 60)));
+    const info = asks.get(a.tab_id);
+    // A question is answered in the terminal, not with Approve / Deny.
+    if (a.state === "needs-input" && !(info && info.asks_question)) {
+      const actions = el("div", "actions");
+      actions.append(
+        actionButton("Approve", "ok", () => respond(a, info, "approve")),
+        actionButton("Deny", "no", () => respond(a, info, "deny")));
+      row.appendChild(actions);
     }
-    document.querySelector('meta[name="theme-color"]').content = mix(bg, fg, 0.05);
+    const open = () => openAgent(a);
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === row) open(); });
+    return row;
+  }
+
+  function actionButton(label, cls, fn) {
+    const b = el("button", "btn " + cls, label);
+    b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      b.disabled = true;
+      try { await fn(); } catch (_) { /* the banner shows connection trouble */ }
+      pollInbox().catch(() => {});
+    });
+    return b;
+  }
+
+  async function respond(a, info, response) {
+    const res = await api("agent_respond", {
+      tab_id: a.tab_id, response, updated_at: info ? info.updated_at : a.updated_at
+    });
+    if (!res.ok) alert(res.error || "Could not answer the agent");
+  }
+
+  function renderInbox() {
+    const key = JSON.stringify([items, [...asks], terminals]);
+    if (key === inboxKey) return;
+    inboxKey = key;
+    const needs = items.filter((a) => a.state === "needs-input").map((a) => a.tab_id + "@" + a.updated_at);
+    if (needs.some((n) => !seenNeeds.has(n)) && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    seenNeeds = new Set(needs);
+    document.title = (needs.length ? "(" + needs.length + ") " : "") + "Boo Remote";
+
+    const box = $("inbox");
+    const keep = box.scrollTop;
+    const out = [];
+    for (const g of GROUPS) {
+      const rows = items.filter(g.pick);
+      if (!rows.length) continue;
+      const sec = el("section", "group " + g.key);
+      const h = el("h2", null, g.title);
+      h.appendChild(el("span", "n", String(rows.length)));
+      sec.appendChild(h);
+      for (const a of rows) sec.appendChild(agentRow(a, g));
+      out.push(sec);
+    }
+    if (!items.length) out.push(el("div", "empty", "No agents running. Start one in Boo and it shows up here."));
+    if (terminals.length) {
+      const sec = el("section", "group terminals");
+      const h = el("h2", null, "Terminals");
+      h.appendChild(el("span", "n", String(terminals.length)));
+      sec.appendChild(h);
+      for (const t of terminals) {
+        const row = el("button", "row");
+        const top = el("div", "top");
+        top.appendChild(el("span", "name", t.title || "terminal"));
+        row.appendChild(top);
+        row.addEventListener("click", () => openTerminal(t.id, t.title || "Terminal"));
+        sec.appendChild(row);
+      }
+      out.push(sec);
+    }
+    box.replaceChildren(...out);
+    box.scrollTop = keep;
+  }
+
+  async function pollInbox() {
+    const [inbox, st] = await Promise.all([api("agent_inbox"), api("get_state")]);
+    if (inbox.ok) items = inbox.items || [];
+    if (st.ok) {
+      asks = new Map((st.agents || []).map((a) => [a.tab_id, a]));
+      const th = st.theme;
+      if (th && /^#[0-9a-f]{6}$/i.test(th.background || "") && /^#[0-9a-f]{6}$/i.test(th.foreground || "")) {
+        $("wrap").style.background = th.background;
+        $("wrap").style.color = th.foreground;
+      }
+      terminals = (st.panes || []).map((p) => {
+        const tab = (p.tabs || []).find((t) => t.active) || (p.tabs || [])[0];
+        return { id: p.id, title: tab ? tab.title : "terminal" };
+      });
+    }
+    renderInbox();
   }
 
   // --- ghostty-vt WebAssembly renderer ----------------------------------
@@ -629,98 +527,11 @@
     }
   }
 
-  // --- Highlighting (fallback) ------------------------------------------
-
-  const escapeHTML = (s) => s.replace(/[&<>"]/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-
-  const LINE_RULES = [
-    { cls: "hunk", re: /^@@[^@]*@@/ },
-    { cls: "add", re: /^\+(?!\+\+)/ },
-    // "-" diff line, but not an ls -l permission column (-rw-r--r--)
-    { cls: "del", re: /^-(?!--)(?![rwxsStT-]{9}[\s@+])/ },
-    { cls: "err", re: /\b(error|fatal|fail(ed|ure)?|exception|panic|denied|traceback|segfault)\b/i },
-    { cls: "warn", re: /\b(warn(ing)?|deprecated|caution)\b/i },
-    { cls: "good", re: /\b(success(ful(ly)?)?|passed|✓|ok(ay)?\b|done|complete[d]?)\b/i }
-  ];
-  const TOKEN_RE = /(?:https?:\/\/[^\s'"<>]+)|(?:(?:^|\s)(?:~|\.{1,2})?\/[\w.@~+-]+(?:\/[\w.@~+-]+)*)|(?:(?:^|\s)[❯➜»▶]\s?)/g;
-
-  function highlightLine(line) {
-    if (line.length > 500) return escapeHTML(line);
-    for (const rule of LINE_RULES) {
-      if (rule.re.test(line)) return '<span class="' + rule.cls + '">' + escapeHTML(line) + "</span>";
-    }
-    let out = "", last = 0, m;
-    TOKEN_RE.lastIndex = 0;
-    while ((m = TOKEN_RE.exec(line)) !== null) {
-      const tok = m[0];
-      const lead = tok.match(/^\s*/)[0];
-      const core = tok.slice(lead.length);
-      const cls = /^https?:\/\//.test(core) ? "url" : /[❯➜»▶]/.test(core) ? "prompt" : "path";
-      out += escapeHTML(line.slice(last, m.index)) + lead + '<span class="' + cls + '">' + escapeHTML(core) + "</span>";
-      last = m.index + tok.length;
-    }
-    return out + escapeHTML(line.slice(last));
-  }
-
-  // --- Status / API ----------------------------------------------------
-
-  function setStatus(state) {
-    $("status").className = "status " + (state || "");
-  }
-
-  async function api(cmd, extra) {
-    const res = await fetch("/api/cmd", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
-      body: JSON.stringify(Object.assign({ cmd }, extra || {}))
-    });
-    if (res.status === 401) {
-      showAuth();
-      throw new Error("unauthorized");
-    }
-    return res.json();
-  }
-
-  function showAuth() {
-    stopLoop();
-    $("auth").classList.remove("hidden");
-    setStatus("err");
-  }
-
-  $("tokeninput").addEventListener("change", (e) => {
-    let v = e.target.value.trim();
-    const hashIdx = v.indexOf("#");
-    if (hashIdx >= 0) v = v.slice(hashIdx + 1);
-    if (!v) return;
-    token = v;
-    store.set("boo_token", token);
-    $("auth").classList.add("hidden");
-    startLoop();
-  });
-
-  // --- Preferences -----------------------------------------------------
-
-  let fontSize = parseInt(store.get("boo_font", "12"), 10) || 12;
-  // "auto": all panes when the window is wide enough; "split" / "focus" forced.
-  let viewMode = store.get("boo_view", "auto");
-  let fitWidth = store.get("boo_fit", "0") === "1";
-
-  function applyFont() {
-    $("fontlabel").textContent = String(fontSize);
-    store.set("boo_font", String(fontSize));
-    fitAll();
-  }
-  $("fontup").addEventListener("click", () => { if (fontSize < 24) { fontSize++; applyFont(); } });
-  $("fontdown").addEventListener("click", () => { if (fontSize > 6) { fontSize--; applyFont(); } });
-
-  $("fit").addEventListener("click", () => {
-    fitWidth = !fitWidth;
-    store.set("boo_fit", fitWidth ? "1" : "0");
-    $("fit").classList.toggle("on", fitWidth);
-    fitAll();
-  });
-  $("fit").classList.toggle("on", fitWidth);
+  // --- Terminal view -------------------------------------------------------
+  let cur = null;   // { pane, title }
+  let stick = true, lastText = null;
+  let wrapOn = store.get("boo_wrap", "1") === "1";
+  let font = parseInt(store.get("boo_font", "12"), 10) || 12;
 
   // Width of one monospace cell per pixel of font size, measured once.
   let cellRatio = 0.6;
@@ -733,667 +544,228 @@
     if (w > 0) cellRatio = w / 10000;
   })();
 
-  // --- View model ------------------------------------------------------
-
-  let view = { layout: null, panes: {}, active: "", zoomed: false };
-  let state = { workspaces: [], panes: [] };
-  const paneNodes = new Map();   // pane id → { root, head, title, count, wrap, screen, hash, cols, rows }
-  let layoutKey = "";
-  let minimapKey = "";
-
-  function leafIDs(node, out = []) {
-    if (!node) return out;
-    if (node.id) out.push(node.id);
-    else { leafIDs(node.a, out); leafIDs(node.b, out); }
-    return out;
-  }
-  const layoutSig = (n) => !n ? "" : n.id ? n.id : n.dir + (n.ratio * 1000 | 0) + "(" + layoutSig(n.a) + "," + layoutSig(n.b) + ")";
-
-  function showingAll(count) {
-    if (count < 2) return false;
-    if (viewMode === "split") return true;
-    if (viewMode === "focus") return false;
-    return window.innerWidth >= 700;
-  }
-
-  function paneNode(id) {
-    let n = paneNodes.get(id);
-    if (n) return n;
-    const root = el("section", "pane");
-    root.dataset.id = id;
-    const head = el("div", "pane-head");
-    const title = el("span", "t");
-    const count = el("span", "n");
-    head.append(title, count);
-    const wrap = el("div", "screen-wrap");
-    const screen = el("div", "screen");
-    wrap.appendChild(screen);
-    root.append(head, wrap);
-    n = { root, title, count, wrap, screen, hash: null, cols: 0, stick: true };
-    wrap.addEventListener("scroll", () => {
-      n.stick = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40;
-      if (n.root.classList.contains("active")) updateToBottom();
-    }, { passive: true });
-    root.addEventListener("click", () => {
-      if (id !== view.active) selectPane(id);
-    });
-    root.addEventListener("dblclick", () => {
-      viewMode = "focus";
-      store.set("boo_view", viewMode);
-      selectPane(id);
-    });
-    paneNodes.set(id, n);
-    return n;
-  }
-
-  function buildTree(node) {
-    if (node.id) return paneNode(node.id).root;
-    const box = el("div", "split " + node.dir);
-    const a = buildTree(node.a), b = buildTree(node.b);
-    a.style.flex = node.ratio + " 1 0";
-    b.style.flex = (1 - node.ratio) + " 1 0";
-    box.append(a, b);
-    return box;
-  }
-
-  function buildMinimap(node) {
-    if (!node) return el("span", "mm-leaf active");
-    if (node.id) {
-      return el("span", "mm-leaf" + (node.id === view.active ? " active" : ""));
+  // Fit on: the colour grid is scaled down so all desktop columns show (plain
+  // text wraps instead). Fit off: text size as chosen, scroll sideways.
+  function applyPrefs() {
+    const color = !!(cur && cur.cols);
+    $("screen").classList.toggle("color", color);
+    $("wrap").classList.toggle("nowrap", !wrapOn && !color);
+    $("wrapbtn").classList.toggle("on", wrapOn);
+    let size = font;
+    if (color && wrapOn) {
+      const avail = $("wrap").clientWidth - 24;
+      if (avail > 0) size = Math.min(font, Math.max(3.5, avail / (cur.cols * cellRatio)));
     }
-    const box = el("span", "mm-split " + node.dir);
-    const a = buildMinimap(node.a), b = buildMinimap(node.b);
-    a.style.flex = node.ratio + " 1 0";
-    b.style.flex = (1 - node.ratio) + " 1 0";
-    box.append(a, b);
-    return box;
+    $("screen").style.fontSize = size.toFixed(2) + "px";
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => applyPrefs()).observe($("wrap"));
+  $("wrapbtn").addEventListener("click", () => {
+    wrapOn = !wrapOn;
+    store.set("boo_wrap", wrapOn ? "1" : "0");
+    applyPrefs();
+  });
+  $("fontbtn").addEventListener("click", () => {
+    font = font >= 18 ? 9 : font + 1;
+    store.set("boo_font", String(font));
+    applyPrefs();
+  });
+
+  // An agent's tab is on screen in some pane when its workspace is active.
+  // Otherwise jump to it in Boo (that moves focus, never the size) and look again.
+  async function paneOf(tab) {
+    const find = async () => {
+      const v = await api("get_view");
+      if (!v.ok) return null;
+      for (const [id, p] of Object.entries(v.panes || {})) if (p.tab === tab) return id;
+      return null;
+    };
+    let id = await find();
+    if (!id) {
+      await api("agent_jump", { tab_id: tab });
+      id = await find();
+    }
+    return id;
   }
 
-  // Rebuild the DOM tree only when the layout or the display mode changes;
-  // pane nodes (and their rendered screens) are reused across rebuilds.
-  function renderLayout() {
-    const leaves = leafIDs(view.layout);
-    const all = showingAll(leaves.length);
-    const key = (all ? "all:" : "one:" + view.active + ":") + layoutSig(view.layout);
-    const stage = $("stage");
-    if (key !== layoutKey) {
-      layoutKey = key;
-      const ids = new Set(leaves);
-      for (const [id, n] of paneNodes) {
-        if (ids.has(id)) continue;
-        closeStream(n);
-        paneNodes.delete(id);
+  async function openAgent(a) {
+    try {
+      const id = await paneOf(a.tab_id);
+      if (!id) { alert("That agent's terminal is not open."); return; }
+      openTerminal(id, rowName(a));
+    } catch (_) { /* the banner shows it */ }
+  }
+
+  function openTerminal(pane, title) {
+    cur = { pane, title, gone: false, hash: null, cols: 0, others: [] };
+    lastText = null;
+    stick = true;
+    history.pushState({ v: "term" }, "");
+    showView("term");
+    $("screen").textContent = "";
+    pollScreen().catch(() => {});
+  }
+
+  function showView(v) {
+    const term = v === "term";
+    $("inbox").classList.toggle("hidden", term);
+    $("term").classList.toggle("hidden", !term);
+    for (const id of ["back", "wrapbtn", "fontbtn"]) $(id).classList.toggle("hidden", !term);
+    $("title").textContent = term ? cur.title : "Agents";
+    if (!term) { cur = null; pollInbox().catch(() => {}); }
+    applyPrefs();
+  }
+  $("back").addEventListener("click", () => history.back());
+  window.addEventListener("popstate", () => { if (cur) showView("inbox"); });
+
+  const wrapEl = $("wrap");
+  wrapEl.addEventListener("scroll", () => {
+    stick = wrapEl.scrollHeight - wrapEl.scrollTop - wrapEl.clientHeight < 40;
+    $("tobottom").classList.toggle("hidden", stick);
+  }, { passive: true });
+  $("tobottom").addEventListener("click", () => { stick = true; wrapEl.scrollTop = wrapEl.scrollHeight; });
+
+  // Paint one pane entry of get_view. Returns false when it has no screen.
+  function paintView(p) {
+    const screen = $("screen");
+    if (p.hash && p.hash === cur.hash) return true;   // unchanged: the server skipped it
+    let drawn = false;
+    if (wasm && p.vt != null && p.cols > 0 && p.rows > 0) {
+      try {
+        screen.innerHTML = vtToHTML(p.vt, p.cols, p.rows);
+        cur.cols = p.cols;
+        drawn = true;
+      } catch (e) {
+        console.warn("wasm render failed, falling back to plain text", e);
+        wasm = null;
+        cur.hash = null;
+        return false;
       }
-      stage.className = all ? "multi" : "single";
-      if (!view.layout) {
-        stage.replaceChildren(el("div", "placeholder", "No active workspace"));
-      } else if (all) {
-        stage.replaceChildren(buildTree(view.layout));
-      } else {
-        const n = paneNode(view.active || leaves[0]);
-        n.root.style.flex = "";
-        stage.replaceChildren(n.root);
+    } else if (p.text != null) {
+      screen.textContent = p.text;
+      cur.cols = 0;
+      drawn = true;
+    }
+    if (!drawn) return false;
+    cur.hash = p.hash || null;
+    lastText = null;
+    applyPrefs();
+    if (stick) wrapEl.scrollTop = wrapEl.scrollHeight;
+    return true;
+  }
+
+  // Colour: get_view carries each pane as a VT snapshot that the wasm terminal
+  // replays; unchanged panes come back as a hash only. Without wasm, or for a
+  // pane outside the active workspace, plain get_screen text.
+  async function pollScreen() {
+    if (!cur) return;
+    const pane = cur.pane;
+    if (wasm) {
+      const known = {};
+      if (cur.hash) known[pane] = cur.hash;
+      const v = await api("get_view", { known, streamed: cur.others || [] });
+      if (!cur || cur.pane !== pane) return;
+      if (v.ok && v.panes && v.panes[pane]) {
+        cur.others = Object.keys(v.panes).filter((id) => id !== pane);
+        if (paintView(v.panes[pane])) { cur.gone = false; return; }
       }
-      stage.appendChild(toBottomBtn);
-      for (const n of paneNodes.values()) n.stick = true;
-      requestAnimationFrame(() => { fitAll(); stickAll(); });
     }
-    for (const [id, n] of paneNodes) n.root.classList.toggle("active", id === view.active);
-    const mmKey = view.active + layoutSig(view.layout);
-    if (mmKey !== minimapKey) {
-      minimapKey = mmKey;
-      $("viewmode").replaceChildren(buildMinimap(view.layout));
-    }
-    $("viewmode").title = all ? "Focus the active pane" : "Show all panes";
-    const many = leaves.length > 1;
-    $("zoom").classList.toggle("hidden", !many && !view.zoomed);
-    $("zoom").classList.toggle("on", view.zoomed);
-    $("closepane").classList.toggle("hidden", !many);
-  }
-
-  // Font size per pane: the user's size, shrunk so all columns fit when the
-  // pane is one of several (or "fit width" is on).
-  function fitPane(n) {
-    const all = $("stage").classList.contains("multi");
-    let size = fontSize;
-    if ((all || fitWidth) && n.cols > 0) {
-      const pad = all ? 12 : 20;
-      const avail = n.wrap.clientWidth - pad;
-      if (avail > 0) size = Math.min(fontSize, Math.max(3.5, avail / (n.cols * cellRatio)));
-    }
-    n.screen.style.fontSize = size.toFixed(2) + "px";
-  }
-  function fitAll() { for (const n of paneNodes.values()) fitPane(n); }
-  function stickAll() {
-    for (const n of paneNodes.values()) if (n.stick) n.wrap.scrollTop = n.wrap.scrollHeight;
-    updateToBottom();
-  }
-
-  let resizeRAF = 0;
-  new ResizeObserver(() => {
-    cancelAnimationFrame(resizeRAF);
-    resizeRAF = requestAnimationFrame(() => { renderLayout(); fitAll(); stickAll(); });
-  }).observe($("stage"));
-
-  function renderPane(id, p) {
-    const n = paneNode(id);
-    n.title.textContent = p.title || p.kind || "pane";
-    n.count.textContent = p.tabs > 1 ? String(p.tabs) : "";
-    // Live: the stream paints this pane, the poll only names it.
-    if (p.live) return;
-    if (!p.hash) {
-      if (n.hash !== "none:" + p.kind) {
-        n.hash = "none:" + p.kind;
-        n.cols = 0;
-        n.screen.replaceChildren(el("div", "placeholder", (p.kind || "pane") + " · " + (p.title || "not a terminal")));
+    const res = await api("get_screen", { pane_id: pane });
+    if (!cur || cur.pane !== pane) return;
+    if (!res.ok) {
+      if (!cur.gone) {
+        cur.gone = true; lastText = null; cur.hash = null; cur.cols = 0;
+        $("screen").textContent = res.error || "Terminal not available";
+        applyPrefs();
       }
       return;
     }
-    if (p.hash === n.hash) return;
-    if (p.vt == null && p.text == null) return;   // server skipped it: client already has it
-    let html = null;
-    if (wasm && p.vt != null) {
-      try { html = vtToHTML(p.vt, p.cols, p.rows); }
-      catch (e) { console.warn("wasm render failed, falling back", e); wasm = null; }
+    cur.gone = false;
+    if (res.text !== lastText || cur.cols) {
+      lastText = res.text;
+      cur.hash = null;
+      cur.cols = 0;
+      $("screen").textContent = res.text;
+      applyPrefs();
+      if (stick) wrapEl.scrollTop = wrapEl.scrollHeight;
     }
-    if (html == null) {
-      // No styled snapshot to fall back on: strip escape sequences from vt.
-      const text = p.text != null ? p.text : (p.vt || "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]/g, "");
-      html = text.split("\n").map(highlightLine).join("\n");
-    }
-    n.screen.innerHTML = html;
-    n.hash = p.hash;
-    const resized = n.cols !== p.cols;
-    n.cols = p.cols;
-    if (resized) fitPane(n);
-    if (n.stick) n.wrap.scrollTop = n.wrap.scrollHeight;
   }
 
-  // --- Workspaces / tabs / agents ----------------------------------------
-
-  function pill(label, active, onClick, opts) {
-    const b = el("button", "pill" + (active ? " active" : ""));
-    if (opts && opts.color) {
-      const sw = el("span", "swatch");
-      sw.style.background = opts.color;
-      b.appendChild(sw);
-    }
-    b.appendChild(el("span", null, label));
-    b.addEventListener("click", onClick);
-    if (active) requestAnimationFrame(() => b.scrollIntoView({ inline: "nearest", block: "nearest" }));
-    return b;
-  }
-
-  let stripKey = "";
-  function renderStrips() {
-    const activePane = state.panes.find((p) => p.id === view.active)
-      || state.panes.find((p) => p.active) || state.panes[0];
-    const key = JSON.stringify([state.workspaces, activePane && activePane.tabs]);
-    if (key === stripKey) return;
-    stripKey = key;
-
-    // Workspaces, grouped when the app has workspace groups.
-    const ws = $("workspaces");
-    const items = [];
-    let lastGroup;
-    for (const w of state.workspaces) {
-      const group = w.group || "";
-      if (group !== lastGroup && (group || lastGroup)) {
-        if (items.length) items.push(el("span", "sep"));
-        if (group) items.push(el("span", "label", group));
-      }
-      lastGroup = group;
-      items.push(pill(w.name, w.active, () => act(() => api("switch_workspace", { index: w.index })),
-        { color: w.color || null }));
-    }
-    ws.replaceChildren(...(state.workspaces.length > 1 || lastGroup ? items : []));
-
-    const tabs = activePane ? activePane.tabs : [];
-    $("tabs").replaceChildren(...tabs.map((t) => pill(t.title || "tab", t.active,
-      () => act(async () => {
-        if (activePane.id !== view.active) await api("select_pane", { id: activePane.id });
-        await api("select_tab", { index: t.index });
-      }))).concat([newTabButton()]));
-  }
-
-  function newTabButton() {
-    const b = el("button", "pill");
-    b.setAttribute("aria-label", "New tab");
-    b.title = "New tab";
-    b.appendChild(svgIcon("#i-plus"));
-    b.addEventListener("click", () => act(() => api("new_tab")));
-    return b;
-  }
-
-  let attention = 0;
-  let lastAgents = null;
-  let seenRequests = new Set();
-
-  function agentButton(label, color, onClick) {
-    const btn = el("button", "key", label);
-    if (color) {
-      btn.style.background = color;
-      btn.style.borderColor = "transparent";
-      btn.style.color = "var(--screen-bg)";
-    }
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
-      try { await onClick(); } catch (_) { /* handled by status */ }
-      lastAgents = null;
-      kick(true);
-    });
-    return btn;
-  }
-
-  async function respond(agent, response) {
-    const res = await api("agent_respond", { tab_id: agent.tab_id, response, updated_at: agent.updated_at });
-    if (!res.ok) alert(res.error || "Could not answer the agent");
-  }
-
-  function renderAgents(agents) {
-    attention = agents.filter((a) => a.state === "needs-input").length || agents.length;
-    const key = JSON.stringify(agents);
-    if (key === lastAgents) return;
-    lastAgents = key;
-
-    // Buzz once per new request, not on every redraw.
-    const requests = new Set(agents.filter((a) => a.state === "needs-input")
-      .map((a) => a.tab_id + "@" + a.updated_at));
-    if ([...requests].some((r) => !seenRequests.has(r)) && navigator.vibrate) navigator.vibrate([120, 60, 120]);
-    seenRequests = requests;
-
-    $("agents").replaceChildren(...agents.map((agent) => {
-      const waiting = agent.state === "needs-input";
-      const card = el("div", "agent" + (waiting ? " waiting" : ""));
-      const head = el("div", "agent-head");
-      head.append(el("b", null, agent.label), el("span", null, agent.summary));
-      card.appendChild(head);
-      if (agent.preview) {
-        const pre = el("pre", null, agent.preview);
-        card.appendChild(pre);
-        requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
-      }
-      const actions = el("div", "agent-actions");
-      if (waiting && !agent.asks_question) {
-        actions.append(
-          agentButton("Approve", "var(--green)", () => respond(agent, "approve")),
-          agentButton("Deny", "var(--red)", () => respond(agent, "deny")));
-      }
-      actions.appendChild(agentButton("Open", null, () => api("agent_jump", { tab_id: agent.tab_id })));
-      card.appendChild(actions);
-      return card;
-    }));
-  }
-
-  // --- Refresh ---------------------------------------------------------
-
-  async function refreshState() {
-    const s = await api("get_state");
-    if (!s.ok) return;
-    applyTheme(s.theme);
-    renderAgents(s.agents || []);
-    state = s;
-    renderStrips();
-  }
-
-  // Returns true when any pane changed.
-  async function refreshView() {
-    const known = {}, streamed = [];
-    for (const [id, n] of paneNodes) {
-      if (n.live && n.live.ok) streamed.push(id);
-      else if (n.hash && !n.hash.startsWith("none:")) known[id] = n.hash;
-    }
-    const v = await api("get_view", { known, streamed });
-    if (!v.ok) return false;
-    let changed = false;
-    const prevActive = view.active;
-    view = { layout: v.layout, panes: v.panes || {}, active: v.active, zoomed: !!v.zoomed };
-    renderLayout();
-    for (const id of leafIDs(view.layout)) {
-      const p = view.panes[id];
-      if (!p) continue;
-      const before = paneNodes.get(id);
-      const prevHash = before && before.hash;
-      renderPane(id, p);
-      if (paneNodes.get(id).hash !== prevHash) changed = true;
-    }
-    const active = view.panes[view.active] || {};
-    // LRM marks keep "~/…" readable inside the rtl (left-truncating) box.
-    $("cwd").textContent = active.cwd ? "\u200E" + active.cwd + "\u200E" : "";
-    $("title").textContent = active.title || "remote control";
-    document.title = (attention ? "(" + attention + ") " : "")
-      + (active.title ? active.title + " — Boo" : "Boo Remote Control");
-    if (prevActive !== view.active) { stripKey = ""; renderStrips(); }
-    updateToBottom();
-    syncStreams();
-    return changed;
-  }
-
-  // --- Poll loop -------------------------------------------------------
-  // One request chain at a time (no setInterval pile-ups on a slow link),
-  // fast right after input or output, slower while the screen sits still,
-  // and paused while the page is hidden.
-
-  let timer = null, running = false, inflight = false;
-  let lastChange = 0, boostUntil = 0, lastStateAt = 0, forceState = false;
-
-  function nextDelay() {
-    const now = performance.now();
-    if (now < boostUntil) return 150;
-    const idle = now - lastChange;
-    if (idle < 3000) return 350;
-    if (idle < 20000) return 800;
-    return 1600;
-  }
-
-  async function loop() {
-    timer = null;
-    if (!running || document.hidden) return;
-    if (inflight) return;
-    inflight = true;
+  // --- Input ---------------------------------------------------------------
+  async function typed(extra) {
+    if (!cur) return;
     try {
-      const now = performance.now();
-      const stateEvery = attention ? 1000 : 3000;
-      const jobs = [refreshView()];
-      if (forceState || now - lastStateAt > stateEvery) {
-        forceState = false;
-        lastStateAt = now;
-        jobs.push(refreshState());
-      }
-      const [changed] = await Promise.all(jobs);
-      if (changed) lastChange = performance.now();
-      setStatus("live");
-    } catch (e) {
-      if (e.message !== "unauthorized") setStatus("err");
-    } finally {
-      inflight = false;
+      const res = await api(extra.key ? "send_key" : "send_text", Object.assign({ pane_id: cur.pane }, extra));
+      if (!res.ok) alert(res.error || "Not sent");
+    } catch (_) { /* the banner shows it */ }
+    setTimeout(() => pollScreen().catch(() => {}), 120);
+    burst = 6;
+  }
+
+  document.querySelectorAll(".key").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.key) typed({ key: b.dataset.key });
+    else typed({ text: b.dataset.text });
+  }));
+
+  // `submit` presses Return after the text, like typing it.
+  async function sendCompose(submit) {
+    const box = $("text");
+    const text = box.value;
+    if (!text && !submit) return;
+    if (text) await typed({ text, submit });
+    else await typed({ key: "enter" });
+    box.value = "";
+    box.style.height = "";
+  }
+  $("compose").addEventListener("submit", (e) => { e.preventDefault(); sendCompose(true); });
+  $("sendraw").addEventListener("click", () => sendCompose(false));
+  // Return sends on a hardware keyboard; Shift+Return keeps a new line.
+  $("text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !/Mobi|Android/i.test(navigator.userAgent)) {
+      e.preventDefault();
+      sendCompose(true);
     }
-    if (running && !document.hidden && !timer) timer = setTimeout(loop, nextDelay());
-  }
+  });
+  $("text").addEventListener("input", (e) => {
+    const t = e.target;
+    t.style.height = "auto";
+    t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.3) + "px";
+  });
 
-  // Poll soon, then fast for a moment: the user just did something.
-  function kick(withState) {
-    boostUntil = performance.now() + 2500;
-    if (withState) forceState = true;
-    if (!running) return;
-    clearTimeout(timer);
-    timer = setTimeout(loop, 40);
-  }
-
-  function startLoop() {
-    running = true;
-    lastStateAt = 0;
-    kick(true);
-  }
-  function stopLoop() {
-    running = false;
-    closeAllStreams();
-    clearTimeout(timer);
+  // --- Poll loop -----------------------------------------------------------
+  // One request chain at a time; fast in the terminal view and right after
+  // input, slower in the inbox, paused while the page is hidden.
+  async function tick() {
     timer = null;
-  }
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) closeAllStreams();
-    else if (running) kick(true);
-  });
-
-  // --- Live streams ----------------------------------------------------
-  // Visible terminal panes get their pty output pushed over /api/stream and
-  // fed into a persistent wasm terminal per pane; polling then only carries
-  // layout and titles for them. A pane whose stream fails falls back to
-  // polled snapshots and retries a few seconds later.
-
-  // Browsers allow 6 connections per host; leave room for API requests.
-  const MAX_STREAMS = 4;
-  const STREAM_OUTPUT = 1, STREAM_RESIZE = 2;
-  const STREAM_RETRY_MS = 3000;
-  const RENDER_MIN_MS = 33;
-  const streamRetryAt = new Map();   // pane id → earliest reconnect time
-
-  function openStream(id, n, tab) {
-    const live = { ctl: new AbortController(), tab, term: 0, cols: 0, rows: 0, ok: false, timer: 0, lastRender: 0 };
-    n.live = live;
-    (async () => {
-      let retry = true;
-      try {
-        const res = await fetch("/api/stream", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
-          body: JSON.stringify({ pane: id }),
-          signal: live.ctl.signal,
-          cache: "no-store"
-        });
-        if (res.status === 401) { retry = false; showAuth(); return; }
-        if (!res.ok || !res.body) return;
-        const reader = res.body.getReader();
-        let rest = null;
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done || n.live !== live) break;
-          let bytes = value;
-          if (rest) {
-            bytes = new Uint8Array(rest.length + value.length);
-            bytes.set(rest);
-            bytes.set(value, rest.length);
-          }
-          rest = feedFrames(id, n, live, bytes);
-        }
-      } catch (_) {
-        // Aborted on purpose, or the connection broke.
-      } finally {
-        if (live.ctl.signal.aborted) retry = false;
-        endStream(id, n, live, retry);
+    if (!running || document.hidden || busy) return;
+    busy = true;
+    try {
+      if (cur) {
+        await pollScreen();
+        if (performance.now() - lastInbox > 4000) { lastInbox = performance.now(); await pollInbox(); }
+      } else {
+        lastInbox = performance.now();
+        await pollInbox();
       }
-    })();
-  }
-
-  // Apply every complete frame in `bytes`; return the incomplete tail, if any.
-  function feedFrames(id, n, live, bytes) {
-    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let off = 0;
-    while (bytes.length - off >= 5) {
-      const type = bytes[off];
-      const len = dv.getUint32(off + 1, true);
-      if (bytes.length - off - 5 < len) break;
-      const payload = bytes.subarray(off + 5, off + 5 + len);
-      off += 5 + len;
-      if (type === STREAM_RESIZE && len >= 4) {
-        const cols = dv.getUint16(off - len, true), rows = dv.getUint16(off - len + 2, true);
-        if (!cols || !rows) continue;
-        if (!live.term) live.term = newTerm(cols, rows);
-        else if (cols !== live.cols || rows !== live.rows) resizeTerm(live.term, cols, rows);
-        live.cols = cols;
-        live.rows = rows;
-        if (!live.ok) { live.ok = true; n.hash = "live"; }
-        scheduleLiveRender(n, live);
-      } else if (type === STREAM_OUTPUT && live.term) {
-        writeVT(live.term, payload);
-        scheduleLiveRender(n, live);
-      }
+      setConn(true);
+    } catch (e) {
+      if (!(e instanceof Unauthorized)) setConn(false);
+    } finally {
+      busy = false;
     }
-    return off < bytes.length ? bytes.slice(off) : null;
-  }
-
-  // Coalesce output into at most one repaint per frame, and no more often
-  // than RENDER_MIN_MS: formatting the whole screen is the costly part.
-  function scheduleLiveRender(n, live) {
-    if (live.timer) return;
-    const wait = Math.max(0, live.lastRender + RENDER_MIN_MS - performance.now());
-    live.timer = setTimeout(() => requestAnimationFrame(() => {
-      live.timer = 0;
-      if (!live.term || n.live !== live) return;
-      live.lastRender = performance.now();
-      n.screen.innerHTML = formatHTML(live.term);
-      if (n.cols !== live.cols) { n.cols = live.cols; fitPane(n); }
-      if (n.stick) n.wrap.scrollTop = n.wrap.scrollHeight;
-    }), wait);
-  }
-
-  function endStream(id, n, live, retry) {
-    clearTimeout(live.timer);
-    freeTerm(live.term);
-    live.term = 0;
-    if (n.live !== live) return;
-    n.live = null;
-    n.hash = null;   // the next poll brings a snapshot
-    if (retry) streamRetryAt.set(id, performance.now() + STREAM_RETRY_MS);
-    kick(false);
-  }
-
-  function closeStream(n) {
-    if (n.live) n.live.ctl.abort();
-  }
-  function closeAllStreams() {
-    for (const n of paneNodes.values()) closeStream(n);
-  }
-
-  // Stream the panes on screen (the active one first), close the rest.
-  function syncStreams() {
-    if (!wasm || !running || document.hidden || !window.ReadableStream) { closeAllStreams(); return; }
-    const leaves = leafIDs(view.layout);
-    const shown = $("stage").classList.contains("multi") ? leaves : [view.active];
-    const order = [view.active, ...shown.filter((id) => id !== view.active)];
-    const want = new Map();
-    for (const id of order) {
-      const p = view.panes[id];
-      if (!p || !p.cols || !shown.includes(id)) continue;
-      if (want.size >= MAX_STREAMS) break;
-      want.set(id, p.tab || "");
-    }
-    for (const [id, n] of paneNodes) {
-      if (n.live && want.get(id) !== n.live.tab) closeStream(n);
-    }
-    const now = performance.now();
-    for (const [id, tab] of want) {
-      const n = paneNodes.get(id);
-      if (!n || n.live || (streamRetryAt.get(id) || 0) > now) continue;
-      openStream(id, n, tab);
+    if (running && !document.hidden && !timer) {
+      const wait = burst > 0 ? 250 : cur ? 1000 : 2500;
+      if (burst > 0) burst--;
+      timer = setTimeout(tick, connected ? wait : 4000);
     }
   }
 
-  // Run an action, then refresh everything quickly.
-  async function act(fn) {
-    try { await fn(); } catch (_) { /* status shows it */ }
-    stripKey = "";
-    kick(true);
-  }
+  function start() { running = true; clearTimeout(timer); timer = setTimeout(tick, 0); }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && running) start(); });
+  window.addEventListener("online", () => { if (running) start(); });
 
-  function selectPane(id) {
-    view.active = id;
-    renderLayout();
-    act(() => api("select_pane", { id }));
-  }
-
-  // --- Pane controls ---------------------------------------------------
-
-  $("viewmode").addEventListener("click", () => {
-    viewMode = showingAll(leafIDs(view.layout).length) ? "focus" : "split";
-    store.set("boo_view", viewMode);
-    renderLayout();
-  });
-  $("splitright").addEventListener("click", () => act(() => api("split_pane", { direction: "right" })));
-  $("splitdown").addEventListener("click", () => act(() => api("split_pane", { direction: "down" })));
-  $("zoom").addEventListener("click", () => act(() => api("zoom_pane", {})));
-  $("closepane").addEventListener("click", () => {
-    const p = view.panes[view.active];
-    if (!confirm("Close pane “" + ((p && p.title) || "pane") + "” and its tabs?")) return;
-    act(() => api("close_pane", {}));
-  });
-
-  // Swipe left / right on the focused pane to move between panes.
-  let touch = null;
-  $("stage").addEventListener("touchstart", (e) => {
-    if (e.touches.length !== 1) { touch = null; return; }
-    touch = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now() };
-  }, { passive: true });
-  $("stage").addEventListener("touchend", (e) => {
-    if (!touch || showingAll(leafIDs(view.layout).length)) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - touch.x, dy = t.clientY - touch.y;
-    const quick = performance.now() - touch.t < 500;
-    touch = null;
-    if (!quick || Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
-    const ids = leafIDs(view.layout);
-    if (ids.length < 2) return;
-    const i = ids.indexOf(view.active);
-    selectPane(ids[(i + (dx < 0 ? 1 : ids.length - 1)) % ids.length]);
-  }, { passive: true });
-
-  // --- Scroll to bottom ------------------------------------------------
-
-  const toBottomBtn = el("button", "iconbtn hidden");
-  toBottomBtn.id = "tobottom";
-  toBottomBtn.title = "Scroll to bottom";
-  toBottomBtn.setAttribute("aria-label", "Scroll to bottom");
-  toBottomBtn.appendChild(svgIcon("#i-scroll-end"));
-  toBottomBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const n = paneNodes.get(view.active);
-    if (n) { n.stick = true; n.wrap.scrollTo({ top: n.wrap.scrollHeight, behavior: "smooth" }); }
-  });
-  function updateToBottom() {
-    const n = paneNodes.get(view.active);
-    toBottomBtn.classList.toggle("hidden", !n || n.stick || $("stage").classList.contains("multi"));
-  }
-
-  // --- Input -----------------------------------------------------------
-
-  let ctrlOn = false;
-  function setCtrl(on) {
-    ctrlOn = on;
-    $("ctrl").classList.toggle("on", on);
-    $("ctrl").setAttribute("aria-pressed", String(on));
-  }
-  $("ctrl").addEventListener("click", () => setCtrl(!ctrlOn));
-
-  async function sendRaw(text) {
-    try { await api("send_text", { text }); } catch (_) { /* status shows it */ }
-    kick(false);
-  }
-
-  // With ctrl latched, the next character typed goes out as a control code.
-  $("cmd").addEventListener("input", (e) => {
-    if (!ctrlOn) return;
-    const input = e.target;
-    const ch = input.value.slice(-1);
-    const code = ch.toUpperCase().charCodeAt(0);
-    if (code >= 64 && code <= 95) {
-      input.value = input.value.slice(0, -1);
-      setCtrl(false);
-      sendRaw(String.fromCharCode(code - 64));
-    }
-  });
-
-  $("form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const input = $("cmd");
-    const text = input.value;
-    input.value = "";
-    sendRaw(text + "\r");
-  });
-
-  document.querySelectorAll(".key[data-key]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try { await api("send_key", { key: btn.dataset.key }); } catch (_) { /* status shows it */ }
-      kick(false);
-    });
-  });
-  document.querySelectorAll(".key[data-raw]").forEach((btn) => {
-    // data-raw holds JS-style \uXXXX escapes; decode them once.
-    const raw = btn.dataset.raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-    btn.addEventListener("click", () => sendRaw(raw));
-  });
-
-  // --- Boot ------------------------------------------------------------
-
-  applyFont();
-  loadWasm().then(() => {
-    // Re-render everything with the styled renderer.
-    for (const n of paneNodes.values()) n.hash = null;
-    kick(false);
-  });
-  if (!token) showAuth();
-  else startLoop();
+  applyPrefs();
+  loadWasm();   // colour renderer; plain text until (or unless) it loads
+  if (!token) showAuth(); else start();
 })();
 </script>
 </body>

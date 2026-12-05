@@ -59,7 +59,7 @@ impl Window for About {
                         }
                     });
                     ui.add_space(Space::MD);
-                    ui.label(Type::Caption.rich(COPYRIGHT).color(theme.muted));
+                    ui.label(Type::Caption.rich(COPYRIGHT).color(theme.text_secondary));
                     ui.add_space(Space::MD);
                     close |= ui.add(Button::secondary("Close").size(ButtonSize::Lg)).clicked();
                 });

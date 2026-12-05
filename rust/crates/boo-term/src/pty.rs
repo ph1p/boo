@@ -1,12 +1,11 @@
 //! Pseudo-terminal: spawns a program via `portable-pty` (Unix PTY or Windows ConPTY).
 
-use std::io::{self, Read, Write};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::io::{self, Write};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
 
-use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
+use boo_ptyd::spawn::{self, SharedMaster};
+use portable_pty::{ChildKiller, CommandBuilder, PtySize};
 
 use crate::TermSize;
 
@@ -45,7 +44,7 @@ pub enum PtyEvent {
 
 /// A running child process attached to a pseudo-terminal.
 pub struct Pty {
-    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    master: SharedMaster,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
@@ -58,7 +57,7 @@ pub fn default_shell() -> String {
 }
 
 fn pty_size(size: TermSize) -> PtySize {
-    PtySize { rows: size.rows.max(1), cols: size.cols.max(1), pixel_width: 0, pixel_height: 0 }
+    spawn::pty_size(size.cols, size.rows)
 }
 
 fn other(err: impl std::fmt::Display) -> io::Error {
@@ -68,8 +67,7 @@ fn other(err: impl std::fmt::Display) -> io::Error {
 impl Pty {
     /// Spawns the program. Output and the final exit status arrive on the returned channel.
     pub fn spawn(opts: SpawnOptions) -> io::Result<(Pty, Receiver<PtyEvent>)> {
-        let pair = native_pty_system().openpty(pty_size(opts.size)).map_err(other)?;
-        let mut cmd = match &opts.program {
+        let cmd = match &opts.program {
             None if opts.args.is_empty() => CommandBuilder::new_default_prog(),
             program => {
                 let mut cmd = CommandBuilder::new(program.clone().unwrap_or_else(default_shell));
@@ -77,47 +75,22 @@ impl Pty {
                 cmd
             }
         };
-        if let Some(cwd) = &opts.cwd {
-            cmd.cwd(cwd);
-        }
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        for (key, value) in &opts.env {
-            cmd.env(key, value);
-        }
-        let mut child = pair.slave.spawn_command(cmd).map_err(other)?;
-        // Close our copy of the slave so the reader sees EOF once the child exits.
-        drop(pair.slave);
-
-        let reader = pair.master.try_clone_reader().map_err(other)?;
-        let writer = pair.master.take_writer().map_err(other)?;
+        let (spawned, pending) = spawn::open(cmd, opts.cwd.as_deref(), &opts.env, opts.size.cols, opts.size.rows)?;
         let pty = Pty {
-            pid: child.process_id(),
-            killer: Mutex::new(child.clone_killer()),
-            writer: Mutex::new(writer),
-            master: Arc::new(Mutex::new(Some(pair.master))),
+            pid: spawned.pid,
+            killer: Mutex::new(spawned.killer),
+            writer: Mutex::new(spawned.writer),
+            master: spawned.master,
         };
 
         let (tx, rx) = mpsc::channel();
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        let out = tx.clone();
-        #[cfg(windows)]
-        let master = Arc::clone(&pty.master);
-        thread::Builder::new().name("boo-pty-reader".into()).spawn(move || read_loop(reader, out, done_tx))?;
-        thread::Builder::new().name("boo-pty-waiter".into()).spawn(move || {
-            let status = match child.wait() {
-                Ok(s) => ExitStatus { code: s.exit_code(), signal: s.signal().map(str::to_string) },
-                Err(_) => ExitStatus { code: 1, signal: None },
-            };
-            // Let the reader drain what the child wrote; a grandchild holding the tty must not block the report.
-            let _ = done_rx.recv_timeout(Duration::from_millis(500));
-            // ConPTY keeps its output pipe open until the pseudoconsole closes.
-            #[cfg(windows)]
-            if let Ok(mut master) = master.lock() {
-                master.take();
-            }
-            let _ = tx.send(PtyEvent::Exit(status));
-        })?;
+        let exit_tx = tx.clone();
+        pending.start(
+            move |bytes| tx.send(PtyEvent::Output(bytes.to_vec())).is_ok(),
+            move |code, signal| {
+                let _ = exit_tx.send(PtyEvent::Exit(ExitStatus { code, signal }));
+            },
+        )?;
         Ok((pty, rx))
     }
 
@@ -146,13 +119,8 @@ impl Pty {
         {
             let master = self.master.lock().ok()?;
             let fd = master.as_ref()?.as_raw_fd()?;
-            // SAFETY: `fd` is the open pty master while the lock is held;
-            // tcgetattr only fills the zeroed struct.
-            let mut attrs: libc::termios = unsafe { std::mem::zeroed() };
-            if unsafe { libc::tcgetattr(fd, &mut attrs) } != 0 {
-                return None;
-            }
-            Some(attrs.c_lflag & libc::ECHO != 0)
+            // `fd` stays open while the lock is held.
+            spawn::echo_of(fd)
         }
         #[cfg(not(unix))]
         {
@@ -169,22 +137,5 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         let _ = self.kill();
-    }
-}
-
-fn read_loop(mut reader: Box<dyn Read + Send>, tx: Sender<PtyEvent>, _done: Sender<()>) {
-    let mut buf = [0u8; 8192];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if tx.send(PtyEvent::Output(buf[..n].to_vec())).is_err() {
-                    break;
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            // EIO on Unix once the slave side is closed.
-            Err(_) => break,
-        }
     }
 }

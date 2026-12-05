@@ -12,6 +12,7 @@
 //! boo close t3                        close a --here helper you started
 //! boo status working|blocked|done|error [message]
 //! boo diff t3 | merge t3 [--keep] | discard t3   a task's worktree
+//! boo recipe list|export|import      share workspace layouts as files or links
 //! ```
 //!
 //! Port of `Boo/Services/BooCLI.swift`; the two must answer alike.
@@ -20,6 +21,8 @@ use boo_ipc::{Failure, Message, MessageExt};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
+
+mod recipes;
 
 /// What the command prints and its exit status. Status 0 prints to stdout,
 /// anything else to stderr.
@@ -65,6 +68,11 @@ pub fn usage() -> String {
                                done with it
   status <state> [message]     Report this tab's state: working, blocked, done, error
   tmux mode [always|ask|never] Print or set what a plain `tmux` in a Boo shell does
+  shortcuts [--json]           Keyboard shortcuts of the running Boo (menu, command, keys)
+  recipe list|path             Saved workspace layouts (recipes) and where they live
+  recipe export <name> [file]  Print a recipe or write it to a file, to share it
+  recipe import <file|url> [--name N] [--force]
+                               Save a recipe from a file, link or gist (- reads stdin)
 
 Tasks started with `boo run` (their own worktree and branch):
   diff <agent> [--stat]        Print what the task changed
@@ -110,6 +118,17 @@ fn non_empty(env: &HashMap<String, String>, key: &str) -> Option<String> {
     env.get(key).filter(|v| !v.is_empty()).cloned()
 }
 
+/// The tab and pane Boo knows `token`'s terminal in (one `whoami` request);
+/// None when Boo is older or the request fails, so callers keep the env ids.
+fn whoami(send: &mut Send<'_>, token: &str) -> Option<(Option<String>, Option<String>)> {
+    let reply = send(&boo_ipc::msg! {"cmd" => "whoami", "token" => token}).ok()?;
+    if reply.bool("ok") != Some(true) {
+        return None;
+    }
+    let id = |key: &str| reply.str(key).filter(|v| !v.is_empty()).map(str::to_string);
+    Some((id("tab_id"), id("pane_id")))
+}
+
 /// Runs `boo <arguments>`. `send` reaches Boo's socket and `sleep` waits
 /// between polls; tests replace both.
 pub fn run(
@@ -121,9 +140,19 @@ pub fn run(
 ) -> Output {
     let Some(command) = arguments.first() else { return Output::new(usage(), 2) };
     let mut rest: Vec<String> = arguments[1..].to_vec();
-    let pane = non_empty(env, "BOO_PANE_ID");
-    let tab = non_empty(env, "BOO_TAB_ID");
+    let mut pane = non_empty(env, "BOO_PANE_ID");
+    let mut tab = non_empty(env, "BOO_TAB_ID");
     let token = non_empty(env, "BOO_TOKEN");
+    // A shell reattached through the PTY daemon keeps the ids of its first tab;
+    // only the token is always right, so ask Boo which tab and pane it is in.
+    if matches!(command.as_str(), "agents" | "ls" | "wait" | "status") {
+        if let Some(token) = &token {
+            if let Some((own_tab, own_pane)) = whoami(send, token) {
+                tab = own_tab.or(tab);
+                pane = own_pane.or(pane);
+            }
+        }
+    }
 
     // `from_pane: false` for commands that target another tab, where the
     // caller's pane would route the command to the caller instead.
@@ -351,6 +380,16 @@ pub fn run(
                 let reply = request(message, false)?;
                 Output::new(reply.str("mode").unwrap_or_default(), 0)
             }
+            "shortcuts" => {
+                let json = match rest.as_slice() {
+                    [] => false,
+                    [flag] if flag == "--json" => true,
+                    _ => return Ok(Output::new("usage: boo shortcuts [--json]", 2)),
+                };
+                let reply = request(boo_ipc::msg! {"cmd" => "list_shortcuts"}, false)?;
+                Output::new(shortcuts_text(&reply, json), 0)
+            }
+            "recipe" => recipes::run(&rest, env),
             "help" | "-h" | "--help" => Output::new(usage(), 0),
             _ => Output::new(format!("unknown command {command}\n\n{}", usage()), 2),
         })
@@ -792,6 +831,33 @@ pub fn agents_table(reply: &Message, you: Option<&str>) -> String {
                 line.push_str(&format!("  [{queued} queued]"));
             }
             line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `boo shortcuts`: the bound commands as a table of menu, command and keys,
+/// or all of them (unbound ones with an empty `label`) as a JSON array.
+pub fn shortcuts_text(reply: &Message, json: bool) -> String {
+    let rows = reply.objects("shortcuts").unwrap_or_default();
+    if rows.is_empty() && !json {
+        return "No keyboard shortcuts (headless Boo).".into();
+    }
+    if json {
+        return Value::Array(rows.into_iter().cloned().map(Value::Object).collect()).to_string();
+    }
+    let bound: Vec<&Message> =
+        rows.iter().copied().filter(|row| row.str("label").is_some_and(|l| !l.is_empty())).collect();
+    if bound.is_empty() {
+        return "no shortcuts".into();
+    }
+    let width = |key: &str| bound.iter().map(|row| row.str(key).unwrap_or_default().chars().count()).max().unwrap_or(0);
+    let (menus, titles) = (width("menu"), width("title"));
+    bound
+        .iter()
+        .map(|row| {
+            let cell = |key: &str, to: usize| pad(row.str(key).unwrap_or_default(), to);
+            format!("{} {} {}", cell("menu", menus), cell("title", titles), row.str("label").unwrap_or_default())
         })
         .collect::<Vec<_>>()
         .join("\n")

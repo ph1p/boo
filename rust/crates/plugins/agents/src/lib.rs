@@ -11,6 +11,8 @@ pub mod model;
 mod new_task;
 mod orchestrator;
 mod review;
+pub mod scan;
+mod sidebar;
 pub mod state;
 mod timeline;
 mod widgets;
@@ -23,6 +25,8 @@ use crate::state::{Agents, Need, Shared};
 pub const ID: &str = "agents";
 /// Opens the orchestrator, which doubles as the inbox.
 pub const INBOX: &str = "agents.inbox";
+/// Opens the timeline of the agent in the active tab (the status item's click).
+pub const SHOW_TIMELINE: &str = "agents.showTimeline";
 pub const JUMP_NEXT: &str = "agents.jumpNext";
 pub const REVIEW_WINDOW: &str = "agents.review";
 pub const TIMELINE_WINDOW: &str = "agents.timeline";
@@ -39,7 +43,7 @@ pub const SEND_TO_AGENT_SHORTCUT: &str = "Primary+Alt+Enter";
 
 pub fn register(registry: &mut Registry) {
     let shared = Agents::shared();
-    registry.add_plugin(AgentsPlugin { shared: shared.clone() });
+    registry.add_plugin(AgentsPlugin::new(shared.clone()));
     registry.add_window(review::ReviewWindow::new(shared.clone()));
     registry.add_window(timeline::TimelineWindow::new(shared.clone()));
     registry.add_window(orchestrator::OrchestratorWindow::new(shared));
@@ -49,11 +53,12 @@ pub fn register(registry: &mut Registry) {
 /// The inbox status item and the agent commands.
 pub struct AgentsPlugin {
     shared: Shared,
+    sidebar: sidebar::Sidebar,
 }
 
 impl AgentsPlugin {
     pub fn new(shared: Shared) -> Self {
-        AgentsPlugin { shared }
+        AgentsPlugin { sidebar: sidebar::Sidebar::new(shared.clone()), shared }
     }
 }
 
@@ -61,29 +66,57 @@ impl Plugin for AgentsPlugin {
     fn manifest(&self) -> Manifest {
         Manifest::new(ID, "Agents", "cpu")
             .description("Agent inbox, task review, timelines and an overview of every agent")
-            .no_sidebar()
     }
 
     fn update(&mut self, cx: &mut PluginContext) {
         self.shared.borrow_mut().refresh(cx.host, Need { inbox: true, events: true, layout: false });
     }
 
-    fn status(&mut self, _cx: &mut PluginContext) -> Vec<StatusItem> {
+    fn sidebar_header(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        self.sidebar.header(ui, cx);
+    }
+
+    fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        self.sidebar.body(ui, cx);
+    }
+
+    fn sidebar_title(&self, cx: &PluginContext) -> Option<String> {
         let agents = self.shared.borrow();
-        let Some(inbox) = agents.inbox() else { return Vec::new() };
-        let Some((label, _tone)) = inbox.status_label() else { return Vec::new() };
-        vec![StatusItem::new(format!("{} {label}", Icon::Circle))
-            .tooltip("Agents \u{2014} click to open the inbox")
-            .right()
-            .order(61)
-            .highlight(inbox.attention > 0)
-            .on_click(INBOX)]
+        let item = running_here(&agents, cx)?;
+        Some(scan::title_text(&item.name(), widgets::now() - item.updated_at))
+    }
+
+    fn status(&mut self, cx: &mut PluginContext) -> Vec<StatusItem> {
+        let agents = self.shared.borrow();
+        let mut items = Vec::new();
+        if let Some(item) = running_here(&agents, cx) {
+            let text = scan::status_text(&item.name(), 0, widgets::now() - item.updated_at);
+            items.push(
+                StatusItem::new(format!("{} {text}", Icon::Bot))
+                    .tooltip("The agent in this tab \u{2014} click to open its timeline")
+                    .right()
+                    .order(60)
+                    .on_click(SHOW_TIMELINE),
+            );
+        }
+        let Some(inbox) = agents.inbox() else { return items };
+        let Some((label, _tone)) = inbox.status_label() else { return items };
+        items.push(
+            StatusItem::new(format!("{} {label}", Icon::Circle))
+                .tooltip("Agents \u{2014} click to open the inbox")
+                .right()
+                .order(61)
+                .highlight(inbox.attention > 0)
+                .on_click(INBOX),
+        );
+        items
     }
 
     fn commands(&self) -> Vec<Command> {
         vec![
             Command::new(INBOX, "Agents: Show Inbox"),
             Command::new(JUMP_NEXT, "Agents: Jump to Next Waiting Agent"),
+            Command::new(SHOW_TIMELINE, "Agents: Show Timeline of This Tab"),
             Command::new(REVIEW_CHANGES, "Agents: Review Changes\u{2026}").menu("File"),
             Command::new(SEND_TO_AGENT, "Send to Agent").menu("Terminal").shortcut(SEND_TO_AGENT_SHORTCUT),
         ]
@@ -92,6 +125,10 @@ impl Plugin for AgentsPlugin {
     fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
         match id {
             INBOX => cx.host.open_window(ORCHESTRATOR_WINDOW),
+            SHOW_TIMELINE => match cx.terminal.tab {
+                Some(tab) => show_timeline(&self.shared, cx, &tab.to_string()),
+                None => cx.host.toast("No tab to show"),
+            },
             JUMP_NEXT => {
                 if let Err(error) = self.shared.borrow_mut().jump(cx.host, None) {
                     cx.host.notify("Agents", &error);
@@ -106,6 +143,12 @@ impl Plugin for AgentsPlugin {
         }
         true
     }
+}
+
+/// The agent working in the active tab, if any.
+fn running_here<'a>(agents: &'a Agents, cx: &PluginContext) -> Option<&'a model::InboxItem> {
+    let tab = cx.terminal.tab?.to_string();
+    agents.inbox()?.item(&tab).filter(|item| item.state == model::AgentState::Working)
 }
 
 /// Send to Agent: the selection, or the last command's output, typed into
@@ -172,6 +215,48 @@ mod tests {
         assert_eq!(items[0].text, format!("{} Claude needs your input", Icon::Circle));
         assert_eq!(items[0].tone, boo_plugin::Tone::Warning);
         assert_eq!(items[0].command.as_deref(), Some(INBOX));
+    }
+
+    #[test]
+    fn running_agent_in_this_tab_gets_a_title_and_status_item() {
+        let mut plugin = AgentsPlugin::new(Agents::shared());
+        let tab = boo_plugin::Id::new();
+        let mut terminal = TerminalContext::local("/tmp");
+        terminal.tab = Some(tab);
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let reply = json!({"ok": true, "attention": 0, "items": [
+            {"tab_id": tab.to_string(), "agent": "claude", "state": "working", "updated_at": widgets::now() - 240.0},
+            {"tab_id": "other", "agent": "codex", "state": "working", "updated_at": 1.0}
+        ]});
+        host.replies.insert("agent_inbox".into(), reply.as_object().cloned().unwrap_or_default());
+        let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+        assert_eq!(plugin.sidebar_title(&cx), None, "nothing before the first read");
+        plugin.update(&mut cx);
+        let title = plugin.sidebar_title(&cx).unwrap_or_default();
+        assert!(title.starts_with("Claude \u{00B7} 4m"), "{title}");
+        let items = plugin.status(&mut cx);
+        assert_eq!(items.len(), 2);
+        assert!(items[0].text.contains("Claude \u{00B7} 4m"), "{}", items[0].text);
+        assert_eq!(items[0].command.as_deref(), Some(SHOW_TIMELINE));
+    }
+
+    #[test]
+    fn an_agent_waiting_in_this_tab_is_not_running() {
+        let mut plugin = AgentsPlugin::new(Agents::shared());
+        let tab = boo_plugin::Id::new();
+        let mut terminal = TerminalContext::local("/tmp");
+        terminal.tab = Some(tab);
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let reply = json!({"ok": true, "attention": 1, "items": [
+            {"tab_id": tab.to_string(), "agent": "claude", "state": "needs-input", "attention": true, "updated_at": 1.0}
+        ]});
+        host.replies.insert("agent_inbox".into(), reply.as_object().cloned().unwrap_or_default());
+        let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+        plugin.update(&mut cx);
+        assert_eq!(plugin.sidebar_title(&cx), None);
+        assert_eq!(plugin.status(&mut cx).len(), 1);
     }
 
     #[test]

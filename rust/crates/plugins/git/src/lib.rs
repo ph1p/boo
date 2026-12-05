@@ -325,6 +325,20 @@ impl Plugin for GitPlugin {
         self.adopt_fetch();
     }
 
+    /// Draws the pinned title bar once a repository snapshot exists.
+    fn sidebar_header(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            boo_plugin::ui::Header::new("Git").show(ui, cx.theme, |_| {});
+            return;
+        };
+        let busy = self.running.as_ref().map(|a| a.label().to_string());
+        let mut intents = Vec::new();
+        view::title_bar(ui, cx.theme, &snapshot, busy.as_deref(), &mut intents);
+        for intent in intents {
+            self.handle(intent, cx);
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
         if self.waker.is_none() {
             self.waker = Some(poll::waker(ui.ctx()));
@@ -333,11 +347,15 @@ impl Plugin for GitPlugin {
         ui.ctx().request_repaint_after(POLL_INTERVAL);
         let Some(snapshot) = self.snapshot.clone() else {
             match &self.fetch_error {
-                Some(e) => ui::error(ui, cx.theme, e),
-                None if self.root.is_some() => {
-                    ui.spinner();
+                Some(e) => {
+                    if ui::notice(ui, cx.theme, "Could not read git status", e, Some("Retry")) {
+                        self.refresh();
+                    }
                 }
-                None => ui::empty(ui, cx.theme, "Not a git repository"),
+                None if self.root.is_some() => ui::loading(ui, cx.theme, "Reading repository\u{2026}"),
+                None => {
+                    ui::notice(ui, cx.theme, "Not a git repository", "Open a terminal inside a repository.", None);
+                }
             }
             return;
         };
@@ -389,7 +407,7 @@ impl Plugin for GitPlugin {
             self.waker = Some(poll::waker(ui.ctx()));
         }
         let Some(snapshot) = self.snapshot.clone() else {
-            ui.label("Not a git repository");
+            ui::empty(ui, cx.theme, "Not a git repository");
             return;
         };
         let running = self.running.as_ref().map(|a| a.label().to_string());

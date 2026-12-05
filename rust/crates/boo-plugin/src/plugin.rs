@@ -246,7 +246,14 @@ pub trait Plugin {
     /// or restart pollers for the current terminal.
     fn update(&mut self, _cx: &mut PluginContext) {}
 
-    /// Draws the sidebar panel into `ui` (full width, scrolls).
+    /// Draws the panel's pinned top into `ui`, above [`Plugin::sidebar`]:
+    /// its [`crate::ui::Header`] (see its rules) and any
+    /// [`crate::ui::toolbar`] rows. It stays put while the body scrolls.
+    /// Called every frame the panel shows, before `sidebar`.
+    fn sidebar_header(&mut self, _ui: &mut Ui, _cx: &mut PluginContext) {}
+
+    /// Draws the sidebar panel's body into `ui` (full width, scrolls),
+    /// under [`Plugin::sidebar_header`].
     fn sidebar(&mut self, _ui: &mut Ui, _cx: &mut PluginContext) {}
 
     /// A short title above the panel; the manifest name when `None`.

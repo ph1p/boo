@@ -15,7 +15,7 @@
 
 pub mod popup;
 
-use egui::{Context, Id, Pos2, ViewportId};
+use egui::{Context, Id, Pos2, Rect, ViewportId};
 
 use crate::style::Icon;
 
@@ -153,9 +153,23 @@ impl ContextMenu {
             return;
         }
         let pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos())).unwrap_or_default();
+        menu.request(ctx, owner, pos, None);
+    }
+
+    /// Like [`ContextMenu::show`], for a menu that belongs to a button: it
+    /// opens under `anchor`'s left edge, not at the pointer.
+    pub fn show_at(self, ctx: &Context, owner: Id, anchor: Rect) {
+        let menu = self.normalized();
+        if menu.is_empty() {
+            return;
+        }
+        menu.request(ctx, owner, anchor.left_bottom(), Some(anchor));
+    }
+
+    fn request(self, ctx: &Context, owner: Id, pos: Pos2, anchor: Option<Rect>) {
         let viewport = ctx.viewport_id();
         let owner = scoped(viewport, owner);
-        ctx.data_mut(|d| d.insert_temp(request_id(), MenuRequest { owner, menu, pos, viewport }));
+        ctx.data_mut(|d| d.insert_temp(request_id(), MenuRequest { owner, menu: self, pos, anchor, viewport }));
         ctx.request_repaint();
     }
 }
@@ -191,6 +205,8 @@ pub struct MenuRequest {
     pub menu: ContextMenu,
     /// Where the pointer was, in points, in `viewport`.
     pub pos: Pos2,
+    /// The button the menu hangs from, if any; `pos` is its bottom-left.
+    pub anchor: Option<Rect>,
     /// The window (egui viewport) the menu belongs to: it pops up there.
     pub viewport: ViewportId,
 }
@@ -304,13 +320,29 @@ impl<A: Clone + Send + Sync + 'static> ActionMenu<A> {
         id.parse::<usize>().ok().and_then(|i| actions.get(i).cloned())
     }
 
-    /// Shows the menu for `owner`; [`ActionMenu::take`] returns the chosen
-    /// action on a later frame.
+    /// Shows the menu at the pointer for `owner`; [`ActionMenu::take`]
+    /// returns the chosen action on a later frame.
     pub fn show(self, ctx: &Context, owner: Id) {
+        self.open(ctx, owner, |menu| menu.show(ctx, owner));
+    }
+
+    /// Like [`ActionMenu::show`], under the button `anchor`.
+    pub fn show_below(self, ctx: &Context, owner: Id, anchor: Rect) {
+        self.open(ctx, owner, |menu| menu.show_at(ctx, owner, anchor));
+    }
+
+    /// Like [`ActionMenu::show`], under the widget `response` belongs to.
+    pub fn show_for(self, ctx: &Context, owner: Id, response: &egui::Response) {
+        self.show_below(ctx, owner, response.rect);
+    }
+
+    /// Stores the actions the item ids index, then lets `request` place the
+    /// menu.
+    fn open(self, ctx: &Context, owner: Id, request: impl FnOnce(ContextMenu)) {
         let (menu, actions) = self.finish();
         let key = actions_id(scoped(ctx.viewport_id(), owner));
         ctx.data_mut(|d| d.insert_temp(key, std::sync::Arc::new(actions)));
-        menu.show(ctx, owner);
+        request(menu);
     }
 
     /// The action chosen in `owner`'s menu since the last call.

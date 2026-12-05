@@ -262,7 +262,7 @@ fn header(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, busy: &Busy) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Space::XS;
         ui.label(Icon::GitBranch.rich(IconSize::INLINE).color(theme.accent));
-        ui.add(egui::Label::new(Type::MonoBody.rich(&status.branch).color(theme.text).strong()).truncate());
+        ui.add(egui::Label::new(Type::MonoBody.rich(&status.branch).color(theme.foreground).strong()).truncate());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = Space::SM;
             let changed = status.files.len();
@@ -337,12 +337,12 @@ fn row(ui: &mut Ui, theme: &Theme, entry: &Entry, selected: bool, busy: bool) ->
     let left = icon_x + IconSize::INLINE / 2.0 + Space::SM;
     let name_rect =
         Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right() - Space::SM - detail_width, rect.bottom()));
-    let base = if entry.current { theme.text } else { theme.text_secondary.lerp_to_gamma(theme.text, 0.5) };
+    let base = if entry.current { theme.foreground } else { theme.text_secondary.lerp_to_gamma(theme.foreground, 0.5) };
     let job = if entry.kind == Kind::Create {
         let mut job = LayoutJob::default();
         let font = Type::Body.font();
         job.append("Create ", 0.0, TextFormat::simple(font.clone(), theme.text_secondary));
-        job.append(&entry.name, 0.0, TextFormat::simple(Type::MonoBody.font(), theme.text));
+        job.append(&entry.name, 0.0, TextFormat::simple(Type::MonoBody.font(), theme.foreground));
         job
     } else {
         highlighted(&entry.name, &entry.indices, base, theme.accent, entry.current)

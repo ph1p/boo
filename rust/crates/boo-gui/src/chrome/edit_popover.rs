@@ -7,8 +7,9 @@
 
 use boo_core::pane::WorkspaceColor;
 use boo_core::Id;
-use boo_plugin::style::{Button, ButtonSize, Size, Space, Type};
-use eframe::egui::{self, Key};
+use boo_plugin::style::Space;
+use boo_plugin::ui::{field_label, swatches, text_field, Dialog, Outcome};
+use eframe::egui;
 
 use super::tab_ops::TabOp;
 use super::workspace_menu::{self, Choice};
@@ -49,6 +50,13 @@ impl EditTarget {
             EditTarget::Workspace { .. } => "Edit Workspace",
             EditTarget::WorkspaceGroup { .. } | EditTarget::TabGroup { .. } => "Edit Group",
             EditTarget::NewWorkspaceGroup { .. } => "New Group",
+        }
+    }
+
+    fn primary(&self) -> &'static str {
+        match self {
+            EditTarget::NewWorkspaceGroup { .. } => "Create",
+            _ => "Save",
         }
     }
 
@@ -139,9 +147,6 @@ impl EditPopover {
     }
 }
 
-/// The width of the dialog's content.
-const WIDTH: f32 = 280.0;
-
 impl Part for EditPopover {
     fn id(&self) -> &'static str {
         "edit-popover"
@@ -171,72 +176,43 @@ impl Part for EditPopover {
             None => {}
         }
         let Some(editing) = self.editing.as_mut() else { return out };
-        let mut done = None;
-        let modal = egui::Modal::new(egui::Id::unique("boo.edit_popover")).show(ui.ctx(), |ui| {
-            ui.set_width(WIDTH);
-            ui.label(Type::Title.rich(editing.target.title()));
-            ui.add_space(Space::MD);
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut editing.name)
-                    .hint_text("Name")
-                    .desired_width(f32::INFINITY)
-                    .min_size(egui::vec2(0.0, Size::CONTROL)),
-            );
-            if editing.focus {
-                field.request_focus();
-                editing.focus = false;
-            }
-            let palette = editing.target.palette();
-            if !palette.is_empty() {
-                ui.add_space(Space::MD);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = Space::SM;
-                    for &color in palette {
-                        let ink = cx.tokens.group_color(color);
-                        let neutral = color == WorkspaceColor::None;
-                        let fill = if neutral { cx.tokens.neutral } else { ink };
-                        if swatch(ui, fill, editing.color == Some(color), &color.label()).clicked() {
-                            editing.color = Some(color);
-                        }
+        let palette = editing.target.palette();
+        let colors: Vec<(Option<egui::Color32>, String)> = palette
+            .iter()
+            .map(|&color| {
+                let fill = (color != WorkspaceColor::None).then(|| cx.tokens.group_color(color));
+                (fill, color.label().to_string())
+            })
+            .collect();
+        let selected = editing.color.and_then(|c| palette.iter().position(|p| *p == c));
+        let outcome = Dialog::new("boo.edit_popover", editing.target.title()).primary(editing.target.primary()).show(
+            ui.ctx(),
+            |ui, theme| {
+                field_label(ui, theme, "Name");
+                let field = text_field(ui, &mut editing.name, editing.target.name());
+                if editing.focus {
+                    field.request_focus();
+                    editing.focus = false;
+                }
+                if !colors.is_empty() {
+                    ui.add_space(Space::LG);
+                    field_label(ui, theme, "Colour");
+                    if let Some(i) = swatches(ui, theme, &colors, selected) {
+                        editing.color = Some(palette[i]);
                     }
-                });
-            }
-            ui.add_space(Space::LG);
-            ui.horizontal(|ui| {
-                let save = ui.add(Button::primary("Save").size(ButtonSize::Lg));
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                if save.clicked() || enter {
-                    done = Some(true);
                 }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    done = Some(false);
-                }
-            });
-        });
-        if done.is_none() && (modal.should_close() || ui.input(|i| i.key_pressed(Key::Escape))) {
-            done = Some(false);
-        }
-        if let Some(save) = done {
-            if save {
+            },
+        );
+        match outcome {
+            Outcome::Open => {}
+            Outcome::Confirm => {
                 out.extend(commit(&editing.target, &editing.name, editing.color));
+                self.editing = None;
             }
-            self.editing = None;
+            Outcome::Cancel => self.editing = None,
         }
         out
     }
-}
-
-/// A colour dot to pick: filled, ringed when `selected`.
-fn swatch(ui: &mut egui::Ui, color: egui::Color32, selected: bool, label: &str) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(Size::CONTROL_SM), egui::Sense::click());
-    let radius = Size::CONTROL_SM / 2.0 - Space::XS;
-    if selected {
-        let ring = egui::Stroke::new(Size::ACTIVE_RING, ui.visuals().strong_text_color());
-        ui.painter().circle_stroke(rect.center(), radius + Space::XXS + 1.0, ring);
-    }
-    let fill = if response.hovered() { color.gamma_multiply(0.85) } else { color };
-    ui.painter().circle_filled(rect.center(), radius, fill);
-    response.on_hover_text(Type::Body.rich(label))
 }
 
 #[cfg(test)]

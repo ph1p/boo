@@ -93,19 +93,51 @@ pub const CHECKED: [Action; 1] = [Action::ToggleSecureKeyboardEntry];
 /// Boo's documentation.
 pub const DOCS_URL: &str = "https://ph1p.github.io/boo/";
 
-/// An app action under its command title and shortcut.
-fn action(action: Action) -> Entry {
-    let (title, shortcut) = crate::app_commands::title_and_shortcut(action).unwrap_or(("", ""));
-    Entry::Item {
-        title: title.to_string(),
-        command: MenuCommand::Action(action),
-        shortcut: (!shortcut.is_empty()).then(|| shortcut.to_string()),
-    }
+/// Whether a native menu accelerator can hold `spec`: muda has no mapping for
+/// the brackets, Tab, Enter, Home/End or the F keys, so those chords work from
+/// the keymap alone and the menu shows none.
+fn holdable(spec: &str) -> bool {
+    use eframe::egui::Key;
+    boo_plugin::Shortcut::parse(spec).is_some_and(|s| {
+        matches!(
+            s.key,
+            Key::Num0
+                | Key::Num1
+                | Key::Num2
+                | Key::Num3
+                | Key::Num4
+                | Key::Num5
+                | Key::Num6
+                | Key::Num7
+                | Key::Num8
+                | Key::Num9
+                | Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Comma
+                | Key::Space
+                | Key::Plus
+                | Key::Minus
+                | Key::Equals
+        ) || s.key.name().len() == 1 && s.key.name().chars().all(|c| c.is_ascii_uppercase())
+    })
+}
+
+/// An app action under its command title and its keymap shortcut for the
+/// platform: the first of its chords the menu can hold.
+fn action(mac: bool, action: Action) -> Entry {
+    let title = crate::app_commands::title(action).unwrap_or("");
+    let keymap = crate::keymap::keymap_for(mac);
+    let shortcut = keymap.specs_of(action).into_iter().find(|spec| holdable(spec)).map(str::to_string);
+    Entry::Item { title: title.to_string(), command: MenuCommand::Action(action), shortcut }
 }
 
 /// An app action under its own title.
-fn titled(title: &str, a: Action) -> Entry {
-    match action(a) {
+fn titled(mac: bool, title: &str, a: Action) -> Entry {
+    match action(mac, a) {
         Entry::Item { command, shortcut, .. } => Entry::Item { title: title.to_string(), command, shortcut },
         entry => entry,
     }
@@ -141,7 +173,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     }
     app.extend([Separator, settings.clone()]);
     if mac {
-        app.extend([Separator, action(Action::ToggleSecureKeyboardEntry)]);
+        app.extend([Separator, action(mac, Action::ToggleSecureKeyboardEntry)]);
     }
     if mac {
         app.extend([Separator, Native(NativeItem::Hide), Native(NativeItem::HideOthers), Native(NativeItem::ShowAll)]);
@@ -149,11 +181,11 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     app.extend([Separator, quit.clone()]);
 
     let mut file = vec![
-        action(Action::NewTab),
-        action(Action::NewBrowserTab),
-        action(Action::NewWorkspace),
-        action(Action::NewWindow),
-        action(Action::OpenFolder),
+        action(mac, Action::NewTab),
+        action(mac, Action::NewBrowserTab),
+        action(mac, Action::NewWorkspace),
+        action(mac, Action::NewWindow),
+        action(mac, Action::OpenFolder),
     ];
     if cfg!(feature = "agents") {
         file.extend([
@@ -162,7 +194,12 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             command("Review Changes\u{2026}", MenuCommand::Command(REVIEW_CHANGES), None),
         ]);
     }
-    file.extend([Separator, action(Action::CloseTab), action(Action::UndoClose)]);
+    file.extend([
+        Separator,
+        action(mac, Action::CloseTab),
+        action(mac, Action::CloseWindow),
+        action(mac, Action::UndoClose),
+    ]);
     if !mac {
         file.extend([Separator, settings, Separator, quit]);
     }
@@ -176,25 +213,25 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         Native(NativeItem::Paste),
         Native(NativeItem::SelectAll),
         Separator,
-        action(Action::Find),
+        action(mac, Action::Find),
         // No shortcut: Ctrl+R reaches the shell first.
         command("Search Command History", MenuCommand::Command(HISTORY), None),
     ];
 
     let mut view = vec![
-        action(Action::ToggleSidebar),
+        action(mac, Action::ToggleSidebar),
         command("Command Palette", MenuCommand::Command(PALETTE), Some("Primary+Shift+P")),
         Separator,
-        titled("Bigger Font", Action::FontBigger),
-        titled("Smaller Font", Action::FontSmaller),
-        titled("Actual Font Size", Action::FontReset),
+        titled(mac, "Bigger Font", Action::FontBigger),
+        titled(mac, "Smaller Font", Action::FontSmaller),
+        titled(mac, "Actual Font Size", Action::FontReset),
         Separator,
-        action(Action::ToggleFrameHud),
-        action(Action::ToggleOrchestrator),
+        action(mac, Action::ToggleFrameHud),
+        action(mac, Action::ToggleOrchestrator),
     ];
     if !mac {
         // macOS has its own item in the Window menu.
-        view.push(action(Action::ToggleFullScreen));
+        view.push(action(mac, Action::ToggleFullScreen));
     }
     if cfg!(feature = "viewer-browser") {
         // The focused browser tab's, enabled only while one has focus. No
@@ -211,67 +248,68 @@ pub fn menus(mac: bool) -> Vec<Menu> {
 
     // New Workspace sits in File too; one item may hold a shortcut.
     let mut workspace = vec![
-        unbound(action(Action::NewWorkspace)),
-        action(Action::QuickSwitcher),
+        unbound(action(mac, Action::NewWorkspace)),
+        action(mac, Action::QuickSwitcher),
         // muda has no Tab key: Ctrl+Tab works from the key table only.
-        unbound(action(Action::CycleWorkspaces { back: false })),
-        unbound(action(Action::CycleWorkspaces { back: true })),
-        action(Action::StepWorkspace { back: false }),
-        action(Action::StepWorkspace { back: true }),
+        unbound(action(mac, Action::CycleWorkspaces { back: false })),
+        unbound(action(mac, Action::CycleWorkspaces { back: true })),
+        action(mac, Action::StepWorkspace { back: false }),
+        action(mac, Action::StepWorkspace { back: true }),
         Separator,
-        action(Action::MoveWorkspace { down: false }),
-        action(Action::MoveWorkspace { down: true }),
-        action(Action::SaveAsRecipe),
+        action(mac, Action::MoveWorkspace { down: false }),
+        action(mac, Action::MoveWorkspace { down: true }),
+        action(mac, Action::SaveAsRecipe),
         Separator,
     ];
     // Workspace 9 is the last one, whatever the count.
-    workspace.extend((1..=9u8).map(|digit| {
-        command(
-            &if digit == 9 { "Last Workspace".to_string() } else { format!("Workspace {digit}") },
-            MenuCommand::Action(Action::SwitchWorkspace(digit)),
-            Some(&format!("Primary+{digit}")),
-        )
-    }));
-    workspace.extend([Separator, action(Action::BookmarkFolder)]);
-    workspace.extend((1..=9u8).map(|n| action(Action::JumpToBookmark(n))));
+    workspace.extend((1..=9u8).map(|digit| action(mac, Action::SwitchWorkspace(digit))));
+    workspace.extend([Separator, action(mac, Action::BookmarkFolder)]);
+    workspace.extend((1..=9u8).map(|n| action(mac, Action::JumpToBookmark(n))));
 
     let mut pane = vec![
-        action(Action::SplitRight),
-        action(Action::SplitDown),
-        action(Action::ClosePane),
-        action(Action::ZoomPane),
-        action(Action::EqualizeSplits),
+        action(mac, Action::SplitRight),
+        action(mac, Action::SplitDown),
+        action(mac, Action::ClosePane),
+        action(mac, Action::ZoomPane),
+        action(mac, Action::EqualizeSplits),
+        Separator,
+        action(mac, Action::FloatPane),
+        action(mac, Action::DockPane),
+        action(mac, Action::MinimisePane),
+        action(mac, Action::RestoreMinimised),
         Separator,
         // No shortcut on the menu: a macOS menu would take Cmd+Arrow from
         // text fields, which move the cursor with it. The key still works.
-        unbound(action(Action::Focus(boo_core::PaneDirection::Left))),
-        unbound(action(Action::Focus(boo_core::PaneDirection::Right))),
-        unbound(action(Action::Focus(boo_core::PaneDirection::Up))),
-        unbound(action(Action::Focus(boo_core::PaneDirection::Down))),
-        action(Action::CyclePanes { back: false }),
-        action(Action::CyclePanes { back: true }),
-        action(Action::PickPane),
-        action(Action::FocusHistory { back: true }),
-        action(Action::FocusHistory { back: false }),
+        unbound(action(mac, Action::Focus(boo_core::PaneDirection::Left))),
+        unbound(action(mac, Action::Focus(boo_core::PaneDirection::Right))),
+        unbound(action(mac, Action::Focus(boo_core::PaneDirection::Up))),
+        unbound(action(mac, Action::Focus(boo_core::PaneDirection::Down))),
+        action(mac, Action::CyclePanes { back: false }),
+        action(mac, Action::CyclePanes { back: true }),
+        action(mac, Action::PickPane),
+        action(mac, Action::FocusHistory { back: true }),
+        action(mac, Action::FocusHistory { back: false }),
         Separator,
-        action(Action::ToggleBroadcast),
+        action(mac, Action::ToggleBroadcast),
         Separator,
-        action(Action::ClearScreen),
-        action(Action::ClearScrollback),
+        action(mac, Action::ClearScreen),
+        action(mac, Action::ClearScrollback),
+        action(mac, Action::ScrollToTop),
+        action(mac, Action::ScrollToBottom),
         Separator,
         // No shortcut on the menu: Cmd+Shift+Arrow selects text in a text
         // field, and the menu would take it. The key still works.
-        unbound(action(Action::JumpToPrompt { back: true })),
-        unbound(action(Action::JumpToPrompt { back: false })),
-        action(Action::CopyLastOutput),
-        action(Action::CopyMode),
-        action(Action::QuickSelect),
+        unbound(action(mac, Action::JumpToPrompt { back: true })),
+        unbound(action(mac, Action::JumpToPrompt { back: false })),
+        action(mac, Action::CopyLastOutput),
+        action(mac, Action::CopyMode),
+        action(mac, Action::QuickSelect),
         Separator,
-        action(Action::ToggleRecording),
-        action(Action::AddRecordingMarker),
-        action(Action::RecordAllPanes),
-        action(Action::StopAllRecordings),
-        action(Action::ShowRecordingsFolder),
+        action(mac, Action::ToggleRecording),
+        action(mac, Action::AddRecordingMarker),
+        action(mac, Action::RecordAllPanes),
+        action(mac, Action::StopAllRecordings),
+        action(mac, Action::ShowRecordingsFolder),
         command("Open Recording\u{2026}", MenuCommand::Command(crate::recording::OPEN_RECORDING), None),
     ];
     // Swift's Terminal menu. Send to Agent's Cmd+Opt+Return comes from the
@@ -302,25 +340,26 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             Separator,
         ]);
     }
-    window.extend([action(Action::NextTab), action(Action::PreviousTab)]);
-    window.extend((1..=9u8).map(|n| action(Action::SelectTab(n))));
+    window.extend([action(mac, Action::NextTab), action(mac, Action::PreviousTab)]);
+    window.extend((1..=9u8).map(|n| action(mac, Action::SelectTab(n))));
     window.extend([
         Separator,
-        action(Action::CycleWindows { back: false }),
-        action(Action::CycleWindows { back: true }),
-        action(Action::MoveWorkspaceToNewWindow),
-        action(Action::MergeAllWindows),
+        action(mac, Action::CycleWindows { back: false }),
+        action(mac, Action::CycleWindows { back: true }),
+        action(mac, Action::MoveWorkspaceToNewWindow),
+        action(mac, Action::MergeAllWindows),
         Separator,
-        action(Action::DetachPane),
-        action(Action::AttachPane),
-        action(Action::ToggleQuickTerminal),
+        action(mac, Action::DetachPane),
+        action(mac, Action::AttachPane),
+        action(mac, Action::ToggleQuickTerminal),
     ]);
     if mac {
         window.extend([Separator, Native(NativeItem::BringAllToFront)]);
     }
 
     // The welcome tour (`chrome::onboarding`) replays the first-launch tour.
-    let mut help = vec![titled("Show Welcome Tour", Action::Welcome { splash: false })];
+    let mut help = vec![titled(mac, "Show Welcome Tour", Action::Welcome { splash: false })];
+    help.push(action(mac, Action::ToggleCheatsheet));
     help.push(command("Boo Documentation", MenuCommand::OpenUrl(DOCS_URL), None));
 
     vec![
@@ -419,6 +458,15 @@ impl MenuBar {
         let _ = actions;
     }
 
+    /// Re-reads the shortcuts of the app action items from the keymap, after
+    /// the settings changed them.
+    pub fn refresh_shortcuts(&mut self) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(native) = &self.native {
+            native.refresh_shortcuts();
+        }
+    }
+
     pub fn native(&self) -> bool {
         #[cfg(any(target_os = "macos", windows))]
         {
@@ -454,6 +502,9 @@ pub(in crate::native) mod native {
         actions: Vec<(Action, MenuItem, bool)>,
         /// Items of [`super::CHECKED`] actions, with whether each shows its checkmark.
         checks: Vec<(Action, CheckMenuItem, bool)>,
+        /// Every item that can hold a shortcut, with its menu and entry index in
+        /// [`menus`], to re-set the accelerators when the keymap changes.
+        shortcut_items: Vec<(MenuItem, usize, usize)>,
     }
 
     impl Installed {
@@ -491,6 +542,29 @@ pub(in crate::native) mod native {
             }
         }
 
+        /// Sets each item's accelerator from the keymap now in force.
+        pub fn refresh_shortcuts(&self) {
+            let mac = cfg!(target_os = "macos");
+            let menus = menus(mac);
+            for (item, menu_index, entry_index) in &self.shortcut_items {
+                let Some(Entry::Item { command, shortcut, .. }) =
+                    menus.get(*menu_index).and_then(|m| m.entries.get(*entry_index))
+                else {
+                    continue;
+                };
+                if !matches!(command, MenuCommand::Action(_)) {
+                    continue;
+                }
+                match shortcut.as_deref() {
+                    Some(spec) => set_shortcut(item, spec, true),
+                    None => {
+                        let _ = item.set_accelerator(None::<Accelerator>);
+                        let _ = item.set_key_accelerator(None::<KeyAccelerator>);
+                    }
+                }
+            }
+        }
+
         /// Enables or disables the items that run `action`.
         pub fn set_action_enabled(&mut self, action: Action, on: bool) {
             for (_, item, enabled) in self.actions.iter_mut().filter(|(a, _, enabled)| *a == action && *enabled != on) {
@@ -507,11 +581,12 @@ pub(in crate::native) mod native {
         let mut items = Vec::new();
         let mut actions = Vec::new();
         let mut checks = Vec::new();
+        let mut shortcut_items = Vec::new();
         let mut window_menu = None;
         let mut help_menu = None;
-        for menu in menus(mac) {
+        for (menu_index, menu) in menus(mac).into_iter().enumerate() {
             let submenu = Submenu::new(menu.title, true);
-            for entry in &menu.entries {
+            for (entry_index, entry) in menu.entries.iter().enumerate() {
                 let appended = match entry {
                     Entry::Separator => submenu.append(&PredefinedMenuItem::separator()),
                     Entry::Native(item) => submenu.append(&predefined(*item)),
@@ -530,6 +605,7 @@ pub(in crate::native) mod native {
                         if let Some(spec) = shortcut.as_deref() {
                             set_shortcut(&item, spec, matches!(command, MenuCommand::Action(_)));
                         }
+                        shortcut_items.push((item.clone(), menu_index, entry_index));
                         commands.insert(item.id().clone(), command.clone());
                         let appended = submenu.append(&item);
                         match command {
@@ -589,7 +665,16 @@ pub(in crate::native) mod native {
                 return None;
             }
         }
-        Some(Installed { _menu: bar, commands, events, items, enabled: HashMap::new(), actions, checks })
+        Some(Installed {
+            _menu: bar,
+            commands,
+            events,
+            items,
+            enabled: HashMap::new(),
+            actions,
+            checks,
+            shortcut_items,
+        })
     }
 
     fn predefined(item: NativeItem) -> PredefinedMenuItem {
@@ -646,29 +731,16 @@ enum Accel {
 }
 
 /// The accelerator for `spec`. Primary is Cmd on macOS; elsewhere app actions
-/// take Ctrl+Shift (`keys::shortcut`), except the workspace digits (Ctrl).
+/// take Ctrl+Shift (`keys::shortcut`); specs that name Ctrl (the workspace digits) keep plain Ctrl.
 #[cfg(any(target_os = "macos", windows))]
 fn accelerator(spec: &str, mac: bool, app_action: bool) -> Option<Accel> {
     use eframe::egui::Key;
     use muda::accelerator::{Code, Modifiers};
     let shortcut = boo_plugin::Shortcut::parse(spec)?;
-    let digit = matches!(
-        shortcut.key,
-        Key::Num0
-            | Key::Num1
-            | Key::Num2
-            | Key::Num3
-            | Key::Num4
-            | Key::Num5
-            | Key::Num6
-            | Key::Num7
-            | Key::Num8
-            | Key::Num9
-    );
     let mut mods = Modifiers::empty();
     if shortcut.primary {
         mods |= if mac { Modifiers::META } else { Modifiers::CONTROL };
-        if !mac && app_action && !digit {
+        if !mac && app_action {
             mods |= Modifiers::SHIFT;
         }
     }
@@ -882,7 +954,7 @@ mod tests {
         for (_, _, shortcut) in items(&menus(true)) {
             let Some(spec) = shortcut else { continue };
             let s = boo_plugin::Shortcut::parse(spec).unwrap();
-            assert!(!(s.primary && !s.shift && !s.alt && field.contains(&s.key)), "{spec}");
+            assert!(!(s.primary && !s.shift && !s.alt && !s.ctrl && field.contains(&s.key)), "{spec}");
         }
     }
 
@@ -901,7 +973,7 @@ mod tests {
             accelerator("Primary+T", false, true),
             Some(Accel::Physical(Modifiers::CONTROL | Modifiers::SHIFT, Code::KeyT))
         );
-        assert_eq!(accelerator("Primary+3", false, true), Some(Accel::Physical(Modifiers::CONTROL, Code::Digit3)));
+        assert_eq!(accelerator("Ctrl+3", false, true), Some(Accel::Physical(Modifiers::CONTROL, Code::Digit3)));
         assert_eq!(accelerator("Primary+Plus", true, true), Some(Accel::Logical(Modifiers::META, "+")));
     }
 }

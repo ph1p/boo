@@ -1,18 +1,21 @@
 //! Event emission, as `BooSocketServer+Events.swift`: one helper per event,
 //! the same data keys. Events before the server is attached are dropped.
 
+use crate::hooks::Hooks;
 use boo_core::remote::RemoteSessionType;
 use boo_core::Id;
 use boo_ipc::server::EventSink;
 use boo_ipc::Message;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// Sends events to subscribed socket clients once [`Events::attach`] has run.
 #[derive(Default)]
 pub struct Events {
     sink: OnceLock<EventSink>,
+    hooks: OnceLock<Hooks>,
 }
 
 impl Events {
@@ -29,7 +32,16 @@ impl Events {
         self.sink.get().is_some()
     }
 
+    /// Runs the scripts in `dir` (`~/.boo/hooks`) on every event, attached
+    /// or not; later calls are ignored.
+    pub fn enable_hooks(&self, dir: impl Into<PathBuf>) {
+        let _ = self.hooks.set(Hooks::new(dir));
+    }
+
     pub fn emit(&self, name: &str, data: Message) {
+        if let Some(hooks) = self.hooks.get() {
+            hooks.dispatch(name, &data);
+        }
         if let Some(sink) = self.sink.get() {
             sink.emit(name, data);
         }

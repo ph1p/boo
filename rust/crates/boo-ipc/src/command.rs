@@ -70,6 +70,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
     "discard_task",
     "run_recipe",
     "list_recipes",
+    "list_shortcuts",
 ];
 
 /// Browser commands (`OrchestratorGate.browserCommands`), also forwarded.

@@ -184,6 +184,25 @@ fn socket_event_lowercase_tab_id_and_pane_id_resolve() {
     assert_eq!(host.signals.len(), 1, "a finished agent not looked at is signalled");
 }
 
+/// A shell that outlived a restart reports its first run's tab id: the pane id
+/// still finds its tab, so the agent is listed instead of dropped.
+#[test]
+fn a_stale_tab_id_falls_back_to_the_pane() {
+    let mut host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = host.tab();
+    let pane = host.open[&tab].pane_id;
+    let json = object(json!({ "event": "prompt", "tab_id": Id::new().to_string(), "pane_id": pane.to_string() }));
+    assert_eq!(inbox.handle_socket_event(&json, &mut host)["state"], json!("working"));
+    assert_eq!(inbox.items[&tab].state, State::Working);
+    // A live tab id still wins over the pane.
+    let other = host.tab();
+    let json = object(json!({ "event": "stop", "tab_id": other.to_string(), "pane_id": pane.to_string() }));
+    inbox.handle_socket_event(&json, &mut host);
+    assert_eq!(inbox.items[&other].state, State::Done);
+    assert_eq!(inbox.items[&tab].state, State::Working);
+}
+
 #[test]
 fn orchestrator_events_stay_out_of_the_agent_list() {
     let mut host = FakeHost::new();
@@ -325,6 +344,23 @@ fn presence_follows_the_agent_process() {
     assert_eq!(inbox.presence(tab, &host), Presence::Gone);
     host.foreground.remove(&tab);
     assert_eq!(inbox.presence(tab, &host), Presence::Foreground, "a closed terminal is not judged");
+}
+
+#[test]
+fn remote_presence_follows_the_shell_prompt() {
+    let mut host = FakeHost::new();
+    host.remote = true;
+    let mut inbox = AgentInbox::new();
+    let tab = Id::new();
+    apply(&mut inbox, &host, tab, Event::new("prompt"));
+    assert_eq!(inbox.items[&tab].pid, None, "a remote pid is never kept");
+    assert_eq!(inbox.presence(tab, &host), Presence::Foreground, "unknown counts as present");
+    host.at_shell = Some(false);
+    assert_eq!(inbox.presence(tab, &host), Presence::Foreground);
+    host.at_shell = Some(true);
+    assert_eq!(inbox.presence(tab, &host), Presence::Gone);
+    host.remote = false;
+    assert_eq!(inbox.presence(tab, &host), Presence::Foreground, "a local tab without a pid is not judged");
 }
 
 // MARK: - Background work
@@ -657,4 +693,55 @@ fn preview_keeps_the_end_without_trailing_blanks() {
     let screen = (1..=30).map(|n| format!("line {n}   ")).collect::<Vec<_>>().join("\n") + "\n\n   \n";
     assert_eq!(AgentInbox::preview(&screen, 3), "line 28\nline 29\nline 30");
     assert_eq!(AgentInbox::preview("\n\n", AgentInbox::PREVIEW_LINES), "");
+}
+
+#[test]
+fn terminal_status_maps_osc_7501_states() {
+    let mut host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = host.tab();
+
+    inbox.handle_terminal_status(tab, "working", Some("my-agent"), None, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Working));
+    assert_eq!(inbox.items[&tab].agent, "my-agent");
+    assert!(host.signals.is_empty());
+
+    inbox.handle_terminal_status(tab, "blocked", None, Some("pick one"), &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::NeedsInput));
+    assert_eq!(inbox.items[&tab].agent, "my-agent", "no app keeps the known agent");
+    assert_eq!(inbox.items[&tab].message.as_deref(), Some("pick one"));
+    assert_eq!(host.signals.len(), 1);
+
+    inbox.handle_terminal_status(tab, "blocked", None, None, &mut host);
+    assert_eq!(host.signals.len(), 1, "a repeat does not signal twice");
+
+    inbox.handle_terminal_status(tab, "done", None, None, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Done));
+    assert!(inbox.items[&tab].needs_attention());
+    assert_eq!(host.signals.len(), 2);
+
+    inbox.handle_terminal_status(tab, "idle", None, None, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Done));
+    assert!(!inbox.items[&tab].needs_attention(), "idle is done and seen");
+
+    inbox.handle_terminal_status(tab, "error", None, Some("boom"), &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Error));
+    assert_eq!(host.signals.len(), 3);
+
+    inbox.handle_terminal_status(tab, "bogus", None, None, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Error), "unknown states are dropped");
+
+    host.enabled = false;
+    inbox.handle_terminal_status(tab, "working", None, None, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::Error), "agents off ignores reports");
+}
+
+#[test]
+fn terminal_status_without_app_or_row_is_a_generic_agent() {
+    let mut host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = host.tab();
+    inbox.handle_terminal_status(tab, "idle", None, None, &mut host);
+    assert_eq!(inbox.items[&tab].agent, "agent");
+    assert!(!inbox.items[&tab].needs_attention());
 }

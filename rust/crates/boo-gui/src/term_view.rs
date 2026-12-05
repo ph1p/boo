@@ -78,6 +78,10 @@ impl TabView {
             Action::ClearScrollback => {
                 self.with_terminal(Terminal::clear_scrollback);
             }
+            Action::ScrollToTop => self.scroll_lines(i32::MAX / 2),
+            Action::ScrollToBottom => {
+                self.with_terminal(|t| t.scroll_to_bottom());
+            }
             Action::JumpToPrompt { back } => {
                 self.with_terminal(|t| t.scroll_to_prompt(back));
             }

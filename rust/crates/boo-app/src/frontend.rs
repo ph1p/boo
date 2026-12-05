@@ -2,7 +2,7 @@
 //! size. A GUI implements [`Frontend`] with real PTYs; [`HeadlessFrontend`]
 //! keeps only text buffers so the model and the socket API run without one.
 
-use boo_core::agents::kind::ShellSyntax;
+use boo_core::agents::kind::{AgentKind, ShellSyntax};
 use boo_core::profile::LaunchSpec;
 use boo_core::workspace::Workspace;
 use boo_core::{Id, Size};
@@ -10,6 +10,32 @@ use boo_ipc::Message;
 use boo_term::Session;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+
+/// What runs in the foreground of a tab's terminal, by name and command line.
+/// Unlike a pid this works for a terminal on another machine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForegroundProcess {
+    /// The command name (`claude`).
+    pub name: String,
+    /// The command line, arguments joined by spaces; may be empty.
+    pub cmd: String,
+    /// The pid on this machine; `None` for a remote terminal, whose pid means nothing here.
+    pub pid: Option<i32>,
+}
+
+impl ForegroundProcess {
+    /// The agent this process is: by its name, else by a program in its first
+    /// command-line words (`node /usr/lib/codex`, `env X=1 claude`).
+    pub fn agent_kind(&self) -> Option<AgentKind> {
+        if let Some(kind) = AgentKind::infer(&self.name, None) {
+            return Some(kind);
+        }
+        self.cmd.split_whitespace().take(3).find_map(|word| {
+            let base = word.rsplit('/').next().unwrap_or(word);
+            AgentKind::infer(base, None)
+        })
+    }
+}
 
 /// What a terminal reported, for [`Frontend::poll`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +66,13 @@ pub enum TerminalEvent {
     CommandEnded {
         tab: Id,
         exit_code: Option<i32>,
+    },
+    /// A program reported its agent state (OSC 7501).
+    AgentStatus {
+        tab: Id,
+        state: String,
+        app: Option<String>,
+        message: Option<String>,
     },
     /// Its program exited: the tab closes.
     Exited {
@@ -101,6 +134,22 @@ pub trait Frontend: Send {
     /// The process group in the foreground of the tab's terminal.
     fn foreground_pid(&self, _tab: Id) -> Option<i32> {
         None
+    }
+
+    /// The program in the foreground of the tab's terminal, by name; the only
+    /// foreground info a remote tab has.
+    fn foreground_process(&self, _tab: Id) -> Option<ForegroundProcess> {
+        None
+    }
+
+    /// Whether the tab's own shell holds its foreground; None when unknown.
+    fn at_shell(&self, tab: Id) -> Option<bool> {
+        Some(self.foreground_pid(tab)? == self.shell_pid(tab)?)
+    }
+
+    /// Whether the tab's terminal runs on another machine.
+    fn is_remote(&self, _tab: Id) -> bool {
+        false
     }
 
     /// The shell (or program) the tab's terminal started.

@@ -66,6 +66,16 @@ impl BooPaths {
         self.config_dir().join("run")
     }
 
+    /// `~/.boo/hooks/`: user scripts run on events (see `hooks`).
+    pub fn hooks_dir(&self) -> PathBuf {
+        self.config_dir().join("hooks")
+    }
+
+    /// `~/.boo/AGENTS.md`: how an agent edits Boo's configuration.
+    pub fn agents_doc_file(&self) -> PathBuf {
+        self.config_dir().join("AGENTS.md")
+    }
+
     /// `~/.boo/recipes/`: saved workspace layouts (`*.json`).
     pub fn recipes_dir(&self) -> PathBuf {
         self.config_dir().join("recipes")
@@ -96,6 +106,8 @@ mod tests {
         assert_eq!(paths.settings_file(), PathBuf::from("/home/me/.boo/settings.json"));
         assert_eq!(paths.profiles_file(), PathBuf::from("/home/me/.boo/profiles.json"));
         assert_eq!(paths.rules_file(), PathBuf::from("/home/me/.boo/rules.json"));
+        assert_eq!(paths.hooks_dir(), PathBuf::from("/home/me/.boo/hooks"));
+        assert_eq!(paths.agents_doc_file(), PathBuf::from("/home/me/.boo/AGENTS.md"));
         assert_eq!(paths.recipes_dir(), PathBuf::from("/home/me/.boo/recipes"));
         assert_eq!(paths.worktrees_dir(), PathBuf::from("/home/me/.boo/worktrees"));
         assert_eq!(paths.recordings_dir(), PathBuf::from("/home/me/.boo/recordings"));

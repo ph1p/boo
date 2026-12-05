@@ -153,6 +153,16 @@ impl Registry {
         Some(title)
     }
 
+    /// Draws plugin `id`'s pinned header; `false` if it is not loaded.
+    pub fn show_sidebar_header(&mut self, id: &str, ui: &mut egui::Ui, frame: &mut Frame) -> bool {
+        let Some(plugin) = self.plugins.iter_mut().find(|p| p.manifest().id == id) else {
+            return false;
+        };
+        let mut cx = frame.cx(plugin.manifest().id);
+        plugin.sidebar_header(ui, &mut cx);
+        true
+    }
+
     /// The status items of every active, available plugin, sorted per side.
     pub fn status_items(&mut self, frame: &mut Frame) -> Vec<StatusItem> {
         let mut items = Vec::new();

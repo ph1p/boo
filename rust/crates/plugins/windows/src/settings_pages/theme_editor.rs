@@ -5,7 +5,7 @@ use boo_plugin::egui::{vec2, Color32, Sense, Ui};
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::serde_json::{json, Map, Value};
 use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type};
-use boo_plugin::{Host, Theme, ThemePreview};
+use boo_plugin::{FilePick, Host, Theme, ThemePreview};
 
 use super::{button_bar, text_field, unique_name, FIELD_WIDTH};
 use crate::{form, theme_cards, themes};
@@ -195,6 +195,17 @@ pub fn saved(list: &[Value], draft: &Draft) -> Result<Vec<Value>, String> {
     Ok(list)
 }
 
+/// `list` with the theme `entry` added: a `customThemesV2` entry as the
+/// host's `import_theme` reads it from a file. A name already taken gets a
+/// number. Returns the list and the name it was stored under.
+pub fn imported(list: &[Value], entry: &Value) -> Result<(Vec<Value>, String), String> {
+    let mut draft = Draft::from_json(entry).ok_or("The theme could not be read.")?;
+    draft.original = None;
+    draft.name = free_name(list, draft.name.trim());
+    let name = draft.name.clone();
+    Ok((saved(list, &draft)?, name))
+}
+
 /// A name no built-in or custom theme has.
 pub fn free_name(list: &[Value], name: &str) -> String {
     unique_name(name, |n| {
@@ -220,6 +231,10 @@ pub struct Editor {
     draft: Option<Draft>,
     deleting: Option<String>,
     error: Option<String>,
+    /// Search box of the Ghostty catalog, the query `catalog_hits` answers.
+    catalog_query: String,
+    catalog_asked: String,
+    catalog_hits: Vec<String>,
 }
 
 fn custom(host: &dyn Host) -> Vec<Value> {
@@ -258,6 +273,36 @@ impl Editor {
                 }
             }
             Action::Delete(name) => self.deleting = Some(name),
+        }
+    }
+
+    /// Asks for a theme file (iTerm2 `.itermcolors` or a Ghostty theme, which
+    /// has no extension) and adds it to `customThemesV2`.
+    pub fn import(&mut self, host: &mut dyn Host) {
+        self.error = None;
+        let Some(path) = host.pick_path(FilePick::file("Import Theme")) else { return };
+        self.import_arg(host, json!({ "path": path.to_string_lossy() }));
+    }
+
+    /// Adds the bundled Ghostty theme called `name`.
+    pub fn import_named(&mut self, host: &mut dyn Host, name: &str) {
+        self.error = None;
+        self.import_arg(host, json!({ "name": name }));
+    }
+
+    fn import_arg(&mut self, host: &mut dyn Host, args: Value) {
+        let reply = host.control("import_theme", args);
+        let result = match (reply.get("ok").and_then(Value::as_bool), reply.get("theme")) {
+            (Some(false), _) => Err(reply.get("error").and_then(Value::as_str).unwrap_or("Import failed.").to_string()),
+            (_, Some(entry)) => imported(&custom(host), entry),
+            _ => Err("Boo could not import this file.".to_string()),
+        };
+        match result {
+            Ok((list, name)) => {
+                host.set_app_setting("customThemesV2", Value::Array(list));
+                host.toast(&format!("Imported \u{201c}{name}\u{201d}."));
+            }
+            Err(error) => self.error = Some(error),
         }
     }
 
@@ -300,6 +345,8 @@ impl Editor {
         let mut chosen = None;
         let mut confirmed = None;
         let mut create = false;
+        let mut import = false;
+        let mut catalog_pick: Option<String> = None;
         form::group(ui, theme, "Custom Themes", |g| {
             if list.is_empty() {
                 g.note("Themes you make or import show up here.");
@@ -326,12 +373,48 @@ impl Editor {
                     chosen = Some(name.to_string());
                 }
             }
+            g.block(|ui| {
+                form::search(ui, theme, &mut self.catalog_query, "Search Ghostty themes by name");
+            });
+            let query = self.catalog_query.trim().to_string();
+            if query != self.catalog_asked {
+                self.catalog_hits = if query.is_empty() {
+                    Vec::new()
+                } else {
+                    let reply = host.control("search_themes", json!({ "query": query }));
+                    reply
+                        .get("themes")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default()
+                };
+                self.catalog_asked = query.clone();
+            }
+            for hit in &self.catalog_hits {
+                if g.item(Some(Icon::Palette), hit, "Add", false).clicked() {
+                    catalog_pick = Some(hit.clone());
+                }
+            }
             button_bar(g, |ui| {
                 if ui.add(Button::secondary("New Theme\u{2026}").size(ButtonSize::Sm).icon(Icon::Plus)).clicked() {
                     create = true;
                 }
+                if ui.add(Button::secondary("Import\u{2026}").size(ButtonSize::Sm)).clicked() {
+                    import = true;
+                }
             });
+            if self.draft.is_none() {
+                if let Some(error) = &self.error {
+                    g.block(|ui| ui.label(form::SECONDARY.rich(error.as_str()).color(theme.error)));
+                }
+            }
         });
+        if let Some(name) = catalog_pick {
+            self.import_named(host, &name);
+        }
+        if import {
+            self.import(host);
+        }
         match confirmed {
             Some(Some(name)) => self.delete(host, &name),
             Some(None) => self.deleting = None,
@@ -437,6 +520,16 @@ mod tests {
         let mut draft = Draft::from_preview(name.into(), &ThemePreview::fallback(true));
         draft.accent = Some([1, 2, 3]);
         draft.to_json()
+    }
+
+    #[test]
+    fn imports_add_a_theme_and_rename_clashes() {
+        let (list, name) = imported(&[], &stored("Dracula")).unwrap();
+        assert_eq!((list.len(), name.as_str()), (1, "Dracula"));
+        let (list, name) = imported(&list, &stored("Dracula")).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_ne!(name, "Dracula");
+        assert!(imported(&list, &json!({"name": "x"})).is_err());
     }
 
     #[test]

@@ -246,8 +246,8 @@ fn core_tools() -> Vec<Value> {
             "description": "Opens a terminal pane beside yours (or beside pane_id) and optionally runs a command in it, e.g. a dev server, test watcher or `tail -f`. Focus stays where it is unless focus is true. Returns the new pane_id; read its output with read_pane.",
             "inputSchema": object(json!({
                 "direction": {
-                    "type": "string", "enum": ["right", "down", "left", "up"],
-                    "description": "Side of the existing pane the new one opens on (default right)"
+                    "type": "string", "enum": ["right", "down", "left", "up", "auto"],
+                    "description": "Side of the existing pane the new one opens on (default right); auto splits its longer edge"
                 },
                 "command": {"type": "string", "description": "Shell command to run in the new pane"},
                 "cwd": {"type": "string", "description": "Working directory (default: yours)"},

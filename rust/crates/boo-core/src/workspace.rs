@@ -6,7 +6,7 @@
 //! new-tab cwd mode, the global sidebar position) is passed in here.
 
 use crate::pane::{Pane, TerminalProgress, WorkspaceColor};
-use crate::{path, Id, PaneDirection, Slot, SplitDirection, SplitTree};
+use crate::{path, Id, PaneDirection, Rect, Size, Slot, SplitDirection, SplitTree};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -375,6 +375,67 @@ pub mod groups {
 
 // MARK: - Workspace
 
+/// Where a floating pane sits over the layout, as fractions (0 to 1) of the
+/// pane area, so it follows a window resize.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl FloatRect {
+    /// Smallest side, as a fraction of the area.
+    pub const MIN_SIDE: f64 = 0.15;
+
+    /// A 60% by 60% pane in the middle.
+    pub fn centred() -> Self {
+        Self { x: 0.2, y: 0.2, width: 0.6, height: 0.6 }
+    }
+
+    /// The rect kept inside the area and above the minimum size; a rect with
+    /// a NaN or infinite side becomes the centred one.
+    pub fn clamped(self) -> Self {
+        if ![self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) {
+            return Self::centred();
+        }
+        let width = self.width.clamp(Self::MIN_SIDE, 1.0);
+        let height = self.height.clamp(Self::MIN_SIDE, 1.0);
+        Self { x: self.x.clamp(0.0, 1.0 - width), y: self.y.clamp(0.0, 1.0 - height), width, height }
+    }
+}
+
+/// A pane floating above the layout.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloatingPane {
+    pub id: Id,
+    pub rect: FloatRect,
+    /// Where it sat in the layout, for docking it back.
+    slot: Option<Slot>,
+}
+
+impl FloatingPane {
+    /// Where it sat in the layout, for docking it back.
+    pub fn slot(&self) -> Option<&Slot> {
+        self.slot.as_ref()
+    }
+}
+
+/// A pane folded away: its sessions run, but it takes no room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinimisedPane {
+    pub id: Id,
+    slot: Option<Slot>,
+}
+
+impl MinimisedPane {
+    /// Where it sat in the layout, for restoring it.
+    pub fn slot(&self) -> Option<&Slot> {
+        self.slot.as_ref()
+    }
+}
+
 /// Most-recently-focused panes kept per workspace.
 const FOCUS_HISTORY_LIMIT: usize = 32;
 
@@ -400,6 +461,11 @@ pub struct Workspace {
     active_pane_id: Id,
     /// Oldest first, newest last; no duplicates.
     focus_history: Vec<Id>,
+    /// Panes taken out of the layout and shown above it. Last is on top.
+    /// Runtime only.
+    floating: Vec<FloatingPane>,
+    /// Panes taken out of the layout and folded away. Runtime only.
+    minimised: Vec<MinimisedPane>,
 }
 
 impl Workspace {
@@ -434,6 +500,8 @@ impl Workspace {
             panes: HashMap::new(),
             active_pane_id,
             focus_history: Vec::new(),
+            floating: Vec::new(),
+            minimised: Vec::new(),
         }
     }
 
@@ -528,6 +596,38 @@ impl Workspace {
         true
     }
 
+    /// Adds a pre-built pane as a floating one (restore), above those added
+    /// before; false when its id is already a leaf or pane. The rect is clamped.
+    pub fn restore_floating(&mut self, pane: Pane, rect: FloatRect) -> bool {
+        self.restore_floating_at(pane, rect, None)
+    }
+
+    /// `restore_floating` that also remembers the layout slot for docking.
+    pub fn restore_floating_at(&mut self, pane: Pane, rect: FloatRect, slot: Option<Slot>) -> bool {
+        if self.split_tree.contains(pane.id) || self.panes.contains_key(&pane.id) {
+            return false;
+        }
+        self.floating.push(FloatingPane { id: pane.id, rect: rect.clamped(), slot });
+        self.panes.insert(pane.id, pane);
+        true
+    }
+
+    /// Adds a pre-built pane as a minimised one (restore); false when its id
+    /// is already a leaf or pane.
+    pub fn restore_minimised_pane(&mut self, pane: Pane) -> bool {
+        self.restore_minimised_pane_at(pane, None)
+    }
+
+    /// `restore_minimised_pane` that also remembers the layout slot.
+    pub fn restore_minimised_pane_at(&mut self, pane: Pane, slot: Option<Slot>) -> bool {
+        if self.split_tree.contains(pane.id) || self.panes.contains_key(&pane.id) {
+            return false;
+        }
+        self.minimised.push(MinimisedPane { id: pane.id, slot });
+        self.panes.insert(pane.id, pane);
+        true
+    }
+
     /// Working directory of the active pane's active tab; None when unknown.
     pub fn active_working_directory(&self) -> Option<&str> {
         let cwd = self.pane(self.active_pane_id)?.active_tab()?.working_directory();
@@ -548,19 +648,25 @@ impl Workspace {
         }
         let leaves = self.split_tree.leaf_ids();
         let leaf_set: HashSet<Id> = leaves.iter().copied().collect();
+        // Floating and minimised panes belong to the workspace without a leaf.
+        let mut keep = leaf_set.clone();
+        keep.extend(self.floating.iter().map(|f| f.id).chain(self.minimised.iter().map(|m| m.id)));
         self.panes.retain(|id, pane| {
-            if !leaf_set.contains(id) {
+            if !keep.contains(id) {
                 pane.stop_all();
             }
-            leaf_set.contains(id)
+            keep.contains(id)
         });
+        let panes = &self.panes;
+        self.floating.retain(|f| panes.contains_key(&f.id));
+        self.minimised.retain(|m| panes.contains_key(&m.id));
         for leaf in &leaves {
             let pane = self.panes.entry(*leaf).or_insert_with(|| Pane::new(*leaf));
             if pane.tabs().is_empty() {
                 pane.add_tab(&self.folder_path, None);
             }
         }
-        if !leaf_set.contains(&self.active_pane_id) {
+        if !leaf_set.contains(&self.active_pane_id) && !self.is_floating(self.active_pane_id) {
             if let Some(first) = leaves.first() {
                 self.set_active_pane_id(*first);
             }
@@ -582,6 +688,12 @@ impl Workspace {
             })
             .collect();
         let active = mapping.get(&self.active_pane_id).copied().unwrap_or(self.active_pane_id);
+        for floating in &mut self.floating {
+            floating.id = mapping.get(&floating.id).copied().unwrap_or(floating.id);
+        }
+        for minimised in &mut self.minimised {
+            minimised.id = mapping.get(&minimised.id).copied().unwrap_or(minimised.id);
+        }
         self.set_active_pane_id(active);
         let mut history: Vec<Id> = Vec::new();
         for id in &self.focus_history {
@@ -591,6 +703,246 @@ impl Workspace {
             }
         }
         self.focus_history = history;
+    }
+
+    // MARK: - Floating and minimised panes
+
+    /// Floating panes, bottom first.
+    pub fn floating_panes(&self) -> &[FloatingPane] {
+        &self.floating
+    }
+
+    /// Minimised panes in the order they were folded away.
+    pub fn minimised_panes(&self) -> &[MinimisedPane] {
+        &self.minimised
+    }
+
+    pub fn is_floating(&self, id: Id) -> bool {
+        self.floating.iter().any(|f| f.id == id)
+    }
+
+    pub fn is_minimised(&self, id: Id) -> bool {
+        self.minimised.iter().any(|m| m.id == id)
+    }
+
+    /// Ids of the floating then the minimised panes.
+    pub fn out_of_layout_ids(&self) -> Vec<Id> {
+        self.floating.iter().map(|f| f.id).chain(self.minimised.iter().map(|m| m.id)).collect()
+    }
+
+    /// Whether `id` is out of the layout (floating or minimised).
+    pub fn is_out_of_layout(&self, id: Id) -> bool {
+        self.is_floating(id) || self.is_minimised(id)
+    }
+
+    /// Whether `pane` may be removed: it is not the last tiled pane (a
+    /// floating or minimised pane always may).
+    pub fn can_close_pane(&self, pane: Id) -> bool {
+        self.split_tree.leaf_count() > 1 || self.is_out_of_layout(pane)
+    }
+
+    /// Whether `id` shows: a leaf of the layout or a floating pane.
+    fn is_visible(&self, id: Id) -> bool {
+        self.split_tree.contains(id) || self.is_floating(id)
+    }
+
+    /// Takes a tiled pane out of the layout, returning where it sat; None
+    /// for the last tiled pane, a tmux layout or a pane not in the layout.
+    /// Focus moves to the pane focused before it, else its sibling.
+    fn take_out(&mut self, id: Id) -> Option<Option<Slot>> {
+        if self.tmux_window_id.is_some() || self.split_tree.leaf_count() < 2 || !self.split_tree.contains(id) {
+            return None;
+        }
+        let slot = self.split_tree.slot(id);
+        let sibling = self.split_tree.sibling_leaf_id(id);
+        let tree = self.split_tree.removing(id)?;
+        self.zoomed_pane_id = None;
+        self.set_split_tree(tree);
+        self.focus_history.retain(|pane| *pane != id);
+        if self.active_pane_id == id {
+            self.refocus(sibling);
+        }
+        Some(slot)
+    }
+
+    /// Focuses the most recently focused visible pane, else `fallback`, else
+    /// the first leaf.
+    fn refocus(&mut self, fallback: Option<Id>) {
+        let from_history = self.focus_history.iter().rev().find(|id| self.is_visible(**id)).copied();
+        let next = from_history
+            .or(fallback.filter(|id| self.is_visible(*id)))
+            .or_else(|| self.split_tree.leaf_ids().first().copied());
+        if let Some(next) = next {
+            self.set_active_pane_id(next);
+        }
+    }
+
+    /// Folds a pane away; false for the last tiled pane, a tmux layout or a
+    /// pane not in the layout.
+    pub fn minimise_pane(&mut self, id: Id) -> bool {
+        let Some(slot) = self.take_out(id) else { return false };
+        self.minimised.push(MinimisedPane { id, slot });
+        true
+    }
+
+    /// Puts a minimised pane back where it was and focuses it.
+    pub fn restore_minimised(&mut self, id: Id) -> bool {
+        let Some(position) = self.minimised.iter().position(|m| m.id == id) else { return false };
+        let slot = self.minimised.remove(position).slot;
+        self.put_back(id, slot);
+        true
+    }
+
+    /// Restores every minimised pane; returns how many came back.
+    pub fn restore_all_minimised(&mut self) -> usize {
+        let ids: Vec<Id> = self.minimised.iter().map(|m| m.id).collect();
+        for id in &ids {
+            self.restore_minimised(*id);
+        }
+        ids.len()
+    }
+
+    /// Lifts a tiled pane out of the layout into a floating one in the middle
+    /// of the area (each new one a little lower and further right); false when
+    /// `minimise_pane` would refuse. The pane keeps or takes the focus.
+    pub fn float_pane(&mut self, id: Id) -> bool {
+        let Some(slot) = self.take_out(id) else { return false };
+        let step = 0.04 * (self.floating.len() % 5) as f64;
+        let centred = FloatRect::centred();
+        let rect = FloatRect { x: centred.x + step, y: centred.y + step, ..centred }.clamped();
+        self.floating.push(FloatingPane { id, rect, slot });
+        self.set_active_pane_id(id);
+        true
+    }
+
+    /// Puts a floating pane back in the layout, at its old place or else
+    /// beside the focused pane, and focuses it.
+    pub fn dock_pane(&mut self, id: Id) -> bool {
+        let Some(position) = self.floating.iter().position(|f| f.id == id) else { return false };
+        let slot = self.floating.remove(position).slot;
+        self.put_back(id, slot);
+        true
+    }
+
+    fn put_back(&mut self, id: Id, slot: Option<Slot>) {
+        // A slot whose siblings are all gone (closed, or restored from a file) docks beside the focused pane.
+        let slot = slot.filter(|slot| slot.sibling_leaves.iter().any(|leaf| self.split_tree.contains(*leaf)));
+        let slot = slot.unwrap_or_else(|| {
+            let anchor = if self.split_tree.contains(self.active_pane_id) {
+                self.active_pane_id
+            } else {
+                self.split_tree.leaf_ids().first().copied().unwrap_or(id)
+            };
+            Slot { sibling_leaves: vec![anchor], direction: SplitDirection::Horizontal, ratio: 0.5, is_first: false }
+        });
+        let tree = self.split_tree.inserting(id, &slot);
+        self.set_split_tree(tree);
+        self.set_active_pane_id(id);
+    }
+
+    /// Moves or resizes a floating pane; the rect is clamped into the area.
+    pub fn set_floating_rect(&mut self, id: Id, rect: FloatRect) {
+        if let Some(floating) = self.floating.iter_mut().find(|f| f.id == id) {
+            floating.rect = rect.clamped();
+        }
+    }
+
+    /// The pane next to `from` in `direction`, tiled or floating, found by
+    /// geometry in an area of `size`; minimised panes never count. A pane
+    /// counts when its centre lies beyond the source's and it overlaps the
+    /// source across the direction. The nearest wins; among equals the one
+    /// level with the source's centre, then the longest shared edge. Floating
+    /// panes are left out while a pane is zoomed.
+    pub fn neighbor_in(&self, from: Id, direction: PaneDirection, size: Size) -> Option<Id> {
+        const EPSILON: f64 = 0.5;
+        let mut frames = self.displayed_tree().leaf_frames(Rect::new(0.0, 0.0, size.width, size.height));
+        if self.zoomed_pane_id.is_none() {
+            frames.extend(self.floating.iter().map(|floating| {
+                let rect = floating.rect;
+                (
+                    floating.id,
+                    Rect::new(
+                        rect.x * size.width,
+                        rect.y * size.height,
+                        rect.width * size.width,
+                        rect.height * size.height,
+                    ),
+                )
+            }));
+        }
+        let source = frames.iter().find(|(id, _)| *id == from)?.1;
+        let horizontal = matches!(direction, PaneDirection::Left | PaneDirection::Right);
+        let forward = matches!(direction, PaneDirection::Right | PaneDirection::Down);
+        // (start, end, middle) along the movement axis, then across it.
+        let along = |rect: &Rect| {
+            if horizontal {
+                (rect.x, rect.max_x(), rect.mid_x())
+            } else {
+                (rect.y, rect.max_y(), rect.mid_y())
+            }
+        };
+        let across = |rect: &Rect| {
+            if horizontal {
+                (rect.y, rect.max_y(), rect.mid_y())
+            } else {
+                (rect.x, rect.max_x(), rect.mid_x())
+            }
+        };
+        let (_, source_end, source_mid) = along(&source);
+        let (source_start, _, _) = along(&source);
+        let (cross_start, cross_end, cross_mid) = across(&source);
+        let mut best: Option<(Id, f64, bool, f64)> = None;
+        for (id, frame) in frames.iter().filter(|(id, _)| *id != from) {
+            let (start, end, mid) = along(frame);
+            let beyond = if forward { mid > source_mid } else { mid < source_mid };
+            let gap = if forward { (start - source_end).max(0.0) } else { (source_start - end).max(0.0) };
+            let (frame_start, frame_end, _) = across(frame);
+            let overlap = frame_end.min(cross_end) - frame_start.max(cross_start);
+            if !beyond || overlap <= EPSILON {
+                continue;
+            }
+            let centred = frame_start <= cross_mid && cross_mid <= frame_end;
+            if let Some((_, best_gap, best_centred, best_overlap)) = best {
+                if gap > best_gap + EPSILON {
+                    continue;
+                }
+                if (gap - best_gap).abs() <= EPSILON {
+                    if best_centred && !centred {
+                        continue;
+                    }
+                    if best_centred == centred && best_overlap >= overlap {
+                        continue;
+                    }
+                }
+            }
+            best = Some((*id, gap, centred, overlap));
+        }
+        best.map(|(id, _, _, _)| id)
+    }
+
+    /// Moves a floating pane above the others.
+    pub fn raise_floating(&mut self, id: Id) {
+        if let Some(position) = self.floating.iter().position(|f| f.id == id) {
+            let floating = self.floating.remove(position);
+            self.floating.push(floating);
+        }
+    }
+
+    /// Closes a pane that is out of the layout.
+    fn close_out_of_layout(&mut self, id: Id, stopping: bool) -> Pane {
+        self.floating.retain(|f| f.id != id);
+        self.minimised.retain(|m| m.id != id);
+        let mut removed = self.panes.remove(&id);
+        if stopping {
+            if let Some(pane) = removed.as_mut() {
+                pane.stop_all();
+            }
+        }
+        self.focus_history.retain(|pane| *pane != id);
+        if self.active_pane_id == id {
+            self.refocus(None);
+        }
+        removed.unwrap_or_else(|| Pane::new(id))
     }
 
     /// Splits `pane_id`; the new pane gets one tab with an empty title. Its
@@ -660,6 +1012,9 @@ impl Workspace {
     /// close that can be undone with `restore_pane_at`. Focus moves to the
     /// most recently focused pane left, else the sibling, else the first.
     pub fn close_pane(&mut self, pane_id: Id, stopping: bool) -> Option<Pane> {
+        if self.is_out_of_layout(pane_id) {
+            return Some(self.close_out_of_layout(pane_id, stopping));
+        }
         let sibling = self.split_tree.sibling_leaf_id(pane_id);
         let tree = self.split_tree.removing(pane_id)?;
         let mut removed = self.panes.remove(&pane_id);
@@ -723,6 +1078,8 @@ impl Workspace {
             pane.stop_all();
         }
         self.panes.clear();
+        self.floating.clear();
+        self.minimised.clear();
     }
 }
 
@@ -733,7 +1090,8 @@ pub fn ensure_unique_pane_ids(workspaces: &mut [Workspace]) {
     for workspace in workspaces.iter_mut() {
         workspace.normalize_pane_state();
         let mut mapping: HashMap<Id, Id> = HashMap::new();
-        for id in workspace.split_tree.leaf_ids() {
+        let ids: Vec<Id> = workspace.split_tree.leaf_ids().into_iter().chain(workspace.out_of_layout_ids()).collect();
+        for id in ids {
             if seen.contains(&id) {
                 let mut replacement = Id::new();
                 while seen.contains(&replacement) || mapping.values().any(|used| *used == replacement) {
@@ -744,9 +1102,13 @@ pub fn ensure_unique_pane_ids(workspaces: &mut [Workspace]) {
         }
         workspace.remap_pane_ids(&mapping);
         workspace.normalize_pane_state();
-        seen.extend(workspace.split_tree.leaf_ids());
+        let all: Vec<Id> = workspace.split_tree.leaf_ids().into_iter().chain(workspace.out_of_layout_ids()).collect();
+        seen.extend(all);
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod floating_tests;

@@ -47,7 +47,11 @@ fn parse_args() -> Result<Args, String> {
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--socket" => args.socket = Some(iter.next().ok_or("--socket needs a path")?.into()),
+            // Absolute: terminals get it as `BOO_SOCK`, and agent hooks run elsewhere.
+            "--socket" => {
+                let path = iter.next().ok_or("--socket needs a path")?;
+                args.socket = Some(std::path::absolute(&path).map_err(|e| format!("--socket {path}: {e}"))?);
+            }
             "--session" => args.session = Some(iter.next().ok_or("--session needs a path")?.into()),
             "--save" => args.save = true,
             "--pty" => args.pty = true,
@@ -94,6 +98,8 @@ fn main() -> ExitCode {
     while !STOP.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(100));
     }
+    #[cfg(unix)]
+    boo_app::remote_hosts::shutdown_all();
     server.stop();
     if args.save {
         if let Err(error) = handler.save() {

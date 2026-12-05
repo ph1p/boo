@@ -13,7 +13,7 @@ use boo_core::orchestrator_events::wait_arguments;
 use boo_core::settings::{CursorStyle, SidebarDensity, SidebarPosition, TmuxMode as SettingsTmuxMode};
 use boo_ipc::command::Command;
 use boo_ipc::server::{ok_reply, ClientId, EventSink, Handler, Responder};
-use boo_ipc::Message;
+use boo_ipc::{Message, MessageExt};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 /// How often dead registered processes are dropped (Swift's `statusSweepTimer`).
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How often each terminal's foreground process is read.
+pub const PROCESS_INTERVAL: Duration = Duration::from_secs(1);
 
 /// How often terminal reports are read and the agent timers checked.
 pub const TICK_INTERVAL: Duration = Duration::from_millis(200);
@@ -42,11 +45,17 @@ struct Core {
     agents: AgentRuntime,
     rules: RulesRuntime,
     waiters: Vec<Waiter>,
+    /// When foreground processes were last read ([`PROCESS_INTERVAL`]).
+    processes_read: Instant,
 }
 
 impl Core {
     /// One control command: an agent command, a task command, else the model's.
     fn control(&mut self, events: &Events, cmd: &str, message: &Message) -> Message {
+        // A hook the shell fires after a reattach still carries the BOO_TAB_ID it started with,
+        // which may name another tab now; the token is the terminal id and stays true.
+        let by_token = if cmd == "agent_event" { self.tab_by_token(message) } else { None };
+        let message = by_token.as_ref().unwrap_or(message);
         let frontend = self.frontend.as_mut();
         let reply = match self.agents.dispatch(&mut self.state, frontend, events, cmd, message) {
             Some(reply) => reply,
@@ -66,6 +75,15 @@ impl Core {
         self.agents.settle(&mut self.state, self.frontend.as_mut(), events);
         self.resolve_waiters();
         reply
+    }
+
+    /// `message` with `tab_id` set to the tab whose terminal has the message's `token`; `None`
+    /// when it has no token or no terminal knows it.
+    fn tab_by_token(&self, message: &Message) -> Option<Message> {
+        let tab = self.frontend.tab_for_token(message.str("token")?)?;
+        let mut fixed = message.clone();
+        fixed.insert("tab_id".into(), json!(tab.to_string()));
+        Some(fixed)
     }
 
     /// Answers the waits that have events now or whose deadline passed.
@@ -99,7 +117,14 @@ impl AppHandler {
         control::sync_terminals(&mut state, frontend.as_mut());
         let agents = AgentRuntime::new(&state);
         Arc::new_cyclic(|this| Self {
-            core: Mutex::new(Core { state, frontend, agents, rules: RulesRuntime::new(), waiters: Vec::new() }),
+            core: Mutex::new(Core {
+                state,
+                frontend,
+                agents,
+                rules: RulesRuntime::new(),
+                waiters: Vec::new(),
+                processes_read: Instant::now(),
+            }),
             this: this.clone(),
             events: Events::new(),
             sweeping: AtomicBool::new(false),
@@ -170,6 +195,12 @@ impl AppHandler {
             let core = &mut *self.core();
             let changed = core.agents.tick(&mut core.state, core.frontend.as_mut(), &self.events);
             let changed = core.rules.tick(&mut core.state, core.frontend.as_mut()) || changed;
+            let changed = if core.processes_read.elapsed() >= PROCESS_INTERVAL {
+                core.processes_read = Instant::now();
+                core.state.report_processes(core.frontend.as_ref(), &self.events) || changed
+            } else {
+                changed
+            };
             core.resolve_waiters();
             changed
         };
@@ -238,6 +269,11 @@ impl AppHandler {
 
     /// Runs one control command, as the socket would.
     pub fn control(&self, cmd: &str, message: &Message) -> Message {
+        // Host commands wait on ssh: never under the core lock.
+        #[cfg(unix)]
+        if let Some(reply) = crate::remote_hosts::command(cmd, message) {
+            return reply;
+        }
         self.core().control(&self.events, cmd, message)
     }
 
@@ -293,6 +329,13 @@ impl AppHandler {
         if let Command::Control { cmd, message } = &command {
             if tasks::STAGED_COMMANDS.contains(&cmd.as_str()) {
                 reply.send(self.task_command(cmd, message));
+                return;
+            }
+        }
+        #[cfg(unix)]
+        if let Command::Control { cmd, message } = &command {
+            if let Some(answer) = crate::remote_hosts::command(cmd, message) {
+                reply.send(answer);
                 return;
             }
         }

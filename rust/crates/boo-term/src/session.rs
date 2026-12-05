@@ -6,7 +6,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::pty::{ExitStatus, Pty, PtyEvent, SpawnOptions};
+use crate::backend::{local_feeds, Backend, Feed, Feeds};
+use crate::pty::{ExitStatus, Pty, SpawnOptions};
 use crate::terminal::{TermEvent, Terminal};
 use crate::TermSize;
 
@@ -57,9 +58,10 @@ impl Shared {
     }
 }
 
-/// A running program and its emulated screen. Dropping it kills the program.
+/// A running program and its emulated screen. Dropping a local session kills
+/// the program; dropping one backed by the daemon only detaches from it.
 pub struct Session {
-    pty: Arc<Pty>,
+    backend: Arc<Backend>,
     terminal: Arc<Mutex<Terminal>>,
     shared: Arc<Shared>,
 }
@@ -76,18 +78,143 @@ impl Session {
         scrollback: usize,
         waker: impl Fn() + Send + 'static,
     ) -> io::Result<Session> {
-        let terminal = Arc::new(Mutex::new(Terminal::new(opts.size, scrollback)));
+        let size = opts.size;
         let (pty, rx) = Pty::spawn(opts)?;
-        let pty = Arc::new(pty);
+        Self::start(Backend::Local(pty), local_feeds(rx), size, None, scrollback, waker)
+    }
+
+    /// Starts `opts` as terminal `id` in the `boo-ptyd` server, which keeps it
+    /// running when this session (or the whole app) goes away.
+    #[cfg(unix)]
+    pub fn spawn_in_daemon(
+        client: &crate::DaemonClient,
+        id: &str,
+        opts: SpawnOptions,
+        scrollback: usize,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<Session> {
+        Self::spawn_in_daemon_env(client, id, opts, scrollback, true, waker)
+    }
+
+    /// [`Session::spawn_in_daemon`] for a daemon on another machine: none of
+    /// this process's environment is sent, only `opts.env` (the daemon adds
+    /// `TERM` and `COLORTERM`).
+    #[cfg(unix)]
+    pub fn spawn_in_remote_daemon(
+        client: &crate::DaemonClient,
+        id: &str,
+        opts: SpawnOptions,
+        scrollback: usize,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<Session> {
+        Self::spawn_in_daemon_env(client, id, opts, scrollback, false, waker)
+    }
+
+    #[cfg(unix)]
+    fn spawn_in_daemon_env(
+        client: &crate::DaemonClient,
+        id: &str,
+        opts: SpawnOptions,
+        scrollback: usize,
+        inherit_env: bool,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<Session> {
+        use boo_ptyd::proto::SpawnReq;
+        // Local spawns inherit our environment; the daemon has its own, so send ours.
+        let mut env: Vec<(String, String)> = if inherit_env {
+            std::env::vars().filter(|(name, _)| name != "TERM" && name != "COLORTERM").collect()
+        } else {
+            Vec::new()
+        };
+        env.extend(opts.env.iter().cloned());
+        let req = SpawnReq {
+            id: id.to_string(),
+            program: opts.program.clone().unwrap_or_else(crate::default_shell),
+            args: opts.args.clone(),
+            cwd: opts.cwd.clone(),
+            env,
+            cols: opts.size.cols.max(1),
+            rows: opts.size.rows.max(1),
+        };
+        let pid = client.spawn(&req)?;
+        let (replay, rx) = client.attach(id, 0, 0)?;
+        let backend = Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid });
+        // What the program wrote before we attached is ordinary output.
+        let feeds = crate::backend::daemon_feeds(replay, false, rx);
+        Self::start(backend, feeds, opts.size, None, scrollback, waker)
+    }
+
+    /// Reattaches to terminal `id` that is still alive in the daemon, at
+    /// `size`; its recent output rebuilds the screen. Fails when it is gone.
+    #[cfg(unix)]
+    pub fn attach_daemon(
+        client: &crate::DaemonClient,
+        id: &str,
+        size: TermSize,
+        scrollback: usize,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<Session> {
+        let entry = client
+            .list()?
+            .into_iter()
+            .find(|entry| entry.id == id && entry.alive)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "terminal is gone"))?;
+        let (replay, rx) = client.attach(id, size.cols.max(1), size.rows.max(1))?;
+        let backend =
+            Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid: entry.pid });
+        let feeds = crate::backend::daemon_feeds(replay, true, rx);
+        // The replay was written for the size the program ran at. Feeding it to an emulator of
+        // another size garbles it, so the emulator starts at the old size and is resized after.
+        let ran_at = TermSize { cols: entry.cols.max(1), rows: entry.rows.max(1) };
+        let replay_size = (ran_at != size).then_some(ran_at);
+        Self::start(backend, feeds, size, replay_size, scrollback, waker)
+    }
+
+    fn start(
+        backend: Backend,
+        feeds: Feeds,
+        size: TermSize,
+        replay_size: Option<TermSize>,
+        scrollback: usize,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<Session> {
+        let terminal = Arc::new(Mutex::new(Terminal::new(replay_size.unwrap_or(size), scrollback)));
+        let backend = Arc::new(backend);
         let shared = Arc::new(Shared::default());
 
-        let weak_pty: Weak<Pty> = Arc::downgrade(&pty);
+        let weak: Weak<Backend> = Arc::downgrade(&backend);
         let term = Arc::clone(&terminal);
         let state = Arc::clone(&shared);
+        let mut replay_size = replay_size;
         thread::Builder::new().name("boo-session".into()).spawn(move || {
-            for event in rx {
-                match event {
-                    PtyEvent::Output(bytes) => {
+            for feed in feeds {
+                match feed {
+                    Feed::Replay(bytes) => {
+                        let events = {
+                            let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
+                            term.feed(&bytes);
+                            // Now that the old screen is rebuilt, reflow it to the size we run at,
+                            // unless a resize already got there first.
+                            if let Some(ran_at) = replay_size.take() {
+                                if term.size() == ran_at {
+                                    term.resize(size);
+                                }
+                            }
+                            term.drain_events()
+                        };
+                        // Old output must not answer queries, ring bells or restart rules;
+                        // only the title and directory it set are worth keeping.
+                        let kept: Vec<TermEvent> = events
+                            .into_iter()
+                            .filter(|e| matches!(e, TermEvent::Title(_) | TermEvent::Cwd(_)))
+                            .collect();
+                        state.lock().events.extend(kept);
+                        state.changed.notify_all();
+                        if state.should_wake(true) {
+                            waker();
+                        }
+                    }
+                    Feed::Output(bytes) => {
                         if let Some(tap) = state.tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                             tap(TapEvent::Output(&bytes));
                         }
@@ -96,6 +223,12 @@ impl Session {
                         }
                         let events = {
                             let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
+                            // No replay came first (the ring was empty): nothing to reflow, just resize.
+                            if let Some(ran_at) = replay_size.take() {
+                                if term.size() == ran_at {
+                                    term.resize(size);
+                                }
+                            }
                             term.feed(&bytes);
                             term.drain_events()
                         };
@@ -103,8 +236,8 @@ impl Session {
                         for event in events {
                             match event {
                                 TermEvent::PtyWrite(reply) => {
-                                    if let Some(pty) = weak_pty.upgrade() {
-                                        let _ = pty.write(reply.as_bytes());
+                                    if let Some(backend) = weak.upgrade() {
+                                        let _ = backend.write(reply.as_bytes());
                                     }
                                 }
                                 other => rest.push(other),
@@ -117,7 +250,7 @@ impl Session {
                             waker();
                         }
                     }
-                    PtyEvent::Exit(status) => {
+                    Feed::Exit(status) => {
                         state.lock().exit = Some(status);
                         state.changed.notify_all();
                         waker();
@@ -126,7 +259,7 @@ impl Session {
                 }
             }
         })?;
-        Ok(Session { pty, terminal, shared })
+        Ok(Session { backend, terminal, shared })
     }
 
     /// Installs (or with `None` removes) the callback that sees raw output and resizes.
@@ -145,7 +278,7 @@ impl Session {
     /// Whether the terminal echoes input (false at a password prompt);
     /// `None` when unknown.
     pub fn echoes(&self) -> Option<bool> {
-        self.pty.echoes()
+        self.backend.echoes()
     }
 
     /// The current grid size.
@@ -153,8 +286,14 @@ impl Session {
         self.term().size()
     }
 
-    pub fn pty(&self) -> &Pty {
-        &self.pty
+    /// The local PTY; `None` for a terminal living in the daemon.
+    pub fn pty(&self) -> Option<&Pty> {
+        self.backend.local()
+    }
+
+    /// The daemon terminal id, `None` for a local session.
+    pub fn terminal_id(&self) -> Option<&str> {
+        self.backend.terminal_id()
     }
 
     /// Call before reading the screen to draw it: the next output runs the
@@ -174,7 +313,7 @@ impl Session {
     }
 
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        self.pty.write(bytes)
+        self.backend.write(bytes)
     }
 
     /// Writes `text` as a paste rather than typing: bracketed when the
@@ -185,13 +324,19 @@ impl Session {
         self.write(&paste_bytes(text, bracketed))
     }
 
+    /// Writes `bytes` to the emulator only, as if the program had printed them: the
+    /// program never sees them. For notices that come from Boo, not from the program.
+    pub fn feed_local(&self, bytes: &[u8]) {
+        self.term().feed(bytes);
+    }
+
     /// Resizes both the PTY and the emulator.
     pub fn resize(&self, size: TermSize) -> io::Result<()> {
         self.term().resize(size);
         if let Some(tap) = self.shared.tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             tap(TapEvent::Resize(size));
         }
-        self.pty.resize(size)
+        self.backend.resize(size)
     }
 
     /// The visible screen as text (see [`Terminal::visible_text`]).
@@ -226,11 +371,17 @@ impl Session {
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.pty.pid()
+        self.backend.pid()
     }
 
     pub fn kill(&self) -> io::Result<()> {
-        self.pty.kill()
+        self.backend.kill()
+    }
+
+    /// Ends the program for good. A daemon terminal needs this when its tab
+    /// closes, because dropping the session only detaches.
+    pub fn terminate(&self) {
+        let _ = self.backend.kill();
     }
 
     /// Terminal events (title, bell, clipboard, cwd) since the last call. Query replies are already answered.
@@ -391,5 +542,36 @@ mod tests {
         let session = Session::spawn(sh("stty -echo raw; printf '\\033[6n'; r=$(dd bs=1 count=6 2>/dev/null | tr -d '\\033'); stty sane; echo \"got $r\""), 100).unwrap();
         assert!(session.wait_exit(WAIT).is_some());
         assert!(session.read_text().contains("got [1;1R"), "screen: {:?}", session.read_text());
+    }
+
+    /// A terminal in the daemon outlives its session: a new session attaches and sees the screen.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_terminal_survives_the_session() {
+        use boo_ptyd::server::{Config, Server};
+        let dir = std::env::temp_dir().join(format!("bt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s");
+        let server = Server::bind(Config::new(&socket)).unwrap();
+        let handle = thread::spawn(move || server.run().unwrap());
+        let client = crate::DaemonClient::connect(&socket).unwrap();
+
+        let first = Session::spawn_in_daemon(&client, "t1", sh("echo persisted; sleep 30"), 100, || {}).unwrap();
+        assert_eq!(first.terminal_id(), Some("t1"));
+        assert!(first.pty().is_none());
+        assert!(first.wait_for_text(WAIT, |t| t.contains("persisted")));
+        drop(first);
+
+        let second = Session::attach_daemon(&client, "t1", TermSize::new(50, 12), 100, || {}).unwrap();
+        assert!(second.wait_for_text(WAIT, |t| t.contains("persisted")), "screen: {:?}", second.read_text());
+        assert!(second.pid().is_some());
+        assert!(second.exit_status().is_none());
+        second.terminate();
+        assert!(second.wait_exit(WAIT).is_some());
+        assert!(Session::attach_daemon(&client, "nope", TermSize::default(), 100, || {}).is_err());
+
+        client.shutdown().unwrap();
+        handle.join().unwrap();
     }
 }

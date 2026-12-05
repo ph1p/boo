@@ -139,20 +139,22 @@ pub fn show(ui: &mut Ui, theme: &Theme, blocks: &[Block]) {
                 };
                 ui.label(role.rich(plain(text)).color(theme.foreground));
             }
-            Block::Bullet(indent, text) => item(ui, *indent, RichText::new("•").color(theme.muted), body(text)),
+            Block::Bullet(indent, text) => {
+                item(ui, *indent, RichText::new("•").color(theme.text_secondary), body(text))
+            }
             Block::Numbered(indent, marker, text) => {
-                item(ui, *indent, RichText::new(marker).color(theme.muted), body(text));
+                item(ui, *indent, RichText::new(marker).color(theme.text_secondary), body(text));
             }
             Block::Task(indent, checked, text) => {
                 let marker = RichText::new(if *checked { Icon::SquareCheck } else { Icon::Square }.to_string())
                     .color(theme.accent);
-                let text = if *checked { body(text).strikethrough().color(theme.muted) } else { body(text) };
+                let text = if *checked { body(text).strikethrough().color(theme.text_secondary) } else { body(text) };
                 item(ui, *indent, marker, text);
             }
             Block::Quote(text) => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("▍").color(theme.muted));
-                    ui.label(body(text).italics().color(theme.muted));
+                    ui.label(body(text).italics().color(theme.text_secondary));
                 });
             }
             Block::Code(code) => {

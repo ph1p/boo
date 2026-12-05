@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::actions;
 use crate::chrome::input::{resolve_key, Gate, InputCx, InputRouter};
 use crate::chrome::modes::ModeStep;
-use crate::chrome::panes::{divider_cursor, to_core, to_egui};
+use crate::chrome::panes::{self, divider_cursor, to_core, to_egui, FloatEdit};
 use crate::chrome::{dialogs, islands, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
 use crate::content_view::{self, Block, Body, EditorView};
 use crate::core::GuiCore;
@@ -26,6 +26,8 @@ use crate::term_view::{paint, paint_message, TabView, TermStyle};
 use crate::workspaces::workspace_for_digit;
 
 const FONT_SIZE: f32 = 14.0;
+/// How long the window size must stay put before terminals are resized to it.
+const WINDOW_RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
 pub(crate) const FONT_MIN: f32 = 6.0;
 pub(crate) const FONT_MAX: f32 = 72.0;
 const FONT_STEP: f32 = 1.0;
@@ -47,6 +49,8 @@ pub struct BooApp {
     tokens: Tokens,
     /// The plugins: sidebar panels, status items, content viewers, windows.
     plugins: PluginHost,
+    /// Agent notifications: banner, sound, dock badge and ntfy.
+    notifier: crate::notifications::Notifier,
     input: InputRouter,
     /// Copy mode or quick select, while one runs.
     mode: Option<Box<dyn TermMode>>,
@@ -80,10 +84,28 @@ pub struct BooApp {
     /// That window is the key window: the menu bar, the palette and the
     /// core's untargeted commands act on it.
     key: bool,
+    /// The window size last frame and when it last changed, to hold terminal
+    /// resizes while the window edge is dragged.
+    window_size: Option<(egui::Vec2, std::time::Instant)>,
     /// This pass draws another main window, not the root viewport.
     secondary: bool,
     /// The other main windows, each in its own viewport.
     main_windows: crate::main_windows::MainWindows,
+    /// The system fallback fonts, while a worker still reads them.
+    fallback_fonts: Option<std::sync::mpsc::Receiver<egui::FontDefinitions>>,
+    /// Frames left to drop measured fonts after the fallbacks went in (egui
+    /// takes a new font set in on the next frame).
+    font_reset: u8,
+}
+
+/// The settings a frame reads, taken in one pass over the core's state.
+struct FrameSettings {
+    app_font: String,
+    font_name: String,
+    sidebar_font: boo_core::settings::Font,
+    editor_font: boo_core::settings::Font,
+    cursor_style: boo_core::settings::CursorStyle,
+    cursor_blink: bool,
 }
 
 /// Where new shells start when nothing better is known: the launch folder, or home.
@@ -114,15 +136,21 @@ impl BooApp {
             Some(egui::Theme::Light) => egui::Visuals::light(),
             _ => egui::Visuals::dark(),
         });
-        crate::fonts::install_fallbacks(&cc.egui_ctx);
+        // egui's fonts now; the system fallbacks (tens of MB) are read on a
+        // worker and join a few frames later.
+        crate::fonts::install_base_fonts(&cc.egui_ctx);
+        let fallback_fonts = crate::fonts::start_fallbacks(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         core.set_repaint(move || ctx.request_repaint());
+        // The settings font fields list every family; scan them early.
+        crate::fonts::warm_system_families();
         let mut app = BooApp {
             core,
             model: Model::new(actions::new_workspace(&start_folder()), start_folder()),
             chrome,
             tokens: Tokens::default(),
             plugins: PluginHost::new(crate::plugins::registry()),
+            notifier: crate::notifications::Notifier::default(),
             input: InputRouter::default(),
             mode: None,
             editors: HashMap::new(),
@@ -141,8 +169,11 @@ impl BooApp {
             nav: Default::default(),
             window: None,
             key: true,
+            window_size: None,
             secondary: false,
             main_windows: Default::default(),
+            fallback_fonts,
+            font_reset: 0,
         };
         app.refresh();
         app
@@ -181,12 +212,32 @@ impl BooApp {
         self.refresh();
     }
 
-    fn style(&self, ctx: &egui::Context) -> TermStyle {
+    /// The settings this frame needs, read once; the notifier takes its own
+    /// from the same pass (`self.secondary` is only known later in the frame,
+    /// and an unchanged config costs nothing).
+    fn frame_settings(&mut self) -> FrameSettings {
+        let notifier = &mut self.notifier;
+        self.core.read_settings(|s| {
+            notifier.update_config(s);
+            FrameSettings {
+                app_font: s.effective_app_font_name(),
+                font_name: s.font_name(),
+                sidebar_font: s.sidebar_font(),
+                editor_font: s.editor_font(),
+                cursor_style: s.cursor_style(),
+                cursor_blink: s.cursor_blink(),
+            }
+        })
+    }
+
+    fn style(&self, ctx: &egui::Context, cfg: &FrameSettings) -> TermStyle {
         // The interface size zooms the chrome, not the terminal: its font
         // keeps the user's size on screen.
         let size = boo_plugin::style::Scale::unscaled(ctx, self.font.size);
-        let font = FontId::new(size, self.font.family.clone());
-        let with_bold = self.font.family == egui::FontFamily::Monospace;
+        // The family comes from the settings; the size from zoom and resets.
+        let font = FontId::new(size, crate::fonts::terminal_family(ctx, &cfg.font_name));
+        // `measure` keeps a bold face only when the family has one.
+        let with_bold = true;
         let parts = crate::profile_look::FontParts::measure(ctx, font, with_bold);
         TermStyle {
             font: parts.font,
@@ -197,8 +248,8 @@ impl BooApp {
             pixel: 1.0 / ctx.pixels_per_point(),
             letter_spacing: parts.letter_spacing,
             background_alpha: 1.0,
-            cursor_shape: self.core.read_settings(|s| s.cursor_style()),
-            cursor_blink: self.core.read_settings(|s| s.cursor_blink()),
+            cursor_shape: cfg.cursor_style,
+            cursor_blink: cfg.cursor_blink,
         }
     }
 
@@ -408,7 +459,7 @@ impl BooApp {
         self.main_windows.follow(ctx, active, self.window);
         for other in &self.main_windows.others {
             if let Some(window) = self.main_windows.os.get(other.viewport) {
-                crate::native::window::hold_still(window);
+                crate::native::window::hold_still(ctx, other.viewport, window);
             }
         }
     }
@@ -576,6 +627,21 @@ impl BooApp {
                     view.scroll_pages(if up { 1 } else { -1 });
                 }
             }
+            Action::CloseWindow => {
+                if let Some(window) = self.window {
+                    self.close_window_asking(ctx, window);
+                }
+            }
+            Action::ScrollToTop => {
+                if let Some(view) = self.model.focused_view() {
+                    view.scroll_lines(i32::MAX / 2);
+                }
+            }
+            Action::ScrollToBottom => {
+                if let Some(view) = self.model.focused_view() {
+                    view.with_terminal(|t| t.scroll_to_bottom());
+                }
+            }
             Action::FontBigger => self.set_font_size(self.font.size + FONT_STEP),
             Action::FontSmaller => self.set_font_size(self.font.size - FONT_STEP),
             Action::FontReset => self.set_font_size(FONT_SIZE),
@@ -614,6 +680,7 @@ impl BooApp {
             | Action::CopyMode
             | Action::QuickSelect
             | Action::QuickSwitcher
+            | Action::ToggleCheatsheet
             | Action::CycleWorkspaces { .. }
             | Action::Welcome { .. } => {}
             Action::ToggleRecording => self.recordings.toggle(&self.core),
@@ -654,6 +721,10 @@ impl BooApp {
             }
             Action::ZoomPane => self.control("zoom_pane", json!({})),
             Action::EqualizeSplits => self.control("equalize_splits", json!({})),
+            Action::FloatPane => self.control("float_pane", json!({})),
+            Action::DockPane => self.control("dock_pane", json!({})),
+            Action::MinimisePane => self.control("minimise_pane", json!({})),
+            Action::RestoreMinimised => self.control("restore_pane", json!({})),
             Action::ToggleFullScreen => {
                 let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
@@ -737,7 +808,7 @@ impl BooApp {
 
     /// The grid follows on the next frame: `draw` refits every terminal to its pane.
     fn set_font_size(&mut self, size: f32) {
-        self.font = FontId::monospace(size.clamp(FONT_MIN, FONT_MAX));
+        self.font.size = size.clamp(FONT_MIN, FONT_MAX);
     }
 
     /// Sends this frame's keyboard, paste, wheel and mouse input to the terminals.
@@ -996,7 +1067,22 @@ impl BooApp {
         // A part changing size (a sidebar drag or animation) moves the panes
         // every frame: the terminals keep their grids, clipped to the pane,
         // and get one resize when it settles.
-        let resizing = self.chrome.resizing();
+        // A window edge drag does the same: hold the grids until the size has
+        // been steady for WINDOW_RESIZE_SETTLE, then fit once. A pane layout
+        // change at the same window size fits at once.
+        let now = std::time::Instant::now();
+        let changed_at = match self.window_size {
+            Some((size, at)) if size == full.size() => at,
+            Some(_) => now,
+            None => now.checked_sub(WINDOW_RESIZE_SETTLE).unwrap_or(now),
+        };
+        self.window_size = Some((full.size(), changed_at));
+        let settle_left = WINDOW_RESIZE_SETTLE.saturating_sub(now.duration_since(changed_at));
+        let window_resizing = !settle_left.is_zero();
+        if window_resizing {
+            ctx.request_repaint_after(settle_left);
+        }
+        let resizing = self.chrome.resizing() || window_resizing;
         let metrics = islands::Metrics::default();
         for (rect, card) in &arranged.cards {
             islands::paint_island(&painter, *rect, &islands::IslandStyle::of(card, &self.tokens, &metrics, false));
@@ -1005,11 +1091,37 @@ impl BooApp {
         // Where each bar and side panel landed, for overlays that point at them.
         self.model.regions =
             arranged.slots.iter().map(|&(index, rect)| (self.chrome.parts[index].id(), rect)).collect();
+        // The traffic lights center in the top bar that holds them.
+        // A workspace bar on a side is a column, not a top bar.
+        let top_bar = self.model.regions.iter().filter(|(id, rect)| {
+            matches!(*id, islands::part::HEADER | islands::part::WORKSPACE_BAR | "title-bar")
+                && rect.width() > rect.height()
+        });
+        if let Some((_, rect)) = top_bar.min_by(|a, b| a.1.top().total_cmp(&b.1.top())) {
+            crate::native::window::set_header(ui.ctx(), ui.ctx().viewport_id(), *rect);
+        }
         for (index, rect) in arranged.slots {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
             actions.extend(self.chrome.parts[index].show(ui, rect, &cx, &mut self.plugins));
         }
 
+        // Minimised panes wait as chips in a strip under the layout.
+        let chips: Vec<(Id, String)> = self
+            .model
+            .ws
+            .minimised_panes()
+            .iter()
+            .map(|m| {
+                let title = self.model.ws.pane(m.id).and_then(|p| p.active_tab()).map_or("Pane", |t| t.title());
+                (m.id, title.to_string())
+            })
+            .collect();
+        let mut rest = rest;
+        let tray = (!chips.is_empty()).then(|| {
+            let tray = egui::Rect::from_min_max(egui::pos2(rest.left(), rest.bottom() - panes::TRAY_HEIGHT), rest.max);
+            rest.max.y -= panes::TRAY_HEIGHT;
+            tray
+        });
         let outer = to_core(rest);
         // The core sizes new panes and terminals of the key window.
         if self.key {
@@ -1025,18 +1137,44 @@ impl BooApp {
         // A profile's font size follows the user's zoom from the default.
         let zoom = self.font.size - FONT_SIZE;
         let mut areas = Vec::new();
+        let mut floating_areas = Vec::new();
+        let mut float_edits: Vec<FloatEdit> = Vec::new();
         let mut pane_cells = HashMap::new();
+        let outer_rect = to_egui(outer);
 
-        for (pane_id, frame) in rects {
+        // Tiled panes first, then the floating ones in stacking order, so
+        // they paint (and catch the pointer) above.
+        let tiled = rects.into_iter().map(|(id, frame)| (id, frame, false));
+        let floats = self
+            .model
+            .ws
+            .floating_panes()
+            .iter()
+            .map(|f| (f.id, to_core(panes::float_frame(outer_rect, f.rect)), true));
+        let items: Vec<(Id, boo_core::Rect, bool)> = tiled.chain(floats).collect();
+
+        for (pane_id, full_frame, floating) in items {
             let Some(pane) = self.model.ws.pane(pane_id) else { continue };
             let pane_focused = pane_id == focused_pane;
             // Each pane is its own island; the focused one takes the focus border.
             let island = pane_card.map(|card| islands::IslandStyle::of(&card, &self.tokens, &metrics, pane_focused));
+            let mut frame = full_frame;
+            if floating {
+                panes::paint_float_shadow(&ctx, &painter, to_egui(full_frame), metrics.radius);
+            }
             if let Some(island) = island {
-                islands::paint_island(&painter, to_egui(frame), &island.fill_only());
+                islands::paint_island(&painter, to_egui(full_frame), &island.fill_only());
             } else {
                 // The tab bar has no fill of its own: it sits on the pane's.
-                painter.rect_filled(to_egui(frame), 0.0, self.tokens.pane);
+                painter.rect_filled(to_egui(full_frame), 0.0, self.tokens.pane);
+            }
+            if floating {
+                float_edits.extend(panes::float_strip(ui, pane_id, to_egui(full_frame), pane_focused, &self.tokens));
+                let below = egui::Rect::from_min_max(
+                    egui::pos2(to_egui(full_frame).left(), to_egui(full_frame).top() + panes::STRIP_HEIGHT),
+                    to_egui(full_frame).max,
+                );
+                frame = to_core(below);
             }
             let (bar, body);
             {
@@ -1053,7 +1191,12 @@ impl BooApp {
             let pane_style = profiled.as_ref().unwrap_or(style);
             let pane_padding = self.looks.fit(&ctx, &self.core, profile, style, zoom, padding).1;
             let inner = body.shrink(pane_padding);
-            areas.push(PaneArea { pane: pane_id, bar, body, inner });
+            let area = PaneArea { pane: pane_id, bar, body, inner };
+            if floating {
+                floating_areas.push(area);
+            } else {
+                areas.push(area);
+            }
             pane_cells.insert(pane_id, pane_style.cell);
             let grid = grid_size(inner.width(), inner.height(), pane_style.cell);
             if pane_focused && !resizing && self.key {
@@ -1112,8 +1255,38 @@ impl BooApp {
             }
             let recording = pane.active_tab().is_some_and(|tab| tab.state.is_recording);
             crate::recording::paint_frame(&painter, body, recording, &self.core, self.tokens.error);
+            if floating {
+                float_edits.extend(panes::float_handle(ui, pane_id, body, &self.tokens));
+            }
             if let Some(island) = island {
-                islands::paint_island(&painter, to_egui(frame), &island.border_only());
+                islands::paint_island(&painter, to_egui(full_frame), &island.border_only());
+            }
+        }
+        if let Some(tray) = tray {
+            if let Some(pane) = panes::minimised_tray(ui, tray, &chips, &self.tokens) {
+                self.control("restore_pane", json!({ "pane_id": pane.to_string() }));
+            }
+        }
+        // Hit tests find the topmost floating pane first.
+        floating_areas.reverse();
+        floating_areas.extend(areas);
+        let areas = floating_areas;
+        for edit in float_edits {
+            match edit {
+                FloatEdit::Raise(id) => self.control("focus_pane", json!({ "pane_id": id.to_string() })),
+                FloatEdit::Dock(id) => self.control("dock_pane", json!({ "pane_id": id.to_string() })),
+                FloatEdit::Move(id, delta) | FloatEdit::Resize(id, delta) => {
+                    let Some(current) = self.model.ws.floating_panes().iter().find(|f| f.id == id).map(|f| f.rect)
+                    else {
+                        continue;
+                    };
+                    let resize = matches!(edit, FloatEdit::Resize(..));
+                    let rect = panes::float_dragged(outer_rect, current, delta, resize);
+                    self.control(
+                        "move_floating_pane",
+                        json!({ "pane_id": id.to_string(), "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height }),
+                    );
+                }
             }
         }
         self.model.panes = areas;
@@ -1179,12 +1352,39 @@ fn draw_content(
     }
 }
 
+/// Hands the sidebar and editor font settings to the plugins. An empty
+/// sidebar name keeps the interface font, at the chosen size.
+fn set_user_fonts(ctx: &egui::Context, cfg: &FrameSettings) {
+    use boo_plugin::style::{Type, UserFont};
+    let sidebar = &cfg.sidebar_font;
+    let family = crate::fonts::family_or(ctx, &sidebar.name, &Type::Body.family());
+    UserFont::set_sidebar(ctx, Some(FontId::new(sidebar.size as f32, family)));
+    let editor = &cfg.editor_font;
+    let family = crate::fonts::family_or(ctx, &editor.name, &egui::FontFamily::Monospace);
+    UserFont::set_editor(ctx, Some(FontId::new(editor.size as f32, family)));
+}
+
 impl eframe::App for BooApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frame_hud.begin(&ctx, frame);
         crate::visuals::sync(&ctx, &self.core, &mut self.palette);
-        let mut style = self.style(&ctx);
+        let cfg = self.frame_settings();
+        if crate::keymap::sync(&self.core, self.plugins.plugin_commands()) {
+            self.menu.refresh_shortcuts();
+        }
+        if crate::fonts::poll_fallbacks(&ctx, &mut self.fallback_fonts) {
+            self.font_reset = 2;
+        }
+        if self.font_reset > 0 {
+            // Measured faces predate the new fonts.
+            self.font_reset -= 1;
+            self.looks = Default::default();
+            ctx.request_repaint();
+        }
+        crate::fonts::apply_app_font(&ctx, &cfg.app_font);
+        set_user_fonts(&ctx, &cfg);
+        let mut style = self.style(&ctx, &cfg);
         // A merge or discard waits for the user with the core locked: ask, and
         // touch nothing else until it is answered.
         if let Some(prompt) = self.core.pending_approval() {
@@ -1203,11 +1403,19 @@ impl eframe::App for BooApp {
         if self.plugins.begin_frame(&self.core, &ctx, key_ws, &style.palette) {
             self.refresh();
         }
+        // One notifier for the app: the root pass sees every window.
+        if !self.secondary {
+            let away = !ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
+            self.notifier.observe(&self.model.agents, self.model.focused_tab(), !away);
+            if let Some(wake) = self.notifier.next_wake() {
+                ctx.request_repaint_after(wake);
+            }
+        }
         // The window material follows the settings live: the blur comes and
         // goes with them, and the chrome's fills let it through.
         let material = self.core.read_settings(crate::native::vibrancy::Material::of);
         let material = crate::native::vibrancy::sync(&ctx, frame, material);
-        crate::native::window::hold_still(frame);
+        crate::native::window::hold_still(&ctx, egui::ViewportId::ROOT, frame);
         // Embedded web pages are child views of this window.
         #[cfg(feature = "viewer-browser")]
         boo_plugin_viewer_browser::set_parent_window(frame);

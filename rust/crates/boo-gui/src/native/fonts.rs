@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use boo_plugin::style::Weight;
 use eframe::egui::{FontData, FontDefinitions, FontFamily, FontTweak};
-use eframe::epaint::text::{Blob, Tag, VariationCoords};
+use eframe::epaint::text::{Blob, HintingTarget, SmoothHinting, Tag, VariationCoords};
 
 /// The name the UI font is registered under in egui's font definitions.
 pub const UI_FONT: &str = "boo-ui";
@@ -153,8 +153,31 @@ pub fn add_ui_font(fonts: &mut FontDefinitions, bytes: Vec<u8>) {
     add_ui_blob(fonts, Arc::new(bytes));
 }
 
+/// The tweak every UI face gets: light hinting (vertical snapping only; SF has
+/// no TrueType instructions, so normal mode fits stems horizontally and makes
+/// them uneven) and the text optical size when the font
+/// has an `opsz` axis. Variation axes that are absent are ignored by epaint,
+/// but pushing only present ones keeps that explicit.
+fn ui_tweak(data: &FontData, wght: Option<f32>) -> FontTweak {
+    let axes = data.variation_axes();
+    let mut coords = VariationCoords::default();
+    if let Some(value) = wght {
+        coords.push(b"wght", value);
+    }
+    if let Some(opsz) = axes.iter().find(|axis| axis.tag == Tag::new(b"opsz")) {
+        coords.push(b"opsz", opsz.range.min);
+    }
+    FontTweak {
+        hinting_target: HintingTarget::Smooth(SmoothHinting { light: true, ..Default::default() }),
+        coords,
+        ..Default::default()
+    }
+}
+
 fn add_ui_blob(fonts: &mut FontDefinitions, blob: Blob) {
-    fonts.font_data.insert(UI_FONT.to_owned(), FontData::from_blob(blob, 0).into());
+    let data = FontData::from_blob(blob, 0);
+    let data = data.clone().tweak(ui_tweak(&data, None));
+    fonts.font_data.insert(UI_FONT.to_owned(), data.into());
     let family = fonts.families.entry(FontFamily::Proportional).or_default();
     family.retain(|name| name != UI_FONT);
     family.insert(0, UI_FONT.to_owned());
@@ -192,8 +215,9 @@ pub fn add_weight_faces(fonts: &mut FontDefinitions, path: &Path, blob: &Blob) -
         let Some(face) = weight.face_name() else { continue };
         let data = if let Some(axis) = &wght {
             let value = weight.wght().clamp(axis.range.min, axis.range.max);
-            let coords = VariationCoords::new([(b"wght", value)]);
-            Some(FontData::from_blob(blob.clone(), 0).tweak(FontTweak { coords, ..Default::default() }))
+            let data = FontData::from_blob(blob.clone(), 0);
+            let tweak = ui_tweak(&data, Some(value));
+            Some(data.tweak(tweak))
         } else {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let dir = path.parent().unwrap_or(Path::new("."));
@@ -201,7 +225,11 @@ pub fn add_weight_faces(fonts: &mut FontDefinitions, path: &Path, blob: &Blob) -
                 .iter()
                 .map(|sibling| dir.join(sibling))
                 .find_map(|file| std::fs::read(file).ok())
-                .map(FontData::from_owned)
+                .map(|bytes| {
+                    let data = FontData::from_owned(bytes);
+                    let tweak = ui_tweak(&data, None);
+                    data.tweak(tweak)
+                })
         };
         if let Some(data) = data {
             fonts.font_data.insert(face.to_owned(), data.into());

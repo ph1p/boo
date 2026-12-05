@@ -2,6 +2,7 @@
 //! rules, and the session file they are restored from and saved to.
 
 use crate::events::{serialize_remote_session, Events};
+use crate::frontend::Frontend;
 use crate::paths::BooPaths;
 use crate::status::StatusRegistry;
 use crate::themes::{self, Theme};
@@ -12,7 +13,9 @@ use boo_core::remote::RemoteSessionType;
 use boo_core::rule_engine::FileStamp;
 use boo_core::rules::RuleSet;
 use boo_core::session::{self, SessionSnapshot, SessionWindow, SideWindows};
-use boo_core::session_convert::{build_window, resolved_active_index, workspaces_from_window, RestoreOptions};
+use boo_core::session_convert::{
+    build_window, resolved_active_index, workspaces_from_window, RestoreOptions, TabExtras,
+};
 use boo_core::settings::{AppSettings, MemoryStore, SettingsStore};
 use boo_core::workspace::{SidebarWorkspaceState, Workspace};
 use boo_core::Id;
@@ -103,6 +106,15 @@ pub struct AppState {
     command_blocks: HashMap<Id, u64>,
     /// profiles.json and rules.json as last read.
     profile_stamps: (FileStamp, FileStamp),
+    /// The agent session each tab runs (`{"kind", "sessionID"}`), kept current
+    /// by the agent runtime and saved with the session.
+    agent_sessions: HashMap<Id, Value>,
+    /// Agents the loaded session had running, until the agent runtime has
+    /// resumed them: see [`AppState::take_pending_resumes`].
+    pending_resumes: Vec<(Value, Id)>,
+    /// (daemon terminal id, new tab id) the loaded session ran in, until
+    /// [`AppState::adopt_terminals`] has matched them with live terminals.
+    restored_terminals: Vec<(String, Id)>,
 }
 
 impl AppState {
@@ -127,6 +139,9 @@ impl AppState {
             command_seq: 0,
             command_blocks: HashMap::new(),
             profile_stamps: (FileStamp::default(), FileStamp::default()),
+            agent_sessions: HashMap::new(),
+            pending_resumes: Vec::new(),
+            restored_terminals: Vec::new(),
         }
     }
 
@@ -204,10 +219,20 @@ impl AppState {
         self.windows.clear();
         self.active_window = 0;
         self.side_windows = snapshot.side_windows();
+        self.pending_resumes.clear();
+        self.restored_terminals.clear();
         for (index, saved) in snapshot.all_windows().iter().enumerate() {
             let restored = workspaces_from_window(saved, &options);
             if restored.workspaces.is_empty() {
                 continue;
+            }
+            self.pending_resumes.extend(restored.agents);
+            self.restored_terminals.extend(restored.terminals);
+            for (host, terminal, tab) in restored.remotes {
+                // They reattach through a tunnel, so their agents are not resumed again.
+                self.pending_resumes.retain(|(_, resumed)| *resumed != tab);
+                crate::pty::set_remote_spec(tab, crate::pty::RemoteSpec { host, cwd: None });
+                crate::pty::set_terminal_id(tab, terminal);
             }
             let ids: Vec<Id> = restored.workspaces.iter().map(|workspace| workspace.id).collect();
             let active = resolved_active_index(saved, &ids);
@@ -234,14 +259,44 @@ impl AppState {
         }
     }
 
+    /// Replaces the agent sessions saved with each tab (tab to `{"kind","sessionID"}`).
+    pub fn set_agent_sessions(&mut self, sessions: HashMap<Id, Value>) {
+        self.agent_sessions = sessions;
+    }
+
+    /// Matches the terminals the loaded session ran in with those `alive` in
+    /// the daemon. Returns (tab, terminal id) for each match: those tabs
+    /// reattach, so their agents keep running and are no longer pending a
+    /// resume. Terminals that are gone stay unmatched and start fresh.
+    pub fn adopt_terminals(&mut self, alive: &std::collections::HashSet<String>) -> Vec<(Id, String)> {
+        let adopted: Vec<(Id, String)> = std::mem::take(&mut self.restored_terminals)
+            .into_iter()
+            .filter(|(id, _)| alive.contains(id))
+            .map(|(id, tab)| (tab, id))
+            .collect();
+        self.pending_resumes.retain(|(_, tab)| !adopted.iter().any(|(adopted_tab, _)| adopted_tab == tab));
+        adopted
+    }
+
+    /// The agents the loaded session had running, each with its new tab id;
+    /// empty after the first call.
+    pub fn take_pending_resumes(&mut self) -> Vec<(Value, Id)> {
+        std::mem::take(&mut self.pending_resumes)
+    }
+
     /// The session snapshot of every window.
     pub fn snapshot(&mut self) -> SessionSnapshot {
-        let agents = HashMap::new();
+        // Agents not yet resumed stay in the file, so a second quit keeps them.
+        let mut agents = self.agent_sessions.clone();
+        for (agent, tab) in &self.pending_resumes {
+            agents.entry(*tab).or_insert_with(|| agent.clone());
+        }
+        let extras = TabExtras { agents, terminals: crate::pty::terminal_ids(), remotes: crate::pty::remote_hosts() };
         let windows: Vec<SessionWindow> = self
             .windows
             .iter_mut()
             .map(|window| {
-                let mut saved = build_window(&mut window.workspaces, window.active_workspace, &agents);
+                let mut saved = build_window(&mut window.workspaces, window.active_workspace, &extras);
                 saved.frame = window.frame.map(|frame| frame.to_vec());
                 saved.is_full_screen = window.full_screen.then_some(true);
                 saved
@@ -345,7 +400,7 @@ impl AppState {
             if let Some(pane) = workspace.pane_mut(location.pane) {
                 pane.remove_tab(location.tab_index);
             }
-        } else if workspace.split_tree().leaf_count() > 1 {
+        } else if workspace.can_close_pane(location.pane) {
             workspace.close_pane(location.pane, true);
         } else if count > 1 {
             window.workspaces.remove(location.workspace);
@@ -548,6 +603,28 @@ impl AppState {
         true
     }
 
+    /// Reads every running terminal's foreground process from the frontend
+    /// (the local process table, or a remote host's daemon) and reports the
+    /// ones that changed. An agent gets the `ai` category for its tab icon.
+    pub fn report_processes(&mut self, frontend: &dyn Frontend, events: &Events) -> bool {
+        let tabs: Vec<Id> = self
+            .windows
+            .iter()
+            .flat_map(|window| &window.workspaces)
+            .flat_map(|workspace| workspace.panes().values())
+            .flat_map(|pane| pane.tabs())
+            .filter(|tab| tab.content_type() == ContentType::Terminal && frontend.has_terminal(tab.id))
+            .map(|tab| tab.id)
+            .collect();
+        let mut changed = false;
+        for tab in tabs {
+            let process = frontend.foreground_process(tab).unwrap_or_default();
+            let category = process.agent_kind().map(|_| "ai");
+            changed |= self.report_process(tab, &process.name, process.pid, category, BTreeMap::new(), events);
+        }
+        changed
+    }
+
     /// The foreground process changed: update the tab, emit `process_changed`.
     pub fn report_process(
         &mut self,
@@ -645,6 +722,37 @@ pub struct CommandRecord {
 mod tests {
     use super::*;
     use boo_core::session::{QuickTerminalSession, SessionDetachedPane};
+
+    /// A tab whose daemon terminal still runs reattaches and is not resumed again; the other resumes.
+    #[test]
+    fn adopted_terminals_skip_the_agent_resume() {
+        let folder = std::env::temp_dir().to_string_lossy().into_owned();
+        let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+        let mut workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+        let pane = workspace.pane_mut(workspace.active_pane_id()).unwrap();
+        pane.add_tab(&folder, None);
+        let (kept, lost) = (pane.tabs()[0].id, pane.tabs()[1].id);
+        state.windows = vec![Window::new(vec![workspace], Some(0))];
+        let agent = |id: &str| json!({ "kind": "claude", "sessionID": id });
+        state.set_agent_sessions(HashMap::from([(kept, agent("a")), (lost, agent("b"))]));
+        crate::pty::set_terminal_id(kept, "term-kept".into());
+        crate::pty::set_terminal_id(lost, "term-lost".into());
+        let saved = state.snapshot();
+        crate::pty::forget_terminal(kept);
+        crate::pty::forget_terminal(lost);
+
+        let mut restored = AppState::new(BooPaths::new(std::env::temp_dir()));
+        restored.restore(&saved, &|_| true);
+        let alive = std::collections::HashSet::from(["term-kept".to_string()]);
+        let adopted = restored.adopt_terminals(&alive);
+        assert_eq!(adopted.len(), 1);
+        assert_eq!(adopted[0].1, "term-kept");
+        let resumes = restored.take_pending_resumes();
+        assert_eq!(resumes.len(), 1);
+        assert_eq!(resumes[0].0["sessionID"], "b");
+        assert_ne!(resumes[0].1, adopted[0].0);
+        assert!(restored.adopt_terminals(&alive).is_empty(), "matches are taken once");
+    }
 
     #[test]
     fn side_windows_go_from_load_to_save() {

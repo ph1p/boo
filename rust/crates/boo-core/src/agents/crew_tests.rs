@@ -426,6 +426,26 @@ fn agent_close_leaves_its_own_tab_and_worktree_tasks() {
 }
 
 #[test]
+fn agent_close_refuses_tabs_the_caller_did_not_start() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let stranger = w.tab();
+    let helper = w.tab();
+    let unlinked = w.tab();
+    w.link(helper, parent, "docs");
+    let close = |w: &mut World, tab: Id, caller: Id| {
+        w.command("agent_close", json!({ "tab_id": tab.to_string() }), Some(caller)).unwrap()
+    };
+
+    let reply = close(&mut w, helper, stranger);
+    assert_eq!(reply["ok"], json!(false));
+    assert!(reply["error"].as_str().unwrap().contains("not started by you"));
+    assert_eq!(close(&mut w, unlinked, parent)["ok"], json!(false), "a tab nobody started");
+    assert!(w.host.closed.is_empty());
+    assert_eq!(close(&mut w, helper, parent)["ok"], json!(true));
+}
+
+#[test]
 fn helpers_close_when_the_parent_agent_leaves_the_inbox() {
     let mut w = World::new();
     let parent = w.tab();

@@ -225,6 +225,8 @@ str_enum!(EditorAutosave { Off = "off", AfterDelay = "afterDelay", OnFocusChange
 str_enum!(AgentRecoveryMode { Resume = "resume", Ask = "ask", Off = "off" });
 str_enum!(TmuxMode { Always = "always", Ask = "ask", Never = "never" });
 str_enum!(AppIconStyle { Dark = "dark", Light = "light", Orange = "orange", Yellow = "yellow", Blue = "blue" });
+// What Cmd+1..9 selects (Ctrl+1..9 off macOS); the other gets the HUD modifiers.
+str_enum!(DigitKeysSelect { Workspace = "workspace", Tab = "tab" });
 str_enum!(ExplorerNavigationMode { Browse = "browse", Terminal = "terminal" });
 str_enum!(ExternalEditorPreset {
     Vscode = "vscode",
@@ -560,6 +562,8 @@ pub const SYNCED_KEYS: &[&str] = &[
     "notificationGroupBursts",
     "notificationExpiryMinutes",
     "shortcutOverrides",
+    "digitKeysSelect",
+    "bookmarkDigitShortcuts",
     "agentRecovery",
     "resumeAgentsAfterQuit",
     "appIcon",
@@ -1225,10 +1229,33 @@ impl<S: SettingsStore> AppSettings<S> {
         error_agent_button_enabled / set_error_agent_button_enabled = "errorAgentButtonEnabled", true;
         activity_notifications_enabled / set_activity_notifications_enabled = "activityNotificationsEnabled", true;
         notification_group_bursts / set_notification_group_bursts = "notificationGroupBursts", true;
+        notify_agent_needs_input / set_notify_agent_needs_input = "notifyAgentNeedsInput", true;
+        notify_agent_done / set_notify_agent_done = "notifyAgentDone", true;
+        notify_agent_error / set_notify_agent_error = "notifyAgentError", true;
+        notify_sound / set_notify_sound = "notifySound", true;
+        notify_dock_badge / set_notify_dock_badge = "notifyDockBadge", true;
+        notify_only_when_away / set_notify_only_when_away = "notifyOnlyWhenAway", false;
         resume_agents_after_quit / set_resume_agents_after_quit = "resumeAgentsAfterQuit", false;
         resume_agents_immediately / set_resume_agents_immediately = "resumeAgentsImmediately", true;
         continue_interrupted_agents / set_continue_interrupted_agents = "continueInterruptedAgents", false;
         secure_keyboard_entry / set_secure_keyboard_entry = "secureKeyboardEntry", false;
+        // macOS: Ctrl+1..9 jump to bookmarks; off leaves Ctrl+digit to Spaces and programs.
+        bookmark_digit_shortcuts / set_bookmark_digit_shortcuts = "bookmarkDigitShortcuts", true;
+    }
+
+    /// Whether terminals run in the background `boo-ptyd` server, so they
+    /// outlive the app (default on where unix sockets exist).
+    pub fn persistent_terminals(&self) -> bool {
+        self.bool_or("persistentTerminals", cfg!(unix))
+    }
+
+    pub fn set_persistent_terminals(&mut self, value: bool) {
+        self.put("persistentTerminals", Value::Bool(value));
+    }
+
+    string_settings! {
+        // A full ntfy topic URL (https://ntfy.sh/my-topic); empty turns push off.
+        ntfy_url / set_ntfy_url = "ntfyUrl", "";
     }
 
     int_settings! {
@@ -1260,6 +1287,7 @@ impl<S: SettingsStore> AppSettings<S> {
     str_choice_settings! {
         agent_recovery / set_agent_recovery: AgentRecoveryMode = "agentRecovery", Resume;
         app_icon / set_app_icon: AppIconStyle = "appIcon", Dark;
+        digit_keys_select / set_digit_keys_select: DigitKeysSelect = "digitKeysSelect", Workspace;
     }
 
     /// The remote control port, 1024 to 65535; 8899 otherwise.
@@ -2098,6 +2126,7 @@ impl<S: SettingsStore> AppSettings<S> {
             ("notificationGroupBursts", b(self.notification_group_bursts())),
             ("notificationExpiryMinutes", Value::from(self.notification_expiry_minutes())),
             ("restoreScrollback", b(self.restore_scrollback())),
+            ("persistentTerminals", b(self.persistent_terminals())),
             ("tmuxIntegration", b(self.tmux_integration())),
             // The stored mode, not the effective one (never while integration is off).
             ("tmuxMode", s(self.string("tmuxMode").unwrap_or_else(|| TmuxMode::Ask.raw().into()))),
@@ -2110,6 +2139,8 @@ impl<S: SettingsStore> AppSettings<S> {
             ("tmuxReattachOnLaunch", b(self.tmux_reattach_on_launch())),
             ("agentRecovery", Value::from(self.agent_recovery().raw())),
             ("appIcon", Value::from(self.app_icon().raw())),
+            ("digitKeysSelect", Value::from(self.digit_keys_select().raw())),
+            ("bookmarkDigitShortcuts", b(self.bookmark_digit_shortcuts())),
             ("resumeAgentsAfterQuit", b(self.resume_agents_after_quit())),
             ("resumeAgentsImmediately", b(self.resume_agents_immediately())),
             ("continueInterruptedAgents", b(self.continue_interrupted_agents())),

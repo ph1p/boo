@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use boo_core::remote::RemoteSessionType;
 use boo_plugin::egui::{self, Key, RichText, Ui};
+use boo_plugin::menu::ActionMenu;
 use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Space, Type};
 use boo_plugin::{ui, Theme};
 
@@ -164,7 +165,7 @@ pub fn tree(
 fn note(ui: &mut Ui, theme: &Theme, indent: f32, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(indent + Space::XXL);
-        ui.label(Type::Body.rich(text).color(theme.muted));
+        ui.label(Type::Body.rich(text).color(theme.text_secondary));
     });
 }
 
@@ -201,41 +202,43 @@ fn entry_row(
     if entry.is_dir && view.dragging_files && response.contains_pointer() {
         *drop_target = Some(entry.path.clone());
     }
-    response.context_menu(|ui| menu(ui, entry, out));
+    let owner = egui::Id::unique(("remote_explorer.entry_menu", &entry.path));
+    if response.secondary_clicked() {
+        menu(ui, entry, owner);
+    }
+    if let Some(intent) = ActionMenu::<Intent>::take(ui.ctx(), owner) {
+        out.push(intent);
+    }
     if expanded {
         tree(ui, theme, view, &entry.path, depth + 1, out, drop_target);
     }
 }
 
-fn menu(ui: &mut Ui, entry: &Entry, out: &mut Vec<Intent>) {
+fn menu(ui: &Ui, entry: &Entry, owner: egui::Id) {
     let path = &entry.path;
-    let mut item = |ui: &mut Ui, label: &str, intent: Intent| {
-        if ui.button(label).clicked() {
-            out.push(intent);
-            ui.close();
-        }
-    };
+    let mut menu = ActionMenu::new();
     if entry.is_dir {
-        item(ui, "Browse Folder", Intent::Browse(path.clone()));
-        item(ui, "Open in Terminal", Intent::Cd(path.clone()));
+        menu.action("Browse Folder", Intent::Browse(path.clone()));
+        menu.action("Open in Terminal", Intent::Cd(path.clone()));
     } else {
-        item(ui, "Open", Intent::Open(path.clone()));
-        item(ui, "Open Externally", Intent::OpenExternal(path.clone()));
+        menu.action("Open", Intent::Open(path.clone()));
+        menu.action("Open Externally", Intent::OpenExternal(path.clone()));
     }
-    item(ui, "Download", Intent::Download(path.clone()));
-    ui.separator();
-    item(ui, "Copy Path", Intent::Copy(path.clone()));
-    item(ui, "Paste Path to Terminal", Intent::PastePath(path.clone()));
-    item(ui, "Reference in AI", Intent::Reference(path.clone()));
-    ui.separator();
+    menu.action("Download", Intent::Download(path.clone()));
+    menu.separator();
+    menu.action("Copy Path", Intent::Copy(path.clone()));
+    menu.action("Paste Path to Terminal", Intent::PastePath(path.clone()));
+    menu.action("Reference in AI", Intent::Reference(path.clone()));
+    menu.separator();
     let parent = if entry.is_dir { path.clone() } else { crate::model::parent(path) };
-    item(ui, "New File…", Intent::StartCreate { parent: parent.clone(), dir: false });
-    item(ui, "New Folder…", Intent::StartCreate { parent, dir: true });
-    item(ui, "Rename…", Intent::StartRename(path.clone()));
-    item(ui, "Duplicate", Intent::Duplicate(path.clone()));
-    item(ui, "Delete…", Intent::StartDelete(path.clone()));
-    ui.separator();
-    item(ui, "Refresh", Intent::Refresh);
+    menu.action("New File…", Intent::StartCreate { parent: parent.clone(), dir: false });
+    menu.action("New Folder…", Intent::StartCreate { parent, dir: true });
+    menu.action("Rename…", Intent::StartRename(path.clone()));
+    menu.action("Duplicate", Intent::Duplicate(path.clone()));
+    menu.action("Delete…", Intent::StartDelete(path.clone()));
+    menu.separator();
+    menu.action("Refresh", Intent::Refresh);
+    menu.show(ui.ctx(), owner);
 }
 
 /// Up, back, forward, the path label and refresh.
@@ -248,45 +251,44 @@ pub fn nav_bar(
     detached: bool,
     out: &mut Vec<Intent>,
 ) {
-    ui.horizontal(|ui| {
-        if ui::tool_button(ui, Icon::ArrowUp, "Enclosing folder").clicked() {
-            out.push(Intent::Up);
-        }
-        if ui.add_enabled_ui(can_back, |ui| ui::tool_button(ui, Icon::ChevronLeft, "Back")).inner.clicked() {
-            out.push(Intent::Back);
-        }
-        if ui.add_enabled_ui(can_forward, |ui| ui::tool_button(ui, Icon::ChevronRight, "Forward")).inner.clicked() {
-            out.push(Intent::Forward);
-        }
-        ui.add(egui::Label::new(Type::Body.rich(label).color(theme.muted)).truncate());
+    ui::toolbar(ui, |ui| {
+        let mut nav = |ui: &mut Ui, enabled: bool, icon: Icon, tip: &str, intent: Intent| {
+            if ui.add_enabled_ui(enabled, |ui| ui::action(ui, icon, tip)).inner.clicked() {
+                out.push(intent);
+            }
+        };
+        nav(ui, can_back, Icon::ChevronLeft, "Back", Intent::Back);
+        nav(ui, can_forward, Icon::ChevronRight, "Forward", Intent::Forward);
+        nav(ui, true, Icon::ArrowUp, "Enclosing folder", Intent::Up);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui::tool_button(ui, Icon::RefreshCw, "Refresh").clicked() {
-                out.push(Intent::Refresh);
+            if detached {
+                nav(ui, true, Icon::House, "Back to the terminal folder", Intent::Attach);
             }
-            if detached && ui::tool_button(ui, Icon::House, "Back to the terminal folder").clicked() {
-                out.push(Intent::Attach);
-            }
+            ui.add_space(Space::XS);
+            let color = if detached { theme.accent } else { theme.text_secondary };
+            ui.add(egui::Label::new(Type::Body.rich(label).color(color)).truncate());
         });
     });
-    ui.add_space(Space::XXS);
 }
 
 pub fn connecting(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType) {
     ui.add_space(Space::LG);
     ui.vertical_centered(|ui| {
         ui.spinner();
-        ui.label(RichText::new("Connecting to").color(theme.muted));
+        ui.label(RichText::new("Connecting to").color(theme.text_secondary));
         ui.label(RichText::new(session.display_name()).strong().color(theme.foreground));
-        ui.label(Type::Body.rich(session.connecting_hint()).color(theme.muted));
+        ui.label(Type::Body.rich(session.connecting_hint()).color(theme.text_secondary));
     });
 }
 
 pub fn failed(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType, out: &mut Vec<Intent>) {
     ui.add_space(Space::LG);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new("Could not connect to").color(theme.muted));
+        ui.label(RichText::new("Could not connect to").color(theme.text_secondary));
         ui.label(RichText::new(session.display_name()).strong().color(theme.foreground));
-        ui.label(Type::Body.rich("File explorer requires key-based\nSSH auth or SSH agent.").color(theme.muted));
+        ui.label(
+            Type::Body.rich("File explorer requires key-based\nSSH auth or SSH agent.").color(theme.text_secondary),
+        );
         if ui.add(Button::secondary("Retry").icon(Icon::RefreshCw)).clicked() {
             out.push(Intent::Retry);
         }
@@ -314,7 +316,7 @@ pub fn prompt(ui: &mut Ui, theme: &Theme, prompt: &mut Prompt, out: &mut Vec<Int
         ui.label(RichText::new(prompt.title()).strong().color(theme.foreground));
         let detail = prompt.detail();
         if !detail.is_empty() {
-            ui.label(Type::Caption.rich(detail).color(theme.muted));
+            ui.label(Type::Caption.rich(detail).color(theme.text_secondary));
         }
         let mut submit = false;
         if prompt.has_text() {

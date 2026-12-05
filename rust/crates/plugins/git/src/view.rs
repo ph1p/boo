@@ -16,10 +16,12 @@ use boo_plugin::egui::{
     self, pos2, text::LayoutJob, vec2, Align2, Color32, Galley, Key, Painter, Rect, Response, RichText, Sense, Stroke,
     Ui,
 };
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{
     paint_icon, paint_icon_rotated, Button, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Icon, IconSize,
-    Motion, Radius, Size, Space, Type,
+    Motion, Radius, Size, Space, Type, UserFont,
 };
+use boo_plugin::ui::{tree_row_with, RowExtras};
 use boo_plugin::Theme;
 
 use crate::branch_picker::{self, PickerState};
@@ -30,7 +32,7 @@ use crate::model::{self, FileChange, Section, Status};
 const CREATE_BUTTON_WIDTH: f32 = 64.0;
 /// The side of an action button inside a row.
 const ACTION_SIDE: f32 = Size::CONTROL_SM - Space::XS;
-/// The narrowest parent path worth showing beside a file name.
+/// The narrowest width the branch chip shrinks to.
 const MIN_DIR_WIDTH: f32 = 24.0;
 /// How long "Copied!" replaces the last commit after a click.
 const COPIED_FOR: Duration = Duration::from_millis(1500);
@@ -58,6 +60,25 @@ pub enum Intent {
     Push,
     Pull,
     Fetch,
+}
+
+/// What a context-menu item does once chosen.
+#[derive(Clone)]
+enum Pick {
+    Intent(Intent),
+    Confirm(Confirm),
+}
+
+/// Applies a chosen menu item; menus without confirmations pass no state.
+fn apply_pick(pick: Pick, state: Option<&mut ViewState>, out: &mut Vec<Intent>) {
+    match pick {
+        Pick::Intent(intent) => out.push(intent),
+        Pick::Confirm(confirm) => {
+            if let Some(state) = state {
+                state.confirm = Some(confirm);
+            }
+        }
+    }
 }
 
 /// A destructive action waiting for a yes.
@@ -271,16 +292,6 @@ fn row_actions(section: Section, deleted: bool) -> Vec<RowAction> {
     actions
 }
 
-/// Splits `available` between a file name and its parent path: the name
-/// first, the path in what is left after `gap`, dropped when too narrow.
-fn fit_path(available: f32, name: f32, dir: f32, gap: f32) -> (f32, f32) {
-    let available = available.max(0.0);
-    let name = name.min(available);
-    let rest = available - name - gap;
-    let dir = if dir > 0.0 && rest >= MIN_DIR_WIDTH.min(dir) { dir.min(rest) } else { 0.0 };
-    (name, dir)
-}
-
 /// `count` action squares right to left from `right`, returned left to
 /// right, vertically centered on `mid`.
 fn action_rects(right: f32, mid: f32, count: usize) -> Vec<Rect> {
@@ -417,59 +428,6 @@ fn section_header(
     clicked
 }
 
-/// What a plain list row shows.
-struct ListRow<'a> {
-    icon: Icon,
-    icon_color: Color32,
-    /// Monospaced, before the label (a short hash).
-    prefix: &'a str,
-    label: &'a str,
-    /// Right-aligned and dim; hidden while the row shows its actions.
-    detail: &'a str,
-    strong: bool,
-}
-
-/// A [`Size::TREE_ROW`] row under a section; returns the row and the
-/// clicked hover action.
-fn list_row(
-    ui: &mut Ui,
-    theme: &Theme,
-    row: &ListRow,
-    key: &str,
-    actions: &[(Icon, &str)],
-) -> (Response, Option<usize>) {
-    let (rect, response, hovered) = allocate_row(ui, theme, Size::TREE_ROW);
-    let mid = rect.center().y;
-    let painter = ui.painter().clone();
-    let mut x = row_indent(rect);
-    paint_icon(&painter, pos2(x + IconSize::STANDARD / 2.0, mid), row.icon, IconSize::STANDARD, row.icon_color);
-    x += IconSize::STANDARD + Space::SM;
-
-    let mut right = rect.right() - Space::SM;
-    let mut clicked = None;
-    if hovered && !actions.is_empty() {
-        let (hit, left) = inline_actions(ui, theme, rect.right() - Space::XS, mid, key, actions);
-        clicked = hit;
-        right = left - Space::XS;
-    } else if !row.detail.is_empty() {
-        let detail = painter.layout_no_wrap(row.detail.to_string(), Type::Caption.font(), theme.text_secondary);
-        let width = detail.size().x.min((right - x) / 2.0);
-        let detail = truncated(&painter, row.detail, Type::Caption.font(), theme.text_secondary, width);
-        painter.galley(pos2(right - detail.size().x, mid - detail.size().y / 2.0), detail, theme.text_secondary);
-        right -= width + Space::MD;
-    }
-    if !row.prefix.is_empty() {
-        let prefix = truncated(&painter, row.prefix, Type::MonoCaption.font(), theme.text_secondary, right - x);
-        let width = prefix.size().x;
-        painter.galley(pos2(x, mid - prefix.size().y / 2.0), prefix, theme.text_secondary);
-        x += width + Space::SM;
-    }
-    let font = if row.strong { Type::BodyStrong.font() } else { Type::Body.font() };
-    let label = truncated(&painter, row.label, font, theme.text, right - x);
-    painter.galley(pos2(x, mid - label.size().y / 2.0), label, theme.text);
-    (response, clicked)
-}
-
 pub fn draw(
     ui: &mut Ui,
     theme: &Theme,
@@ -480,14 +438,13 @@ pub fn draw(
     out: &mut Vec<Intent>,
 ) -> bool {
     let mut dismiss_error = false;
-    title_bar(ui, theme, snapshot, busy, out);
     branch_line(ui, theme, snapshot, state, branch_picker::Busy { running: busy, error }, out);
     last_commit(ui, theme, snapshot, state);
     remotes(ui, theme, snapshot, out);
     ui.add_space(Space::MD);
 
     if let Some(error) = error {
-        dismiss_error = error_card(ui, theme, error);
+        dismiss_error = boo_plugin::ui::error_card(ui, theme, error, true);
         ui.add_space(Space::MD);
     }
     commit_box(ui, theme, snapshot, state, out);
@@ -501,48 +458,31 @@ pub fn draw(
 }
 
 /// "Git" and the fetch, pull, push and refresh buttons.
-fn title_bar(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, busy: Option<&str>, out: &mut Vec<Intent>) {
+pub fn title_bar(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, busy: Option<&str>, out: &mut Vec<Intent>) {
     let status = &snapshot.status;
-    ui.horizontal(|ui| {
-        ui.set_min_height(Size::ICON_BUTTON);
-        ui.label(Type::Headline.rich("Git").color(theme.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = Space::XXS;
-            if ui.add(Button::icon_only(Icon::RefreshCw).tooltip("Refresh git status")).clicked() {
-                out.push(Intent::Refresh);
-            }
-            let push_tip = match &status.upstream {
-                Some(up) if status.ahead > 0 => format!("Push {} to {up}", plural(status.ahead, "commit")),
-                Some(up) => format!("Push ({up})"),
-                None => "Push and set the upstream (git push -u)".to_string(),
-            };
-            let push = Button::icon_only(Icon::ArrowUp).tooltip(push_tip).selected(status.ahead > 0);
-            if ui.add(push).clicked() {
-                out.push(Intent::Push);
-            }
-            let pull_tip = if status.behind > 0 {
-                format!("Pull {}", plural(status.behind, "commit"))
-            } else {
-                "Pull (git pull)".to_string()
-            };
-            let pull = Button::icon_only(Icon::ArrowDown).tooltip(pull_tip).selected(status.behind > 0);
-            if ui.add(pull).clicked() {
-                out.push(Intent::Pull);
-            }
-            if ui.add(Button::icon_only(Icon::Cloud).tooltip("Fetch (git fetch)")).clicked() {
-                out.push(Intent::Fetch);
-            }
-            if let Some(label) = busy {
-                // What runs, spelled out: a bare spinner leaves the user
-                // guessing which click it answers.
-                ui.add_space(Space::XS);
-                ui.add(
-                    egui::Label::new(Type::Caption.rich(format!("{label}\u{2026}")).color(theme.text_secondary))
-                        .truncate(),
-                );
-                ui.add(egui::Spinner::new().size(IconSize::INLINE).color(theme.text_secondary));
-            }
-        });
+    boo_plugin::ui::Header::new("Git").status(busy).show(ui, theme, |bar| {
+        if bar.button(Icon::RefreshCw, "Refresh git status").clicked() {
+            out.push(Intent::Refresh);
+        }
+        let push_tip = match &status.upstream {
+            Some(up) if status.ahead > 0 => format!("Push {} to {up}", plural(status.ahead, "commit")),
+            Some(up) => format!("Push ({up})"),
+            None => "Push and set the upstream (git push -u)".to_string(),
+        };
+        if bar.toggle(Icon::ArrowUp, push_tip, status.ahead > 0).clicked() {
+            out.push(Intent::Push);
+        }
+        let pull_tip = if status.behind > 0 {
+            format!("Pull {}", plural(status.behind, "commit"))
+        } else {
+            "Pull (git pull)".to_string()
+        };
+        if bar.toggle(Icon::ArrowDown, pull_tip, status.behind > 0).clicked() {
+            out.push(Intent::Pull);
+        }
+        if bar.button(Icon::Cloud, "Fetch (git fetch)").clicked() {
+            out.push(Intent::Fetch);
+        }
     });
 }
 
@@ -595,7 +535,7 @@ fn branch_line(
 fn branch_chip(ui: &mut Ui, theme: &Theme, branch: &str, max_width: f32) -> Response {
     let height = Size::CONTROL_SM;
     let chrome = Space::MD + IconSize::INLINE + Space::XS + Space::MD;
-    let name = ui.painter().layout_no_wrap(branch.to_string(), Type::MonoCaption.font(), theme.text);
+    let name = ui.painter().layout_no_wrap(branch.to_string(), Type::MonoCaption.font(), theme.foreground);
     let width = (chrome + name.size().x).min(max_width.max(chrome + MIN_DIR_WIDTH));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -613,8 +553,8 @@ fn branch_chip(ui: &mut Ui, theme: &Theme, branch: &str, max_width: f32) -> Resp
             theme.accent,
         );
         x += IconSize::INLINE + Space::XS;
-        let name = truncated(painter, branch, Type::MonoCaption.font(), theme.text, rect.right() - Space::MD - x);
-        painter.galley(pos2(x, rect.center().y - name.size().y / 2.0), name, theme.text);
+        let name = truncated(painter, branch, Type::MonoCaption.font(), theme.foreground, rect.right() - Space::MD - x);
+        painter.galley(pos2(x, rect.center().y - name.size().y / 2.0), name, theme.foreground);
         if response.has_focus() {
             painter.rect_stroke(rect, height / 2.0, Stroke::new(2.0, theme.focus_ring), egui::StrokeKind::Outside);
         }
@@ -655,37 +595,16 @@ fn remotes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, out: &mut Vec<Intent
         if let (true, Some(url)) = (response.clicked(), web) {
             out.push(Intent::OpenUrl(url));
         }
-        response.context_menu(|ui| {
-            if ui.button("Copy URL").clicked() {
-                out.push(Intent::Copy(remote.url.clone()));
-            }
-        });
+        let owner = egui::Id::unique(("git.remote_menu", &remote.name));
+        if response.secondary_clicked() {
+            let mut menu = ActionMenu::new();
+            menu.action("Copy URL", Pick::Intent(Intent::Copy(remote.url.clone())));
+            menu.show(ui.ctx(), owner);
+        }
+        if let Some(pick) = ActionMenu::<Pick>::take(ui.ctx(), owner) {
+            apply_pick(pick, None, out);
+        }
     }
-}
-
-/// The last failure on an error-tinted card; returns true when dismissed.
-fn error_card(ui: &mut Ui, theme: &Theme, error: &str) -> bool {
-    let mut dismiss = false;
-    egui::Frame::new()
-        .fill(theme.error.gamma_multiply(0.12))
-        .stroke(Stroke::new(1.0, theme.error.gamma_multiply(0.4)))
-        .corner_radius(Radius::INNER)
-        .inner_margin(Space::margin_xy(Space::MD, Space::SM))
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = Space::SM;
-                ui.label(icon_text(Icon::CircleAlert, IconSize::STANDARD, theme.error));
-                let width = ui.available_width() - Size::CONTROL_SM - Space::SM;
-                ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.add(egui::Label::new(Type::Body.rich(error).color(theme.text)).wrap());
-                });
-                let close = Button::icon_only(Icon::X).square(Size::CONTROL_SM, IconSize::INLINE).tooltip("Dismiss");
-                if ui.add(close).clicked() {
-                    dismiss = true;
-                }
-            });
-        });
-    dismiss
 }
 
 fn commit_box(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, out: &mut Vec<Intent>) {
@@ -818,116 +737,72 @@ fn file_row(
     state: &mut ViewState,
     out: &mut Vec<Intent>,
 ) {
-    let (rect, response, hovered) = allocate_row(ui, theme, Size::TREE_ROW);
-    let mid = rect.center().y;
-    let painter = ui.painter().clone();
     let stage = |f: &FileChange| Action::git("Stage", &["add", "--", &f.path]);
     let unstage = |f: &FileChange| Action::git("Unstage", &["restore", "--staged", "--", &f.path]);
-
-    let mut x = row_indent(rect);
     let deleted = file.status() == 'D';
-    let name_color = if deleted { theme.text_secondary } else { theme.text };
-    paint_icon(
-        &painter,
-        pos2(x + IconSize::STANDARD / 2.0, mid),
-        file_icon(file.name()),
-        IconSize::STANDARD,
-        theme.text_secondary,
-    );
-    x += IconSize::STANDARD + Space::SM;
-
-    // The status badge, right-aligned.
     let (letter, tone) = badge(file);
-    let color = tone_color(theme, tone);
-    let letter = painter.layout_no_wrap(letter.to_string(), Type::CaptionStrong.font(), color);
-    let side = letter.size().y.max(letter.size().x + Space::XS);
-    let badge_rect = Rect::from_center_size(pos2(rect.right() - Space::SM - side / 2.0, mid), vec2(side, side));
-    painter.rect_filled(badge_rect, Radius::SM, color.gamma_multiply(0.16));
-    painter.galley(badge_rect.center() - letter.size() / 2.0, letter, color);
-    let mut right = badge_rect.left() - Space::SM;
-
-    let mut action_clicked = false;
-    if hovered {
-        let actions = row_actions(section, deleted);
-        let marks: Vec<(Icon, &str)> = actions.iter().map(|a| (a.icon(), a.tip())).collect();
-        let key = format!("{section:?}{}", file.path);
-        let (hit, left) = inline_actions(ui, theme, right + Space::XS, mid, &key, &marks);
-        right = left - Space::XS;
-        if let Some(i) = hit {
-            action_clicked = true;
-            match actions[i] {
-                RowAction::OpenFile => out.push(Intent::OpenFile(file.path.clone())),
-                RowAction::Discard => state.confirm = Some(discard_confirm(file)),
-                RowAction::Diff => out.push(Intent::ShowDiff(file.clone(), section)),
-                RowAction::Stage => out.push(Intent::Run(stage(file))),
-                RowAction::Unstage => out.push(Intent::Run(unstage(file))),
-            }
+    let letter = letter.to_string();
+    let actions = row_actions(section, deleted);
+    let marks: Vec<(Icon, &str)> = actions.iter().map(|a| (a.icon(), a.tip())).collect();
+    let extras = RowExtras {
+        secondary: file.dir(),
+        badge: Some((&letter, tone_color(theme, tone))),
+        strike: deleted,
+        actions: &marks,
+        ..Default::default()
+    };
+    // Depth 1 puts the icon under the section title.
+    let row =
+        tree_row_with(ui, theme, 1, file_icon(file.name()), theme.text_secondary, file.name(), "", false, &extras);
+    let action_clicked = row.action.is_some();
+    if let Some(i) = row.action {
+        match actions[i] {
+            RowAction::OpenFile => out.push(Intent::OpenFile(file.path.clone())),
+            RowAction::Discard => state.confirm = Some(discard_confirm(file)),
+            RowAction::Diff => out.push(Intent::ShowDiff(file.clone(), section)),
+            RowAction::Stage => out.push(Intent::Run(stage(file))),
+            RowAction::Unstage => out.push(Intent::Run(unstage(file))),
         }
-    }
-
-    let name_w = painter.layout_no_wrap(file.name().to_string(), Type::Body.font(), name_color).size().x;
-    let dir_w = painter.layout_no_wrap(file.dir().to_string(), Type::Caption.font(), theme.text_secondary).size().x;
-    let (name_w, dir_w) = fit_path(right - x, name_w, dir_w, Space::SM);
-    let name = truncated(&painter, file.name(), Type::Body.font(), name_color, name_w);
-    let name_size = name.size();
-    painter.galley(pos2(x, mid - name_size.y / 2.0), name, name_color);
-    if deleted {
-        let y = mid + Space::XXS / 2.0;
-        painter.hline(x..=x + name_size.x, y, Stroke::new(1.0, name_color));
-    }
-    if dir_w > 0.0 {
-        let dir = truncated(&painter, file.dir(), Type::Caption.font(), theme.text_secondary, dir_w);
-        painter.galley(pos2(x + name_size.x + Space::SM, mid - dir.size().y / 2.0), dir, theme.text_secondary);
     }
 
     let tip = match &file.orig_path {
         Some(orig) => format!("{orig} \u{2192} {}", file.path),
         None => file.path.clone(),
     };
-    let response = response.on_hover_text(tip);
+    let response = row.response.on_hover_text(tip);
     if response.clicked() && !action_clicked {
         out.push(Intent::ShowDiff(file.clone(), section));
     }
-    response.context_menu(|ui| {
+    let owner = egui::Id::unique(("git.file_menu", &file.path, format!("{section:?}")));
+    if response.secondary_clicked() {
+        let mut menu = ActionMenu::new();
         match section {
             Section::Staged => {
-                if ui.button("Unstage").clicked() {
-                    out.push(Intent::Run(unstage(file)));
-                }
+                menu.action("Unstage", Pick::Intent(Intent::Run(unstage(file))));
             }
             Section::Unstaged | Section::Untracked => {
-                if ui.button("Stage").clicked() {
-                    out.push(Intent::Run(stage(file)));
-                }
+                menu.action("Stage", Pick::Intent(Intent::Run(stage(file))));
             }
         }
-        ui.separator();
+        menu.separator();
         let diff = if section == Section::Staged { "Show Diff (staged)" } else { "Show Diff" };
-        if ui.button(diff).clicked() {
-            out.push(Intent::ShowDiff(file.clone(), section));
-        }
-        if ui.button("Open File").clicked() {
-            out.push(Intent::OpenFile(file.path.clone()));
-        }
-        if ui.button("Copy Path").clicked() {
-            out.push(Intent::Copy(file.path.clone()));
-        }
-        if ui.button("Reveal in File Manager").clicked() {
-            out.push(Intent::Reveal(file.path.clone()));
-        }
+        menu.action(diff, Pick::Intent(Intent::ShowDiff(file.clone(), section)));
+        menu.action("Open File", Pick::Intent(Intent::OpenFile(file.path.clone())));
+        menu.action("Copy Path", Pick::Intent(Intent::Copy(file.path.clone())));
+        menu.action("Reveal in File Manager", Pick::Intent(Intent::Reveal(file.path.clone())));
         if section == Section::Untracked {
-            ui.separator();
-            if ui.button("Add to .gitignore").clicked() {
-                out.push(Intent::Run(Action::Ignore { entry: file.path.clone() }));
-            }
+            menu.separator();
+            menu.action("Add to .gitignore", Pick::Intent(Intent::Run(Action::Ignore { entry: file.path.clone() })));
         }
         if section == Section::Unstaged {
-            ui.separator();
-            if ui.button("Discard Changes").clicked() {
-                state.confirm = Some(discard_confirm(file));
-            }
+            menu.separator();
+            menu.add(MenuItem::new("", "Discard Changes").destructive(), Pick::Confirm(discard_confirm(file)));
         }
-    });
+        menu.show(ui.ctx(), owner);
+    }
+    if let Some(pick) = ActionMenu::<Pick>::take(ui.ctx(), owner) {
+        apply_pick(pick, Some(&mut *state), out);
+    }
 }
 
 fn branches(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, out: &mut Vec<Intent>) {
@@ -936,15 +811,12 @@ fn branches(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewSta
         return;
     }
     for branch in &snapshot.branches {
-        let row = ListRow {
-            icon: if branch.current { Icon::Check } else { Icon::GitBranch },
-            icon_color: if branch.current { theme.accent } else { theme.text_tertiary },
-            prefix: "",
-            label: &branch.name,
-            detail: &branch.track,
-            strong: branch.current,
-        };
-        let (response, _) = list_row(ui, theme, &row, &branch.name, &[]);
+        let (icon, icon_color) =
+            if branch.current { (Icon::Check, theme.accent) } else { (Icon::GitBranch, theme.text_tertiary) };
+        // Depth 1 puts the icon under the section title, like the other rows.
+        let extras = RowExtras { strong: branch.current, ..Default::default() };
+        let response =
+            tree_row_with(ui, theme, 1, icon, icon_color, &branch.name, &branch.track, false, &extras).response;
         let tip = match &branch.upstream {
             Some(up) => format!("{} \u{2192} {up}", branch.name),
             None => format!("{} (no upstream)", branch.name),
@@ -954,25 +826,28 @@ fn branches(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewSta
         if response.clicked() && !branch.current {
             out.push(Intent::Run(switch.clone()));
         }
-        response.context_menu(|ui| {
-            if ui.add_enabled(!branch.current, egui::Button::new("Switch")).clicked() {
-                out.push(Intent::Run(switch.clone()));
-            }
-            if ui.button("Copy Name").clicked() {
-                out.push(Intent::Copy(branch.name.clone()));
-            }
+        let owner = egui::Id::unique(("git.branch_menu", &branch.name));
+        if response.secondary_clicked() {
+            let mut menu = ActionMenu::new();
+            menu.add(MenuItem::new("", "Switch").enabled(!branch.current), Pick::Intent(Intent::Run(switch.clone())));
+            menu.action("Copy Name", Pick::Intent(Intent::Copy(branch.name.clone())));
             if !branch.current {
-                ui.separator();
-                if ui.button("Delete\u{2026}").clicked() {
-                    state.confirm = Some(Confirm {
+                menu.separator();
+                menu.add(
+                    MenuItem::new("", "Delete\u{2026}").destructive(),
+                    Pick::Confirm(Confirm {
                         title: format!("Delete branch {}?", branch.name),
                         detail: "git branch -d refuses unmerged branches.".into(),
                         button: "Delete".into(),
                         action: Action::git("Delete branch", &["branch", "-d", "--", &branch.name]),
-                    });
-                }
+                    }),
+                );
             }
-        });
+            menu.show(ui.ctx(), owner);
+        }
+        if let Some(pick) = ActionMenu::<Pick>::take(ui.ctx(), owner) {
+            apply_pick(pick, Some(&mut *state), out);
+        }
     }
     ui.add_space(Space::XS);
     ui.horizontal(|ui| {
@@ -1016,17 +891,21 @@ fn stashes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewStat
         empty_line(ui, theme, "No stashes");
     }
     for stash in &snapshot.stashes {
-        let row = ListRow {
-            icon: Icon::Archive,
-            icon_color: theme.text_tertiary,
-            prefix: "",
-            label: &stash.message,
-            detail: &stash.reference,
-            strong: false,
-        };
         let actions = [(Icon::ArrowUpRight, "Pop (git stash pop)"), (Icon::Trash, "Drop\u{2026}")];
-        let (response, hit) = list_row(ui, theme, &row, &stash.reference, &actions);
-        let response = response.on_hover_text(&stash.reference);
+        let extras = RowExtras { actions: &actions, ..Default::default() };
+        let row = tree_row_with(
+            ui,
+            theme,
+            1,
+            Icon::Archive,
+            theme.text_tertiary,
+            &stash.message,
+            &stash.reference,
+            false,
+            &extras,
+        );
+        let hit = row.action;
+        let response = row.response.on_hover_text(&stash.reference);
         let pop = Action::git("Pop stash", &["stash", "pop", &stash.reference]);
         let apply = Action::git("Apply stash", &["stash", "apply", &stash.reference]);
         let drop = Confirm {
@@ -1040,18 +919,18 @@ fn stashes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewStat
             Some(_) => state.confirm = Some(drop.clone()),
             None => {}
         }
-        response.context_menu(|ui| {
-            if ui.button("Apply").clicked() {
-                out.push(Intent::Run(apply));
-            }
-            if ui.button("Pop").clicked() {
-                out.push(Intent::Run(pop));
-            }
-            ui.separator();
-            if ui.button("Drop\u{2026}").clicked() {
-                state.confirm = Some(drop);
-            }
-        });
+        let owner = egui::Id::unique(("git.stash_menu", &stash.reference));
+        if response.secondary_clicked() {
+            let mut menu = ActionMenu::new();
+            menu.action("Apply", Pick::Intent(Intent::Run(apply)));
+            menu.action("Pop", Pick::Intent(Intent::Run(pop)));
+            menu.separator();
+            menu.add(MenuItem::new("", "Drop\u{2026}").destructive(), Pick::Confirm(drop));
+            menu.show(ui.ctx(), owner);
+        }
+        if let Some(pick) = ActionMenu::<Pick>::take(ui.ctx(), owner) {
+            apply_pick(pick, Some(&mut *state), out);
+        }
     }
     ui.add_space(Space::SM);
 }
@@ -1065,15 +944,19 @@ fn log(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, o
         empty_line(ui, theme, "No commits yet");
     }
     for commit in &snapshot.log {
-        let row = ListRow {
-            icon: Icon::GitCommit,
-            icon_color: theme.text_tertiary,
-            prefix: &commit.short,
-            label: &commit.subject,
-            detail: &commit.when,
-            strong: false,
-        };
-        let (response, _) = list_row(ui, theme, &row, &commit.hash, &[]);
+        let extras = RowExtras { prefix: &commit.short, ..Default::default() };
+        let response = tree_row_with(
+            ui,
+            theme,
+            1,
+            Icon::GitCommit,
+            theme.text_tertiary,
+            &commit.subject,
+            &commit.when,
+            false,
+            &extras,
+        )
+        .response;
         let response = response.on_hover_text(format!(
             "{}\n{} \u{2014} {}\nClick for git show",
             commit.subject, commit.author, commit.when
@@ -1081,17 +964,17 @@ fn log(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, o
         if response.clicked() {
             out.push(Intent::ShowCommit(commit.hash.clone()));
         }
-        response.context_menu(|ui| {
-            if ui.button("Show Commit").clicked() {
-                out.push(Intent::ShowCommit(commit.hash.clone()));
-            }
-            if ui.button("Copy Hash").clicked() {
-                out.push(Intent::Copy(commit.hash.clone()));
-            }
-            if ui.button("Copy Subject").clicked() {
-                out.push(Intent::Copy(commit.subject.clone()));
-            }
-        });
+        let owner = egui::Id::unique(("git.commit_menu", &commit.hash));
+        if response.secondary_clicked() {
+            let mut menu = ActionMenu::new();
+            menu.action("Show Commit", Pick::Intent(Intent::ShowCommit(commit.hash.clone())));
+            menu.action("Copy Hash", Pick::Intent(Intent::Copy(commit.hash.clone())));
+            menu.action("Copy Subject", Pick::Intent(Intent::Copy(commit.subject.clone())));
+            menu.show(ui.ctx(), owner);
+        }
+        if let Some(pick) = ActionMenu::<Pick>::take(ui.ctx(), owner) {
+            apply_pick(pick, None, out);
+        }
     }
 }
 
@@ -1102,7 +985,7 @@ fn empty_line(ui: &mut Ui, theme: &Theme, text: &str) {
         pos2(row_indent(rect), rect.center().y),
         Align2::LEFT_CENTER,
         text,
-        Type::Body.font(),
+        UserFont::sidebar(ui.ctx()),
         theme.text_tertiary,
     );
 }
@@ -1197,21 +1080,6 @@ mod tests {
         assert_eq!(row_actions(Section::Unstaged, false), vec![OpenFile, Discard, Diff, Stage]);
         assert_eq!(row_actions(Section::Unstaged, true), vec![Discard, Diff, Stage]);
         assert_eq!(row_actions(Section::Untracked, false), vec![OpenFile, Stage]);
-    }
-
-    #[test]
-    fn names_win_over_parent_paths() {
-        // Room for both.
-        assert_eq!(fit_path(200.0, 60.0, 80.0, 6.0), (60.0, 80.0));
-        // The path shrinks first.
-        assert_eq!(fit_path(100.0, 60.0, 80.0, 6.0), (60.0, 34.0));
-        // Too little left for the path: it goes.
-        assert_eq!(fit_path(80.0, 60.0, 80.0, 6.0), (60.0, 0.0));
-        // Then the name shrinks.
-        assert_eq!(fit_path(40.0, 60.0, 80.0, 6.0), (40.0, 0.0));
-        // A short path shows whole if it fits.
-        assert_eq!(fit_path(80.0, 60.0, 10.0, 6.0), (60.0, 10.0));
-        assert_eq!(fit_path(-5.0, 60.0, 10.0, 6.0), (0.0, 0.0));
     }
 
     #[test]

@@ -161,7 +161,7 @@ impl Window for Welcome {
                             ui.vertical(|ui| {
                                 ui.set_width(text_width);
                                 ui.label(Type::BodyStrong.rich(tip_title(tip)).color(theme.foreground));
-                                ui.label(Type::Body.rich(*detail).color(theme.muted));
+                                ui.label(Type::Body.rich(*detail).color(theme.text_secondary));
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 style::key_cap(ui, theme, &label);

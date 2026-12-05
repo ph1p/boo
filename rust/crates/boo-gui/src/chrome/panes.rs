@@ -3,8 +3,9 @@
 //! split tree; another [`PaneLayout`] (tabs as columns, a floating quick
 //! terminal) drops in through [`super::Chrome::layout`].
 
+use boo_core::workspace::FloatRect;
 use boo_core::{Id, SplitDirection, SplitTree};
-use boo_plugin::style::Space;
+use boo_plugin::style::{Space, Type};
 use eframe::egui::{self, CursorIcon, Painter, Pos2};
 
 use super::dock::Hole;
@@ -82,7 +83,9 @@ impl PaneLayout for SplitLayout {
 
     fn resize(&self, tree: &SplitTree, divider: &Divider, pos: Pos2) -> SplitTree {
         let ratio = match self.hole {
-            Some(hole) => hole.undo_divider(divider).ratio_at(hole.unshift(pos.x as f64), pos.y as f64, self.min_pane),
+            Some(hole) => {
+                hole.undo_divider(divider).ratio_at(hole.drag_x(divider, pos.x as f64), pos.y as f64, self.min_pane)
+            }
             None => divider.ratio_at(pos.x as f64, pos.y as f64, self.min_pane),
         };
         with_ratio(tree, &divider.path, ratio)
@@ -119,6 +122,152 @@ pub fn divider_cursor(ctx: &egui::Context, direction: Option<SplitDirection>) {
     }
 }
 
+// MARK: - Floating and minimised panes
+
+/// Height of the grip strip across the top of a floating pane.
+pub const STRIP_HEIGHT: f32 = Space::LG;
+/// Height of the strip of minimised panes below the layout.
+pub const TRAY_HEIGHT: f32 = Space::XXL + Space::XS;
+/// Widest a chip in that strip grows.
+const CHIP_MAX: f32 = 180.0;
+/// Width of the Dock button in the grip strip.
+const DOCK_WIDTH: f32 = 36.0;
+
+/// What a floating pane's grip, handle or dock button asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FloatEdit {
+    /// Pressed: focus the pane and bring it to the top.
+    Raise(Id),
+    /// Dragged by the grip, by this many points.
+    Move(Id, egui::Vec2),
+    /// Dragged by the corner handle, by this many points.
+    Resize(Id, egui::Vec2),
+    Dock(Id),
+}
+
+/// Where a floating pane lies in the pane area `outer`.
+pub fn float_frame(outer: egui::Rect, rect: FloatRect) -> egui::Rect {
+    let rect = rect.clamped();
+    egui::Rect::from_min_size(
+        egui::pos2(outer.left() + rect.x as f32 * outer.width(), outer.top() + rect.y as f32 * outer.height()),
+        egui::vec2(rect.width as f32 * outer.width(), rect.height as f32 * outer.height()),
+    )
+}
+
+/// `rect` moved (or, with `resize`, grown) by `delta` points in `outer`.
+pub fn float_dragged(outer: egui::Rect, rect: FloatRect, delta: egui::Vec2, resize: bool) -> FloatRect {
+    let (dx, dy) = (delta.x as f64 / outer.width().max(1.0) as f64, delta.y as f64 / outer.height().max(1.0) as f64);
+    if resize {
+        FloatRect { width: rect.width + dx, height: rect.height + dy, ..rect }
+    } else {
+        FloatRect { x: rect.x + dx, y: rect.y + dy, ..rect }
+    }
+    .clamped()
+}
+
+/// The corner a floating pane is resized by, inside its `body`.
+pub fn resize_handle(body: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_size(body.right_bottom() - egui::vec2(Space::XL, Space::XL), egui::vec2(Space::XL, Space::XL))
+}
+
+/// Paints a soft shadow under a floating pane.
+pub fn paint_float_shadow(ctx: &egui::Context, painter: &Painter, frame: egui::Rect, radius: f32) {
+    let color = ctx.global_style().visuals.popup_shadow.color;
+    let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color };
+    painter.add(shadow.as_shape(frame, radius));
+}
+
+/// The strip across the top of a floating pane: a grip to drag it by and a
+/// Dock button. Also swallows the pointer over the whole `frame`, so widgets of
+/// the layout beneath do not react through the pane. Call it before the pane's
+/// own widgets.
+pub fn float_strip(ui: &mut egui::Ui, pane: Id, frame: egui::Rect, focused: bool, tokens: &Tokens) -> Vec<FloatEdit> {
+    let mut edits = Vec::new();
+    let strip = egui::Rect::from_min_size(frame.min, egui::vec2(frame.width(), STRIP_HEIGHT));
+    let dock = egui::Rect::from_min_size(
+        egui::pos2(strip.right() - DOCK_WIDTH, strip.top()),
+        egui::vec2(DOCK_WIDTH, STRIP_HEIGHT),
+    );
+    let key = pane.to_string();
+    ui.interact(frame, egui::Id::unique(("float-block", &key)), egui::Sense::click_and_drag());
+    let grip = ui.interact(strip, egui::Id::unique(("float-grip", &key)), egui::Sense::click_and_drag());
+    let button = ui.interact(dock, egui::Id::unique(("float-dock", &key)), egui::Sense::click());
+
+    let painter = ui.painter();
+    let color = if focused { tokens.accent } else { tokens.text_faint };
+    let pill = egui::Rect::from_center_size(strip.center(), egui::vec2(Space::XXL + Space::LG, Space::XXS));
+    painter.rect_filled(pill, Space::XXS / 2.0, color);
+    let label = if button.hovered() { tokens.text } else { tokens.text_muted };
+    painter.text(dock.center(), egui::Align2::CENTER_CENTER, "Dock", Type::Caption.font(), label);
+
+    if grip.hovered() || grip.dragged() {
+        ui.ctx().set_cursor_icon(if grip.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab });
+    }
+    if grip.drag_started() || grip.clicked() {
+        edits.push(FloatEdit::Raise(pane));
+    }
+    if grip.dragged() && grip.drag_delta() != egui::Vec2::ZERO {
+        edits.push(FloatEdit::Move(pane, grip.drag_delta()));
+    }
+    if grip.double_clicked() || button.clicked() {
+        edits.push(FloatEdit::Dock(pane));
+    }
+    edits
+}
+
+/// The corner handle of a floating pane. Call it after the pane's content so
+/// it sits on top of it.
+pub fn float_handle(ui: &mut egui::Ui, pane: Id, body: egui::Rect, tokens: &Tokens) -> Vec<FloatEdit> {
+    let handle = resize_handle(body);
+    let response =
+        ui.interact(handle, egui::Id::unique(("float-handle", pane.to_string())), egui::Sense::click_and_drag());
+    let color = if response.hovered() || response.dragged() { tokens.text_muted } else { tokens.text_faint };
+    let stroke = egui::Stroke::new(1.0, color);
+    let corner = handle.right_bottom() - egui::vec2(Space::XS, Space::XS);
+    for step in [Space::SM, Space::MD, Space::LG] {
+        ui.painter().line_segment([corner - egui::vec2(step, 0.0), corner - egui::vec2(0.0, step)], stroke);
+    }
+    let mut edits = Vec::new();
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeNwSe);
+    }
+    if response.drag_started() {
+        edits.push(FloatEdit::Raise(pane));
+    }
+    if response.dragged() && response.drag_delta() != egui::Vec2::ZERO {
+        edits.push(FloatEdit::Resize(pane, response.drag_delta()));
+    }
+    edits
+}
+
+/// The strip of minimised panes in `rect`: one chip per pane. Returns the pane
+/// whose chip was clicked.
+pub fn minimised_tray(ui: &mut egui::Ui, rect: egui::Rect, chips: &[(Id, String)], tokens: &Tokens) -> Option<Id> {
+    let font = Type::Caption.font();
+    let mut clicked = None;
+    let mut x = rect.left() + Space::XS;
+    let height = rect.height() - Space::SM;
+    for (pane, title) in chips {
+        let galley = ui.painter().layout_no_wrap(title.clone(), font.clone(), tokens.tab_inactive_text);
+        let width = (galley.size().x + Space::LG * 2.0).min(CHIP_MAX);
+        let chip = egui::Rect::from_min_size(egui::pos2(x, rect.top() + Space::XS), egui::vec2(width, height));
+        x += width + Space::XS;
+        if chip.right() > rect.right() {
+            break;
+        }
+        let response = ui.interact(chip, egui::Id::unique(("tray-chip", pane.to_string())), egui::Sense::click());
+        let fill = if response.hovered() { tokens.tab_hover } else { tokens.tab_strip };
+        let painter = ui.painter().with_clip_rect(chip);
+        painter.rect_filled(chip, egui::CornerRadius::from(Space::SM), fill);
+        let at = egui::pos2(chip.left() + Space::LG, chip.center().y - galley.size().y / 2.0);
+        painter.galley(at, galley, tokens.tab_inactive_text);
+        if response.on_hover_text("Restore this pane").clicked() {
+            clicked = Some(*pane);
+        }
+    }
+    clicked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,5 +276,26 @@ mod tests {
     fn rects_round_trip() {
         let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 200.0));
         assert_eq!(to_egui(to_core(rect)), rect);
+    }
+
+    #[test]
+    fn a_floating_pane_follows_its_area_and_drags_inside_it() {
+        let area = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(1000.0, 500.0));
+        let frame = float_frame(area, FloatRect::centred());
+        assert_eq!(frame, egui::Rect::from_min_size(egui::pos2(300.0, 150.0), egui::vec2(600.0, 300.0)));
+        let moved = float_dragged(area, FloatRect::centred(), egui::vec2(100.0, 0.0), false);
+        assert!((moved.x - 0.3).abs() < 1e-9 && moved.width == 0.6);
+        let past = float_dragged(area, FloatRect::centred(), egui::vec2(5000.0, 5000.0), false);
+        assert!((past.x - 0.4).abs() < 1e-9 && (past.y - 0.4).abs() < 1e-9, "stays inside the area");
+        let grown = float_dragged(area, FloatRect::centred(), egui::vec2(100.0, -50.0), true);
+        assert!((grown.width - 0.7).abs() < 1e-9 && (grown.height - 0.5).abs() < 1e-9);
+        assert_eq!((grown.x, grown.y), (0.2, 0.2));
+    }
+
+    #[test]
+    fn the_handle_is_the_bottom_right_corner() {
+        let body = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        assert!(resize_handle(body).contains(egui::pos2(195.0, 95.0)));
+        assert!(!resize_handle(body).contains(egui::pos2(100.0, 50.0)));
     }
 }

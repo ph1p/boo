@@ -71,7 +71,7 @@ pub fn show(
         }
         None => ViewportBuilder::default().with_title(title).with_inner_size(vec2(720.0, 460.0)),
     };
-    let (events, close, now) = ctx.show_viewport_immediate(viewport_id(pane), builder, |ui, _| {
+    let (events, mut close, now) = ctx.show_viewport_immediate(viewport_id(pane), builder, |ui, _| {
         let agent = active_tab.map(|tab| (tab, core));
         let events = body(ui, &tabs, view.as_ref(), agent, style, tokens, mac, scroll);
         let (close, outer, inner) = ui.ctx().input(|i| {
@@ -104,6 +104,8 @@ pub fn show(
                 shown.actions.push(WindowsAction::Refresh);
             }
             BodyEvent::Run(Action::CloseTab) => shown.actions.extend(active_tab.map(WindowsAction::CloseTab)),
+            // Close Window closes this window, like its close button.
+            BodyEvent::Run(Action::CloseWindow) => close = true,
             BodyEvent::Run(Action::AttachPane) => shown.attach = true,
             BodyEvent::Run(action) => shown.actions.push(WindowsAction::Run(action)),
         }

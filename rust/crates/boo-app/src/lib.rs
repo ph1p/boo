@@ -5,15 +5,19 @@
 //! terminals; [`HeadlessFrontend`] keeps the model only.
 
 pub mod agents;
+pub mod agents_doc;
 pub mod control;
 pub mod events;
 pub mod frontend;
 pub mod handler;
+pub mod hooks;
 pub mod launch;
 pub mod paths;
 pub mod pty;
 pub mod recording;
 pub mod remote_control;
+#[cfg(unix)]
+pub mod remote_hosts;
 pub mod rules_runtime;
 pub mod state;
 pub mod status;

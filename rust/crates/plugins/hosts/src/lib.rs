@@ -9,20 +9,27 @@ pub mod model;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use boo_plugin::egui;
+use boo_plugin::menu::ActionMenu;
 use boo_plugin::remote::RemoteSessionType;
-use boo_plugin::serde_json::json;
-use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::serde_json::{json, Map, Value};
+use boo_plugin::style::Icon;
 use boo_plugin::{poll, ui, ContentType, Host, Id, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry};
 
 use model::{SshConfig, SshHost};
 
 pub const ID: &str = "hosts";
 
+/// A control reply (`ok` plus fields).
+type Message = Map<String, Value>;
+
 /// How often the config files are read again (Swift watched them).
 const RELOAD: Duration = Duration::from_secs(3);
+
+/// How often the tunnel states are asked for (a cheap, lock-free command).
+const REMOTE_POLL: Duration = Duration::from_secs(1);
 
 pub fn register(registry: &mut Registry) {
     registry.add_plugin(HostsPlugin::default());
@@ -43,11 +50,24 @@ pub struct HostsPlugin {
     /// The ssh target (alias or host) per tab with an open ssh session.
     live: HashMap<Id, String>,
     filter: String,
+    /// Tunnel state per attached alias.
+    remote: HashMap<String, RemoteStatus>,
+    remote_polled: Option<Instant>,
+    /// The open "Attach Boo Server" list.
+    picker: Option<Picker>,
 }
 
 impl Default for HostsPlugin {
     fn default() -> Self {
-        Self { config: Poller::new(RELOAD), recent: HashMap::new(), live: HashMap::new(), filter: String::new() }
+        Self {
+            config: Poller::new(RELOAD),
+            recent: HashMap::new(),
+            live: HashMap::new(),
+            filter: String::new(),
+            remote: HashMap::new(),
+            remote_polled: None,
+            picker: None,
+        }
     }
 }
 
@@ -70,6 +90,86 @@ impl HostsPlugin {
         found
     }
 
+    /// Refreshes the tunnel states (at most once per [`REMOTE_POLL`]) and moves
+    /// a waiting attach list on once its tunnel is up.
+    fn poll_remote(&mut self, host: &mut dyn Host) {
+        if self.remote_polled.is_some_and(|at| at.elapsed() < REMOTE_POLL) {
+            return;
+        }
+        self.remote_polled = Some(Instant::now());
+        self.remote = parse_statuses(&host.control("remote_status", json!({})));
+        let Some(picker) = self.picker.as_mut().filter(|p| matches!(p.state, PickerState::Waiting)) else { return };
+        match self.remote.get(&picker.host) {
+            Some(RemoteStatus { state: RemoteState::Connected, .. }) => {
+                let reply = host.control("remote_list", json!({ "host": picker.host }));
+                picker.state = match parse_terminals(&reply) {
+                    Ok(list) => PickerState::Ready(list),
+                    Err(error) => PickerState::Failed(error),
+                };
+            }
+            Some(RemoteStatus { state: RemoteState::Disconnected, reason }) => {
+                picker.state = PickerState::Failed(reason.clone().unwrap_or_else(|| "cannot connect".to_string()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Starts the tunnel to `alias` and shows its terminals once it is up.
+    fn attach(&mut self, host: &mut dyn Host, alias: &str) {
+        let reply = host.control("remote_attach", json!({ "host": alias }));
+        let state = if reply.get("ok").and_then(Value::as_bool) == Some(false) {
+            PickerState::Failed(failure(&reply, "cannot attach"))
+        } else {
+            PickerState::Waiting
+        };
+        self.picker = Some(Picker { host: alias.to_string(), state });
+        self.remote_polled = None;
+    }
+
+    /// The attach list: pick one terminal, open all, or a new one.
+    fn picker_ui(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let theme = cx.theme;
+        let Some(picker) = &self.picker else { return };
+        let alias = picker.host.clone();
+        let mut open: Vec<Option<String>> = Vec::new();
+        let mut close = false;
+        ui::section(ui, theme, &format!("Boo server on {alias}"));
+        match &picker.state {
+            PickerState::Waiting => {
+                ui::empty(ui, theme, "Connecting…");
+                ui.ctx().request_repaint_after(REMOTE_POLL);
+            }
+            PickerState::Failed(error) => ui::error(ui, theme, error),
+            PickerState::Ready(list) => {
+                if list.is_empty() {
+                    ui::empty(ui, theme, "No terminals running");
+                }
+                for terminal in list {
+                    let detail = if terminal.alive { "" } else { "exited" };
+                    let label = if terminal.cwd.is_empty() { terminal.id.as_str() } else { terminal.cwd.as_str() };
+                    if ui::row(ui, theme, Icon::Terminal, label, detail, false).clicked() {
+                        open.push(Some(terminal.id.clone()));
+                    }
+                }
+                if list.len() > 1 && ui::row(ui, theme, Icon::Plus, "Open all", "", false).clicked() {
+                    open.extend(list.iter().map(|t| Some(t.id.clone())));
+                }
+                if ui::row(ui, theme, Icon::Plus, "New terminal", "", false).clicked() {
+                    open.push(None);
+                }
+            }
+        }
+        if ui::row(ui, theme, Icon::X, "Close", "", false).clicked() {
+            close = true;
+        }
+        for terminal in &open {
+            open_remote(cx.host, &alias, terminal.as_deref());
+        }
+        if close || !open.is_empty() {
+            self.picker = None;
+        }
+    }
+
     fn poll_config(&mut self, waker: Option<poll::Waker>) {
         let Some(dir) = ssh_dir() else { return };
         let path = dir.join("config");
@@ -86,6 +186,106 @@ pub fn connect(host: &mut dyn Host, ssh: &SshHost, split: bool) {
         let home = model::home_dir().map(|h| h.to_string_lossy().into_owned());
         host.new_tab(home.as_deref(), Some(&command));
     }
+}
+
+/// A terminal the remote `boo-ptyd` runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteTerminal {
+    pub id: String,
+    pub cwd: String,
+    pub alive: bool,
+}
+
+/// The attach list of one host.
+struct Picker {
+    host: String,
+    state: PickerState,
+}
+
+enum PickerState {
+    /// The tunnel is coming up.
+    Waiting,
+    Ready(Vec<RemoteTerminal>),
+    Failed(String),
+}
+
+fn failure(reply: &Message, fallback: &str) -> String {
+    reply.get("error").and_then(Value::as_str).unwrap_or(fallback).to_string()
+}
+
+/// The state of a tunnel to a remote `boo-ptyd`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteState {
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+impl RemoteState {
+    /// Parses the `status` of a `remote_status` entry; an unknown word counts
+    /// as disconnected.
+    fn parse(word: &str) -> Self {
+        match word {
+            "connected" => Self::Connected,
+            "connecting" => Self::Connecting,
+            _ => Self::Disconnected,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connecting => "connecting",
+            Self::Connected => "connected",
+            Self::Disconnected => "disconnected",
+        }
+    }
+}
+
+/// A tunnel's state and, when it dropped, why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteStatus {
+    pub state: RemoteState,
+    pub reason: Option<String>,
+}
+
+/// The tunnel states of a `remote_status` reply.
+pub fn parse_statuses(reply: &Message) -> HashMap<String, RemoteStatus> {
+    let list = reply.get("hosts").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    list.iter()
+        .filter_map(|entry| {
+            let host = entry.get("host")?.as_str()?;
+            let state = RemoteState::parse(entry.get("status")?.as_str()?);
+            let reason = entry.get("reason").and_then(Value::as_str).map(str::to_string);
+            Some((host.to_string(), RemoteStatus { state, reason }))
+        })
+        .collect()
+}
+
+/// The terminals of a `remote_list` reply, or its error.
+pub fn parse_terminals(reply: &Message) -> Result<Vec<RemoteTerminal>, String> {
+    if reply.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(failure(reply, "cannot list terminals"));
+    }
+    let list = reply.get("terminals").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    Ok(list
+        .iter()
+        .filter_map(|entry| {
+            Some(RemoteTerminal {
+                id: entry.get("id")?.as_str()?.to_string(),
+                cwd: entry.get("cwd").and_then(Value::as_str).unwrap_or_default().to_string(),
+                alive: entry.get("alive").and_then(Value::as_bool).unwrap_or(true),
+            })
+        })
+        .collect())
+}
+
+/// Opens a Boo terminal on `alias`: a fresh shell, or the running `terminal`.
+pub fn open_remote(host: &mut dyn Host, alias: &str, terminal: Option<&str>) {
+    let mut args = json!({ "host": alias });
+    if let (Some(id), Some(map)) = (terminal, args.as_object_mut()) {
+        map.insert("terminal_id".into(), json!(id));
+    }
+    host.control("remote_open", args);
 }
 
 impl Plugin for HostsPlugin {
@@ -124,22 +324,30 @@ impl Plugin for HostsPlugin {
         self.poll_config(None);
     }
 
+    /// Pinned header: title, edit action and the filter field.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let mut edit = false;
+        let count = (!self.hosts().is_empty()).then(|| format!("{} hosts", self.hosts().len()));
+        ui::Header::new("Hosts").status(count.as_deref()).show(ui, cx.theme, |bar| {
+            edit = bar.button(Icon::Pencil, "Edit ~/.ssh/config").clicked();
+        });
+        if edit {
+            if let Some(dir) = ssh_dir() {
+                cx.host.open_tab(ContentType::Editor, &dir.join("config").to_string_lossy());
+            }
+        }
+        ui::search(ui, &mut self.filter, "Filter hosts");
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
         self.poll_config(Some(poll::waker(ui.ctx())));
+        self.poll_remote(cx.host);
         let theme = cx.theme;
 
-        ui.horizontal(|ui| {
-            let edit = ui::tool_button(ui, Icon::Pencil, "Edit ~/.ssh/config");
-            ui::search(ui, &mut self.filter, "Filter hosts");
-            if edit.clicked() {
-                if let Some(dir) = ssh_dir() {
-                    cx.host.open_tab(ContentType::Editor, &dir.join("config").to_string_lossy());
-                }
-            }
-        });
+        self.picker_ui(ui, cx);
 
         if self.config.loading() {
-            ui::empty(ui, theme, "Loading…");
+            ui::loading(ui, theme, "Loading…");
             return;
         }
         if self.hosts().is_empty() {
@@ -178,33 +386,45 @@ impl Plugin for HostsPlugin {
                 if let Some(at) = self.recent.get(&host.alias) {
                     detail.push_str(&model::compact_age(now.saturating_sub(*at)));
                 }
-                let (icon, color) =
-                    if open > 0 { (Icon::CircleDot, theme.accent) } else { (Icon::Circle, theme.muted) };
+                let tunnel = self.remote.get(&host.alias).map(|status| status.state);
+                let (icon, color) = match (tunnel, open > 0) {
+                    (Some(RemoteState::Connected), _) => (Icon::CircleDot, theme.green),
+                    (Some(RemoteState::Connecting), _) => (Icon::CircleDot, theme.yellow),
+                    (Some(_), _) => (Icon::CircleDot, theme.red),
+                    (None, true) => (Icon::CircleDot, theme.accent),
+                    (None, false) => (Icon::Circle, theme.muted),
+                };
+                if let Some(state) = tunnel {
+                    detail = format!("boo {} {detail}", state.label());
+                }
                 let row = ui::row_colored(ui, theme, icon, color, &label, detail.trim(), false)
                     .on_hover_text("Click: connect in new tab · ⌥-click: connect in split");
                 if row.clicked() {
                     let split = ui.input(|i| i.modifiers.alt);
                     action = Some(((*host).clone(), if split { Action::Split } else { Action::Connect }));
                 }
-                row.context_menu(|ui| {
-                    let mut pick = |a: Action| action = Some(((*host).clone(), a));
-                    if ui.button("Connect in New Tab").clicked() {
-                        pick(Action::Connect);
+                let owner = egui::Id::unique(("hosts.menu", &host.alias));
+                if row.secondary_clicked() {
+                    let mut menu = ActionMenu::new();
+                    menu.action("Connect in New Tab", Action::Connect);
+                    menu.action("Connect in Split", Action::Split);
+                    if open > 0 {
+                        menu.action("Go to Session", Action::Jump);
                     }
-                    if ui.button("Connect in Split").clicked() {
-                        pick(Action::Split);
+                    menu.separator();
+                    menu.action("Open Boo Terminal", Action::OpenBoo);
+                    menu.action("Attach Boo Server…", Action::AttachBoo);
+                    if tunnel.is_some() {
+                        menu.action("Detach Boo Server", Action::DetachBoo);
                     }
-                    if open > 0 && ui.button("Go to Session").clicked() {
-                        pick(Action::Jump);
-                    }
-                    ui.separator();
-                    if ui.button("Copy ssh Command").clicked() {
-                        pick(Action::Copy);
-                    }
-                    if ui.button("Edit in Config").clicked() {
-                        pick(Action::Edit);
-                    }
-                });
+                    menu.separator();
+                    menu.action("Copy ssh Command", Action::Copy);
+                    menu.action("Edit in Config", Action::Edit);
+                    menu.show(ui.ctx(), owner);
+                }
+                if let Some(pick) = ActionMenu::<Action>::take(ui.ctx(), owner) {
+                    action = Some(((*host).clone(), pick));
+                }
             }
         }
 
@@ -220,10 +440,14 @@ impl Plugin for HostsPlugin {
                 }
                 Action::Copy => cx.host.copy(&host.command()),
                 Action::Edit => cx.host.open_file_at(&host.file, host.line),
+                Action::OpenBoo => open_remote(cx.host, &host.alias, None),
+                Action::AttachBoo => self.attach(cx.host, &host.alias),
+                Action::DetachBoo => {
+                    cx.host.control("remote_detach", json!({ "host": host.alias }));
+                    self.remote.remove(&host.alias);
+                }
             }
         }
-        ui.add_space(Space::XS);
-        ui.label(Type::Caption.rich(format!("{} hosts", self.hosts().len())).color(theme.muted));
     }
 
     fn sidebar_title(&self, _cx: &PluginContext) -> Option<String> {
@@ -238,6 +462,9 @@ enum Action {
     Jump,
     Copy,
     Edit,
+    OpenBoo,
+    AttachBoo,
+    DetachBoo,
 }
 
 #[cfg(test)]
@@ -257,6 +484,78 @@ mod tests {
         assert!(host.calls[0].starts_with("control new_tab"));
         assert!(host.calls[0].contains("\"command\":\"ssh web\""));
         assert_eq!(host.calls[1], r#"control split_pane {"direction":"right","command":"ssh db"}"#);
+    }
+
+    fn reply(value: Value) -> Message {
+        value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn open_remote_sends_host_and_optional_terminal() {
+        let mut host = RecordingHost::new();
+        open_remote(&mut host, "web", None);
+        open_remote(&mut host, "web", Some("t1"));
+        assert_eq!(host.calls[0], r#"control remote_open {"host":"web"}"#);
+        assert_eq!(host.calls[1], r#"control remote_open {"host":"web","terminal_id":"t1"}"#);
+    }
+
+    #[test]
+    fn parses_statuses_and_terminals() {
+        let statuses = parse_statuses(&reply(
+            json!({ "ok": true, "hosts": [{ "host": "a", "status": "connected" }, { "host": "b" }] }),
+        ));
+        assert_eq!(statuses.len(), 1);
+        assert_eq!(statuses["a"], RemoteStatus { state: RemoteState::Connected, reason: None });
+        let dropped = parse_statuses(&reply(
+            json!({ "ok": true, "hosts": [{ "host": "b", "status": "disconnected", "reason": "refused" }] }),
+        ));
+        assert_eq!(dropped["b"].state, RemoteState::Disconnected);
+        assert_eq!(dropped["b"].reason.as_deref(), Some("refused"));
+        let list = parse_terminals(&reply(
+            json!({ "ok": true, "terminals": [{ "id": "x", "cwd": "/tmp", "alive": false }, { "cwd": "no id" }] }),
+        ))
+        .unwrap();
+        assert_eq!(list, vec![RemoteTerminal { id: "x".into(), cwd: "/tmp".into(), alive: false }]);
+        let error = parse_terminals(&reply(json!({ "ok": false, "error": "web is not connected" })));
+        assert_eq!(error, Err("web is not connected".to_string()));
+    }
+
+    #[test]
+    fn attach_waits_for_the_tunnel_then_lists() {
+        let mut plugin = HostsPlugin::default();
+        let mut host = RecordingHost::new();
+        host.replies.insert("remote_attach".into(), reply(json!({ "ok": true, "status": "connecting" })));
+        host.replies.insert(
+            "remote_status".into(),
+            reply(json!({ "ok": true, "hosts": [{ "host": "web", "status": "connected" }] })),
+        );
+        host.replies.insert(
+            "remote_list".into(),
+            reply(json!({ "ok": true, "terminals": [{ "id": "t1", "cwd": "/", "alive": true }] })),
+        );
+        plugin.attach(&mut host, "web");
+        assert!(matches!(plugin.picker.as_ref().map(|p| &p.state), Some(PickerState::Waiting)));
+        plugin.poll_remote(&mut host);
+        assert_eq!(plugin.remote["web"].state, RemoteState::Connected);
+        match plugin.picker.as_ref().map(|p| &p.state) {
+            Some(PickerState::Ready(list)) => assert_eq!(list.len(), 1),
+            _ => panic!("expected the terminal list"),
+        }
+        // Throttled: a second call within a second asks nothing.
+        let calls = host.calls.len();
+        plugin.poll_remote(&mut host);
+        assert_eq!(host.calls.len(), calls);
+    }
+
+    #[test]
+    fn failed_attach_shows_the_error() {
+        let mut plugin = HostsPlugin::default();
+        let mut host = RecordingHost::new();
+        host.replies.insert("remote_attach".into(), reply(json!({ "ok": false, "error": "invalid host" })));
+        plugin.attach(&mut host, "-bad");
+        assert!(
+            matches!(plugin.picker.as_ref().map(|p| &p.state), Some(PickerState::Failed(e)) if e == "invalid host")
+        );
     }
 
     #[test]

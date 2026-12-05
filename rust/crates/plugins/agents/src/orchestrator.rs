@@ -63,7 +63,7 @@ impl OrchestratorWindow {
                     });
                 });
                 if let Some(message) = item.message.as_deref().or(item.reply.as_deref()) {
-                    ui.add(egui::Label::new(Type::Body.rich(message.trim()).color(theme.muted)).truncate());
+                    ui.add(egui::Label::new(Type::Body.rich(message.trim()).color(theme.text_secondary)).truncate());
                 }
                 if let Some(title) = &row.title {
                     dim(ui, theme, title);

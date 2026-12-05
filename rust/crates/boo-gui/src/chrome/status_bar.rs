@@ -345,7 +345,7 @@ impl Part for StatusBar {
                 Click::None => {}
                 Click::Folder => {
                     if response.clicked() {
-                        folder_menu(!terminal.is_remote()).show(&ctx, id);
+                        folder_menu(!terminal.is_remote()).show_for(&ctx, id, &response);
                     }
                     if let Some(action) = ActionMenu::<FolderAction>::take(&ctx, id) {
                         actions.extend(folder_action(action, &terminal.cwd, cx, &ctx, plugins));
@@ -358,7 +358,7 @@ impl Part for StatusBar {
                 }
                 Click::Menu(items) => {
                     if response.clicked() {
-                        plugin_menu(items).show(&ctx, id);
+                        plugin_menu(items).show_for(&ctx, id, &response);
                     }
                     if let Some(command) = ActionMenu::<String>::take(&ctx, id) {
                         if plugins.run_status_command(&command, cx.core, &ctx) {
@@ -368,7 +368,7 @@ impl Part for StatusBar {
                 }
                 Click::Ports(servers) => {
                     if response.clicked() {
-                        ports_menu(servers).show(&ctx, id);
+                        ports_menu(servers).show_for(&ctx, id, &response);
                     }
                     if let Some(action) = ActionMenu::<PortAction>::take(&ctx, id) {
                         port_action(action, &ctx);

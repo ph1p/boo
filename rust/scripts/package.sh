@@ -7,25 +7,23 @@
 # Runs on bash 3.2.
 set -eu
 
+. "$(dirname "$0")/lib.sh"
+
 cd "$(dirname "$0")/.."
 
 target="${1:-}"
-host="$(rustc -vV | sed -n 's/^host: //p')"
+host="$(host_triple)"
 if [ -z "$target" ]; then
   target="$host"
 fi
 
-# A build without --target lands in target/release.
-dir="target/$target/release"
-if [ ! -d "$dir" ] && [ "$target" = "$host" ]; then
-  dir="target/release"
-fi
+dir="$(release_dir "$target" "$host")"
 if [ ! -d "$dir" ]; then
   echo "package: no release build for $target (run: make rust-release RUST_TARGET=$target)" >&2
   exit 1
 fi
 
-version="${BOO_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}"
+version="$(crate_version)"
 case "$target" in
   *windows*) exe=".exe" ;;
   *) exe="" ;;
@@ -37,7 +35,7 @@ rm -rf "$stage"
 mkdir -p "$stage"
 
 found=0
-for bin in boo boo-mcp boo-headless boo-gui; do
+for bin in $BINS; do
   if [ -f "$dir/$bin$exe" ]; then
     cp "$dir/$bin$exe" "$stage/"
     found=$((found + 1))
@@ -55,6 +53,7 @@ boo-gui       the Boo window (terminal panes, tabs, workspaces)
 boo-headless  Boo without a window: serves the socket for scripts and agents
 boo           the CLI (boo help)
 boo-mcp       MCP server for coding agents (boo-mcp --help)
+boo-ptyd      background server that keeps terminals running after the window closes (started by boo-gui; keep it next to it)
 
 Not every build has every program: static musl builds have no boo-gui.
 EOF

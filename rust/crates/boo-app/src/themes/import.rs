@@ -111,6 +111,7 @@ pub enum ImportError {
     Unreadable,
     UnrecognizedFormat,
     MissingColors,
+    UnknownTheme,
 }
 
 impl fmt::Display for ImportError {
@@ -119,6 +120,7 @@ impl fmt::Display for ImportError {
             Self::Unreadable => "The file could not be read.",
             Self::UnrecognizedFormat => "The file is not an iTerm2 or Ghostty color scheme.",
             Self::MissingColors => "The file does not define a background and foreground color.",
+            Self::UnknownTheme => "No file or Ghostty theme has this name.",
         })
     }
 }
@@ -140,6 +142,23 @@ pub fn import_bytes(data: &[u8], name: &str) -> Result<CustomThemeData, ImportEr
         return parse_iterm(&plist, name);
     }
     parse_ghostty(text, name)
+}
+
+/// Imports `what`: an existing file, else the name of a theme in the bundled
+/// Ghostty catalog (case-insensitive).
+pub fn import_path_or_name(what: &str) -> Result<CustomThemeData, ImportError> {
+    let path = Path::new(what);
+    if path.is_file() {
+        return import_file(path);
+    }
+    import_named(super::catalog::Catalog::shared(), what)
+}
+
+/// Imports the theme of `catalog` that `name` stands for.
+pub fn import_named(catalog: &super::catalog::Catalog, name: &str) -> Result<CustomThemeData, ImportError> {
+    let canonical = catalog.canonical_name(name).ok_or(ImportError::UnknownTheme)?;
+    let text = catalog.file_text(&canonical).ok_or(ImportError::UnknownTheme)?;
+    parse_ghostty(&text, &canonical)
 }
 
 /// One color dictionary of an iTerm2 scheme: component name to value.
@@ -471,5 +490,20 @@ mod tests {
         assert!(value.get("accentHex").is_none());
         assert_eq!(CustomThemeData::from_json(&value), Some(data));
         assert_eq!(CustomThemeData::from_json(&json!({ "name": "x" })), None);
+    }
+
+    #[test]
+    fn imports_a_catalog_theme_by_name_ignoring_case() {
+        use super::super::catalog::{Catalog, Source};
+        let dir = std::env::temp_dir().join(format!("boo-import-named-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Zeta Test"), "background = #1e2127\nforeground = #abb2bf\n").unwrap();
+        let catalog = Catalog::new(Some(Source::Directory(dir.clone())));
+        let theme = import_named(&catalog, "  zeta TEST ").unwrap();
+        assert_eq!(theme.name, "Zeta Test");
+        assert_eq!(import_named(&catalog, "nope"), Err(ImportError::UnknownTheme));
+        assert_eq!(import_named(&catalog, ""), Err(ImportError::UnknownTheme));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

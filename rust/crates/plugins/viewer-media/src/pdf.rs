@@ -170,7 +170,7 @@ impl PdfTab {
         kit::section(ui, theme, "Document");
         egui::Grid::new(ui.make_persistent_id("pdf-info")).num_columns(2).show(ui, |ui| {
             let mut row = |key: &str, value: String| {
-                ui.label(Type::Body.rich(key).color(theme.muted));
+                ui.label(Type::Body.rich(key).color(theme.text_secondary));
                 ui.label(value);
                 ui.end_row();
             };
@@ -226,7 +226,7 @@ impl PdfTab {
                 if ui.add(previous).clicked() {
                     self.go(self.page.saturating_sub(1));
                 }
-                ui.label(Type::MonoBody.rich(format!("{} / {pages}", self.page + 1)).color(theme.muted));
+                ui.label(Type::MonoBody.rich(format!("{} / {pages}", self.page + 1)).color(theme.text_secondary));
                 let next = Button::icon_only(Icon::ChevronRight).tooltip("Next page").enabled(self.page + 1 < pages);
                 if ui.add(next).clicked() {
                     self.go(self.page + 1);
@@ -235,7 +235,7 @@ impl PdfTab {
                 if kit::tool_button(ui, Icon::Minus, "Zoom out (\u{2318}-)").clicked() {
                     self.zoom = (self.zoom / ZOOM_STEP).max(0.25);
                 }
-                ui.label(Type::MonoBody.rich(format!("{:.0}%", self.zoom * 100.0)).color(theme.muted));
+                ui.label(Type::MonoBody.rich(format!("{:.0}%", self.zoom * 100.0)).color(theme.text_secondary));
                 if kit::tool_button(ui, Icon::Plus, "Zoom in (\u{2318}+)").clicked() {
                     self.zoom = (self.zoom * ZOOM_STEP).min(4.0);
                 }
@@ -263,7 +263,7 @@ impl PdfTab {
                         Some(title) => format!("{title} · {}", kit::human_bytes(info.bytes)),
                         None => kit::human_bytes(info.bytes),
                     };
-                    ui.label(Type::Caption.rich(text).color(theme.muted));
+                    ui.label(Type::Caption.rich(text).color(theme.text_secondary));
                 }
             });
         });

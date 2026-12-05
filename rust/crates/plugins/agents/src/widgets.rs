@@ -46,7 +46,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
 
 /// A gray single-line label.
 pub fn dim(ui: &mut Ui, theme: &Theme, text: &str) {
-    ui.label(Type::Body.rich(text).color(theme.muted));
+    ui.label(Type::Body.rich(text).color(theme.text_secondary));
 }
 
 /// The result line of the last action.

@@ -699,6 +699,14 @@ impl Plugin for FileTreePlugin {
         }
     }
 
+    /// Draws the pinned header and navigation bar.
+    fn sidebar_header(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let settings = ViewSettings::read(cx);
+        for action in self.draw_header(ui, cx, &settings) {
+            self.apply(action, cx);
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
         self.waker = Some(boo_plugin::poll::waker(ui.ctx()));
         let settings = ViewSettings::read(cx);

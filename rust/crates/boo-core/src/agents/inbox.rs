@@ -322,7 +322,13 @@ impl AgentInbox {
 
     /// Whether the agent still runs in the foreground of its tab.
     pub fn presence(&self, tab: Id, host: &dyn AgentHost) -> Presence {
-        let Some(pid) = self.items.get(&tab).and_then(|item| item.pid) else { return Presence::Foreground };
+        let Some(item) = self.items.get(&tab) else { return Presence::Foreground };
+        // A remote tab has no usable pid: the agent is gone once its shell is
+        // back at the prompt, and otherwise it is taken to hold the foreground.
+        if item.pid.is_none() && host.is_remote(tab) {
+            return if host.at_shell(tab) == Some(true) { Presence::Gone } else { Presence::Foreground };
+        }
+        let Some(pid) = item.pid else { return Presence::Foreground };
         match host.foreground_pid(tab) {
             Some(current) if current != pid => {
                 if host.is_alive(pid) {
@@ -652,6 +658,56 @@ impl AgentInbox {
         json!({ "ok": true, "state": self.items.get(&tab).map(|item| item.state.raw_value()) })
     }
 
+    /// OSC 7501 (herdr's open agent status protocol): any program in the tab
+    /// reports `state` (`working`, `blocked`, `done`, `error`, `idle`), as a
+    /// hook would. `idle` is a finished turn already seen: the agent still
+    /// runs but wants nothing, so it keeps its row without a badge (herdr
+    /// likewise turns done into idle once seen). Unknown states are dropped.
+    /// Signals attention like [`handle_socket_event`](Self::handle_socket_event).
+    pub fn handle_terminal_status(
+        &mut self,
+        tab: Id,
+        state: &str,
+        app: Option<&str>,
+        message: Option<&str>,
+        host: &mut dyn AgentHost,
+    ) {
+        if !host.agents_enabled() || host.orchestrator_tab() == Some(tab) {
+            return;
+        }
+        let (name, idle) = match state.trim().to_ascii_lowercase().as_str() {
+            "working" => ("working", false),
+            "blocked" => ("needs-input", false),
+            "done" => ("done", false),
+            "error" => ("error", false),
+            "idle" => ("done", true),
+            _ => return,
+        };
+        let now = host.now();
+        let existing = self.items.get(&tab).cloned();
+        let agent = app
+            .map(str::trim)
+            .filter(|app| !app.is_empty())
+            .map(str::to_string)
+            .or_else(|| existing.as_ref().map(|item| item.agent.clone()))
+            .unwrap_or_else(|| "agent".to_string());
+        let mut event = Event::new(name).agent(&agent);
+        event.message = message.map(str::trim).filter(|m| !m.is_empty()).map(str::to_string);
+        let previous = existing.as_ref().map(|item| item.state);
+        let Some(mut item) = Self::updated(existing, tab, event, now) else { return };
+        item.pid = host.foreground_pid(tab).or(item.pid);
+        if idle {
+            item.seen = true;
+            item.message = None;
+        }
+        let attention = item.needs_attention() && previous != Some(item.state);
+        self.items.insert(tab, item);
+        self.changed();
+        if attention {
+            self.signal_attention(tab, host);
+        }
+    }
+
     fn orchestrator_tab(json: &Map<String, Value>, host: &dyn AgentHost) -> Option<Id> {
         let tab = host.orchestrator_tab()?;
         if json_id(json.get("tab_id")) == Some(tab) {
@@ -665,8 +721,13 @@ impl AgentInbox {
 
     fn resolve_tab(json: &Map<String, Value>, host: &dyn AgentHost) -> Option<Id> {
         if let Some(id) = json_id(json.get("tab_id")) {
-            // A hook that names its tab is never moved to another one.
-            return host.locate(id).map(|_| id);
+            // A hook that names a tab that exists is never moved to another one.
+            if host.locate(id).is_some() {
+                return Some(id);
+            }
+            // The id is stale: a shell kept alive across a restart still has the
+            // BOO_TAB_ID of its first run (tab ids are new each launch), while its
+            // pane id persists. Dropping the event would leave the agent unlisted.
         }
         host.active_tab(json_id(json.get("pane_id"))?)
     }

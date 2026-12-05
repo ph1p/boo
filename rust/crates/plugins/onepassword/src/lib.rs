@@ -11,11 +11,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use boo_plugin::egui::{self, RichText, Ui};
+use boo_plugin::egui::{self, Ui};
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::process::{self, Output};
 use boo_plugin::serde_json::Value;
-use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Select, Type};
 use boo_plugin::{
     ui, Command, ContentType, Host, Manifest, Plugin, PluginContext, Registry, SettingField, Task, TerminalContext,
 };
@@ -129,7 +130,15 @@ pub fn perform(job: &Job, fields: &[Field], host: &mut dyn Host) -> Outcome {
 /// An `op item get` running in the background.
 type FieldsTask = Task<Result<Vec<Field>, String>>;
 
+/// A pick from the header's More menu.
+#[derive(Clone)]
+enum MoreAction {
+    InsertPrefix,
+    OpenApp,
+}
+
 /// What the panel asked for this frame.
+#[derive(Clone)]
 enum Request {
     Job(Job),
     OpenUrl(String),
@@ -356,29 +365,26 @@ impl OnePasswordPlugin {
 
     fn header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         let theme = cx.theme;
-        ui.horizontal(|ui| {
-            ui::section(ui, theme, "1Password");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let more = ui::tool_button(ui, Icon::Ellipsis, "More");
-                egui::Popup::menu(&more).show(|ui| {
-                    if ui.button("Insert op run Prefix").clicked() {
-                        cx.host.send_text(RUN_PREFIX);
-                        ui.close();
-                    }
-                    if ui.button("Open 1Password").clicked() {
-                        self.open_app(cx);
-                        ui.close();
-                    }
-                    if ui.button("Reload").clicked() {
-                        self.reload(cx);
-                        ui.close();
-                    }
-                });
-                if ui::tool_button(ui, Icon::RefreshCw, "Reload items").clicked() {
-                    self.reload(cx);
-                }
-            });
+        let ui_ctx = ui.ctx().clone();
+        let more_owner = egui::Id::unique("onepassword.more");
+        let status = self.loading().then_some("Loading");
+        ui::Header::new("1Password").status(status).show(ui, theme, |bar| {
+            let more = bar.button(Icon::Ellipsis, "More");
+            if more.clicked() {
+                let mut menu = ActionMenu::new();
+                menu.action("Insert op run Prefix", MoreAction::InsertPrefix);
+                menu.action("Open 1Password", MoreAction::OpenApp);
+                menu.show_for(&ui_ctx, more_owner, &more);
+            }
+            if bar.button(Icon::RefreshCw, "Reload items").clicked() {
+                self.reload(cx);
+            }
         });
+        match ActionMenu::<MoreAction>::take(&ui_ctx, more_owner) {
+            Some(MoreAction::InsertPrefix) => cx.host.send_text(RUN_PREFIX),
+            Some(MoreAction::OpenApp) => self.open_app(cx),
+            None => {}
+        }
         let Some(loaded) = &self.loaded else { return };
         let mut account = Self::account(cx);
         let mut vault = Self::vault(cx);
@@ -413,83 +419,66 @@ impl OnePasswordPlugin {
     fn error_view(&mut self, ui: &mut Ui, cx: &mut PluginContext, error: &str) {
         let theme = cx.theme;
         if !model::needs_sign_in(error) {
-            ui::error(ui, theme, error);
+            ui::error_card(ui, theme, error, false);
             return;
         }
-        ui.add_space(Space::MD);
-        ui.label(RichText::new("op is not signed in").strong().color(theme.foreground));
-        ui.label(
-            Type::Body
-                .rich("Turn on 1Password › Settings › Developer › Integrate with 1Password CLI, then reload.")
-                .color(theme.muted),
-        );
-        ui.label(Type::Caption.rich(error).color(theme.muted));
-        ui.horizontal(|ui| {
-            if ui.add(Button::primary("Open 1Password").icon(Icon::ExternalLink)).clicked() {
-                self.open_app(cx);
-            }
-            if ui.add(Button::secondary("Reload").icon(Icon::RefreshCw)).clicked() {
-                self.reload(cx);
-            }
-        });
+        let body = "Turn on 1Password › Settings › Developer › Integrate with 1Password CLI, then reload.";
+        if ui::notice(ui, theme, "op is not signed in", body, Some("Sign in")) {
+            self.open_app(cx);
+        }
+        ui.add(egui::Label::new(Type::Caption.rich(error).color(theme.text_secondary)).wrap());
+        if ui.add(Button::secondary("Reload").icon(Icon::RefreshCw)).clicked() {
+            self.reload(cx);
+        }
     }
 }
 
-/// The action menu of one item (click and right-click).
-fn item_menu(ui: &mut Ui, item: &Item, fields: Option<&[Field]>, out: &mut Option<Request>) {
-    let job = |ui: &mut Ui, title: &str, act: Act, target: Target, out: &mut Option<Request>| {
-        if ui.button(title).clicked() {
-            *out = Some(Request::Job(Job { act, target, item: item.clone() }));
-            ui.close();
-        }
-    };
+/// The right-click menu of one item, as a native menu.
+fn item_actions(item: &Item, fields: Option<&[Field]>) -> ActionMenu<Request> {
+    let job = |act: Act, target: Target| Request::Job(Job { act, target, item: item.clone() });
     let secrets: &[Secret] =
         if item.category == "LOGIN" { &[Secret::Password, Secret::Username, Secret::Otp] } else { &[Secret::Password] };
+    let mut menu = ActionMenu::new();
     for &secret in secrets {
-        job(ui, &format!("Copy {}", secret.title()), Act::Copy, Target::Secret(secret), out);
+        menu.action(format!("Copy {}", secret.title()), job(Act::Copy, Target::Secret(secret)));
     }
-    ui.separator();
-    job(ui, "Type Password", Act::Type(false), Target::Secret(Secret::Password), out);
-    job(ui, "Type Password and Return", Act::Type(true), Target::Secret(Secret::Password), out);
+    menu.separator();
+    menu.action("Type Password", job(Act::Type(false), Target::Secret(Secret::Password)));
+    menu.action("Type Password and Return", job(Act::Type(true), Target::Secret(Secret::Password)));
     if item.category == "LOGIN" {
-        job(ui, "Type One-Time Code", Act::Type(false), Target::Secret(Secret::Otp), out);
+        menu.action("Type One-Time Code", job(Act::Type(false), Target::Secret(Secret::Otp)));
     }
-    ui.separator();
-    job(ui, "Insert op:// Reference", Act::Reference, Target::Secret(Secret::Password), out);
-    job(ui, "Insert op read Command", Act::ReadCommand, Target::Secret(Secret::Password), out);
-    ui.menu_button("Fields", |ui| match fields {
+    menu.separator();
+    menu.action("Insert op:// Reference", job(Act::Reference, Target::Secret(Secret::Password)));
+    menu.action("Insert op read Command", job(Act::ReadCommand, Target::Secret(Secret::Password)));
+    menu.submenu("Fields", |m| match fields {
         None => {
-            ui.label("Loading…");
+            m.add(MenuItem::new("", "Loading…").enabled(false), Request::Details(item.clone()));
         }
         Some([]) => {
-            ui.label("No fields");
+            m.add(MenuItem::new("", "No fields").enabled(false), Request::Details(item.clone()));
         }
         Some(fields) => {
             for field in fields {
-                ui.menu_button(field.menu_title(), |ui| {
+                m.submenu(field.menu_title(), |m| {
                     let target = || Target::Field(field.id.clone());
                     let label = field.display_label();
-                    job(ui, &format!("Copy {label}"), Act::Copy, target(), out);
-                    job(ui, "Type into Terminal", Act::Type(false), target(), out);
-                    job(ui, "Type into Terminal and Return", Act::Type(true), target(), out);
+                    m.action(format!("Copy {label}"), job(Act::Copy, target()));
+                    m.action("Type into Terminal", job(Act::Type(false), target()));
+                    m.action("Type into Terminal and Return", job(Act::Type(true), target()));
                     if field.reference.is_some() {
-                        job(ui, "Insert op:// Reference", Act::Reference, target(), out);
-                        job(ui, "Insert op read Command", Act::ReadCommand, target(), out);
+                        m.action("Insert op:// Reference", job(Act::Reference, target()));
+                        m.action("Insert op read Command", job(Act::ReadCommand, target()));
                     }
                 });
             }
         }
     });
-    if fields.is_none() && out.is_none() {
-        *out = Some(Request::Details(item.clone()));
-    }
     if let Some(url) = item.web_url() {
-        ui.separator();
-        if ui.button("Open in Browser").clicked() {
-            *out = Some(Request::OpenUrl(url));
-            ui.close();
-        }
+        menu.separator();
+        menu.action("Open in Browser", Request::OpenUrl(url));
     }
+    menu
 }
 
 impl Plugin for OnePasswordPlugin {
@@ -542,6 +531,12 @@ impl Plugin for OnePasswordPlugin {
         true
     }
 
+    /// Pinned header: title, actions, account and vault pickers, filter field.
+    fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        self.header(ui, cx);
+        ui::search(ui, &mut self.query, "Filter items");
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         if self.waker.is_none() {
             self.waker = Some(poll::waker(ui.ctx()));
@@ -550,15 +545,13 @@ impl Plugin for OnePasswordPlugin {
         if !self.loading() && self.loaded_at.is_none_or(|t| t.elapsed() >= STALE_AFTER) {
             self.reload(cx);
         }
-        self.header(ui, cx);
         let theme = cx.theme;
-        ui::search(ui, &mut self.query, "Filter items");
         if let Some(error) = self.error.clone() {
             self.error_view(ui, cx, &error);
             return;
         }
         let Some(loaded) = &self.loaded else {
-            ui::empty(ui, theme, "Loading…");
+            ui::loading(ui, theme, "Loading…");
             return;
         };
         let query = self.query.trim().to_lowercase();
@@ -591,8 +584,17 @@ impl Plugin for OnePasswordPlugin {
                     });
                     let response = response.inner;
                     let fields = self.details.get(&item.id).map(Vec::as_slice);
-                    egui::Popup::menu(&response).show(|ui| item_menu(ui, item, fields, &mut request));
-                    response.context_menu(|ui| item_menu(ui, item, fields, &mut request));
+                    let owner = egui::Id::unique(("onepassword.item_menu", title, &item.id));
+                    if response.clicked() || response.secondary_clicked() {
+                        // The details load while the menu is open, as the popup does.
+                        if fields.is_none() && request.is_none() {
+                            request = Some(Request::Details((*item).clone()));
+                        }
+                        item_actions(item, fields).show(ui.ctx(), owner);
+                    }
+                    if let Some(pick) = ActionMenu::<Request>::take(ui.ctx(), owner) {
+                        request = Some(pick);
+                    }
                 }
             }
         });

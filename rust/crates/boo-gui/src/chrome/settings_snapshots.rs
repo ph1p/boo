@@ -17,6 +17,7 @@ use super::snapshot::{self, Shot};
 /// A host with every built-in theme's real preview colors and `settings`.
 fn host(settings: &[(&str, boo_plugin::serde_json::Value)]) -> RecordingHost {
     let mut host = RecordingHost::new();
+    host.commands = crate::app_commands::commands();
     for theme in boo_app::themes::builtin::all() {
         host.theme_previews.insert(theme.name.clone(), crate::visuals::theme_preview(theme));
     }

@@ -285,7 +285,7 @@ fn controls(ui: &mut Ui, player: &mut Player, theme: &Theme, cx: &mut PluginCont
             }
         }
         let label = format!("{} / {}", format_time(player.time()), format_time(duration));
-        ui.label(Type::MonoBody.rich(label).color(theme.muted));
+        ui.label(Type::MonoBody.rich(label).color(theme.text_secondary));
         let speed_label = format!("{}\u{00d7}", player.speed());
         if ui.add(Button::plain(speed_label).size(ButtonSize::Sm).tooltip("Speed (- / +)")).clicked() {
             player.speed = (player.speed + 1) % SPEEDS.len();

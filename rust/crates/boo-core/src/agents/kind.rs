@@ -252,6 +252,25 @@ pub fn with_task_setup(command: &str, setup: &str, syntax: ShellSyntax) -> Strin
 }
 
 impl AgentKind {
+    /// The shell command that reopens the session `session_id` in this agent,
+    /// for a tab restored after a quit or reboot. None where the agent has no
+    /// resume flag Boo is sure of (pi, hermes, custom) or the id holds anything
+    /// but letters, digits and `-_.:` (it is typed into a shell).
+    pub fn resume_command(self, session_id: &str) -> Option<String> {
+        let id = session_id.trim();
+        let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c));
+        if !safe {
+            return None;
+        }
+        match self {
+            AgentKind::ClaudeCode => Some(format!("claude --resume {id}")),
+            AgentKind::Codex => Some(format!("codex resume {id}")),
+            AgentKind::OpenCode => Some(format!("opencode --session {id}")),
+            AgentKind::Copilot => Some(format!("copilot --resume {id}")),
+            AgentKind::Pi | AgentKind::Hermes | AgentKind::Custom => None,
+        }
+    }
+
     /// The shell command that starts this agent with `prompt` as its first
     /// message (Swift's `agentLaunch`). The prompt is quoted inline: a
     /// terminal here takes a command, not an environment. `Custom` starts
@@ -327,6 +346,17 @@ mod tests {
         );
         assert_eq!(AgentKind::Hermes.start_command(None, "go", Cmd), "set \"_BOO_FIRST_PROMPT=go\" & hermes chat");
         assert_eq!(with_task_setup("claude", "pnpm i", Cmd), "pnpm i & claude");
+    }
+
+    #[test]
+    fn resume_commands() {
+        assert_eq!(AgentKind::ClaudeCode.resume_command("abc-1").as_deref(), Some("claude --resume abc-1"));
+        assert_eq!(AgentKind::Codex.resume_command("abc").as_deref(), Some("codex resume abc"));
+        assert_eq!(AgentKind::OpenCode.resume_command("ses_1").as_deref(), Some("opencode --session ses_1"));
+        assert_eq!(AgentKind::Copilot.resume_command("x").as_deref(), Some("copilot --resume x"));
+        assert_eq!(AgentKind::Pi.resume_command("x"), None);
+        assert_eq!(AgentKind::ClaudeCode.resume_command("a; rm -rf ~"), None);
+        assert_eq!(AgentKind::ClaudeCode.resume_command(" "), None);
     }
 
     #[test]

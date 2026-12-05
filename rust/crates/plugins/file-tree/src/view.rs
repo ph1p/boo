@@ -13,10 +13,11 @@ use std::time::Instant;
 
 use boo_plugin::egui::text::{LayoutJob, TextFormat};
 use boo_plugin::egui::{
-    self, pos2, vec2, Align2, Color32, Event, EventFilter, Key, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align2, Color32, Event, EventFilter, FontId, Key, Painter, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui,
 };
 use boo_plugin::menu::{ActionMenu, MenuItem};
-use boo_plugin::style::{paint_icon, paint_icon_rotated, Icon, IconSize, Motion, Radius, Size, Space, Type, UiExt};
+use boo_plugin::style::{paint_icon, paint_icon_rotated, Icon, IconSize, Motion, Radius, Size, Space, Type, UserFont};
 use boo_plugin::{dnd, ui as widgets, PluginContext, Theme};
 
 use crate::filter::Match;
@@ -106,19 +107,19 @@ fn paint_row(painter: &Painter, theme: &Theme, rect: Rect, look: &RowLook) {
     }
     let clip =
         Rect::from_min_max(pos2(x, rect.top()), pos2(right.max(x), rect.bottom())).intersect(painter.clip_rect());
-    painter.with_clip_rect(clip).text(pos2(x, y), Align2::LEFT_CENTER, look.name, Type::Body.font(), look.color);
+    let font = UserFont::sidebar(painter.ctx());
+    painter.with_clip_rect(clip).text(pos2(x, y), Align2::LEFT_CENTER, look.name, font, look.color);
 }
 
 /// A placeholder line inside an open folder.
 fn paint_note(painter: &Painter, rect: Rect, depth: usize, text: &str, color: Color32) {
     let pos = pos2(content_x(rect, depth), rect.center().y);
-    painter.text(pos, Align2::LEFT_CENTER, text, Type::Body.font(), color);
+    painter.text(pos, Align2::LEFT_CENTER, text, UserFont::sidebar(painter.ctx()), color);
 }
 
 /// `text` with the characters at `highlights` in the accent color.
-fn highlighted(text: &str, highlights: &[usize], theme: &Theme, base: Color32) -> LayoutJob {
+fn highlighted(text: &str, highlights: &[usize], theme: &Theme, base: Color32, font: &FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let font = Type::Body.font();
     for (i, c) in text.chars().enumerate() {
         let color = if highlights.contains(&i) { theme.accent } else { base };
         let mut buf = [0u8; 4];
@@ -216,6 +217,22 @@ fn create_dir(selected: Option<&str>, root: &str) -> String {
 }
 
 impl FileTreePlugin {
+    /// Draws the pinned header and navigation bar and returns what the user asked for.
+    pub(crate) fn draw_header(&mut self, ui: &mut Ui, cx: &PluginContext, settings: &ViewSettings) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let terminal = cx.terminal;
+        if terminal.is_remote() || terminal.cwd.is_empty() {
+            widgets::Header::new("Files").show(ui, cx.theme, |_| {});
+            return actions;
+        }
+        let root = self.root(terminal);
+        self.header(ui, cx.theme, &root, &mut actions);
+        if settings.show_navigation_bar {
+            self.navigation_bar(ui, cx, &root, &mut actions);
+        }
+        actions
+    }
+
     /// Draws the panel and returns what the user asked for.
     pub(crate) fn draw(&mut self, ui: &mut Ui, cx: &PluginContext, settings: &ViewSettings) -> Vec<Action> {
         let theme = cx.theme;
@@ -233,10 +250,6 @@ impl FileTreePlugin {
             return actions;
         }
         let root = self.root(terminal);
-        self.header(ui, theme, &root, &mut actions);
-        if settings.show_navigation_bar {
-            self.navigation_bar(ui, cx, &root, &mut actions);
-        }
         if settings.show_filter_bar {
             self.filter_bar(ui, settings, &mut actions);
         }
@@ -246,10 +259,12 @@ impl FileTreePlugin {
         } else {
             self.tree_view(ui, cx, settings, &root, &mut actions);
         }
-        // The empty space below the rows takes the folder-level menu.
-        let rest = ui.available_size_before_wrap();
-        let height = rest.y.max(ROW * 2.0);
-        let (_, background) = ui.allocate_exact_size(vec2(rest.x, height), Sense::click());
+        // The empty space below the rows takes the folder-level menu. It
+        // fills what is left of the viewport only, so a long tree does not
+        // scroll on into a screen of blank space.
+        let width = ui.available_width();
+        let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(ROW);
+        let (_, background) = ui.allocate_exact_size(vec2(width, height), Sense::click());
         if background.secondary_clicked() {
             root_menu(&root).show(ui.ctx(), menu_owner());
         }
@@ -259,33 +274,22 @@ impl FileTreePlugin {
 
     /// "Files", the folder's name and the tree's buttons.
     fn header(&self, ui: &mut Ui, theme: &Theme, root: &str, actions: &mut Vec<Action>) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = Space::SM;
-            ui.label(Type::Headline.rich("Files").color(theme.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = Space::XXS;
-                let button = |ui: &mut Ui, icon, tip| {
-                    ui.icon_button_sized(icon, Size::CONTROL_SM, IconSize::INLINE, tip).clicked()
-                };
-                if button(ui, Icon::RefreshCw, "Refresh") {
-                    actions.push(Action::Refresh);
-                }
-                if button(ui, Icon::Minimize, "Collapse all folders") {
-                    actions.push(Action::CollapseAll);
-                }
-                if button(ui, Icon::FolderPlus, "New folder") {
-                    let dir = create_dir(self.selected.as_deref(), root);
-                    actions.push(Action::StartCreate { dir, folder: true });
-                }
-                if button(ui, Icon::FilePlus, "New file") {
-                    let dir = create_dir(self.selected.as_deref(), root);
-                    actions.push(Action::StartCreate { dir, folder: false });
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let name = Type::Body.rich(model::file_name(root)).color(theme.text_secondary);
-                    ui.add(egui::Label::new(name).truncate()).on_hover_text(root);
-                });
-            });
+        let name = model::file_name(root);
+        widgets::Header::new("Files").context(name, Some(root)).show(ui, theme, |bar| {
+            if bar.button(Icon::RefreshCw, "Refresh").clicked() {
+                actions.push(Action::Refresh);
+            }
+            if bar.button(Icon::Minimize, "Collapse all folders").clicked() {
+                actions.push(Action::CollapseAll);
+            }
+            if bar.button(Icon::FolderPlus, "New folder").clicked() {
+                let dir = create_dir(self.selected.as_deref(), root);
+                actions.push(Action::StartCreate { dir, folder: true });
+            }
+            if bar.button(Icon::FilePlus, "New file").clicked() {
+                let dir = create_dir(self.selected.as_deref(), root);
+                actions.push(Action::StartCreate { dir, folder: false });
+            }
         });
     }
 
@@ -295,35 +299,22 @@ impl FileTreePlugin {
         let can_back = browse.is_some_and(|b| b.can_go_back());
         let can_forward = browse.is_some_and(|b| b.can_go_forward());
         let detached = browse.is_some_and(|b| b.is_detached());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = Space::XS;
-            if ui.add_enabled_ui(can_back, |ui| widgets::tool_button(ui, Icon::ChevronLeft, "Back")).inner.clicked() {
-                actions.push(Action::Back);
-            }
-            if ui
-                .add_enabled_ui(can_forward, |ui| widgets::tool_button(ui, Icon::ChevronRight, "Forward"))
-                .inner
-                .clicked()
-            {
-                actions.push(Action::Forward);
-            }
-            let has_parent = model::parent(root) != root;
-            if ui
-                .add_enabled_ui(has_parent, |ui| widgets::tool_button(ui, Icon::ArrowUp, "Parent folder"))
-                .inner
-                .clicked()
-            {
-                actions.push(Action::Up);
-            }
+        let has_parent = model::parent(root) != root;
+        widgets::toolbar(ui, |ui| {
+            let mut nav = |ui: &mut Ui, enabled: bool, icon: Icon, tip: &str, action: Action| {
+                if ui.add_enabled_ui(enabled, |ui| widgets::action(ui, icon, tip)).inner.clicked() {
+                    actions.push(action);
+                }
+            };
+            nav(ui, can_back, Icon::ChevronLeft, "Back", Action::Back);
+            nav(ui, can_forward, Icon::ChevronRight, "Forward", Action::Forward);
+            nav(ui, has_parent, Icon::ArrowUp, "Parent folder", Action::Up);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if detached {
-                    if widgets::tool_button(ui, Icon::Locate, "Back to the terminal folder").clicked() {
-                        actions.push(Action::Attach);
-                    }
-                    if widgets::tool_button(ui, Icon::SquareTerminal, "Change the terminal to this folder").clicked() {
-                        actions.push(Action::CdRoot);
-                    }
+                    nav(ui, true, Icon::Locate, "Back to the terminal folder", Action::Attach);
+                    nav(ui, true, Icon::SquareTerminal, "Change the terminal to this folder", Action::CdRoot);
                 }
+                ui.add_space(Space::XS);
                 let path = model::abbreviate(root, &fetch::home_dir());
                 let color = if detached { theme.accent } else { theme.text_secondary };
                 ui.add(egui::Label::new(Type::Body.rich(path).color(color)).truncate()).on_hover_text(root);
@@ -793,13 +784,14 @@ fn result_row(ui: &mut Ui, theme: &Theme, m: &Match) -> Response {
     let icon_center = pos2(x + IconSize::STANDARD / 2.0, y);
     paint_icon(&painter, icon_center, icons::icon(family, false), IconSize::STANDARD, icons::tint(family, theme));
     let text_x = x + IconSize::STANDARD + Space::ICON_GAP;
+    let font = UserFont::sidebar(ui.ctx());
     let job = if m.in_path {
-        highlighted(&m.entry.rel, &m.highlights, theme, theme.text)
+        highlighted(&m.entry.rel, &m.highlights, theme, theme.text, &font)
     } else {
-        let mut job = highlighted(m.entry.name(), &m.highlights, theme, theme.text);
+        let mut job = highlighted(m.entry.name(), &m.highlights, theme, theme.text, &font);
         let dir = model::parent(&m.entry.rel);
         if dir != m.entry.rel && !dir.is_empty() && dir != "/" {
-            job.append(&format!("  {dir}"), 0.0, TextFormat::simple(Type::Body.font(), theme.text_tertiary));
+            job.append(&format!("  {dir}"), 0.0, TextFormat::simple(font.clone(), theme.text_tertiary));
         }
         job
     };
@@ -819,7 +811,7 @@ fn drag_ghost(ctx: &egui::Context, theme: &Theme) {
         many => format!("{} items", many.len()),
     };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("boo.file-tree.ghost")));
-    let galley = painter.layout_no_wrap(name, Type::Body.font(), theme.text);
+    let galley = painter.layout_no_wrap(name, UserFont::sidebar(ctx), theme.text);
     let width = Space::SM + IconSize::STANDARD + Space::ICON_GAP + galley.size().x + Space::MD;
     // Beside the pointer, not under it, so the pane below stays the target.
     let rect = Rect::from_min_size(pointer + vec2(Space::LG, Space::XS), vec2(width, ROW));

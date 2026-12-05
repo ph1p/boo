@@ -15,6 +15,7 @@ use std::sync::Arc;
 use boo_app::themes::chrome::{material, pill, PillState};
 use boo_core::workspace::{groups as group_list, WorkspaceGroup};
 use boo_core::Id;
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Space, Type};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Key, Pos2, Rect, Sense, Stroke};
 
@@ -708,16 +709,19 @@ impl WorkspaceBar {
         let waiting = overflow.iter().any(|i| frame.items[*i].activity);
         let color = if waiting { tokens.warning } else { tokens.text_dim };
         paint_icon(ui.painter(), more.center(), Icon::ChevronsRight, IconSize::STANDARD, color);
-        egui::Popup::menu(&response).show(|ui| {
+        let owner = egui::Id::unique("boo.workspace_overflow");
+        if response.clicked() {
+            let mut menu = ActionMenu::new();
             for &index in overflow {
                 let ws = &model.workspaces[index];
-                let name = drawable(ui.ctx(), &egui::TextStyle::Button.resolve(ui.style()), &ws.name);
-                let label = if frame.items[index].activity { format!("{name}  •") } else { name.into_owned() };
-                if ui.button(label).clicked() {
-                    actions.push(ChromeAction::Switch(index));
-                }
+                let label = if frame.items[index].activity { format!("{}  •", ws.name) } else { ws.name.clone() };
+                menu.add(MenuItem::new("", label), ChromeAction::Switch(index));
             }
-        });
+            menu.show_for(ui.ctx(), owner, &response);
+        }
+        if let Some(action) = ActionMenu::<ChromeAction>::take(ui.ctx(), owner) {
+            actions.push(action);
+        }
     }
 }
 

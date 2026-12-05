@@ -17,6 +17,7 @@ use crate::keys::Action;
 use crate::plugin_host::PluginHost;
 
 pub mod ask_agent;
+pub mod cheatsheet;
 pub mod dialogs;
 pub mod dock;
 pub mod drag;
@@ -25,6 +26,7 @@ pub mod edit_popover;
 pub mod header;
 pub mod input;
 pub mod islands;
+pub mod key_hints;
 pub mod model;
 pub mod modes;
 pub mod nav;
@@ -39,6 +41,7 @@ pub mod quick_switcher;
 #[cfg(all(test, feature = "windows"))]
 mod settings_snapshots;
 pub mod sidebar;
+pub mod sidebar_strip;
 #[cfg(test)]
 pub mod snapshot;
 pub mod status_bar;
@@ -259,12 +262,14 @@ impl Chrome {
         #[cfg(feature = "find-bar")]
         parts.push(Box::new(find_bar::FindBar::default()));
         parts.push(Box::new(quick_switcher::QuickSwitcher::default()));
+        parts.push(Box::new(cheatsheet::Cheatsheet::default()));
         parts.push(Box::new(dialogs::ConfirmClose));
         parts.push(Box::new(dialogs::ConfirmDiscard));
         parts.push(Box::new(dialogs::ConfirmTabMove));
         parts.push(Box::new(dialogs::FolderPickerPart::default()));
         parts.push(Box::new(dialogs::SaveRecipePrompt::default()));
         parts.push(Box::new(edit_popover::EditPopover::default()));
+        parts.push(Box::<key_hints::KeyHints>::default());
         // Last, so the welcome draws over everything else.
         parts.push(Box::new(onboarding::Onboarding::default()));
         Chrome {

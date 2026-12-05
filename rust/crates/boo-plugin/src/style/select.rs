@@ -13,7 +13,9 @@
 
 use egui::{pos2, vec2, Color32, IdSalt, Response, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo};
 
-use super::{paint_icon, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Icon, Motion, Radius, Space, Type};
+use super::{
+    paint_icon, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Icon, IconSize, Motion, Radius, Size, Space, Type,
+};
 use crate::menu::{ActionMenu, MenuItem};
 use crate::theme::Theme;
 
@@ -170,15 +172,39 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> Widget for Select<'_, T> {
 
         if NATIVE {
             if response.clicked() {
-                self.menu().show(ui.ctx(), id);
+                self.menu().show_for(ui.ctx(), id, &response);
             }
         } else {
             let selected = self.selected();
             let mut picked = None;
             egui::Popup::menu(&response).width(rect.width()).show(|ui| {
+                let theme = Theme::of(ui.ctx());
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let width = ui.available_width();
                 for (i, (_, label)) in self.options.iter().enumerate() {
-                    if ui.selectable_label(selected == Some(i), Type::Control.rich(label)).clicked() {
+                    let (row, hit) = ui.allocate_exact_size(vec2(width, Size::ROW), Sense::click());
+                    if hit.hovered() {
+                        ui.painter().rect_filled(
+                            row,
+                            egui::CornerRadius::same(Radius::CONTROL as u8),
+                            theme.hover_fill,
+                        );
+                    }
+                    let gutter = Space::MD + IconSize::INLINE + Space::ICON_GAP;
+                    if selected == Some(i) {
+                        let center = pos2(row.left() + Space::MD + IconSize::INLINE / 2.0, row.center().y);
+                        paint_icon(ui.painter(), center, Icon::Check, IconSize::INLINE, theme.text);
+                    }
+                    ui.painter().text(
+                        pos2(row.left() + gutter, row.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        Type::Body.font(),
+                        theme.text,
+                    );
+                    if hit.clicked() {
                         picked = Some(i);
+                        ui.close();
                     }
                 }
             });

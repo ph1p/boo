@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Boo
+GenericName=Terminal
+Comment=Terminal with tabs, workspaces and coding agents
+Exec=boo-gui
+Icon=boo
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;console;command;agent;
+StartupNotify=true

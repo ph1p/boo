@@ -1,4 +1,4 @@
-.PHONY: build bundle run stop clean ghostty ironmark editor setup release test app sign notarize zip zip-from-app dmg dmg-from-app dist lint format rust rust-test rust-lint rust-release rust-dist
+.PHONY: build bundle run stop clean ghostty ironmark editor setup release test app sign notarize zip zip-from-app dmg dmg-from-app dist lint format rust rust-test rust-lint rust-release rust-dist rust-linux-build rust-deb rust-rpm rust-appimage rust-linux-packages
 
 # ── Configuration ────────────────────────────────────────────────────────────
 
@@ -385,6 +385,25 @@ endif
 # Archive of the release binaries in rust/dist (tar.gz; zip for Windows).
 rust-dist: rust-release
 	rust/scripts/package.sh $(RUST_TARGET)
+
+# Linux packages (deb, rpm, AppImage) of a glibc build, which carries boo-gui:
+#   RUST_TARGET=x86_64-unknown-linux-gnu make rust-linux-packages
+# Needs dpkg-deb, rpmbuild, appimagetool (APPIMAGETOOL=path); see
+# rust/scripts/package-linux.sh. rust-linux-packages skips tools that are missing.
+rust-linux-build:
+	cd rust && cargo build --release $(if $(RUST_TARGET),--target $(RUST_TARGET))
+
+rust-deb: rust-linux-build
+	rust/scripts/package-linux.sh deb $(RUST_TARGET)
+
+rust-rpm: rust-linux-build
+	rust/scripts/package-linux.sh rpm $(RUST_TARGET)
+
+rust-appimage: rust-linux-build
+	rust/scripts/package-linux.sh appimage $(RUST_TARGET)
+
+rust-linux-packages: rust-linux-build
+	rust/scripts/package-linux.sh all $(RUST_TARGET)
 
 # ── Lint & Format ────────────────────────────────────────────────────────────
 

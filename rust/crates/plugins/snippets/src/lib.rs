@@ -8,8 +8,9 @@ pub mod model;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use boo_plugin::egui::{self, Sense, Shape, TextEdit, Ui};
-use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::egui::{self, TextEdit, Ui};
+use boo_plugin::menu::ActionMenu;
+use boo_plugin::style::{Button, ButtonSize, Icon, Space};
 use boo_plugin::{ui, Command, Manifest, Plugin, PluginContext, Registry, Theme};
 
 pub use model::{Snippet, SnippetStore};
@@ -182,16 +183,19 @@ impl Plugin for SnippetsPlugin {
         true
     }
 
+    /// Pinned header with the add button.
+    fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        let mut add = false;
+        ui::Header::new("Snippets").show(ui, cx.theme, |bar| {
+            add = bar.button(Icon::Plus, "Add snippet").clicked();
+        });
+        if add {
+            self.begin_add();
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         let theme = cx.theme;
-        ui.horizontal(|ui| {
-            ui::section(ui, theme, "Snippets");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::tool_button(ui, Icon::Plus, "Add snippet").clicked() {
-                    self.begin_add();
-                }
-            });
-        });
         if let Some(error) = &self.error {
             ui::error(ui, theme, error);
         }
@@ -201,8 +205,9 @@ impl Plugin for SnippetsPlugin {
         }
         if self.store().snippets().is_empty() {
             ui.add_space(Space::MD);
-            ui::empty(ui, theme, "No snippets yet");
-            ui::empty(ui, theme, "Add commands you use often");
+            if ui::notice(ui, theme, "No snippets yet", "Add commands you use often", Some("Add snippet")) {
+                self.begin_add();
+            }
             return;
         }
         ui::search(ui, &mut self.query, "Filter snippets");
@@ -215,27 +220,27 @@ impl Plugin for SnippetsPlugin {
         }
         let snippets: Vec<Snippet> = shown.iter().map(|&i| self.store().snippets()[i].clone()).collect();
         let mut action = None;
-        for snippet in &snippets {
-            let response = snippet_row(ui, theme, snippet);
-            if response.clicked() {
-                action = Some(Action::Run(snippet.id.clone()));
-            }
-            response.context_menu(|ui| {
-                if ui.button("Run").clicked() {
+        ui::rows(ui, |ui| {
+            for snippet in &snippets {
+                let response = snippet_row(ui, theme, snippet);
+                if response.clicked() {
                     action = Some(Action::Run(snippet.id.clone()));
                 }
-                if ui.button("Paste without running").clicked() {
-                    action = Some(Action::Paste(snippet.id.clone()));
+                let owner = egui::Id::unique(("snippets.row_menu", &snippet.id));
+                if response.secondary_clicked() {
+                    let mut menu = ActionMenu::new();
+                    menu.action("Run", Action::Run(snippet.id.clone()));
+                    menu.action("Paste without running", Action::Paste(snippet.id.clone()));
+                    menu.separator();
+                    menu.action("Edit…", Action::Edit(snippet.id.clone()));
+                    menu.action("Remove", Action::Remove(snippet.id.clone()));
+                    menu.show(ui.ctx(), owner);
                 }
-                ui.separator();
-                if ui.button("Edit…").clicked() {
-                    action = Some(Action::Edit(snippet.id.clone()));
+                if let Some(picked) = ActionMenu::<Action>::take(ui.ctx(), owner) {
+                    action = Some(picked);
                 }
-                if ui.button("Remove").clicked() {
-                    action = Some(Action::Remove(snippet.id.clone()));
-                }
-            });
-        }
+            }
+        });
         match action {
             Some(Action::Run(id)) => self.run(&id, cx),
             Some(Action::Paste(id)) => self.paste(&id, cx),
@@ -246,6 +251,7 @@ impl Plugin for SnippetsPlugin {
     }
 }
 
+#[derive(Clone)]
 enum Action {
     Run(String),
     Paste(String),
@@ -253,36 +259,16 @@ enum Action {
     Remove(String),
 }
 
-/// One snippet: name, command in monospace, the description; a ▶ on hover.
+/// One snippet: its name over the command in monospace. The tooltip adds the
+/// description.
 fn snippet_row(ui: &mut Ui, theme: &Theme, snippet: &Snippet) -> egui::Response {
-    let background = ui.painter().add(Shape::Noop);
-    let inner = ui.vertical(|ui| {
-        ui.add_space(Space::XS);
-        ui.horizontal(|ui| {
-            ui.add_space(Space::SM);
-            ui.label(Type::Body.rich(snippet.name.as_str()).color(theme.foreground));
-        });
-        ui.horizontal(|ui| {
-            ui.add_space(Space::SM);
-            ui.add(egui::Label::new(Type::MonoBody.rich(snippet.command.as_str()).color(theme.muted)).truncate());
-        });
-        if !snippet.description.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(Space::SM);
-                ui.add(egui::Label::new(Type::Body.rich(snippet.description.as_str()).color(theme.muted)).truncate());
-            });
-        }
-        ui.add_space(Space::XS);
-    });
-    let mut rect = inner.response.rect;
-    rect.set_width(ui.available_width());
-    let response = ui.interact(rect, ui.make_persistent_id(("snippet", &snippet.id)), Sense::click());
-    if response.hovered() {
-        ui.painter().set(background, Shape::rect_filled(rect, Radius::SM, theme.highlight));
-        let center = egui::pos2(rect.right() - 10.0, rect.center().y);
-        paint_icon(ui.painter(), center, Icon::Play, IconSize::INLINE, theme.accent);
-    }
-    response.on_hover_text(&snippet.command)
+    let response = ui::two_line_row(ui, theme, ui::Lead::None, &snippet.name, &snippet.command, false);
+    let tip = if snippet.description.is_empty() {
+        snippet.command.clone()
+    } else {
+        format!("{}\n{}", snippet.command, snippet.description)
+    };
+    response.on_hover_text(tip)
 }
 
 #[cfg(test)]

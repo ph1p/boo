@@ -123,7 +123,7 @@ fn history(theme: &Theme, preview: bool) -> Picker {
 fn go_to(theme: &Theme, query: &str, search: bool) -> Picker {
     let mut picker = Picker::new("snapshot-goto");
     picker.search = search;
-    picker.placeholder = "Go to workspace or file\u{2026}".into();
+    picker.placeholder = "Go to anything\u{2026}".into();
     picker.width = if search { 24.0 * Size::ROW } else { 20.0 * Size::ROW };
     if search {
         picker.status = "1,204 files in ~/dev/boo/rust".into();

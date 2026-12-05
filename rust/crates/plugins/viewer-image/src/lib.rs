@@ -191,7 +191,7 @@ impl ImageTab {
                     self.zoom.zoom_out(image, view);
                 }
                 let percent = (self.zoom.effective(image, view) * 100.0).round();
-                ui.label(Type::MonoBody.rich(format!("{percent}%")).color(theme.muted));
+                ui.label(Type::MonoBody.rich(format!("{percent}%")).color(theme.text_secondary));
                 if kit::tool_button(ui, Icon::Plus, "Zoom in (\u{2318}+)").clicked() {
                     self.zoom.zoom_in(image, view);
                 }
@@ -227,7 +227,7 @@ impl ImageTab {
                         info.format,
                         kit::human_bytes(info.bytes)
                     );
-                    ui.label(Type::Caption.rich(text).color(theme.muted));
+                    ui.label(Type::Caption.rich(text).color(theme.text_secondary));
                 });
             }
         });

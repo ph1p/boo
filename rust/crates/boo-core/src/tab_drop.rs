@@ -329,7 +329,7 @@ impl Workspace {
     /// Closes `pane` when it has no tabs left and isn't the last pane.
     pub fn close_if_empty(&mut self, pane: Id) {
         let empty = self.pane(pane).is_some_and(|pane| pane.tabs().is_empty());
-        if empty && self.split_tree().leaf_count() > 1 {
+        if empty && self.can_close_pane(pane) {
             self.close_pane(pane, false);
         }
     }

@@ -8,10 +8,12 @@
 //! - [`context_menu`]: right-click menus, native where the platform has them.
 //! - [`motion`]: the system's Reduce Motion setting.
 //! - [`beep`]: the system alert sound.
+//! - [`dock`]: the dock icon badge.
 //! - [`os_window`]: native handles of non-root viewports, session frames.
 
 pub mod beep;
 pub mod context_menu;
+pub mod dock;
 pub mod fonts;
 pub mod menu;
 pub mod motion;
