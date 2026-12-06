@@ -1,11 +1,12 @@
 //! The git sidebar panel: thin egui over a [`Snapshot`]. Drawing never acts
 //! on the app; it returns [`Intent`]s the plugin carries out.
 //!
-//! Layout, top to bottom: a "Git" headline with the remote buttons, the
-//! branch chip with ahead/behind counts, the last commit and remotes, the
-//! commit box, then collapsible sections (staged changes, changes,
-//! untracked, branches, stashes, recent commits). Rows show their actions
-//! on hover; right-click menus keep the full list.
+//! Layout, top to bottom: a "Git" headline with the remote buttons; a
+//! header card with the branch chip and its sync pills (ahead, behind or
+//! synced), the last commit and the remotes; the commit box; then
+//! collapsible sections (staged, changes, untracked, branches, stashes,
+//! recent commits). Change sections keep their bulk action in view; file
+//! rows show theirs on hover; right-click menus keep the full list.
 
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
@@ -179,16 +180,67 @@ fn shortcut_hint() -> &'static str {
     }
 }
 
-/// `↑2 ↓1` in Lucide arrows, or `None` when the branch is level with its
-/// upstream.
-fn ahead_behind(status: &Status) -> Option<String> {
-    model::ahead_behind(status.ahead, status.behind)
+/// What a sync pill in the branch header means; picks its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncTone {
+    /// Commits to push.
+    Ahead,
+    /// Commits to pull.
+    Behind,
+    /// Nothing to do: level with the upstream.
+    Quiet,
+    /// Needs a look: no upstream, or a detached head.
+    Attention,
+}
+
+/// One pill right of the branch chip: an icon, a short text and a tooltip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SyncPart {
+    icon: Icon,
+    text: String,
+    tone: SyncTone,
+    tip: String,
+}
+
+/// How the branch stands against its upstream, as the header's pills:
+/// `↑2` and `↓1` when it moved, one quiet "Synced" when level, or a note
+/// when there is nothing to compare with.
+fn sync_parts(status: &Status) -> Vec<SyncPart> {
+    let part = |icon, text: String, tone, tip: String| SyncPart { icon, text, tone, tip };
+    if status.detached {
+        return vec![part(Icon::CircleDot, "Detached".into(), SyncTone::Attention, "HEAD is not on a branch".into())];
+    }
+    let Some(up) = &status.upstream else {
+        let tip = "No upstream: Push publishes this branch".to_string();
+        return vec![part(Icon::Cloud, "Not published".into(), SyncTone::Attention, tip)];
+    };
+    let mut parts = Vec::new();
+    if status.ahead > 0 {
+        let tip = format!("{} to push to {up}", plural(status.ahead, "commit"));
+        parts.push(part(Icon::ArrowUp, status.ahead.to_string(), SyncTone::Ahead, tip));
+    }
+    if status.behind > 0 {
+        let tip = format!("{} to pull from {up}", plural(status.behind, "commit"));
+        parts.push(part(Icon::ArrowDown, status.behind.to_string(), SyncTone::Behind, tip));
+    }
+    if parts.is_empty() {
+        parts.push(part(Icon::Check, "Synced".into(), SyncTone::Quiet, format!("Up to date with {up}")));
+    }
+    parts
+}
+
+fn sync_color(theme: &Theme, tone: SyncTone) -> Color32 {
+    match tone {
+        SyncTone::Ahead => theme.accent,
+        SyncTone::Behind | SyncTone::Attention => theme.warning,
+        SyncTone::Quiet => theme.text_tertiary,
+    }
 }
 
 /// A section's title.
 fn section_title(section: Section) -> &'static str {
     match section {
-        Section::Staged => "Staged changes",
+        Section::Staged => "Staged",
         Section::Unstaged => "Changes",
         Section::Untracked => "Untracked",
     }
@@ -379,7 +431,9 @@ fn row_indent(rect: Rect) -> f32 {
 }
 
 /// A collapsible section header: a turning chevron, the title, a count
-/// badge and bulk actions on hover. Returns the clicked bulk action.
+/// badge and bulk actions, on hover or, when `pinned`, always. Returns the
+/// clicked bulk action.
+#[allow(clippy::too_many_arguments)]
 fn section_header(
     ui: &mut Ui,
     theme: &Theme,
@@ -388,6 +442,7 @@ fn section_header(
     count: Option<usize>,
     open: &mut bool,
     bulk: &[(Icon, &str)],
+    pinned: bool,
 ) -> Option<usize> {
     let (rect, response, hovered) = allocate_row(ui, theme, Size::TREE_ROW);
     let mid = rect.center().y;
@@ -404,7 +459,7 @@ fn section_header(
 
     let mut right = rect.right() - Space::XS;
     let mut clicked = None;
-    if hovered && !bulk.is_empty() {
+    if (hovered || pinned) && !bulk.is_empty() {
         let (hit, left) = inline_actions(ui, theme, right, mid, key, bulk);
         clicked = hit;
         right = left - Space::XS;
@@ -438,9 +493,12 @@ pub fn draw(
     out: &mut Vec<Intent>,
 ) -> bool {
     let mut dismiss_error = false;
-    branch_line(ui, theme, snapshot, state, branch_picker::Busy { running: busy, error }, out);
-    last_commit(ui, theme, snapshot, state);
-    remotes(ui, theme, snapshot, out);
+    boo_plugin::ui::card(ui, theme, |ui| {
+        ui.spacing_mut().item_spacing.y = Space::XS;
+        branch_line(ui, theme, snapshot, state, branch_picker::Busy { running: busy, error }, out);
+        last_commit(ui, theme, snapshot, state);
+        remotes(ui, theme, snapshot, out);
+    });
     ui.add_space(Space::MD);
 
     if let Some(error) = error {
@@ -448,7 +506,7 @@ pub fn draw(
         ui.add_space(Space::MD);
     }
     commit_box(ui, theme, snapshot, state, out);
-    ui.add_space(Space::LG);
+    ui.add_space(Space::MD);
     changes(ui, theme, snapshot, state, out);
     ui.add_space(Space::SM);
     branches(ui, theme, snapshot, state, out);
@@ -505,11 +563,23 @@ fn branch_line(
     out: &mut Vec<Intent>,
 ) {
     let status = &snapshot.status;
+    // Caption, not mono: only the proportional family falls back to the icon
+    // font that draws the arrows.
+    let pills: Vec<(RichText, String)> = sync_parts(status)
+        .into_iter()
+        .map(|p| (Type::CaptionStrong.rich(format!("{} {}", p.icon, p.text)).color(sync_color(theme, p.tone)), p.tip))
+        .collect();
+    let pills_width: f32 = pills
+        .iter()
+        .map(|(text, _)| {
+            let galley =
+                ui.painter().layout_no_wrap(text.text().to_owned(), Type::CaptionStrong.font(), Color32::WHITE);
+            galley.size().x + Space::SM
+        })
+        .sum();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = Space::SM;
-        let counts = ahead_behind(status);
-        let reserve = if counts.is_some() { Size::CONTROL_LG + Space::LG } else { 0.0 };
-        let chip = branch_chip(ui, theme, &status.branch, ui.available_width() - reserve);
+        let chip = branch_chip(ui, theme, &status.branch, ui.available_width() - pills_width - Space::SM);
         let tip = match &status.upstream {
             Some(up) => format!("{} \u{2192} {up}\nClick to switch branches", status.branch),
             None => format!("{} (no upstream)\nClick to switch branches", status.branch),
@@ -522,12 +592,11 @@ fn branch_line(
         if let Some(action) = picked.and_then(|r| r.inner) {
             out.push(Intent::Run(action));
         }
-        if let Some(counts) = counts {
-            let tip = format!("{} to push, {} to pull", status.ahead, status.behind);
-            // Caption, not mono: only the proportional family falls back to
-            // the icon font that draws the arrows.
-            ui.label(Type::Caption.rich(counts).color(theme.text_secondary)).on_hover_text(tip);
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for (text, tip) in pills.into_iter().rev() {
+                ui.label(text).on_hover_text(tip);
+            }
+        });
     });
 }
 
@@ -569,9 +638,14 @@ fn last_commit(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut View
         state.copied_at = None;
     }
     let (text, color) = if copied { ("Copied!".to_string(), theme.accent) } else { (commit, theme.text_secondary) };
-    ui.add_space(Space::XS);
+    // The mono family has no icon fallback: the glyph is its own label.
     let response = ui
-        .add(egui::Label::new(Type::MonoCaption.rich(text).color(color)).truncate().sense(Sense::click()))
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = Space::XS;
+            ui.label(icon_text(Icon::GitCommit, IconSize::INLINE, theme.text_tertiary));
+            ui.add(egui::Label::new(Type::MonoCaption.rich(text).color(color)).truncate().sense(Sense::click()))
+        })
+        .inner
         .on_hover_text("Click to copy commit hash");
     if response.clicked() {
         if let Some(c) = snapshot.log.first() {
@@ -587,7 +661,7 @@ fn last_commit(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut View
 fn remotes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, out: &mut Vec<Intent>) {
     for remote in &snapshot.remotes {
         let web = remote.web_url();
-        let label = format!("{}  {}", remote.name, remote.host());
+        let label = remote_label(&remote.name, &remote.host(), web.is_some());
         let color = if web.is_some() { theme.accent } else { theme.text_secondary };
         let response = ui
             .add(egui::Label::new(Type::Caption.rich(label).color(color)).truncate().sense(Sense::click()))
@@ -619,7 +693,7 @@ fn commit_box(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewS
             .hint_text(Type::Body.rich(hint).color(theme.text_tertiary))
             .font(Type::Body.font())
             .margin(Space::margin_xy(Space::MD, Space::SM))
-            .desired_rows(3)
+            .desired_rows(2)
             .desired_width(f32::INFINITY),
     );
     if state.focus_commit {
@@ -665,14 +739,19 @@ fn commit_box(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewS
 
 /// A calm, centred note for a clean working tree.
 fn clean_state(ui: &mut Ui, theme: &Theme) {
+    boo_plugin::ui::empty_state(ui, theme, Icon::CircleCheck, "Working tree clean", "No changes to commit.");
     ui.add_space(Space::XL);
-    ui.vertical_centered(|ui| {
-        ui.label(icon_text(Icon::CircleCheck, IconSize::HERO, theme.text_tertiary));
-        ui.add_space(Space::SM);
-        ui.label(Type::BodyStrong.rich("Working tree clean").color(theme.text_secondary));
-        ui.label(Type::Caption.rich("No changes to commit").color(theme.text_tertiary));
-    });
-    ui.add_space(Space::XL);
+}
+
+/// A remote as one caption line: `origin · github.com`, with a link mark
+/// when a click opens it in the browser.
+fn remote_label(name: &str, host: &str, web: bool) -> String {
+    let icon = if web { Icon::Globe } else { Icon::Cloud };
+    let mut label = format!("{icon} {name} \u{b7} {host}");
+    if web {
+        label.push_str(&format!(" {}", Icon::ExternalLink));
+    }
+    label
 }
 
 fn changes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, out: &mut Vec<Intent>) {
@@ -697,7 +776,7 @@ fn changes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewStat
             Section::Untracked => &mut state.untracked,
         };
         let key = format!("{section:?}");
-        if section_header(ui, theme, &key, section_title(section), Some(files.len()), open, &[bulk]).is_some() {
+        if section_header(ui, theme, &key, section_title(section), Some(files.len()), open, &[bulk], true).is_some() {
             out.push(Intent::Run(match section {
                 Section::Staged => Action::git("Unstage all", &["restore", "--staged", "--", "."]),
                 Section::Unstaged => Action::git("Stage all", &["add", "-u"]),
@@ -806,7 +885,7 @@ fn file_row(
 }
 
 fn branches(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, out: &mut Vec<Intent>) {
-    section_header(ui, theme, "branches", "Branches", Some(snapshot.branches.len()), &mut state.branches, &[]);
+    section_header(ui, theme, "branches", "Branches", Some(snapshot.branches.len()), &mut state.branches, &[], false);
     if !state.branches {
         return;
     }
@@ -880,7 +959,8 @@ fn stashes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewStat
     let dirty = !snapshot.status.files.is_empty();
     let bulk: &[(Icon, &str)] =
         if dirty { &[(Icon::Archive, "Stash all changes (git stash push --include-untracked)")] } else { &[] };
-    if section_header(ui, theme, "stashes", "Stashes", Some(snapshot.stashes.len()), &mut state.stashes, bulk).is_some()
+    if section_header(ui, theme, "stashes", "Stashes", Some(snapshot.stashes.len()), &mut state.stashes, bulk, false)
+        .is_some()
     {
         out.push(Intent::Run(Action::git("Stash", &["stash", "push", "--include-untracked"])));
     }
@@ -936,7 +1016,7 @@ fn stashes(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewStat
 }
 
 fn log(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut ViewState, out: &mut Vec<Intent>) {
-    section_header(ui, theme, "log", "Recent commits", None, &mut state.log, &[]);
+    section_header(ui, theme, "log", "Recent commits", None, &mut state.log, &[], false);
     if !state.log {
         return;
     }
@@ -1048,13 +1128,38 @@ mod tests {
     }
 
     #[test]
-    fn ahead_and_behind_read_as_arrows() {
+    fn sync_pills_read_the_upstream() {
+        let shown = |s: &Status| sync_parts(s).into_iter().map(|p| (p.icon, p.text, p.tone)).collect::<Vec<_>>();
         let mut status = Status::default();
-        assert_eq!(ahead_behind(&status), None);
+        assert_eq!(shown(&status), vec![(Icon::Cloud, "Not published".into(), SyncTone::Attention)]);
+        status.upstream = Some("origin/main".into());
+        assert_eq!(shown(&status), vec![(Icon::Check, "Synced".into(), SyncTone::Quiet)]);
+        assert_eq!(sync_parts(&status)[0].tip, "Up to date with origin/main");
         status.ahead = 2;
-        assert_eq!(ahead_behind(&status).as_deref(), Some(format!("{}2", Icon::ArrowUp).as_str()));
+        assert_eq!(shown(&status), vec![(Icon::ArrowUp, "2".into(), SyncTone::Ahead)]);
         status.behind = 1;
-        assert_eq!(ahead_behind(&status).as_deref(), Some(format!("{}2 {}1", Icon::ArrowUp, Icon::ArrowDown).as_str()));
+        assert_eq!(
+            shown(&status),
+            vec![(Icon::ArrowUp, "2".into(), SyncTone::Ahead), (Icon::ArrowDown, "1".into(), SyncTone::Behind)]
+        );
+        assert_eq!(sync_parts(&status)[1].tip, "1 commit to pull from origin/main");
+        status.detached = true;
+        assert_eq!(shown(&status), vec![(Icon::CircleDot, "Detached".into(), SyncTone::Attention)]);
+        let theme = Theme::default();
+        assert_eq!(sync_color(&theme, SyncTone::Ahead), theme.accent);
+        assert_eq!(sync_color(&theme, SyncTone::Quiet), theme.text_tertiary);
+    }
+
+    #[test]
+    fn remotes_and_sections_read_short() {
+        assert_eq!(
+            remote_label("origin", "github.com", true),
+            format!("{} origin \u{b7} github.com {}", Icon::Globe, Icon::ExternalLink)
+        );
+        assert_eq!(remote_label("nas", "nas:/git/x", false), format!("{} nas \u{b7} nas:/git/x", Icon::Cloud));
+        assert_eq!(section_title(Section::Staged), "Staged");
+        assert_eq!(section_title(Section::Unstaged), "Changes");
+        assert_eq!(section_title(Section::Untracked), "Untracked");
     }
 
     #[test]
@@ -1105,6 +1210,10 @@ mod tests {
         let ctx = egui::Context::default();
         let theme = Theme::default();
         let mut snap = snapshot(true, 2);
+        snap.status.upstream = Some("origin/main".into());
+        snap.status.ahead = 3;
+        snap.status.behind = 1;
+        snap.remotes.push(model::Remote { name: "origin".into(), url: "git@github.com:a/b.git".into() });
         snap.status.files.push(file("new.txt", '?', '?'));
         snap.status.files.push(FileChange { conflict: true, ..file("c.rs", 'U', 'U') });
         let mut state = ViewState { branches: true, stashes: true, log: true, ..Default::default() };
