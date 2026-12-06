@@ -11,6 +11,7 @@ mod tests;
 
 use crate::content::{self, ContentType};
 use crate::pane::WorkspaceColor;
+use crate::status_layout::{self, Layout};
 use crate::workspace::{groups, EffectiveSettings, Rgb, WorkspaceGroup, WorkspaceSettings};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -462,6 +463,7 @@ pub mod keys {
     pub const PALETTE_RECENTS: &str = "paletteRecents";
     pub const WELCOME_SHOWN: &str = "welcomeShown";
     pub const ACTIVE_SIDEBAR_TAB: &str = "activeSidebarTab";
+    pub const STATUS_BAR_LAYOUT: &str = "statusBarLayout";
 }
 
 /// Keys mirrored to the sync folder. Left out: machine paths, per-machine
@@ -705,6 +707,7 @@ impl<S: SettingsStore> AppSettings<S> {
         let mut settings = Self::new(store, settings_file, home);
         settings.load_from_file();
         settings.migrate_plugin_settings();
+        settings.migrate_status_bar_layout();
         settings.apply_default_off_plugins();
         settings
     }
@@ -850,6 +853,7 @@ impl<S: SettingsStore> AppSettings<S> {
     pub fn effective_object(&self, key: &str) -> Option<Value> {
         match key {
             keys::AUTO_THEME => Some(Value::Bool(self.auto_theme())),
+            keys::STATUS_BAR_LAYOUT => Some(self.status_bar_layout().to_value()),
             _ => self.object(key),
         }
     }
@@ -1507,10 +1511,6 @@ impl<S: SettingsStore> AppSettings<S> {
 
     bool_settings! {
         status_bar_show_path / set_status_bar_show_path = "statusBarShowPath", true;
-        status_bar_show_time / set_status_bar_show_time = "statusBarShowTime", true;
-        status_bar_show_pane_info / set_status_bar_show_pane_info = "statusBarShowPaneInfo", true;
-        status_bar_show_ports / set_status_bar_show_ports = "statusBarShowPorts", true;
-        status_bar_show_connection / set_status_bar_show_connection = "statusBarShowConnection", true;
         status_bar_separators / set_status_bar_separators = "statusBarSeparators", true;
     }
 
@@ -1529,31 +1529,6 @@ impl<S: SettingsStore> AppSettings<S> {
         self.set_plugin_setting(GIT_PANEL, "showBranch", Value::Bool(value));
     }
 
-    pub fn status_bar_left_order(&self) -> Vec<String> {
-        self.strings("statusBarLeftOrder")
-    }
-
-    pub fn set_status_bar_left_order(&mut self, ids: &[String]) {
-        self.put("statusBarLeftOrder", Value::from(ids.to_vec()));
-    }
-
-    pub fn status_bar_right_order(&self) -> Vec<String> {
-        self.strings("statusBarRightOrder")
-    }
-
-    pub fn set_status_bar_right_order(&mut self, ids: &[String]) {
-        self.put("statusBarRightOrder", Value::from(ids.to_vec()));
-    }
-
-    /// Segments hidden that have no toggle of their own (plugin segments).
-    pub fn status_bar_hidden_segments(&self) -> Vec<String> {
-        self.strings("statusBarHiddenSegments")
-    }
-
-    pub fn set_status_bar_hidden_segments(&mut self, ids: &[String]) {
-        self.put("statusBarHiddenSegments", Value::from(ids.to_vec()));
-    }
-
     /// Longest branch name shown; 20 when unset. The setter clamps to 4…80.
     pub fn status_bar_branch_max_length(&self) -> i64 {
         let value = self.integer("statusBarBranchMaxLength");
@@ -1568,7 +1543,121 @@ impl<S: SettingsStore> AppSettings<S> {
         self.put("statusBarBranchMaxLength", Value::from(value.clamp(4, 80)));
     }
 
-    /// The key of a built-in segment's own toggle.
+    /// Segment order and visibility (`statusBarLayout`). Before the first
+    /// save it reads the older keys the Swift app writes.
+    pub fn status_bar_layout(&self) -> Layout {
+        self.object(keys::STATUS_BAR_LAYOUT)
+            .and_then(|value| Layout::from_value(&value))
+            .unwrap_or_else(|| self.legacy_status_bar_layout())
+    }
+
+    pub fn set_status_bar_layout(&mut self, layout: &Layout) {
+        self.put(keys::STATUS_BAR_LAYOUT, layout.to_value());
+    }
+
+    fn update_status_bar_layout(&mut self, change: impl FnOnce(&mut Layout)) {
+        let mut layout = self.status_bar_layout();
+        change(&mut layout);
+        self.set_status_bar_layout(&layout);
+    }
+
+    /// The layout the older keys describe: both orders, the hidden list and
+    /// each built-in segment's own toggle (`path` the explorer's `showPath`).
+    fn legacy_status_bar_layout(&self) -> Layout {
+        let mut hidden = self.strings("statusBarHiddenSegments");
+        let mut hide = |id: &str, shown: bool| {
+            if !shown && !hidden.iter().any(|s| s == id) {
+                hidden.push(id.to_string());
+            }
+        };
+        hide("path", self.plugin_bool(EXPLORER, "showPath", true));
+        hide("git-branch", self.status_bar_show_git_branch());
+        for id in ["time", "pane-info", "ports", "environment"] {
+            if let Some(key) = Self::segment_toggle(id) {
+                hide(id, self.bool_or(key, true));
+            }
+        }
+        Layout { left: self.strings("statusBarLeftOrder"), right: self.strings("statusBarRightOrder"), hidden }
+    }
+
+    /// Writes `statusBarLayout` from the older keys once, when they differ
+    /// from the default. The older keys stay as they are.
+    fn migrate_status_bar_layout(&mut self) {
+        if self.has(keys::STATUS_BAR_LAYOUT) {
+            return;
+        }
+        let legacy = self.legacy_status_bar_layout();
+        if legacy != Layout::default() {
+            self.put_quietly(keys::STATUS_BAR_LAYOUT, legacy.to_value());
+        }
+    }
+
+    pub fn status_bar_show_time(&self) -> bool {
+        !self.is_status_bar_segment_hidden("time")
+    }
+
+    pub fn set_status_bar_show_time(&mut self, value: bool) {
+        self.set_status_bar_segment("time", !value);
+    }
+
+    pub fn status_bar_show_pane_info(&self) -> bool {
+        !self.is_status_bar_segment_hidden("pane-info")
+    }
+
+    pub fn set_status_bar_show_pane_info(&mut self, value: bool) {
+        self.set_status_bar_segment("pane-info", !value);
+    }
+
+    pub fn status_bar_show_ports(&self) -> bool {
+        !self.is_status_bar_segment_hidden("ports")
+    }
+
+    pub fn set_status_bar_show_ports(&mut self, value: bool) {
+        self.set_status_bar_segment("ports", !value);
+    }
+
+    pub fn status_bar_show_connection(&self) -> bool {
+        !self.is_status_bar_segment_hidden("environment")
+    }
+
+    pub fn set_status_bar_show_connection(&mut self, value: bool) {
+        self.set_status_bar_segment("environment", !value);
+    }
+
+    pub fn status_bar_left_order(&self) -> Vec<String> {
+        self.status_bar_layout().left
+    }
+
+    pub fn set_status_bar_left_order(&mut self, ids: &[String]) {
+        self.update_status_bar_layout(|layout| layout.left = ids.to_vec());
+    }
+
+    pub fn status_bar_right_order(&self) -> Vec<String> {
+        self.status_bar_layout().right
+    }
+
+    pub fn set_status_bar_right_order(&mut self, ids: &[String]) {
+        self.update_status_bar_layout(|layout| layout.right = ids.to_vec());
+    }
+
+    /// Hidden segments that have no toggle of their own (plugin segments),
+    /// as the Swift app keeps them.
+    pub fn status_bar_hidden_segments(&self) -> Vec<String> {
+        let layout = self.status_bar_layout();
+        layout.hidden.into_iter().filter(|id| Self::segment_toggle(id).is_none()).collect()
+    }
+
+    /// Replaces the hidden segments that have no toggle of their own.
+    pub fn set_status_bar_hidden_segments(&mut self, ids: &[String]) {
+        self.update_status_bar_layout(|layout| {
+            layout.hidden.retain(|id| Self::segment_toggle(id).is_some());
+            for id in ids {
+                layout.set_hidden(id, true);
+            }
+        });
+    }
+
+    /// The key of a built-in segment's own toggle in the older layout.
     fn segment_toggle(id: &str) -> Option<&'static str> {
         match id {
             "time" => Some("statusBarShowTime"),
@@ -1579,47 +1668,24 @@ impl<S: SettingsStore> AppSettings<S> {
         }
     }
 
-    /// Built-in segments use their own toggle, `path` the explorer's
-    /// `showPath`, others the hidden list.
     pub fn is_status_bar_segment_hidden(&self, id: &str) -> bool {
-        match id {
-            "path" => !self.plugin_bool(EXPLORER, "showPath", true),
-            "git-branch" => !self.status_bar_show_git_branch(),
-            _ => match Self::segment_toggle(id) {
-                Some(key) => !self.bool_or(key, true),
-                None => self.status_bar_hidden_segments().iter().any(|s| s == id),
-            },
-        }
+        self.status_bar_layout().is_hidden(id)
     }
 
     pub fn set_status_bar_segment(&mut self, id: &str, hidden: bool) {
-        match id {
-            "path" => self.set_plugin_setting(EXPLORER, "showPath", Value::Bool(!hidden)),
-            "git-branch" => self.set_status_bar_show_git_branch(!hidden),
-            _ => match Self::segment_toggle(id) {
-                Some(key) => self.put(key, Value::Bool(!hidden)),
-                None => {
-                    let mut list: Vec<String> =
-                        self.status_bar_hidden_segments().into_iter().filter(|s| s != id).collect();
-                    if hidden {
-                        list.push(id.to_string());
-                    }
-                    self.set_status_bar_hidden_segments(&list);
-                }
-            },
-        }
+        self.update_status_bar_layout(|layout| layout.set_hidden(id, hidden));
     }
 
     /// Saves both sides at once.
     pub fn set_status_bar_order(&mut self, left: &[String], right: &[String]) {
-        self.put_quietly("statusBarLeftOrder", Value::from(left.to_vec()));
-        self.put("statusBarRightOrder", Value::from(right.to_vec()));
+        self.update_status_bar_layout(|layout| {
+            layout.set_order(status_layout::Arrangement { left: left.to_vec(), right: right.to_vec() })
+        });
     }
 
-    /// Back to the default segment order.
+    /// Back to the default order with every segment shown.
     pub fn reset_status_bar_layout(&mut self) {
-        self.store.remove("statusBarLeftOrder");
-        self.remove("statusBarRightOrder");
+        self.set_status_bar_layout(&Layout::default());
     }
 
     // MARK: Plugins
@@ -2166,6 +2232,9 @@ impl<S: SettingsStore> AppSettings<S> {
                 Value::Array(self.workspace_groups().iter().map(|g| Value::Object(g.to_dictionary())).collect()),
             ),
         ];
+        if self.has(keys::STATUS_BAR_LAYOUT) {
+            dict.push((keys::STATUS_BAR_LAYOUT, self.status_bar_layout().to_value()));
+        }
         if let Some(approved) = self.ssh_control_master_approved() {
             dict.push((keys::SSH_CONTROL_MASTER_APPROVED, b(approved)));
         }

@@ -7,6 +7,7 @@ pub mod permissions;
 pub mod profiles;
 pub mod recordings;
 pub mod rules;
+pub mod status_bar;
 pub mod theme_editor;
 
 use std::path::{Path, PathBuf};

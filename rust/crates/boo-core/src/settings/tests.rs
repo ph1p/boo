@@ -277,13 +277,14 @@ fn status_bar_segments_route_to_their_toggle() {
     assert!(s.is_status_bar_segment_hidden("kube"));
     s.set_status_bar_segment("kube", false);
     assert!(s.status_bar_hidden_segments().is_empty());
-    s.set_status_bar_segment("git-branch", true);
-    assert_eq!(s.plugin_value("git-panel", "showBranch"), Some(json!(false)));
     s.set_status_bar_segment("path", true);
-    assert_eq!(s.plugin_value("file-tree-local", "showPath"), Some(json!(false)));
     assert!(s.is_status_bar_segment_hidden("path"));
+    assert_eq!(s.plugin_value("file-tree-local", "showPath"), None, "the explorer header keeps its own toggle");
     s.set_status_bar_segment("environment", true);
     assert!(!s.status_bar_show_connection());
+    s.set_status_bar_show_connection(true);
+    assert!(!s.is_status_bar_segment_hidden("environment"));
+    assert_eq!(s.status_bar_layout().hidden, ["time", "path"]);
 }
 
 #[test]
@@ -292,8 +293,54 @@ fn status_bar_order_and_reset() {
     s.set_status_bar_order(&strings(&["path"]), &strings(&["time"]));
     assert_eq!(s.status_bar_left_order(), ["path"]);
     assert_eq!(s.status_bar_right_order(), ["time"]);
+    s.set_status_bar_segment("ports", true);
     s.reset_status_bar_layout();
     assert!(s.status_bar_left_order().is_empty() && s.status_bar_right_order().is_empty());
+    assert!(!s.is_status_bar_segment_hidden("ports"));
+}
+
+#[test]
+fn status_bar_layout_round_trips_through_the_settings_file() {
+    let dir = TempDir::new();
+    let mut s = with_file(&dir);
+    s.set_status_bar_order(&strings(&["time"]), &strings(&["path"]));
+    s.set_status_bar_segment("kube", true);
+    let text = fs::read_to_string(dir.file("settings.json")).expect("read");
+    assert!(text.contains("\"statusBarLayout\""));
+    // The older keys follow, for the Swift app.
+    let file: Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(file["statusBarLeftOrder"], json!(["time"]));
+    assert_eq!(file["statusBarHiddenSegments"], json!(["kube"]));
+    let reopened = AppSettings::open(MemoryStore::new(), Some(dir.file("settings.json")), "/Users/me");
+    assert_eq!(reopened.status_bar_layout(), s.status_bar_layout());
+}
+
+#[test]
+fn status_bar_layout_migrates_the_older_keys_once() {
+    let mut store = MemoryStore::new();
+    store.set("statusBarLeftOrder", json!(["path", "environment"]));
+    store.set("statusBarRightOrder", json!(["time"]));
+    store.set("statusBarHiddenSegments", json!(["kube"]));
+    store.set("statusBarShowTime", json!(false));
+    store.set("pluginSettings", json!({ "file-tree-local": { "showPath": false } }));
+    let mut s = AppSettings::open(store, None, "/Users/me");
+    let layout = s.status_bar_layout();
+    assert_eq!(layout.left, ["path", "environment"]);
+    assert_eq!(layout.right, ["time"]);
+    assert_eq!(layout.hidden, ["kube", "path", "time"]);
+    assert!(s.has(keys::STATUS_BAR_LAYOUT), "written at open");
+    // Later changes to the older keys no longer apply.
+    s.put("statusBarShowTime", json!(true));
+    assert!(s.is_status_bar_segment_hidden("time"));
+    assert!(!s.status_bar_show_time());
+}
+
+#[test]
+fn status_bar_layout_is_not_written_for_default_settings() {
+    let s = AppSettings::open(MemoryStore::new(), None, "/Users/me");
+    assert!(!s.has(keys::STATUS_BAR_LAYOUT));
+    assert_eq!(s.status_bar_layout(), status_layout::Layout::default());
+    assert_eq!(s.effective_object(keys::STATUS_BAR_LAYOUT), Some(status_layout::Layout::default().to_value()));
 }
 
 // MARK: Plugins

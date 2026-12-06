@@ -5,19 +5,23 @@
 //! height: bare at rest, filled on hover when it does something. The folder
 //! opens a menu (copy, reveal, file tree, new tab); plugin items run a
 //! command, open a menu, or open the plugin's own popover above them.
+//!
+//! Chips drag to a new place, on either side. A right-click lists every
+//! segment to hide or show, and opens Settings › Status Bar.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use boo_app::status::Segment as IpcSegment;
 use boo_core::remote::RemoteSessionType;
 use boo_core::settings::{StatusBarClockFormat, StatusBarPathStyle};
-use boo_core::status_layout;
+use boo_core::status_layout::{self, Arrangement, Layout};
 use boo_ipc::command::StatusBarPosition;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use boo_plugin::{StatusItem, StatusSide, Theme, Tone};
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Frame, Sense, Stroke};
 
+use super::drag::{paint_ghost, DragController, Step};
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::keys::Action;
 use crate::plugin_host::{PluginHost, STATUS_BAR_HEIGHT};
@@ -105,6 +109,23 @@ enum FolderAction {
     NewTab,
 }
 
+/// The bar's right-click menu: hide or show a segment, or open Settings.
+#[derive(Clone, Debug, PartialEq)]
+enum BarAction {
+    Toggle(String),
+    Customize,
+}
+
+/// The drag of one chip, by segment key.
+fn drag() -> DragController<String> {
+    DragController::new("status-bar")
+}
+
+/// The owner of the bar's right-click menu.
+fn menu_owner() -> egui::Id {
+    egui::Id::unique("boo.status-bar.menu")
+}
+
 impl Part for StatusBar {
     fn id(&self) -> &'static str {
         "status-bar"
@@ -140,8 +161,8 @@ impl Part for StatusBar {
         let look = cx.core.read_settings(Look::from_settings);
         let path = if terminal.is_remote() { terminal.cwd.clone() } else { display_path(&terminal.cwd, &home) };
         let path = styled_path(&path, look.path_style);
-        // The explorer's `showPath` decides the path, as in Swift.
-        if !path.is_empty() && !look.path_hidden {
+        let shown = |id: &str| !look.layout.is_hidden(id);
+        if !path.is_empty() && shown("path") {
             let remote = terminal.is_remote();
             segments.push(Segment {
                 key: "path".into(),
@@ -154,7 +175,7 @@ impl Part for StatusBar {
                 click: Click::Folder,
             });
         }
-        if let Some(process) = shown_process(&terminal.process) {
+        if let Some(process) = shown_process(&terminal.process).filter(|_| shown("process")) {
             segments.push(Segment {
                 key: "process".into(),
                 icon: Some(Icon::SquareTerminal),
@@ -166,7 +187,8 @@ impl Part for StatusBar {
                 click: Click::None,
             });
         }
-        if let Some(format) = look.clock {
+        if shown("time") {
+            let format = look.clock;
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             let unix = now.as_secs() as i64;
             let local = unix + boo_app::recording::local_utc_offset(unix);
@@ -182,7 +204,7 @@ impl Part for StatusBar {
             });
             ctx.request_repaint_after(until_tick(format, now.subsec_millis(), local));
         }
-        if look.pane_info {
+        if shown("pane-info") {
             let panes = cx.model.ws.panes();
             let tabs = panes.get(&cx.model.ws.active_pane_id()).map_or(1, |pane| pane.tabs().len());
             segments.push(Segment {
@@ -197,14 +219,14 @@ impl Part for StatusBar {
             });
         }
         // The connection of a remote session or container, first on the left.
-        if look.connection {
+        if shown("environment") {
             if let Some(remote) = &terminal.remote {
                 segments.push(connection_segment(remote, &theme));
             }
         }
         // Listening ports of the workspace's terminals. The scan runs on its
         // own thread, only while this setting is on.
-        if look.ports {
+        if shown("ports") {
             let roots = terminal_shell_pids(cx);
             let servers = port_scan::monitor().request(roots, &ctx);
             if !servers.is_empty() {
@@ -220,7 +242,11 @@ impl Part for StatusBar {
                 });
             }
         }
-        plugins.set_status_items(live_keys(&items));
+        // Display names of the items that are not built in, for the menu
+        // and Settings.
+        let mut names: std::collections::HashMap<String, String> =
+            live_keys(&items).into_iter().map(|(key, name, _)| (key, name)).collect();
+        names.extend(external.iter().map(|s| (format!("ipc/{}", s.id), s.id.clone())));
         let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for item in items {
             let count = counts.entry(item.plugin.clone()).or_insert(0);
@@ -228,7 +254,8 @@ impl Part for StatusBar {
             *count += 1;
         }
         segments.extend(external_segments(external, &theme));
-        let segments = arranged(segments, &look.left_order, &look.right_order);
+        let (defaults, segments) = arranged(segments, &look.layout);
+        plugins.set_status_items(catalog(&defaults, &names));
 
         let mut actions = Vec::new();
         let mut open = None;
@@ -303,48 +330,53 @@ impl Part for StatusBar {
             left += w + left_gap;
         }
 
+        // The empty bar takes right-clicks; chips register later and sit on top.
+        let bar = ui.interact(rect, egui::Id::unique("boo.status-bar"), Sense::click());
+        let mut wants_menu = bar.secondary_clicked();
+        let drag = drag();
+        let dragged = drag.dragged(&ctx);
+        let mut cells: Vec<(usize, egui::Rect)> = Vec::new();
         for (index, chip) in placed {
+            cells.push((index, chip));
             let segment = &segments[index];
             let id = egui::Id::unique(("status-segment", &segment.key));
             let clickable = segment.click != Click::None;
-            let sense = if clickable { Sense::click() } else { Sense::hover() };
-            let mut response = ui.interact(chip, id, sense);
+            // Every chip senses clicks, so a press can start a drag.
+            let mut response = ui.interact(chip, id, Sense::click());
+            drag.arm(&response, segment.key.clone());
+            wants_menu |= response.secondary_clicked();
+            // The release that ends a drag is no click.
+            let clicked = response.clicked() && dragged.is_none();
+            let hovered = response.hovered() && dragged.is_none();
             let popup_id = id.with("popover");
             let popover_open = egui::Popup::is_id_open(&ctx, popup_id);
             let hover = ctx.animate_bool_with_time(
                 id,
-                clickable && (response.hovered() || popover_open),
+                clickable && (hovered || popover_open),
                 Motion::secs(&ctx, Motion::HOVER),
             );
+            // The dragged chip stays as a faint hole in its old place.
+            let mut chip_painter = painter.clone();
+            if dragged.as_deref() == Some(segment.key.as_str()) {
+                chip_painter.set_opacity(0.3);
+            }
             if hover > 0.0 {
-                painter.rect_filled(chip, Radius::SM, theme.hover_fill.gamma_multiply(hover));
+                chip_painter.rect_filled(chip, Radius::SM, theme.hover_fill.gamma_multiply(hover));
             }
-            let color = if clickable && (response.hovered() || popover_open) {
-                lift(segment.color, &theme)
-            } else {
-                segment.color
-            };
-            let mut x = chip.left() + CHIP_PAD;
-            if let Some(icon) = segment.icon {
-                paint_icon(&painter, pos2(x + IconSize::INLINE / 2.0, mid), icon, IconSize::INLINE, color);
-                x += IconSize::INLINE + Space::XS;
-            }
-            if !segment.text.is_empty() {
-                let text = shown[index].clone().unwrap_or_else(|| segment.text.clone());
-                let galley = painter.layout_no_wrap(text, font.clone(), color);
-                let top = super::text::cap_top(&galley, Type::Caption.size(), mid);
-                painter.with_clip_rect(chip).galley(pos2(x, top), galley, color);
-            }
-            if clickable {
+            let color =
+                if clickable && (hovered || popover_open) { lift(segment.color, &theme) } else { segment.color };
+            let text = shown[index].as_deref().unwrap_or(&segment.text);
+            paint_chip(&chip_painter, chip, segment, text, color);
+            if clickable && dragged.is_none() {
                 response = response.on_hover_cursor(CursorIcon::PointingHand);
             }
-            if !segment.tooltip.is_empty() && !popover_open {
+            if !segment.tooltip.is_empty() && !popover_open && dragged.is_none() {
                 response = response.on_hover_text(Type::Body.rich(&segment.tooltip));
             }
             match &segment.click {
                 Click::None => {}
                 Click::Folder => {
-                    if response.clicked() {
+                    if clicked {
                         folder_menu(!terminal.is_remote()).show_for(&ctx, id, &response);
                     }
                     if let Some(action) = ActionMenu::<FolderAction>::take(&ctx, id) {
@@ -352,12 +384,12 @@ impl Part for StatusBar {
                     }
                 }
                 Click::Command(command) => {
-                    if response.clicked() && plugins.run_status_command(command, cx.core, &ctx) {
+                    if clicked && plugins.run_status_command(command, cx.core, &ctx) {
                         actions.push(ChromeAction::Refresh);
                     }
                 }
                 Click::Menu(items) => {
-                    if response.clicked() {
+                    if clicked {
                         plugin_menu(items).show_for(&ctx, id, &response);
                     }
                     if let Some(command) = ActionMenu::<String>::take(&ctx, id) {
@@ -367,7 +399,7 @@ impl Part for StatusBar {
                     }
                 }
                 Click::Ports(servers) => {
-                    if response.clicked() {
+                    if clicked {
                         ports_menu(servers).show_for(&ctx, id, &response);
                     }
                     if let Some(action) = ActionMenu::<PortAction>::take(&ctx, id) {
@@ -375,7 +407,7 @@ impl Part for StatusBar {
                     }
                 }
                 Click::Popover { plugin, key } => {
-                    if response.clicked() {
+                    if clicked {
                         egui::Popup::toggle_id(&ctx, popup_id);
                     }
                     let shown = egui::Popup::new(popup_id, ctx.clone(), chip, response.layer_id)
@@ -395,6 +427,21 @@ impl Part for StatusBar {
                 }
             }
         }
+        let drawn: Vec<Drawn> = cells
+            .iter()
+            .map(|&(index, rect)| Drawn {
+                segment: &segments[index],
+                text: shown[index].as_deref().unwrap_or(&segments[index].text),
+                rect,
+            })
+            .collect();
+        finish_drag(&ctx, rect, &drawn, &look.layout, &defaults, &theme, cx);
+        if wants_menu {
+            bar_menu(&look.layout.arrange(&defaults), &look.layout, &names).show(&ctx, menu_owner());
+        }
+        if let Some(action) = ActionMenu::<BarAction>::take(&ctx, menu_owner()) {
+            bar_action(action, &look.layout, cx, &ctx, plugins);
+        }
         // Keep a popover open after its item scrolled out of the bar? No:
         // an item that is not drawn closes its popover.
         if let Some(old) = self.popover.filter(|old| Some(*old) != open) {
@@ -408,32 +455,188 @@ impl Part for StatusBar {
     }
 }
 
-/// The segments in the order the bar draws them: the built-in order (by
+/// The segments in the order the bar draws them, and the default order of
+/// everything the bar can show. The default is the built-in order (by
 /// `order`; the right side reversed so the lowest order sits nearest the
-/// right edge, as in Swift) with the saved layout merged in. Left chips run
+/// right edge, as in Swift); built-in segments not shown now keep their slot
+/// in it. The saved layout reorders it and hides segments. Left chips run
 /// left to right, right chips left to right up to the edge.
-fn arranged(segments: Vec<Segment>, left_order: &[String], right_order: &[String]) -> Vec<Segment> {
+fn arranged(segments: Vec<Segment>, layout: &Layout) -> (Arrangement, Vec<Segment>) {
+    let mut slots: Vec<(String, StatusSide, i32)> = segments.iter().map(|s| (s.key.clone(), s.side, s.order)).collect();
+    for built_in in status_layout::BUILT_IN {
+        if !slots.iter().any(|(key, ..)| key == built_in.id) {
+            let side = if built_in.left { StatusSide::Left } else { StatusSide::Right };
+            slots.push((built_in.id.to_string(), side, built_in_order(built_in.id)));
+        }
+    }
     let side = |side: StatusSide| {
-        let mut list: Vec<&Segment> = segments.iter().filter(|s| s.side == side).collect();
-        list.sort_by_key(|s| s.order);
-        list.into_iter().map(|s| s.key.clone()).collect::<Vec<String>>()
+        let mut list: Vec<&(String, StatusSide, i32)> = slots.iter().filter(|s| s.1 == side).collect();
+        list.sort_by_key(|s| s.2);
+        list.into_iter().map(|s| s.0.clone()).collect::<Vec<String>>()
     };
     let mut right = side(StatusSide::Right);
     right.reverse();
-    let defaults = status_layout::Arrangement { left: side(StatusSide::Left), right };
-    let arrangement = status_layout::arrange(&defaults, left_order, right_order);
+    let defaults = Arrangement { left: side(StatusSide::Left), right };
+    let arrangement = layout.arrange(&defaults);
     let mut by_key: std::collections::HashMap<String, Segment> =
         segments.into_iter().map(|s| (s.key.clone(), s)).collect();
     let mut out = Vec::new();
     for (ids, side) in [(arrangement.left, StatusSide::Left), (arrangement.right, StatusSide::Right)] {
-        for id in ids {
-            if let Some(mut segment) = by_key.remove(&id) {
+        for id in ids.iter().filter(|id| !layout.is_hidden(id)) {
+            if let Some(mut segment) = by_key.remove(id) {
                 segment.side = side;
                 out.push(segment);
             }
         }
     }
-    out
+    (defaults, out)
+}
+
+/// Where a built-in segment sorts among plugin items.
+fn built_in_order(id: &str) -> i32 {
+    match id {
+        "environment" => ENVIRONMENT_ORDER,
+        "path" => PATH_ORDER,
+        "process" => PROCESS_ORDER,
+        "time" => TIME_ORDER,
+        "pane-info" => PANE_INFO_ORDER,
+        "ports" => PORTS_ORDER,
+        _ => 0,
+    }
+}
+
+/// A segment's name in the menu and in Settings.
+fn display_name(id: &str, names: &std::collections::HashMap<String, String>) -> String {
+    status_layout::built_in(id)
+        .map(|b| b.name.to_string())
+        .or_else(|| names.get(id).cloned())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Every segment in `defaults` as (key, name, on the left), left side first,
+/// for [`boo_plugin::Host::status_items`].
+fn catalog(defaults: &Arrangement, names: &std::collections::HashMap<String, String>) -> Vec<(String, String, bool)> {
+    let side = |ids: &[String], left: bool| {
+        ids.iter().map(|id| (id.clone(), display_name(id, names), left)).collect::<Vec<_>>()
+    };
+    let mut items = side(&defaults.left, true);
+    items.extend(side(&defaults.right, false));
+    items
+}
+
+/// The right-click menu: every segment in the user's order, checked when it
+/// shows, then the way to Settings.
+fn bar_menu(
+    arrangement: &Arrangement,
+    layout: &Layout,
+    names: &std::collections::HashMap<String, String>,
+) -> ActionMenu<BarAction> {
+    let mut menu = ActionMenu::new();
+    for id in arrangement.left.iter().chain(&arrangement.right) {
+        let item = MenuItem::new("", display_name(id, names)).checked(!layout.is_hidden(id));
+        menu.add(item, BarAction::Toggle(id.clone()));
+    }
+    menu.separator();
+    menu.add(MenuItem::new("", "Customize Status Bar…").icon(Icon::SlidersHorizontal), BarAction::Customize);
+    menu
+}
+
+fn bar_action(action: BarAction, layout: &Layout, cx: &Cx, ctx: &egui::Context, plugins: &mut PluginHost) {
+    match action {
+        BarAction::Toggle(id) => {
+            let mut layout = layout.clone();
+            layout.toggle(&id);
+            cx.core.write_settings(|s| s.set_status_bar_layout(&layout));
+        }
+        BarAction::Customize => {
+            #[cfg(feature = "windows")]
+            boo_plugin_windows::settings_window::show_next(boo_plugin_windows::settings_model::Section::StatusBar);
+            plugins.open_window("settings", cx.core, ctx);
+        }
+    }
+}
+
+/// A chip as drawn this frame, with the text it shows.
+struct Drawn<'a> {
+    segment: &'a Segment,
+    text: &'a str,
+    rect: egui::Rect,
+}
+
+/// Paints a chip's icon and text in `chip`.
+fn paint_chip(painter: &egui::Painter, chip: egui::Rect, segment: &Segment, text: &str, color: Color32) {
+    let mid = chip.center().y;
+    let mut x = chip.left() + CHIP_PAD;
+    if let Some(icon) = segment.icon {
+        paint_icon(painter, pos2(x + IconSize::INLINE / 2.0, mid), icon, IconSize::INLINE, color);
+        x += IconSize::INLINE + Space::XS;
+    }
+    if !text.is_empty() {
+        let galley = painter.layout_no_wrap(text.to_string(), Type::Caption.font(), color);
+        let top = super::text::cap_top(&galley, Type::Caption.size(), mid);
+        painter.with_clip_rect(chip).galley(pos2(x, top), galley, color);
+    }
+}
+
+/// Advances the chip drag after the chips drew: the marker and the ghost
+/// while it drags, the new layout saved on a drop over the bar.
+fn finish_drag(
+    ctx: &egui::Context,
+    bar: egui::Rect,
+    drawn: &[Drawn],
+    layout: &Layout,
+    defaults: &Arrangement,
+    theme: &Theme,
+    cx: &Cx,
+) {
+    let mut cells: Vec<status_layout::Cell> = drawn
+        .iter()
+        .map(|d| status_layout::Cell {
+            key: &d.segment.key,
+            left: d.segment.side == StatusSide::Left,
+            min: d.rect.left(),
+            max: d.rect.right(),
+        })
+        .collect();
+    cells.sort_by(|a, b| a.min.total_cmp(&b.min));
+    let inner = (bar.left() + EDGE, bar.right() - EDGE);
+    let over = |pointer: egui::Pos2| bar.expand2(vec2(0.0, bar.height())).contains(pointer);
+    let ghost = |ghost: egui::Rect, key: &str| {
+        let Some(chip) = drawn.iter().find(|d| d.segment.key == key) else { return };
+        paint_ghost(ctx, "status-bar", ghost, Radius::SM, |painter| {
+            painter.rect_filled(ghost, Radius::SM, theme.raised);
+            paint_chip(painter, ghost, chip.segment, chip.text, chip.segment.color);
+        });
+    };
+    match drag().update(ctx) {
+        Step::Idle => {}
+        Step::Dragging { payload, pointer, ghost: at } => {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+            if over(pointer) {
+                let target = status_layout::drop_slot(&cells, inner, pointer.x);
+                if status_layout::slot_moves(&cells, &payload, &target) {
+                    let painter = ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Foreground,
+                        egui::Id::unique("boo.status-bar.drop"),
+                    ));
+                    let y = egui::Rangef::new(bar.center().y - CHIP_HEIGHT / 2.0, bar.center().y + CHIP_HEIGHT / 2.0);
+                    painter.vline(target.marker, y, Stroke::new(2.0, theme.accent));
+                }
+            }
+            ghost(at, &payload);
+        }
+        Step::Returning { payload, ghost: at } => ghost(at, &payload),
+        Step::Dropped { payload, pointer } => {
+            if over(pointer) {
+                let target = status_layout::drop_slot(&cells, inner, pointer.x);
+                if status_layout::slot_moves(&cells, &payload, &target) {
+                    let mut layout = layout.clone();
+                    layout.drop_on_bar(defaults, &payload, target.left, target.before.as_deref());
+                    cx.core.write_settings(|s| s.set_status_bar_layout(&layout));
+                }
+            }
+        }
+    }
 }
 
 /// The shell pids of the active workspace's terminal tabs.
@@ -728,30 +931,20 @@ fn display_path(cwd: &str, home: &str) -> String {
 
 /// The Status Bar settings the bar's own segments follow.
 struct Look {
-    path_hidden: bool,
+    /// Order and visibility of every segment.
+    layout: Layout,
     path_style: StatusBarPathStyle,
-    /// The clock's format, `None` when the clock is hidden.
-    clock: Option<StatusBarClockFormat>,
-    pane_info: bool,
+    clock: StatusBarClockFormat,
     separators: bool,
-    ports: bool,
-    connection: bool,
-    left_order: Vec<String>,
-    right_order: Vec<String>,
 }
 
 impl Look {
     fn from_settings<S: boo_core::settings::SettingsStore>(s: &boo_core::settings::AppSettings<S>) -> Self {
         Self {
-            path_hidden: s.is_status_bar_segment_hidden("path"),
+            layout: s.status_bar_layout(),
             path_style: s.status_bar_path_style(),
-            clock: (!s.is_status_bar_segment_hidden("time")).then(|| s.status_bar_clock_format()),
-            pane_info: !s.is_status_bar_segment_hidden("pane-info"),
+            clock: s.status_bar_clock_format(),
             separators: s.status_bar_separators(),
-            ports: !s.is_status_bar_segment_hidden("ports"),
-            connection: !s.is_status_bar_segment_hidden("environment"),
-            left_order: s.status_bar_left_order(),
-            right_order: s.status_bar_right_order(),
         }
     }
 }
@@ -1026,9 +1219,11 @@ mod tests {
             chip("environment", StatusSide::Left, ENVIRONMENT_ORDER),
             chip("time", StatusSide::Right, TIME_ORDER),
         ];
-        let out = arranged(segments, &[], &[]);
+        let (defaults, out) = arranged(segments, &Layout::default());
         assert_eq!(keys(&out, StatusSide::Left), ["environment", "process"]);
         assert_eq!(keys(&out, StatusSide::Right), ["ports", "pane-info", "time"]);
+        // The folder is not shown but keeps its default slot.
+        assert_eq!(defaults, status_layout::built_in_defaults());
     }
 
     #[test]
@@ -1038,11 +1233,48 @@ mod tests {
             chip("process", StatusSide::Left, PROCESS_ORDER),
             chip("time", StatusSide::Right, TIME_ORDER),
         ];
-        let left = vec!["process".to_string()];
-        let right = vec!["time".to_string(), "path".to_string()];
-        let out = arranged(segments, &left, &right);
+        let layout = Layout {
+            left: vec!["process".to_string()],
+            right: vec!["time".to_string(), "path".to_string()],
+            hidden: Vec::new(),
+        };
+        let (_, out) = arranged(segments, &layout);
         assert_eq!(keys(&out, StatusSide::Left), ["process"]);
         assert_eq!(keys(&out, StatusSide::Right), ["time", "path"]);
+    }
+
+    #[test]
+    fn hidden_segments_leave_the_bar_but_not_the_defaults() {
+        let segments = vec![
+            chip("plugin/git/0", StatusSide::Left, 10),
+            chip("path", StatusSide::Left, PATH_ORDER),
+            chip("ipc/build", StatusSide::Right, 1990),
+        ];
+        let layout = Layout { hidden: vec!["path".into(), "ipc/build".into()], ..Layout::default() };
+        let (defaults, out) = arranged(segments, &layout);
+        assert_eq!(keys(&out, StatusSide::Left), ["plugin/git/0"]);
+        assert!(keys(&out, StatusSide::Right).is_empty());
+        assert_eq!(defaults.left, ["environment", "plugin/git/0", "path", "process"]);
+        assert_eq!(defaults.right, ["ipc/build", "ports", "pane-info", "time"]);
+    }
+
+    #[test]
+    fn the_catalog_names_every_segment_in_default_order() {
+        let defaults = Arrangement { left: vec!["path".into(), "plugin/git/0".into()], right: vec!["ipc/x".into()] };
+        let names = std::collections::HashMap::from([("plugin/git/0".to_string(), "git main".to_string())]);
+        let items = catalog(&defaults, &names);
+        let expected = [("path", "Folder", true), ("plugin/git/0", "git main", true), ("ipc/x", "ipc/x", false)];
+        let items: Vec<(&str, &str, bool)> = items.iter().map(|(k, n, l)| (k.as_str(), n.as_str(), *l)).collect();
+        assert_eq!(items, expected);
+    }
+
+    #[test]
+    fn the_menu_checks_the_shown_segments_and_ends_with_customize() {
+        let arrangement = Arrangement { left: vec!["path".into()], right: vec!["time".into()] };
+        let layout = Layout { hidden: vec!["time".into()], ..Layout::default() };
+        let (_, actions) = bar_menu(&arrangement, &layout, &std::collections::HashMap::new()).finish();
+        let expected = [BarAction::Toggle("path".into()), BarAction::Toggle("time".into()), BarAction::Customize];
+        assert_eq!(actions, expected);
     }
 
     #[test]
