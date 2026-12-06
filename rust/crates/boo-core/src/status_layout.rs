@@ -4,6 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde_json::{json, Value};
+
 /// Segment ids per side, in visual left-to-right order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Arrangement {
@@ -103,6 +105,193 @@ pub fn move_onto(id: &str, target: &str, arrangement: &Arrangement) -> Arrangeme
     result
 }
 
+/// Drop placement: takes `id` out of the arrangement and puts it on one
+/// side, before `before` when that id sits on the same side, else at the end
+/// of that side. Ids not yet in the arrangement are added the same way.
+pub fn place(id: &str, to_left: bool, before: Option<&str>, arrangement: &Arrangement) -> Arrangement {
+    let mut result = arrangement.clone();
+    result.left.retain(|s| s != id);
+    result.right.retain(|s| s != id);
+    let list = if to_left { &mut result.left } else { &mut result.right };
+    let at = before.filter(|b| *b != id).and_then(|b| list.iter().position(|s| s == b));
+    list.insert(at.unwrap_or(list.len()), id.to_string());
+    result
+}
+
+/// A segment the bar draws itself, with what Settings shows for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltIn {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Its side in the default layout.
+    pub left: bool,
+}
+
+/// The bar's own segments in their default visual order, left side first.
+pub const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        id: "environment",
+        name: "Connection",
+        description: "The SSH host or container the pane runs in.",
+        left: true,
+    },
+    BuiltIn { id: "path", name: "Folder", description: "The pane's working directory.", left: true },
+    BuiltIn {
+        id: "process",
+        name: "Process",
+        description: "The program running in the pane, when it is not the shell.",
+        left: true,
+    },
+    BuiltIn { id: "ports", name: "Ports", description: "Servers listening in this pane.", left: false },
+    BuiltIn { id: "pane-info", name: "Pane Info", description: "Pane number and terminal size.", left: false },
+    BuiltIn { id: "time", name: "Clock", description: "The current time.", left: false },
+];
+
+/// The built-in entry for `id`.
+pub fn built_in(id: &str) -> Option<&'static BuiltIn> {
+    BUILT_IN.iter().find(|b| b.id == id)
+}
+
+/// The default arrangement of the built-in segments alone.
+pub fn built_in_defaults() -> Arrangement {
+    let ids = |left: bool| BUILT_IN.iter().filter(|b| b.left == left).map(|b| b.id.to_string()).collect();
+    Arrangement { left: ids(true), right: ids(false) }
+}
+
+/// The user's status bar: saved order per side and the hidden segments.
+/// Empty sides mean the default order. Stored as one JSON object,
+/// `{"left": [...], "right": [...], "hidden": [...]}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Layout {
+    pub left: Vec<String>,
+    pub right: Vec<String>,
+    pub hidden: Vec<String>,
+}
+
+impl Layout {
+    /// Reads the stored object; missing or malformed lists read as empty.
+    pub fn from_value(value: &Value) -> Option<Self> {
+        let object = value.as_object()?;
+        let list = |key: &str| -> Vec<String> {
+            let items = object.get(key).and_then(Value::as_array);
+            let mut seen = HashSet::new();
+            items
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|s| seen.insert(s.to_string()))
+                .map(str::to_string)
+                .collect()
+        };
+        Some(Self { left: list("left"), right: list("right"), hidden: list("hidden") })
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!({ "left": self.left, "right": self.right, "hidden": self.hidden })
+    }
+
+    pub fn is_hidden(&self, id: &str) -> bool {
+        self.hidden.iter().any(|s| s == id)
+    }
+
+    pub fn set_hidden(&mut self, id: &str, hidden: bool) {
+        self.hidden.retain(|s| s != id);
+        if hidden {
+            self.hidden.push(id.to_string());
+        }
+    }
+
+    pub fn toggle(&mut self, id: &str) {
+        let hidden = !self.is_hidden(id);
+        self.set_hidden(id, hidden);
+    }
+
+    /// Every segment of `defaults` in the user's order.
+    pub fn arrange(&self, defaults: &Arrangement) -> Arrangement {
+        arrange(defaults, &self.left, &self.right)
+    }
+
+    /// Saves a whole arrangement as the order.
+    pub fn set_order(&mut self, arrangement: Arrangement) {
+        self.left = arrangement.left;
+        self.right = arrangement.right;
+    }
+
+    /// `defaults` plus the ids the saved order lists that it lacks, at the
+    /// end of their saved side: items not on the bar now (a plugin off, no
+    /// repository) keep their place when the order is saved again.
+    pub fn with_saved(&self, defaults: &Arrangement) -> Arrangement {
+        let mut all = defaults.clone();
+        let known: HashSet<String> = defaults.left.iter().chain(&defaults.right).cloned().collect();
+        all.left.extend(self.left.iter().filter(|id| !known.contains(*id)).cloned());
+        all.right.extend(self.right.iter().filter(|id| !known.contains(*id)).cloned());
+        all
+    }
+
+    /// Drops `id` onto the bar: placed as `place` does and shown.
+    pub fn drop_on_bar(&mut self, defaults: &Arrangement, id: &str, to_left: bool, before: Option<&str>) {
+        let moved = place(id, to_left, before, &self.arrange(&self.with_saved(defaults)));
+        self.set_order(moved);
+        self.set_hidden(id, false);
+    }
+}
+
+/// A chip as drawn: its key, its side and its horizontal extent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell<'a> {
+    pub key: &'a str,
+    pub left: bool,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// Where a drop lands: the side, the chip it goes before (`None`: the end
+/// of that side) and the x of the insertion marker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    pub left: bool,
+    pub before: Option<String>,
+    pub marker: f32,
+}
+
+/// The slot a drop at `x` lands in. `cells` are the drawn chips, left to
+/// right; `bar` the inner x range of the bar. The sides meet halfway between
+/// the last left chip and the first right one (or the far end of the bar);
+/// on its side the drop goes before the first chip whose centre is right of
+/// `x`.
+pub fn drop_slot(cells: &[Cell], bar: (f32, f32), x: f32) -> Slot {
+    let last_left = cells.iter().filter(|c| c.left).map(|c| c.max).reduce(f32::max);
+    let first_right = cells.iter().filter(|c| !c.left).map(|c| c.min).reduce(f32::min);
+    let boundary = match (last_left, first_right) {
+        (Some(l), Some(r)) => (l + r) / 2.0,
+        (Some(l), None) => (l + bar.1) / 2.0,
+        (None, Some(r)) => (bar.0 + r) / 2.0,
+        (None, None) => (bar.0 + bar.1) / 2.0,
+    };
+    let left = x < boundary;
+    let side: Vec<&Cell> = cells.iter().filter(|c| c.left == left).collect();
+    match side.iter().position(|c| x < (c.min + c.max) / 2.0) {
+        Some(at) => {
+            let cell = side[at];
+            let marker = if at > 0 { (side[at - 1].max + cell.min) / 2.0 } else { cell.min - 2.0 };
+            Slot { left, before: Some(cell.key.to_string()), marker }
+        }
+        None => {
+            let end = if left { bar.0 } else { bar.1 };
+            Slot { left, before: None, marker: side.last().map_or(end, |c| c.max + 2.0) }
+        }
+    }
+}
+
+/// Whether dropping `id` in `slot` changes the order of the drawn chips.
+/// An id not among them always moves (it comes onto the bar).
+pub fn slot_moves(cells: &[Cell], id: &str, slot: &Slot) -> bool {
+    let side = |left: bool| cells.iter().filter(|c| c.left == left).map(|c| c.key.to_string()).collect();
+    let now = Arrangement { left: side(true), right: side(false) };
+    place(id, slot.left, slot.before.as_deref(), &now) != now
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,5 +357,102 @@ mod tests {
         assert_eq!(move_onto("c", "a", &start), arrangement(&["c", "a", "b"], &["d"]));
         assert_eq!(move_onto("a", "d", &start), arrangement(&["b", "c"], &["a", "d"]));
         assert_eq!(move_onto("a", "zzz", &start), start);
+    }
+
+    #[test]
+    fn place_inserts_before_a_target_or_at_the_end() {
+        let start = arrangement(&["a", "b"], &["c", "d"]);
+        assert_eq!(place("d", true, Some("b"), &start), arrangement(&["a", "d", "b"], &["c"]));
+        assert_eq!(place("a", false, None, &start), arrangement(&["b"], &["c", "d", "a"]));
+        assert_eq!(place("a", true, None, &start), arrangement(&["b", "a"], &["c", "d"]));
+        // A target on the other side counts as no target.
+        assert_eq!(place("a", true, Some("c"), &start), arrangement(&["b", "a"], &["c", "d"]));
+        assert_eq!(place("new", false, Some("d"), &start), arrangement(&["a", "b"], &["c", "new", "d"]));
+        assert_eq!(place("b", true, Some("b"), &start), arrangement(&["a", "b"], &["c", "d"]));
+    }
+
+    #[test]
+    fn built_in_defaults_follow_the_catalog() {
+        let defaults = built_in_defaults();
+        assert_eq!(defaults, arrangement(&["environment", "path", "process"], &["ports", "pane-info", "time"]));
+        assert_eq!(built_in("time").map(|b| b.name), Some("Clock"));
+        assert!(built_in("kube").is_none());
+    }
+
+    #[test]
+    fn layout_round_trips_and_tolerates_bad_values() {
+        let layout = Layout { left: ids(&["a"]), right: ids(&["b"]), hidden: ids(&["c"]) };
+        assert_eq!(Layout::from_value(&layout.to_value()), Some(layout));
+        let messy = json!({ "left": ["a", 3, "a"], "hidden": "nope" });
+        assert_eq!(Layout::from_value(&messy), Some(Layout { left: ids(&["a"]), ..Layout::default() }));
+        assert_eq!(Layout::from_value(&json!(["a"])), None);
+    }
+
+    #[test]
+    fn layout_toggle_hides_and_shows() {
+        let mut layout = Layout::default();
+        layout.toggle("time");
+        assert!(layout.is_hidden("time"));
+        layout.set_hidden("time", true);
+        assert_eq!(layout.hidden, ids(&["time"]));
+        layout.toggle("time");
+        assert!(!layout.is_hidden("time") && layout.hidden.is_empty());
+    }
+
+    #[test]
+    fn dropping_on_the_bar_reorders_and_shows() {
+        let defaults = arrangement(&["a", "b"], &["c", "d"]);
+        let mut layout = Layout { hidden: ids(&["d"]), ..Layout::default() };
+        layout.drop_on_bar(&defaults, "d", true, Some("a"));
+        assert_eq!(layout.arrange(&defaults), arrangement(&["d", "a", "b"], &["c"]));
+        assert!(!layout.is_hidden("d"));
+        layout.drop_on_bar(&defaults, "a", false, None);
+        assert_eq!((layout.left.clone(), layout.right.clone()), (ids(&["d", "b"]), ids(&["c", "a"])));
+    }
+
+    #[test]
+    fn a_drop_keeps_the_place_of_items_not_shown_now() {
+        // `git` is saved between a and b but is not on the bar now.
+        let mut layout = Layout { left: ids(&["a", "git", "b"]), ..Layout::default() };
+        let defaults = arrangement(&["a", "b"], &["c"]);
+        layout.drop_on_bar(&defaults, "c", true, Some("a"));
+        assert_eq!(layout.left, ids(&["c", "a", "git", "b"]));
+        assert!(layout.right.is_empty());
+    }
+
+    fn cell(key: &str, left: bool, min: f32, max: f32) -> Cell<'_> {
+        Cell { key, left, min, max }
+    }
+
+    #[test]
+    fn a_drop_slot_picks_the_side_and_the_chip_after_the_pointer() {
+        let cells = [cell("a", true, 10.0, 30.0), cell("b", true, 32.0, 52.0), cell("c", false, 200.0, 220.0)];
+        let bar = (8.0, 292.0);
+        let slot = |x: f32| drop_slot(&cells, bar, x);
+        assert_eq!(slot(15.0), Slot { left: true, before: Some("a".into()), marker: 8.0 });
+        assert_eq!(slot(25.0), Slot { left: true, before: Some("b".into()), marker: 31.0 });
+        // Past the last left chip but short of the middle between the sides.
+        assert_eq!(slot(100.0), Slot { left: true, before: None, marker: 54.0 });
+        assert_eq!(slot(150.0), Slot { left: false, before: Some("c".into()), marker: 198.0 });
+        assert_eq!(slot(250.0), Slot { left: false, before: None, marker: 222.0 });
+    }
+
+    #[test]
+    fn an_empty_side_takes_drops_at_its_end_of_the_bar() {
+        let cells = [cell("a", true, 10.0, 30.0)];
+        let slot = drop_slot(&cells, (8.0, 292.0), 250.0);
+        assert_eq!(slot, Slot { left: false, before: None, marker: 292.0 });
+        assert_eq!(drop_slot(&[], (8.0, 292.0), 20.0), Slot { left: true, before: None, marker: 8.0 });
+    }
+
+    #[test]
+    fn a_drop_moves_only_when_the_order_changes() {
+        let cells = [cell("a", true, 10.0, 30.0), cell("b", true, 32.0, 52.0)];
+        let stay = Slot { left: true, before: Some("b".into()), marker: 0.0 };
+        assert!(!slot_moves(&cells, "a", &stay));
+        assert!(!slot_moves(&cells, "b", &stay));
+        let end = Slot { left: true, before: None, marker: 0.0 };
+        assert!(slot_moves(&cells, "a", &end));
+        assert!(slot_moves(&cells, "new", &stay));
     }
 }

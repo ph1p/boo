@@ -45,8 +45,9 @@ pub trait Host {
     fn app_setting(&self, key: &str) -> Option<Value>;
     fn set_app_setting(&mut self, key: &str, value: Value);
 
-    /// The plugin status items on the bar now, as (order key, display name,
-    /// on the left side). Keys are the ones a saved status bar order uses.
+    /// Every item the status bar can show, built-ins included, in default
+    /// visual order, as (order key, display name, on the left side). Keys
+    /// are the ones the saved status bar layout uses.
     fn status_items(&self) -> Vec<(String, String, bool)> {
         Vec::new()
     }

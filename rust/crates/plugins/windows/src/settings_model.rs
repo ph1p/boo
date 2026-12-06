@@ -354,7 +354,6 @@ impl Section {
     }
 }
 
-const EXPLORER: &str = "file-tree-local";
 const GIT_PANEL: &str = "git-panel";
 
 const fn b(key: &'static str, label: &'static str, default: bool) -> Field {
@@ -921,39 +920,27 @@ const SHORTCUTS: &[Group] = &[
     },
 ];
 
-const STATUS_BAR: &[Group] = &[
-    Group {
-        title: "Segments",
-        fields: &[
-            Field::plugin(EXPLORER, "showPath", "Path", Kind::Bool(true)),
-            Field::plugin(GIT_PANEL, "showBranch", "Git branch", Kind::Bool(true)),
-            b("statusBarShowTime", "Time", true),
-            b("statusBarShowPaneInfo", "Pane info", true),
-            b("statusBarShowPorts", "Ports", true),
-            b("statusBarShowConnection", "Connection", true),
-        ],
-    },
-    Group {
-        title: "Appearance",
-        fields: &[
-            int_choice(
-                "statusBarClockFormat",
-                "Clock format",
-                0,
-                &[(0, "14:05"), (1, "14:05:09"), (2, "2:05 PM"), (3, "Mon 4 14:05")],
-            ),
-            int_choice("statusBarPathStyle", "Path style", 0, &[(0, "~/d/project"), (1, "project"), (2, "Compact")]),
-            Field::app(
-                "statusBarBranchMaxLength",
-                "Branch name length",
-                Kind::Int { default: 20, min: 4, max: 80, positive: true },
-            )
-            .unit("characters")
-            .help("Longer branch names are cut off with an ellipsis."),
-            b("statusBarSeparators", "Separators", true),
-        ],
-    },
-];
+const STATUS_BAR: &[Group] = &[Group {
+    title: "Appearance",
+    fields: &[
+        Field::plugin(GIT_PANEL, "showBranch", "Git branch", Kind::Bool(true)),
+        int_choice(
+            "statusBarClockFormat",
+            "Clock format",
+            0,
+            &[(0, "14:05"), (1, "14:05:09"), (2, "2:05 PM"), (3, "Mon 4 14:05")],
+        ),
+        int_choice("statusBarPathStyle", "Path style", 0, &[(0, "~/d/project"), (1, "project"), (2, "Compact")]),
+        Field::app(
+            "statusBarBranchMaxLength",
+            "Branch name length",
+            Kind::Int { default: 20, min: 4, max: 80, positive: true },
+        )
+        .unit("characters")
+        .help("Longer branch names are cut off with an ellipsis."),
+        b("statusBarSeparators", "Separators", true),
+    ],
+}];
 
 const AGENTS: &[Group] = &[
     Group {
@@ -1180,10 +1167,10 @@ mod tests {
         assert_eq!(host.app_settings.get("editorMinimap"), Some(&json!(true)));
         assert_eq!(f.read(&host), json!(true));
 
-        let path = all_fields().find(|f| f.key == "showPath").unwrap();
-        assert_eq!(path.read(&host), json!(true));
-        path.write(&mut host, json!(false));
-        assert_eq!(host.plugin_setting(EXPLORER, "showPath"), Some(json!(false)));
+        let branch = all_fields().find(|f| f.key == "showBranch").unwrap();
+        assert_eq!(branch.read(&host), json!(true));
+        branch.write(&mut host, json!(false));
+        assert_eq!(host.plugin_setting(GIT_PANEL, "showBranch"), Some(json!(false)));
     }
 
     #[test]

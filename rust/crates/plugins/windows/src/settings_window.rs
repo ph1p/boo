@@ -6,10 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use boo_core::status_layout::{self, Arrangement};
 use boo_plugin::egui::{self, vec2, Rect};
 use boo_plugin::serde_json::Value;
-use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Select, Size, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Radius, Select, Size, Space, Type};
 use boo_plugin::{
     Command, FieldKind, FilePick, Host, Manifest, NativeFrame, NativeWindow, PluginContext, SettingField, Theme,
     ThemePreview, Window,
@@ -29,8 +28,14 @@ static PENDING: Mutex<Option<Section>> = Mutex::new(None);
 
 /// Opens the settings window at `section`.
 pub fn open_at(host: &mut dyn Host, section: Section) {
-    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(section);
+    show_next(section);
     host.open_window(ID);
+}
+
+/// Makes the next opening (or the open window) show `section`, for callers
+/// that open the window themselves.
+pub fn show_next(section: Section) {
+    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(section);
 }
 
 fn take_pending() -> Option<Section> {
@@ -181,17 +186,7 @@ impl SettingsWindow {
             Section::Profiles => self.pages.profiles.show(ui, theme, host),
             Section::Rules => self.pages.rules.show(ui, theme, host),
             Section::Recordings => self.pages.recordings.show(ui, theme, host, &home),
-            Section::StatusBar => {
-                status_bar_layout(ui, theme, host);
-                form::group(ui, theme, "", |g| {
-                    g.row("Item order", "Restore the default order of status bar items.", |ui| {
-                        if ui.add(Button::secondary("Reset Layout").size(ButtonSize::Sm)).clicked() {
-                            host.set_app_setting("statusBarLeftOrder", Value::Null);
-                            host.set_app_setting("statusBarRightOrder", Value::Null);
-                        }
-                    });
-                });
-            }
+            Section::StatusBar => settings_pages::status_bar::show(ui, theme, host),
             _ => {}
         }
     }
@@ -970,108 +965,6 @@ impl Window for SettingsWindow {
         let theme = cx.theme;
         self.draw(ui, frame, theme, cx.host);
     }
-}
-
-/// The built-in status bar segments in their default order (left side, then
-/// right side, each left to right), with the names the list shows. Live plugin items
-/// join them from the host; script segments show up once a saved order
-/// mentions them.
-const STATUS_SEGMENTS: [(&str, &str, bool); 6] = [
-    ("environment", "Connection", true),
-    ("path", "Path", true),
-    ("process", "Process", true),
-    ("ports", "Ports", false),
-    ("pane-info", "Pane Info", false),
-    ("time", "Clock", false),
-];
-
-/// A saved order as a list of ids.
-fn saved_order(host: &dyn Host, key: &str) -> Vec<String> {
-    host.app_setting(key)
-        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()))
-        .unwrap_or_default()
-}
-
-/// The arrangement the bar shows: the saved order merged into the built-in
-/// one. Ids only the saved order knows (plugins) stay on their saved side.
-fn current_arrangement(host: &dyn Host) -> Arrangement {
-    let mut defaults = Arrangement::default();
-    for (id, _, left) in STATUS_SEGMENTS {
-        if left { &mut defaults.left } else { &mut defaults.right }.push(id.to_string());
-    }
-    // Live plugin items come in on their default side, before saved-only ids.
-    for (key, _, left) in host.status_items() {
-        let list = if left { &mut defaults.left } else { &mut defaults.right };
-        if !list.contains(&key) {
-            list.push(key);
-        }
-    }
-    let (left, right) = (saved_order(host, "statusBarLeftOrder"), saved_order(host, "statusBarRightOrder"));
-    for (saved, list) in [(&left, &mut defaults.left), (&right, &mut defaults.right)] {
-        for id in saved {
-            if !STATUS_SEGMENTS.iter().any(|(known, _, _)| known == id) && !list.contains(id) {
-                list.push(id.clone());
-            }
-        }
-    }
-    status_layout::arrange(&defaults, &left, &right)
-}
-
-/// What the buttons of a segment row ask for.
-enum Move {
-    Up,
-    Down,
-    Side,
-}
-
-/// Settings › Status Bar › item list: each segment with its side and
-/// buttons to move it up, down or to the other side. Both orders are saved
-/// together, so a segment moved across stays there.
-fn status_bar_layout(ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host) {
-    let arrangement = current_arrangement(host);
-    let live = host.status_items();
-    let mut change: Option<(String, Move)> = None;
-    form::group(ui, theme, "Item order", |g| {
-        for (side_name, ids, left) in [("Left", &arrangement.left, true), ("Right", &arrangement.right, false)] {
-            for (index, id) in ids.iter().enumerate() {
-                let name = STATUS_SEGMENTS
-                    .iter()
-                    .find(|(known, _, _)| known == id)
-                    .map(|(_, n, _)| *n)
-                    .or_else(|| live.iter().find(|(key, _, _)| key == id).map(|(_, n, _)| n.as_str()))
-                    .unwrap_or(id.as_str());
-                let help = format!("{side_name}, position {}", index + 1);
-                g.row(name, &help, |ui| {
-                    ui.horizontal(|ui| {
-                        let up = Button::icon_only(Icon::ArrowUp).size(ButtonSize::Sm).tooltip("Move Up");
-                        if ui.add(up.enabled(index > 0)).clicked() {
-                            change = Some((id.clone(), Move::Up));
-                        }
-                        let down = Button::icon_only(Icon::ArrowDown).size(ButtonSize::Sm).tooltip("Move Down");
-                        if ui.add(down.enabled(index + 1 < ids.len())).clicked() {
-                            change = Some((id.clone(), Move::Down));
-                        }
-                        let (icon, tip) = if left {
-                            (Icon::ArrowRight, "Move to Right Side")
-                        } else {
-                            (Icon::ArrowLeft, "Move to Left Side")
-                        };
-                        if ui.add(Button::icon_only(icon).size(ButtonSize::Sm).tooltip(tip)).clicked() {
-                            change = Some((id.clone(), Move::Side));
-                        }
-                    });
-                });
-            }
-        }
-    });
-    let Some((id, action)) = change else { return };
-    let moved = match action {
-        Move::Up => status_layout::step(&id, true, &arrangement),
-        Move::Down => status_layout::step(&id, false, &arrangement),
-        Move::Side => status_layout::move_to_side(&id, !arrangement.left.contains(&id), false, &arrangement),
-    };
-    host.set_app_setting("statusBarLeftOrder", Value::from(moved.left));
-    host.set_app_setting("statusBarRightOrder", Value::from(moved.right));
 }
 
 #[cfg(test)]
