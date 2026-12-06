@@ -1088,6 +1088,11 @@ impl BooApp {
                 self.refresh();
             }
             ChromeAction::CancelTabMove => self.model.confirm_tab_move = None,
+            ChromeAction::DetachWorkspace { index, frame } => {
+                use crate::native::os_window::{primary_screen_height, to_session};
+                let frame = to_session(frame, primary_screen_height());
+                self.control("move_workspace_to_new_window", serde_json::json!({ "index": index, "frame": frame }));
+            }
             ChromeAction::Workspace(op) => {
                 if crate::chrome::workspace_ops::apply(&self.core, op) {
                     self.refresh();

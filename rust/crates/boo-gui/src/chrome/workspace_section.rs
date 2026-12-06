@@ -534,8 +534,12 @@ impl WorkspaceSection {
         let ctx = ui.ctx();
         let (drag, ghost) = match controller().update(ctx) {
             Step::Idle => return,
-            Step::Dropped { .. } => {
+            Step::Dropped { payload, pointer } => {
                 actions.extend(drop.map(|(op, _)| ChromeAction::Workspace(op)));
+                // Out of every window: the workspace gets one of its own there.
+                if let (Dragging::Workspace(index), Some(frame)) = (payload, super::drag::detach_frame(ctx, pointer)) {
+                    actions.push(ChromeAction::DetachWorkspace { index, frame });
+                }
                 return;
             }
             Step::Dragging { payload, ghost, .. } => {

@@ -236,6 +236,12 @@ impl Part for WorkspaceBar {
             }
             if ctx.input(|i| i.pointer.any_released()) {
                 actions.extend(drop.map(|op| ChromeAction::Workspace(op.op)));
+                // Out of every window: the workspace gets one of its own there.
+                if let (Dragging::Pill(index), Some(pointer)) = (drag, pointer) {
+                    if let Some(frame) = super::drag::detach_frame(&ctx, pointer) {
+                        actions.push(ChromeAction::DetachWorkspace { index: *index, frame });
+                    }
+                }
                 set_dragging(&ctx, None);
             }
         }
@@ -784,19 +790,20 @@ fn paint_ghost(ctx: &egui::Context, frame: &Frame, drag: &Dragging, pointer: Pos
             (group.name.clone(), GROUP_GHOST_WIDTH)
         }
     };
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, drag_id()));
     let rect = Rect::from_center_size(pointer, vec2(width.max(m::MIN_PILL), m::PILL_HEIGHT));
-    painter.rect_filled(rect, m::CORNER_RADIUS, alpha(tokens.floating, 0.92));
-    painter.rect_stroke(rect, m::CORNER_RADIUS, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
     let font = Type::Control.font();
     let label = drawable(ctx, &font, &label).into_owned();
-    painter.with_clip_rect(rect.shrink(Space::XS)).text(
-        pos2(rect.left() + m::LEAD_IN, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        font,
-        tokens.text,
-    );
+    super::drag::paint_ghost(ctx, "workspace_bar", rect, m::CORNER_RADIUS, |painter| {
+        painter.rect_filled(rect, m::CORNER_RADIUS, alpha(tokens.floating, 0.92));
+        painter.rect_stroke(rect, m::CORNER_RADIUS, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        painter.with_clip_rect(rect.shrink(Space::XS)).text(
+            pos2(rect.left() + m::LEAD_IN, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            tokens.text,
+        );
+    });
 }
 
 /// `+`: transparent at rest, a soft fill on hover.

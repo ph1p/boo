@@ -1197,7 +1197,11 @@ impl Control<'_> {
             Some(active) => Some(active.min(window.workspaces.len() - 1)),
             None => Some(0),
         };
-        self.state.windows.push(Window::new(vec![workspace], Some(0)));
+        let mut new_window = Window::new(vec![workspace], Some(0));
+        // A workspace dragged out of its window opens where it was dropped:
+        // `frame` is `[x, y, width, height]` in Cocoa screen coordinates.
+        new_window.frame = message.get("frame").and_then(|frame| serde_json::from_value(frame.clone()).ok());
+        self.state.windows.push(new_window);
         self.state.active_window = self.state.windows.len() - 1;
         let mut reply = ok_reply();
         reply.insert("windows".into(), json!(self.state.windows.len()));

@@ -395,7 +395,9 @@ pub fn any_active(ctx: &egui::Context) -> bool {
 }
 
 /// Paints a ghost at `rect` above everything: the soft shadow, then
-/// `content` at [`GHOST_OPACITY`].
+/// `content` at [`GHOST_OPACITY`]. A ghost that leaves its window is not
+/// clipped by it: it moves into a borderless, click-through window of its
+/// own that follows it across the screen.
 pub fn paint_ghost(
     ctx: &egui::Context,
     layer: &'static str,
@@ -403,13 +405,94 @@ pub fn paint_ghost(
     radius: f32,
     content: impl FnOnce(&egui::Painter),
 ) {
-    let mut painter =
-        ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(("boo.drag.ghost", layer))));
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(("boo.drag.ghost", layer)));
+    let window = ctx.input(|i| i.viewport().inner_rect);
+    match window.filter(|_| !ctx.content_rect().contains_rect(rect)) {
+        Some(window) => float_ghost(ctx, layer, rect, radius, window.min.to_vec2(), content),
+        None => ghost_shape(ctx, &ctx.layer_painter(layer), rect, radius, content),
+    }
+}
+
+/// The shadow and the content, on `painter`.
+fn ghost_shape(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    content: impl FnOnce(&egui::Painter),
+) {
+    let mut painter = painter.clone();
     let color = ctx.global_style().visuals.popup_shadow.color;
     let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color };
     painter.add(shadow.as_shape(rect, radius));
     painter.set_opacity(GHOST_OPACITY);
     content(&painter);
+}
+
+/// Room around a floating ghost for its shadow.
+const GHOST_MARGIN: f32 = 16.0;
+
+fn ghost_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("boo.drag.ghost.window")
+}
+
+/// The ghost in its own window: `rect` is in the source window's points,
+/// `origin` where that window's content starts on screen. The content draws
+/// at its usual coordinates; a layer transform moves it into the window.
+fn float_ghost(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    rect: Rect,
+    radius: f32,
+    origin: Vec2,
+    content: impl FnOnce(&egui::Painter),
+) {
+    let area = rect.expand(GHOST_MARGIN);
+    let builder = egui::ViewportBuilder::default()
+        .with_title("Boo drag")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_always_on_top()
+        .with_mouse_passthrough(true)
+        .with_position(area.min + origin)
+        .with_inner_size(area.size());
+    let mut content = Some(content);
+    ctx.show_viewport_immediate(ghost_viewport(), builder, |ctx, _| {
+        ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(-area.min.to_vec2()));
+        let painter = egui::Painter::new(ctx.clone(), layer, area);
+        if let Some(content) = content.take() {
+            ghost_shape(ctx, &painter, rect, radius, content);
+        }
+    });
+}
+
+/// Where a workspace released at `pointer` (in this window's points) opens
+/// as a window of its own: the window's size with its top-left at the
+/// pointer, in screen points. None while the pointer is over a Boo window.
+pub fn detach_frame(ctx: &egui::Context, pointer: Pos2) -> Option<Rect> {
+    if ctx.content_rect().contains(pointer) {
+        return None;
+    }
+    let (window, others) = ctx.input(|i| {
+        let others: Vec<Rect> = i
+            .raw
+            .viewports
+            .iter()
+            .filter(|(id, _)| **id != ghost_viewport())
+            .filter_map(|(_, info)| info.outer_rect)
+            .collect();
+        (i.viewport().inner_rect, others)
+    });
+    let window = window?;
+    let at = window.min + pointer.to_vec2();
+    if others.iter().any(|rect| rect.contains(at)) {
+        return None;
+    }
+    Some(Rect::from_min_size(at, window.size()))
 }
 
 #[cfg(test)]

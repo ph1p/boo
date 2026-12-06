@@ -436,6 +436,12 @@ impl Scene<'_> {
             self.ghost(drag.what);
         }
         if !self.rect.expand(Space::MD).contains(pointer) {
+            // Out of every window: the workspace gets one of its own there.
+            if let (true, Dragged::Workspace(index)) = (drag.released, drag.what) {
+                if let Some(frame) = super::drag::detach_frame(ctx, pointer) {
+                    actions.push(ChromeAction::DetachWorkspace { index, frame });
+                }
+            }
             return;
         }
         let top_only = matches!(drag.what, Dragged::Group(_));
