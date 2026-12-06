@@ -14,7 +14,7 @@ use boo_core::workspace::Workspace;
 use boo_ipc::MessageExt;
 use boo_plugin::icons;
 use boo_plugin::menu::{ActionMenu, MenuItem};
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::ui::offer_row as header_offer_row;
 use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Sense, Stroke};
 use serde_json::json;
@@ -260,7 +260,7 @@ impl PluginHost {
         for entry in &placed {
             match entry.id.as_str() {
                 SWITCHER => {
-                    self.draw_switcher(ui, entry.rect.shrink(Space::XS), core, &layout, &tabs, &selected, false)
+                    self.draw_switcher(ui, entry.rect.shrink(Space::XS), core, &layout, &tabs, &selected, false, None)
                 }
                 MAIN => match builtin.iter().find(|(id, _, _)| *id == selected) {
                     Some((id, _, _)) => outcome.builtin = Some((id, entry.rect)),
@@ -270,7 +270,7 @@ impl PluginHost {
             }
         }
         if let Some(rail) = rail {
-            self.draw_switcher(ui, rail.shrink(Space::XS), core, &layout, &tabs, &selected, true);
+            self.draw_switcher(ui, rail.shrink(Space::XS), core, &layout, &tabs, &selected, true, None);
         }
         for card in &cards {
             paint_island(&painter, *card, &style.border_only());
@@ -316,40 +316,27 @@ impl PluginHost {
         if tabs.is_empty() && !add {
             return None;
         }
-        let cells = tabs.len() as f32 * TAB_CELL_WIDTH + if add { TAB_CELL_MIN } else { 0.0 };
-        let grip = IconSize::INLINE + Space::XS;
-        let width = (grip + cells).min(rect.width() / 2.0);
+        // The switcher keeps room for a "+" either way; the "+" takes a
+        // full cell, so its margin matches the first tab's.
+        let cells = tabs.len() as f32 * TAB_CELL_WIDTH + if add { TAB_CELL_WIDTH } else { TAB_CELL_MIN };
+        let width = cells.min(rect.width() / 2.0);
         let height = STRIP_HEIGHT.min(rect.height());
         let pill = Rect::from_min_size(
             pos2(rect.right() - Space::SM - width, rect.center().y - height / 2.0),
             vec2(width, height),
         );
-        // A pill of its own, apart from the toolbar's buttons. Registered
-        // before the cells, so they take their clicks; the grip moves it.
-        let handle = ui
-            .interact(pill, egui::Id::unique("boo.sidebar.switcher.toolbar"), Sense::click())
-            .on_hover_text(Type::Body.rich("Drag into the sidebar to move the switcher"));
-        switcher_drag().arm(&handle, ());
-        if handle.secondary_clicked() {
-            place_menu(&layout, !empty && !tabs.is_empty()).show(ui.ctx(), switcher_menu());
-        }
-        let painter = ui.painter();
-        painter.rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
-        let grip_rect = Rect::from_min_size(pill.min, vec2(grip, height));
-        let hot = handle.hover_pos().is_some_and(|p| grip_rect.contains(p));
-        if hot {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        let color = if hot { self.theme.foreground } else { self.theme.muted };
-        paint_icon(painter, grip_rect.center(), Icon::GripVertical, IconSize::INLINE, color);
-        let strip = Rect::from_min_max(pos2(grip_rect.right(), pill.top()), pill.max);
-        self.draw_switcher(ui, strip, core, &layout, &tabs, &selected, false);
+        // A pill of its own, apart from the toolbar's buttons.
+        ui.painter().rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
+        let stacks = !empty && !tabs.is_empty();
+        self.draw_switcher(ui, pill, core, &layout, &tabs, &selected, false, Some(stacks));
         Some(pill)
     }
 
     /// The switcher in `strip` (a column of cells when `vertical`): a cell
     /// per tab, "…" for the ones that do not fit, "+" to keep a panel or
-    /// island open. Its background moves it; a right click places it.
+    /// island open. Its background moves it; a right click places it, with
+    /// `stacks` saying whether its column holds more (`None`: as drawn last
+    /// frame).
     #[allow(clippy::too_many_arguments)]
     fn draw_switcher(
         &mut self,
@@ -360,16 +347,45 @@ impl PluginHost {
         tabs: &[Tab],
         selected: &str,
         vertical: bool,
+        stacks: Option<bool>,
     ) {
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
         // Registered first, so the cells over it take their clicks.
         let background = ui.interact(strip, egui::Id::unique("boo.sidebar.switcher"), Sense::click());
-        switcher_drag().arm(&background, ());
+        // A grip pops out beside the switcher while the pointer is over it,
+        // and stays while it drags: it takes none of the cells' room. The
+        // background moves the switcher too; either drags the grip along.
+        // A sidebar switcher sits in a card [`Space::XS`] around it; the
+        // toolbar's pill (`stacks` given) is its own card.
+        let pad = if stacks.is_some() { 0.0 } else { Space::XS };
+        let grip = grip_rect(strip, vertical, ctx.content_rect(), pad);
+        let source = strip.union(grip);
+        ctx.data_mut(|d| d.insert_temp(switcher_ghost(), (source, strip, grip)));
+        switcher_drag().arm(&with_rect(&background, source), ());
+        let moving = switcher_drag().dragged(&ctx).is_some() || switcher_drag().returning(&ctx);
+        let reveal_id = background.id.with("grip");
+        // Shown last frame: the pointer may then move onto it.
+        let shown = ctx.data(|d| d.get_temp::<bool>(reveal_id)).unwrap_or(false);
+        let pointer = ctx.pointer_hover_pos();
+        let over = moving
+            || (!column_drag(&ctx)
+                && pointer.is_some_and(|p| {
+                    // Near the grip only, not anywhere over the strip; once
+                    // shown, over its hit area too.
+                    ui.rect_contains_pointer(strip) && grip.expand(NEAR_GRIP).contains(p)
+                        || shown && hit_area(grip, strip).contains(p)
+                }));
+        let reveal = ctx.animate_bool_with_time(reveal_id, over, 0.12);
+        ctx.data_mut(|d| d.insert_temp(reveal_id, reveal > 0.0));
+        if reveal > 0.0 {
+            self.grip(&ctx, grip, strip, reveal, moving, source);
+        }
         if background.secondary_clicked() {
             // In the column or on its rail: whether it has more than the
             // switcher, as drawn last frame.
-            let stacks = column::published(&ctx).is_some_and(|c| c.placed.iter().any(|p| p.id != SWITCHER));
+            let stacks = stacks
+                .unwrap_or_else(|| column::published(&ctx).is_some_and(|c| c.placed.iter().any(|p| p.id != SWITCHER)));
             place_menu(layout, stacks).show(&ctx, switcher_menu());
         }
 
@@ -489,6 +505,36 @@ impl PluginHost {
         response
     }
 
+    /// The switcher's grip in `grip`, beside `strip`, `reveal` of the way
+    /// out: it slides out of the strip's edge as it fades in. Pressing it
+    /// drags the switcher, `source` with the grip, along.
+    fn grip(&self, ctx: &egui::Context, grip: Rect, strip: Rect, reveal: f32, moving: bool, source: Rect) {
+        let inward = (strip.center() - grip.center()).normalized() * grip.size().min_elem() * 0.5;
+        let at = grip.translate(inward * (1.0 - reveal));
+        // A near miss lands on the window background and moves the window:
+        // the grip takes presses a little past its edges, except on the
+        // side of the strip, whose plugins keep theirs. The bar slides out
+        // from under the strip's edge: it never draws over the strip.
+        let hit = hit_area(grip, strip);
+        egui::Area::new(egui::Id::unique("boo.sidebar.switcher.grip"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(hit.min)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(reveal);
+                let (_, response) = ui.allocate_exact_size(hit.size(), Sense::click());
+                let bar = at;
+                switcher_drag().arm(&with_rect(&response, source), ());
+                let hot = moving || response.hovered();
+                if hot {
+                    ctx.set_cursor_icon(if moving { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+                }
+                // The sidebar head's bar, bare: muted, accent while it drags.
+                let painter = ui.painter().with_clip_rect(hit);
+                let color = if moving { self.theme.accent } else { self.theme.muted };
+                grip_bar(&painter, bar, strip, moving, color);
+            });
+    }
+
     /// A switcher icon let go off the switcher: in the column its plugin
     /// stays open there, elsewhere it opens as a pane tab.
     fn drop_tab(&mut self, ctx: &egui::Context, core: &GuiCore, id: &str, pointer: Pos2) {
@@ -561,12 +607,24 @@ impl PluginHost {
     /// Advances the drag of the switcher itself: the target marked while it
     /// drags, the layout changed on a drop.
     fn finish_switcher_drag(&mut self, ctx: &egui::Context, core: &GuiCore, tabs: &[Tab], vertical: bool) {
+        // The ghost has the size of the strip and its grip together.
+        let parts = ctx.data(|d| d.get_temp::<(Rect, Rect, Rect)>(switcher_ghost()));
         let ghost_of = |painter: &egui::Painter, ghost: Rect, theme: &boo_plugin::Theme| {
             painter.rect_filled(ghost, Radius::CONTROL, theme.raised);
-            let cell = if vertical { ghost.width() } else { ghost.height() };
+            let (cells, grip) = match parts {
+                Some((source, strip, grip)) => {
+                    let to = ghost.min - source.min;
+                    (strip.translate(to), grip.translate(to))
+                }
+                None => (ghost, Rect::NOTHING),
+            };
+            if grip.is_positive() {
+                grip_bar(painter, grip, cells, true, theme.accent);
+            }
+            let cell = if vertical { cells.width() } else { cells.height() };
             for (slot, (_, _, icon)) in tabs.iter().enumerate() {
-                let r = cell_at(ghost, vertical, cell, slot);
-                if !ghost.contains(r.center()) {
+                let r = cell_at(cells, vertical, cell, slot);
+                if !cells.contains(r.center()) {
                     break;
                 }
                 paint_icon(painter, r.center(), *icon, IconSize::STANDARD, theme.muted);
@@ -900,4 +958,77 @@ fn place_menu(layout: &SidebarLayout, stacks: bool) -> ActionMenu<SwitcherChoice
     menu.add(MenuItem::new("", "Save Layout as Global"), SwitcherChoice::Save { global: true });
     menu.add(MenuItem::new("", "Revert Layout"), SwitcherChoice::Revert);
     menu
+}
+
+/// Paints the switcher grip's bar in `grip`, the sidebar head's own: it
+/// runs along the edge of `strip` it hangs from, thicker while `active`.
+fn grip_bar(painter: &egui::Painter, grip: Rect, strip: Rect, active: bool, color: egui::Color32) {
+    let vertical = grip.right() <= strip.left() || grip.left() >= strip.right();
+    let along = if vertical { grip.height() } else { grip.width() };
+    let length = (along - 2.0 * Space::SM).min(Size::CONTROL_SM);
+    // The middle of the gap: half of it in from the grip's outer edge.
+    let half = Space::GAP / 2.0;
+    let c = grip.center();
+    let center = if grip.bottom() <= strip.top() {
+        pos2(c.x, grip.top() + half)
+    } else if grip.top() >= strip.bottom() {
+        pos2(c.x, grip.bottom() - half)
+    } else if grip.right() <= strip.left() {
+        pos2(grip.left() + half, c.y)
+    } else {
+        pos2(grip.right() - half, c.y)
+    };
+    boo_plugin::ui::move_grip(painter, center, length, vertical, active, color);
+}
+
+/// How near the grip the pointer must come, over the strip, to show it.
+const NEAR_GRIP: f32 = Size::CONTROL_SM;
+
+/// Where the switcher's grip pops out of `strip`: before it (left, or above
+/// when `vertical`) when `screen` has room there, else after it.
+fn grip_rect(strip: Rect, vertical: bool, screen: Rect, pad: f32) -> Rect {
+    // Flush against the strip: a gap there would be window background,
+    // and a press in it would move the window instead of the switcher. It
+    // spans the card's `pad` around the strip and the gap past the card,
+    // whose middle the bar takes.
+    let size = pad + Space::GAP;
+    let gap = 0.0;
+    if vertical {
+        let above = strip.top() - gap - size >= screen.top();
+        let top = if above { strip.top() - gap - size } else { strip.bottom() + gap };
+        Rect::from_min_size(pos2(strip.left(), top), vec2(strip.width(), size))
+    } else {
+        let before = strip.left() - gap - size >= screen.left();
+        let left = if before { strip.left() - gap - size } else { strip.right() + gap };
+        Rect::from_min_size(pos2(left, strip.top()), vec2(size, strip.height()))
+    }
+}
+
+/// The grip's hit area: `grip` grown by [`Space::XS`] on every side but the
+/// one facing `strip`.
+fn hit_area(grip: Rect, strip: Rect) -> Rect {
+    let mut hit = grip.expand(Space::XS);
+    if grip.bottom() <= strip.top() {
+        hit.max.y = grip.bottom();
+    } else if grip.top() >= strip.bottom() {
+        hit.min.y = grip.top();
+    } else if grip.right() <= strip.left() {
+        hit.max.x = grip.right();
+    } else if grip.left() >= strip.right() {
+        hit.min.x = grip.left();
+    }
+    hit
+}
+
+/// `response` as if it covered `rect`: a drag armed on it moves `rect`.
+fn with_rect(response: &egui::Response, rect: Rect) -> egui::Response {
+    let mut response = response.clone();
+    response.rect = rect;
+    response
+}
+
+/// Where the switcher drawn last sat as it drags: the whole it drags, its
+/// strip and its grip.
+fn switcher_ghost() -> egui::Id {
+    egui::Id::unique("boo.sidebar.switcher.ghost")
 }

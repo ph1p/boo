@@ -10,13 +10,17 @@
 //! - [`beep`]: the system alert sound.
 //! - [`dock`]: the dock icon badge.
 //! - [`os_window`]: native handles of non-root viewports, session frames.
+//! - [`text_input`]: text macOS inserts without a key press, such as emoji.
+//! - [`clicks`]: the system double-click speed.
 
 pub mod beep;
+pub mod clicks;
 pub mod context_menu;
 pub mod dock;
 pub mod fonts;
 pub mod menu;
 pub mod motion;
 pub mod os_window;
+pub mod text_input;
 pub mod vibrancy;
 pub mod window;

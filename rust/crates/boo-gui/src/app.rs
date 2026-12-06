@@ -139,6 +139,8 @@ impl BooApp {
         // egui's fonts now; the system fallbacks (tens of MB) are read on a
         // worker and join a few frames later.
         crate::fonts::install_base_fonts(&cc.egui_ctx);
+        crate::native::text_input::install(&cc.egui_ctx);
+        crate::native::clicks::install(&cc.egui_ctx);
         let fallback_fonts = crate::fonts::start_fallbacks(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         core.set_repaint(move || ctx.request_repaint());
@@ -1710,10 +1712,12 @@ impl eframe::App for BooApp {
         });
     }
 
-    /// Cmd+C and Cmd+X arrive as keys (`clipboard_shortcuts` is off, so
-    /// Ctrl+C reaches the shell). A focused text field needs them as Copy and
-    /// Cut events instead; it reads those itself, and no terminal copy runs.
+    /// Adds text macOS inserted without a key press (an emoji from the
+    /// picker). Cmd+C and Cmd+X arrive as keys (`clipboard_shortcuts` is off,
+    /// so Ctrl+C reaches the shell). A focused text field needs them as Copy
+    /// and Cut events instead; it reads those itself, and no terminal copy runs.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        crate::native::text_input::drain(raw_input);
         if !ctx.text_edit_focused() {
             return;
         }

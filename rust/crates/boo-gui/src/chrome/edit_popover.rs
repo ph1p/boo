@@ -173,6 +173,7 @@ impl Part for EditPopover {
         match workspace_menu::take(ui.ctx()) {
             Some(Choice::Do(action)) => out.push(action),
             Some(Choice::Edit(target)) => self.open(target),
+            Some(Choice::Rename(target)) => super::inline_rename::request(ui.ctx(), target),
             None => {}
         }
         let Some(editing) = self.editing.as_mut() else { return out };

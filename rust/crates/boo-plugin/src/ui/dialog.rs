@@ -384,8 +384,13 @@ pub fn label(ui: &mut Ui, theme: &Theme, text: &str) -> Response {
     response
 }
 
-/// A one-line text input, full width and [`Size::CONTROL`] tall.
+/// A one-line text input, full width and [`Size::CONTROL`] tall. It drops
+/// the invisible joiners and selectors an emoji may carry, which the fonts
+/// draw as boxes; a label drops them too.
 pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+    if let std::borrow::Cow::Owned(shown) = crate::icons::display_text(text) {
+        *text = shown;
+    }
     ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(Type::Control.rich(hint))

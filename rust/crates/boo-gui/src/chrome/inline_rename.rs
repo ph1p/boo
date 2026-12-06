@@ -1,12 +1,15 @@
 //! Inline renaming of a workspace or a workspace group, shared by the
-//! sidebar, the header strip and the rail: a double click puts a text field
-//! over the name. Return or a click outside commits, Escape cancels. A blank
+//! sidebar, the header strip and the rail: a double click on a workspace, or
+//! Rename… in a group's menu, puts a text field over the name. Return or a click outside commits, Escape cancels. A blank
 //! or unchanged name changes nothing. While a field is open, the part that
 //! shows it claims the keyboard.
 
+use std::borrow::Cow;
+
 use boo_core::Id;
-use boo_plugin::style::{Space, Type};
-use eframe::egui::{self, vec2, Rect};
+use boo_plugin::icons::display_text;
+use boo_plugin::style::{Radius, Space, Type};
+use eframe::egui::{self, vec2, Color32, Rect, Stroke, StrokeKind};
 
 use super::workspace_ops::WorkspaceOp;
 use super::ChromeAction;
@@ -29,6 +32,33 @@ pub struct Rename {
     pub text: String,
     /// Whether the field took focus yet.
     focused: bool,
+}
+
+/// How a rename field looks: its type style, where the text sits, its ink,
+/// and whether it draws its own backdrop. A [`Type`] alone gives a
+/// left-aligned field on a backdrop with an accent ring.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub font: egui::FontId,
+    pub align: egui::Align,
+    /// The text colour; `None` keeps the theme's.
+    pub ink: Option<Color32>,
+    /// Draw a backdrop and an accent ring; off when the host paints one.
+    pub backdrop: bool,
+}
+
+impl From<Type> for Look {
+    fn from(style: Type) -> Self {
+        Look { font: style.font(), align: egui::Align::LEFT, ink: None, backdrop: true }
+    }
+}
+
+impl Look {
+    /// Text in `ink` with no backdrop and no margin, for a field that
+    /// takes the place of the name it edits: the name stays where it was.
+    pub fn inline(font: egui::FontId, ink: Color32, align: egui::Align) -> Self {
+        Look { font, align, ink: Some(ink), backdrop: false }
+    }
 }
 
 /// What a frame of the field ended in.
@@ -58,13 +88,28 @@ impl Rename {
         self.target == *target
     }
 
-    /// Draws the field over `rect` in `style` and reads this frame's keys.
-    pub fn field(&mut self, ui: &mut egui::Ui, rect: Rect, style: Type) -> Outcome {
-        let edit = egui::TextEdit::singleline(&mut self.text)
-            .font(style.font())
-            .margin(vec2(Space::XS, 1.0))
+    /// Draws the field over `rect` as `look` says and reads this frame's keys.
+    pub fn field(&mut self, ui: &mut egui::Ui, rect: Rect, look: Look) -> Outcome {
+        // An emoji from the picker may carry a variation selector or a
+        // joiner, which the fonts draw as a box: keep what the label shows.
+        if let Cow::Owned(shown) = display_text(&self.text) {
+            self.text = shown;
+        }
+        let margin = if look.backdrop { Space::XS } else { 0.0 };
+        if look.backdrop {
+            let visuals = ui.visuals();
+            let ring = Stroke::new(1.0, visuals.text_cursor.stroke.color);
+            ui.painter().rect(rect, Radius::CONTROL, visuals.extreme_bg_color, ring, StrokeKind::Inside);
+        }
+        let mut edit = egui::TextEdit::singleline(&mut self.text)
+            .font(look.font)
+            .frame(egui::Frame::NONE.inner_margin(vec2(margin, 0.0)))
             .desired_width(rect.width())
+            .align(egui::Align2([look.align, egui::Align::Center]))
             .id(egui::Id::unique(("boo.inline_rename", &self.target)));
+        if let Some(ink) = look.ink {
+            edit = edit.text_color(ink);
+        }
         let response = ui.put(rect, edit);
         if !self.focused {
             response.request_focus();
@@ -97,9 +142,15 @@ pub fn outcome(escape: bool, lost_focus: bool, target: &Target, original: &str, 
 
 /// Runs one frame of `rename` over `rect`: commits into `actions` and
 /// closes the field when it ends.
-pub fn show(rename: &mut Option<Rename>, ui: &mut egui::Ui, rect: Rect, style: Type, actions: &mut Vec<ChromeAction>) {
+pub fn show(
+    rename: &mut Option<Rename>,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    look: impl Into<Look>,
+    actions: &mut Vec<ChromeAction>,
+) {
     let Some(field) = rename.as_mut() else { return };
-    match field.field(ui, rect, style) {
+    match field.field(ui, rect, look.into()) {
         Outcome::Editing => {}
         Outcome::Cancel => *rename = None,
         Outcome::Commit(action) => {
@@ -109,53 +160,25 @@ pub fn show(rename: &mut Option<Rename>, ui: &mut egui::Ui, rect: Rect, style: T
     }
 }
 
-/// What a click on a group head asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeadClick {
-    None,
-    /// A single click: toggle at once.
-    Toggle,
-    /// A double-click: rename, and toggle back what its first click
-    /// toggled, so the group ends as it was.
-    Rename,
+/// Asks for an inline field on `target`, as a menu's Rename… does: the part
+/// that shows it takes the request with [`requested`] and opens the field.
+pub fn request(ctx: &egui::Context, target: Target) {
+    ctx.data_mut(|data| data.insert_temp(request_key(), target));
 }
 
-/// A group head's `response` read as a toggle or a rename. A click toggles
-/// at once, so the group never waits out the double-click window; the
-/// second click of a double-click undoes that toggle and starts a rename,
-/// but only when its first click toggled this same head. A quick click on a
-/// head that moved under the pointer, or a second click after a press that
-/// toggled nothing, stays a toggle.
-pub fn head_click(response: &egui::Response) -> HeadClick {
-    let ctx = &response.ctx;
-    let key = egui::Id::unique("boo.inline_rename.head_click");
-    let now = ctx.input(|i| i.time);
-    let previous = ctx.data(|data| data.get_temp::<(egui::Id, f64)>(key));
-    let click = read_click(response.clicked(), response.double_clicked(), previous, response.id, now);
-    match click {
-        HeadClick::Toggle => {
-            ctx.data_mut(|data| {
-                data.insert_temp(key, (response.id, now));
-            });
+/// Whether a rename of `target` was asked for; taking it ends the request.
+pub fn requested(ctx: &egui::Context, target: &Target) -> bool {
+    ctx.data_mut(|data| {
+        let asked = data.get_temp::<Target>(request_key()).is_some_and(|t| t == *target);
+        if asked {
+            data.remove::<Target>(request_key());
         }
-        HeadClick::Rename => ctx.data_mut(|data| data.remove::<(egui::Id, f64)>(key)),
-        HeadClick::None => {}
-    }
-    click
+        asked
+    })
 }
 
-/// How long after a toggle a second click on the same head still renames.
-const SECOND_CLICK: f64 = 0.5;
-
-fn read_click(clicked: bool, double: bool, previous: Option<(egui::Id, f64)>, id: egui::Id, now: f64) -> HeadClick {
-    let paired = previous.is_some_and(|(at, time)| at == id && now - time <= SECOND_CLICK);
-    if double && paired {
-        HeadClick::Rename
-    } else if clicked || double {
-        HeadClick::Toggle
-    } else {
-        HeadClick::None
-    }
+fn request_key() -> egui::Id {
+    egui::Id::unique("boo.inline_rename.request")
 }
 
 #[cfg(test)]
@@ -191,16 +214,12 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_renames_only_after_a_toggle_of_the_same_head() {
-        let a = egui::Id::unique("a");
-        let b = egui::Id::unique("b");
-        assert_eq!(read_click(true, false, None, a, 1.0), HeadClick::Toggle);
-        assert_eq!(read_click(true, true, Some((a, 0.8)), a, 1.0), HeadClick::Rename);
-        // The head moved under the pointer: the second click toggles it.
-        assert_eq!(read_click(true, true, Some((b, 0.8)), a, 1.0), HeadClick::Toggle);
-        // No first click on record (it was a drag, or long ago).
-        assert_eq!(read_click(true, true, None, a, 1.0), HeadClick::Toggle);
-        assert_eq!(read_click(true, true, Some((a, 0.2)), a, 1.0), HeadClick::Toggle);
-        assert_eq!(read_click(false, false, Some((a, 0.9)), a, 1.0), HeadClick::None);
+    fn a_request_opens_its_target_once() {
+        let ctx = egui::Context::default();
+        let a = Target::Group("a".into());
+        request(&ctx, a.clone());
+        assert!(!requested(&ctx, &Target::Group("b".into())));
+        assert!(requested(&ctx, &a));
+        assert!(!requested(&ctx, &a));
     }
 }

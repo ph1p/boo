@@ -183,8 +183,9 @@ the quick switcher.
     tray's outer edge stays outside the group.
   - A drop on the middle half of a pill stacks onto it, shown as a ring.
   - A dragged group lands only between top-level items.
-- **Rename**: a double click on a pill or a group head swaps the name for a
-  text field. Return or a click outside commits, Escape cancels, and a
+- **Rename**: a double click on a pill, or Rename… in a group head's
+  menu, swaps the name for a text field. A click on a group head folds or
+  unfolds it at once: it waits for no second click. Return or a click outside commits, Escape cancels, and a
   blank or unchanged name changes nothing. The sidebar and the rail do the
   same; the rail's field floats beside it on a `floating` card.
 - **Shortcuts**: ⌘1–⌘9 follow the strip's visible order (`strip_target`,

@@ -13,11 +13,13 @@
 use boo_core::agents::State;
 use boo_core::workspace::WorkspaceGroup;
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
-use eframe::egui::{self, epaint::TextShape, pos2, vec2, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke};
+use eframe::egui::{
+    self, emath::easing, epaint::TextShape, pos2, vec2, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke,
+};
 
 use super::agent_status::{self, Status};
 use super::drag::{self, DragController, Step};
-use super::inline_rename::{self, HeadClick, Rename, Target};
+use super::inline_rename::{self, Rename, Target};
 use super::text::{cap_top, drawable};
 use super::workspace_drop::{self as rules, Drop};
 use super::workspace_list::{self as list, Entry, Heading, ListLayout, RowKind};
@@ -98,7 +100,17 @@ impl WorkspaceSection {
             })
             .collect();
         let collapsed: Vec<bool> = groups.iter().map(|g| g.is_collapsed).collect();
-        let layout = ListLayout::new(&entries, &collapsed);
+        // Each group opens and closes over [`Motion::FOLD`]: its members
+        // shrink or grow in place instead of vanishing.
+        let fold = Motion::secs(ui.ctx(), Motion::FOLD);
+        let open: Vec<f32> = groups
+            .iter()
+            .map(|g| {
+                let id = egui::Id::unique(("boo.workspaces.fold", &g.id));
+                ui.ctx().animate_bool_with_time_and_easing(id, !g.is_collapsed, fold, easing::cubic_out)
+            })
+            .collect();
+        let layout = ListLayout::folding(&entries, &collapsed, &open);
         let states = model
             .workspaces
             .iter()
@@ -188,11 +200,11 @@ impl WorkspaceSection {
                     if let Some(span) = island.take() {
                         paint_island(span);
                     }
-                    island = Some((row.top, row.top + Size::ROW));
+                    island = Some((row.top, row.bottom()));
                 }
                 RowKind::Workspace { nested: true, .. } => {
                     if let Some(span) = island.as_mut() {
-                        span.1 = row.top + Size::ROW;
+                        span.1 = row.bottom();
                     }
                 }
                 _ => {
@@ -228,7 +240,16 @@ impl WorkspaceSection {
                         continue;
                     }
                     let ring = shown == Some(&Shown::Ring(*index));
-                    self.workspace(ui, painter, frame, rect, *index, ring, actions);
+                    if row.height >= Size::ROW {
+                        self.workspace(ui, painter, frame, rect, *index, ring, actions);
+                        continue;
+                    }
+                    // Half folded: the part of the row its share leaves,
+                    // fading with it.
+                    let band = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + row.height));
+                    let mut part = painter.with_clip_rect(band.intersect(clip));
+                    part.multiply_opacity(row.height / Size::ROW);
+                    self.workspace(ui, &part, frame, rect, *index, ring, actions);
                 }
             }
         }
@@ -352,15 +373,11 @@ impl WorkspaceSection {
         controller().arm(&response, Dragging::Group(folder.run));
         // A release that ends a drag is not a click.
         if !drag::any_active(ui.ctx()) {
-            match inline_rename::head_click(&response) {
-                HeadClick::Rename => {
-                    self.renaming = Some(Rename::group(&group.id, &group.name));
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-                }
-                HeadClick::Toggle => {
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-                }
-                HeadClick::None => {}
+            // A click folds or unfolds at once; Rename… in its menu renames.
+            if inline_rename::requested(ui.ctx(), &Target::Group(group.id.clone())) {
+                self.renaming = Some(Rename::group(&group.id, &group.name));
+            } else if response.clicked() {
+                actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
             }
         }
         group_menu(&response, group);

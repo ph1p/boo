@@ -28,3 +28,17 @@ pub fn resize_grip(painter: &Painter, edge: Rect, vertical: bool, dragging: bool
         painter.rect_filled(rect, thickness / 2.0, color);
     }
 }
+
+/// The bar a move handle shows: the sidebar's head and the switcher's ear
+/// both draw it, so every handle that moves something looks the same.
+/// Centered on `center`, `length` long, running across when `vertical` is
+/// false; thin at rest, thicker while `active`.
+pub fn move_grip(painter: &Painter, center: egui::Pos2, length: f32, vertical: bool, active: bool, color: Color32) {
+    let thick = if active { MOVE_ACTIVE } else { MOVE_REST };
+    let size = if vertical { egui::vec2(thick, length) } else { egui::vec2(length, thick) };
+    painter.rect_filled(Rect::from_center_size(center, size), thick / 2.0, color);
+}
+
+/// A move handle's bar thickness at rest and while it drags.
+pub const MOVE_REST: f32 = 3.0;
+pub const MOVE_ACTIVE: f32 = 4.0;

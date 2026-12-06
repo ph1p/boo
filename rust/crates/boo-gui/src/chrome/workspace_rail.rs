@@ -10,8 +10,8 @@
 //!
 //! Tiles drag: a line marks where one lands, a wash on a tray it joins
 //! (dropped on the folder or between two members), a ring on a tile it
-//! stacks onto. A folder drags its whole group. A double click on a tile
-//! or a folder renames it in a field beside the rail.
+//! stacks onto. A folder drags its whole group. A double click on a tile,
+//! or Rename… in a folder's menu, renames it in a field beside the rail.
 //!
 //! It is its own part for `workspacesSlot = rail`, beside the sidebar, and
 //! what a sidebar collapsed to its rail draws for `workspacesSlot = sidebar`.
@@ -24,7 +24,7 @@ use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Rect, Sense, Stroke, StrokeKind};
 
 use super::agent_status::{paint_badge, Status};
-use super::inline_rename::{self, HeadClick, Rename, Target};
+use super::inline_rename::{self, Rename, Target};
 use super::text::cap_top;
 use super::workspace_drop::{self as rules, Drop, Laid, Segment};
 use super::workspace_list::{clamp_scroll, Entry};
@@ -359,16 +359,12 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, rail: &mut Rail, actions: &m
                 let count = members.len();
                 let noun = if count == 1 { "workspace" } else { "workspaces" };
                 let response = response.on_hover_text(Type::Body.rich(format!("{} · {count} {noun}", group.name)));
-                match inline_rename::head_click(&response) {
-                    HeadClick::Rename => {
-                        rail.renaming = Some(Rename::group(&group.id, &group.name));
-                        field = Some(r);
-                        actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-                    }
-                    HeadClick::Toggle => {
-                        actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-                    }
-                    HeadClick::None => {}
+                // A click folds or unfolds at once; Rename… in its menu renames.
+                if inline_rename::requested(ui.ctx(), &Target::Group(group.id.clone())) {
+                    rail.renaming = Some(Rename::group(&group.id, &group.name));
+                    field = Some(r);
+                } else if response.clicked() {
+                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
                 }
                 group_menu(&response, group);
             }

@@ -46,7 +46,7 @@ pub use dialog::{
     decide, enter_pressed, label as field_label, scrim, swatch, swatches, text_area, text_field, Dialog,
     Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
-pub use grip::resize_grip;
+pub use grip::{move_grip, resize_grip, MOVE_ACTIVE, MOVE_REST};
 pub use header::{
     action, offer_row, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS,
 };

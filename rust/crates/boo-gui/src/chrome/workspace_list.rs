@@ -64,11 +64,13 @@ pub struct Row {
     pub kind: RowKind,
     /// Offset from the top of the list.
     pub top: f32,
+    /// [`Size::ROW`], less while a folder opens or closes over it.
+    pub height: f32,
 }
 
 impl Row {
     pub fn bottom(&self) -> f32 {
-        self.top + Size::ROW
+        self.top + self.height
     }
 }
 
@@ -86,24 +88,32 @@ pub struct ListLayout {
 impl ListLayout {
     /// `collapsed[g]`: group `g` is folded.
     pub fn new(items: &[Entry], collapsed: &[bool]) -> Self {
+        let open: Vec<f32> = collapsed.iter().map(|&c| if c { 0.0 } else { 1.0 }).collect();
+        Self::folding(items, collapsed, &open)
+    }
+
+    /// As [`Self::new`], with group `g` open by `open[g]` (0 folded, 1
+    /// open): the members a fold hides are that share of a row tall, so a
+    /// folder opens and closes in steps.
+    pub fn folding(items: &[Entry], collapsed: &[bool], open: &[f32]) -> Self {
         let mut layout = ListLayout { len: items.len(), ..Default::default() };
         let mut y = 0.0;
-        let mut push = |rows: &mut Vec<Row>, kind: RowKind| {
-            rows.push(Row { kind, top: y });
-            y += Size::ROW;
+        let mut push = |rows: &mut Vec<Row>, kind: RowKind, share: f32| {
+            rows.push(Row { kind, top: y, height: Size::ROW * share });
+            y += Size::ROW * share;
         };
         let pinned = rules::first_unpinned(items);
         if pinned > 0 {
-            push(&mut layout.rows, RowKind::Heading(Heading::Pinned));
+            push(&mut layout.rows, RowKind::Heading(Heading::Pinned), 1.0);
             for index in 0..pinned {
-                push(&mut layout.rows, RowKind::Workspace { index, nested: false });
+                push(&mut layout.rows, RowKind::Workspace { index, nested: false }, 1.0);
             }
         }
-        push(&mut layout.rows, RowKind::Heading(Heading::Workspaces));
+        push(&mut layout.rows, RowKind::Heading(Heading::Workspaces), 1.0);
         for segment in rules::segments(items, collapsed.len()) {
             match segment {
                 Segment::Single(index) if index < pinned => {}
-                Segment::Single(index) => push(&mut layout.rows, RowKind::Workspace { index, nested: false }),
+                Segment::Single(index) => push(&mut layout.rows, RowKind::Workspace { index, nested: false }, 1.0),
                 Segment::Group(group, range) => {
                     let run = layout.runs.len();
                     let folded = collapsed.get(group).copied().unwrap_or(false);
@@ -112,9 +122,15 @@ impl ListLayout {
                     push(
                         &mut layout.rows,
                         RowKind::Folder { run, group, count: range.len(), collapsed: folded, hidden_attention },
+                        1.0,
                     );
-                    for index in range.clone().filter(shown) {
-                        push(&mut layout.rows, RowKind::Workspace { index, nested: true });
+                    // The active member shows folded too; the rest take the fold.
+                    let open = open.get(group).copied().unwrap_or(if folded { 0.0 } else { 1.0 }).clamp(0.0, 1.0);
+                    for index in range.clone() {
+                        let share = if items[index].active { 1.0 } else { open };
+                        if share > 0.0 {
+                            push(&mut layout.rows, RowKind::Workspace { index, nested: true }, share);
+                        }
                     }
                     layout.runs.push(range);
                     layout.run_groups.push(group);
@@ -149,7 +165,7 @@ impl ListLayout {
         let Some(row) = self.row_at(y) else {
             return Hover { insertion: self.len, ..Default::default() };
         };
-        let within = (y - row.top) / Size::ROW;
+        let within = (y - row.top) / row.height;
         match &row.kind {
             RowKind::Heading(Heading::Pinned) => Hover::default(),
             // Just under the heading: before the first unpinned workspace.
@@ -278,6 +294,19 @@ mod tests {
         items[1].attention = true;
         let layout = ListLayout::new(&items, &[true]);
         assert!(matches!(layout.rows[1].kind, RowKind::Folder { hidden_attention: false, .. }));
+    }
+
+    #[test]
+    fn a_folder_on_its_way_shrinks_the_members_it_hides() {
+        let mut items = [ws(false, Some(0)), ws(false, Some(0)), ws(false, None)];
+        items[0].active = true;
+        let layout = ListLayout::folding(&items, &[true], &[0.5]);
+        let heights: Vec<f32> = layout.rows.iter().map(|r| r.height).collect();
+        assert_eq!(heights, vec![Size::ROW, Size::ROW, Size::ROW, Size::ROW / 2.0, Size::ROW]);
+        assert_eq!(layout.rows[4].top, 3.5 * Size::ROW);
+        assert_eq!(layout.height(), 4.5 * Size::ROW);
+        // Folded all the way: the hidden member has no row.
+        assert_eq!(ListLayout::folding(&items, &[true], &[0.0]), ListLayout::new(&items, &[true]));
     }
 
     #[test]

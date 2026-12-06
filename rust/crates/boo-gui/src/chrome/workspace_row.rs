@@ -6,7 +6,8 @@
 //! A pill drags anywhere: a line marks where it lands, a wash on a tray
 //! that it joins (dropped on the head or between two members), a ring on a
 //! pill it stacks onto. A group head drags the whole group. A double click
-//! on a pill or a head renames it in place ([`super::inline_rename`]).
+//! on a pill, or Rename… in a head's menu, renames it in place
+//! ([`super::inline_rename`]); a click on a head folds it at once.
 //!
 //! Every pill leads with its agent status glyph ([`agent_status`]); the
 //! active one carries its branch. Switching to a workspace that is not in
@@ -31,7 +32,7 @@ use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Key, Modifiers, Rect, Sense, Stroke, StrokeKind};
 
 use super::agent_status::{self, Status};
-use super::inline_rename::{self, HeadClick, Rename, Target};
+use super::inline_rename::{self, Look, Rename, Target};
 use super::key_hints;
 use super::quick_switcher::Mru;
 use super::text::{cap_top, drawable};
@@ -55,6 +56,10 @@ const GLYPH: f32 = agent_status::BOX;
 const GLYPH_GAP: f32 = 6.0;
 /// A name longer than this is cut short.
 const NAME_MAX: f32 = 160.0;
+/// While a name is edited: room for the cursor after the text, and the
+/// least room, so an emptied name still gives a place to type.
+const CURSOR: f32 = 2.0;
+const RENAME_MIN: f32 = 24.0;
 /// The active pill's branch chip.
 const BRANCH_MAX: f32 = 140.0;
 const BRANCH_HEIGHT: f32 = 20.0;
@@ -455,9 +460,6 @@ pub struct Row {
     fits: usize,
     /// The group the user opened last: its tray stays open the longest.
     opened: Option<String>,
-    /// The group whose last head click toggled it: a double-click toggles it
-    /// back before it renames.
-    toggled: Option<String>,
     group_pop: Option<GroupPop>,
 }
 
@@ -471,6 +473,9 @@ struct Frame<'a> {
     active: Option<usize>,
     statuses: Vec<Status>,
     names: Vec<Arc<Galley>>,
+    /// The workspace whose name is being edited: its name is the typed
+    /// text, drawn by the field instead of the face.
+    renaming: Option<usize>,
     branch: Option<Arc<Galley>>,
     digits: Vec<Option<u8>>,
     groups: Vec<WorkspaceGroup>,
@@ -481,7 +486,6 @@ struct Frame<'a> {
 struct HeadLook<'a> {
     name: &'a Arc<Galley>,
     count: &'a Arc<Galley>,
-    members: &'a [usize],
     aggregate: Status,
     collapsed: bool,
     /// Whether it would show open, kept over the other trays: if not, a
@@ -503,6 +507,16 @@ fn line(painter: &egui::Painter, ctx: &egui::Context, text: &str, kind: Type, co
     let mut job = egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, text).into_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max.max(0.0));
     painter.layout_job(job)
+}
+
+/// The room for a name `width` wide: more while it is `edited`, for the
+/// cursor and for an emptied name.
+fn name_room(width: f32, edited: bool) -> f32 {
+    if edited {
+        (width + CURSOR).max(RENAME_MIN)
+    } else {
+        width
+    }
 }
 
 /// A shortcut chip's width for its label.
@@ -535,7 +549,33 @@ impl Frame<'_> {
             (Some(branch), true) => BRANCH_GAP + branch.size().x + 2.0 * BRANCH_PAD,
             _ => 0.0,
         };
-        (PAD_LEFT + GLYPH + GLYPH_GAP + self.names[index].size().x + branch + PAD_RIGHT).ceil()
+        (PAD_LEFT + GLYPH + GLYPH_GAP + self.name_width(index) + branch + PAD_RIGHT).ceil()
+    }
+
+    /// The room for a pill's name: the name, or the typed text and the
+    /// cursor while it is edited.
+    fn name_width(&self, index: usize) -> f32 {
+        name_room(self.names[index].size().x, self.renaming == Some(index))
+    }
+
+    /// The type style and ink of a pill's name.
+    fn name_look(&self, index: usize, hover: f32) -> (Type, Color32) {
+        let tokens = self.cx.tokens;
+        if self.active == Some(index) {
+            (Type::ControlStrong, tokens.tab_active_text)
+        } else {
+            (Type::Control, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
+        }
+    }
+
+    /// Where a pill's name sits in `rect`: the label's box, which the
+    /// rename field takes so the text stays in place.
+    fn name_rect(&self, rect: Rect, index: usize) -> Rect {
+        let (kind, _) = self.name_look(index, 0.0);
+        let name = &self.names[index];
+        let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
+        let top = cap_top(name, kind.size(), rect.center().y);
+        Rect::from_min_size(pos2(left, top), vec2(self.name_width(index), name.size().y))
     }
 
     /// Paints the glyph of workspace `index` centred at `center`: its
@@ -552,8 +592,19 @@ impl Frame<'_> {
         }
     }
 
-    /// Paints a pill's face in `rect`: fill, glyph, name, branch.
-    fn paint_pill(&self, painter: &egui::Painter, rect: Rect, index: usize, chip: bool, hover: f32, on: f32) {
+    /// Paints a pill's face in `rect`: fill, glyph, name, branch. As
+    /// `close` goes from 0 to 1 the glyph gives way to the close X.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_pill(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        index: usize,
+        chip: bool,
+        hover: f32,
+        on: f32,
+        close: f32,
+    ) {
         let tokens = self.cx.tokens;
         if on > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.tab_active.gamma_multiply(on));
@@ -562,46 +613,29 @@ impl Frame<'_> {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
         let mid = rect.center().y;
-        self.glyph(painter, index, pos2(rect.left() + PAD_LEFT + GLYPH / 2.0, mid));
+        let glyph = pos2(rect.left() + PAD_LEFT + GLYPH / 2.0, mid);
+        if close < 1.0 {
+            let mut faded = painter.clone();
+            faded.multiply_opacity(1.0 - close);
+            self.glyph(&faded, index, glyph);
+        }
         let is_active = self.active == Some(index);
-        let (kind, ink) = if is_active {
-            (Type::ControlStrong, tokens.tab_active_text)
-        } else {
-            (Type::Control, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
-        };
-        let name = &self.names[index];
-        let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
-        painter.galley(pos2(left, cap_top(name, kind.size(), mid)), name.clone(), ink);
+        let (_, ink) = self.name_look(index, hover);
+        if close > 0.0 {
+            paint_icon(painter, glyph, Icon::X, IconSize::INLINE, ink.gamma_multiply(close));
+        }
+        let name = self.name_rect(rect, index);
+        if self.renaming != Some(index) {
+            painter.galley(name.min, self.names[index].clone(), ink);
+        }
         if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
-            let x = left + name.size().x + BRANCH_GAP;
+            let x = name.right() + BRANCH_GAP;
             let width = branch.size().x + 2.0 * BRANCH_PAD;
             let chip = Rect::from_min_size(pos2(x, mid - BRANCH_HEIGHT / 2.0), vec2(width, BRANCH_HEIGHT));
             painter.rect_stroke(chip, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
             let at = pos2(x + BRANCH_PAD, cap_top(branch, Type::MonoCaption.size(), mid));
             painter.galley(at, branch.clone(), tokens.text_faint);
         }
-    }
-
-    /// The pill's tooltip: name, status, branch and shortcut.
-    fn tooltip(&self, ui: &mut egui::Ui, index: usize) {
-        let tokens = self.cx.tokens;
-        let ws = &self.cx.model.workspaces[index];
-        let status = self.statuses[index];
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = Space::SM;
-            ui.label(Type::BodyStrong.rich(ws.name.as_str()).color(tokens.text));
-            if status != Status::Idle {
-                ui.label(Type::Caption.rich(status.word()).color(status.color(tokens)));
-            }
-            if let Some(branch) = &ws.branch {
-                ui.label(Type::MonoCaption.rich(branch.as_str()).color(tokens.text_muted));
-            }
-            let key = self.digits[index]
-                .and_then(|digit| key_hints::action_label(Action::SwitchWorkspace(digit), self.cx.model.mac));
-            if let Some(key) = key {
-                ui.label(Type::MonoCaption.rich(key).color(tokens.text_faint));
-            }
-        });
     }
 }
 
@@ -689,14 +723,22 @@ impl Row {
 
         // Measure.
         let painter = ui.painter().with_clip_rect(rect);
+        // A name being edited measures the typed text, so its pill grows
+        // and shrinks as the user types.
+        let renaming = self.renaming.as_ref().and_then(|rename| {
+            let index = workspaces.iter().position(|ws| rename.is(&Target::Workspace(ws.id)))?;
+            Some((index, rename.text.as_str()))
+        });
         let names: Vec<Arc<Galley>> = workspaces
             .iter()
             .enumerate()
             .map(|(i, ws)| {
                 let kind = if active == Some(i) { Type::ControlStrong } else { Type::Control };
-                line(&painter, &ctx, &ws.name, kind, tokens.text, NAME_MAX)
+                let text = renaming.filter(|(at, _)| *at == i).map_or(ws.name.as_str(), |(_, text)| text);
+                line(&painter, &ctx, text, kind, tokens.text, NAME_MAX)
             })
             .collect();
+        let renaming = renaming.map(|(index, _)| index);
         let branch = active
             .and_then(|a| workspaces[a].branch.as_deref())
             .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX - 2.0 * BRANCH_PAD));
@@ -710,6 +752,7 @@ impl Row {
             active,
             statuses,
             names,
+            renaming,
             branch,
             digits: vec![None; count],
             groups,
@@ -718,8 +761,17 @@ impl Row {
         let head_names: Vec<Arc<Galley>> = frame
             .groups
             .iter()
-            .map(|group| line(&frame.painter, &ctx, &group.name, Type::ControlStrong, tokens.text_muted, NAME_MAX))
+            .map(|group| {
+                let edited = self.renaming.as_ref().filter(|r| r.is(&Target::Group(group.id.clone())));
+                let text = edited.map_or(group.name.as_str(), |r| r.text.as_str());
+                line(&frame.painter, &ctx, text, Type::ControlStrong, tokens.text_muted, NAME_MAX)
+            })
             .collect();
+        let edited_head = frame
+            .groups
+            .iter()
+            .position(|group| self.renaming.as_ref().is_some_and(|r| r.is(&Target::Group(group.id.clone()))));
+        let head_room = |g: usize| name_room(head_names[g].size().x, edited_head == Some(g));
         let counts: Vec<Arc<Galley>> = members
             .iter()
             .map(|m| frame.painter.layout_no_wrap(m.len().to_string(), Type::CaptionStrong.font(), tokens.text_muted))
@@ -729,8 +781,7 @@ impl Row {
         let head_width = |g: usize| {
             let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
             let badge = (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT);
-            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_names[g].size().x + GLYPH_GAP + badge + glyph + HEAD_PAD_RIGHT)
-                .ceil()
+            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + GLYPH_GAP + badge + glyph + HEAD_PAD_RIGHT).ceil()
         };
         let tray_members = |g: usize, collapsed: bool| -> Vec<usize> {
             members[g].iter().copied().filter(|&i| !collapsed || active == Some(i)).collect()
@@ -916,7 +967,7 @@ impl Row {
                             Rect::from_min_size(pos2(x, rect.top()), vec2(leaving.width * (1.0 - e), rect.height()));
                         let mut faded = frame.painter.with_clip_rect(room.intersect(frame.clip));
                         faded.multiply_opacity(1.0 - e);
-                        frame.paint_pill(&faded, slot, i, false, 0.0, 0.0);
+                        frame.paint_pill(&faded, slot, i, false, 0.0, 0.0, 0.0);
                         x += (leaving.width + GAP) * (1.0 - e);
                         ctx.request_repaint();
                     }
@@ -936,7 +987,6 @@ impl Row {
                     let look = HeadLook {
                         name: &head_names[g],
                         count: &counts[g],
-                        members: &members[g],
                         aggregate: aggregate[g],
                         collapsed,
                         fits_open,
@@ -1036,20 +1086,43 @@ impl Row {
         let response = ui.interact(slot, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
         let is_active = frame.active == Some(index);
         let hover_secs = Motion::secs(ctx, Motion::HOVER);
-        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered() && !is_active, hover_secs);
+        // Over the close X the pill still counts as hovered.
+        let pointed = response.hovered() || (response.contains_pointer() && !super::drag::any_active(ctx));
+        let hover = ctx.animate_bool_with_time(id.with("hover"), pointed && !is_active, hover_secs);
         let on = ctx.animate_bool_with_time(id.with("active"), is_active, Motion::secs(ctx, ACTIVE_FADE));
         let dragged = ctx.dragged_id() == Some(id);
         let mut painter = frame.painter.clone();
         painter.multiply_opacity(shift.1);
         let draw = slot.translate(vec2(shift.0, 0.0));
         let chip = !matches!(zone, Zone::Tray(_));
-        let target = Target::Workspace(ws.id);
-        if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
-            // The name turns into a field in place; the pill keeps its room.
-            painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
-            let field = draw.shrink2(vec2(Space::XXS, (HEIGHT - Type::Control.size()) / 2.0 - 2.0));
-            inline_rename::show(&mut self.renaming, ui, field, Type::Control, actions);
-        } else if dragged {
+        let renaming = frame.renaming == Some(index);
+        // Hovering a pill turns its glyph into a close X: the X needs no
+        // room of its own, so the pill stays as narrow as its name.
+        let closable = model.workspaces.len() > 1 && !ws.pinned;
+        let reach = closable && response.contains_pointer() && !renaming && !dragged && !super::drag::any_active(ctx);
+        let close = ctx.animate_bool_with_time(id.with("close"), reach, hover_secs);
+        // The X takes clicks only once it fully shows, and never as the
+        // second click of a double-click: that one renames the pill.
+        let clicked_at = id.with("clicked-at");
+        let now = ctx.input(|i| i.time);
+        let pairing = ctx.options(|o| o.input_options.max_double_click_delay);
+        let last = ctx.data(|d| d.get_temp::<f64>(clicked_at)).unwrap_or(f64::NEG_INFINITY);
+        let armed = reach && close >= 1.0 && now - last > pairing;
+        let mut closing = false;
+        if armed {
+            let spot =
+                Rect::from_min_max(draw.min, pos2(draw.left() + PAD_LEFT + GLYPH + GLYPH_GAP / 2.0, draw.bottom()));
+            let x = ui.interact(spot.intersect(frame.clip), id.with("close-x"), Sense::click());
+            if x.hovered() {
+                let center = pos2(draw.left() + PAD_LEFT + GLYPH / 2.0, draw.center().y);
+                painter.circle_filled(center, GLYPH / 2.0 + 2.0, tokens.hover_strong);
+            }
+            closing = x.clicked();
+        }
+        if closing {
+            actions.push(ChromeAction::AskClose(ws.id));
+        }
+        if dragged {
             // The origin keeps a hollow slot while the ghost follows.
             let hollow = tokens.text_faint.gamma_multiply(0.5);
             painter.rect_stroke(draw, Radius::CONTROL, Stroke::new(1.0, hollow), StrokeKind::Inside);
@@ -1057,7 +1130,18 @@ impl Row {
             if response.is_pointer_button_down_on() && !is_active {
                 painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
             }
-            frame.paint_pill(&painter, draw, index, chip, hover, on);
+            frame.paint_pill(&painter, draw, index, chip, hover, on, close);
+        }
+        if renaming {
+            // The text stays where the name was, in its type and ink; only
+            // the cursor shows the name is being edited.
+            let (kind, ink) = frame.name_look(index, hover);
+            // As tall as the pill and centred on the name: a shorter field
+            // grows downwards and drops the text below the line.
+            let name = frame.name_rect(draw, index);
+            let field = Rect::from_center_size(name.center(), vec2(name.width(), HEIGHT));
+            let look = Look::inline(kind.font(), ink, egui::Align::LEFT);
+            inline_rename::show(&mut self.renaming, ui, field, look, actions);
         }
 
         if super::drag::any_active(ctx) {
@@ -1067,6 +1151,9 @@ impl Row {
             self.renaming = Some(Rename::workspace(ws.id, &ws.name));
         } else if response.clicked() && !is_active {
             actions.push(ChromeAction::Switch(index));
+        }
+        if response.clicked() {
+            ctx.data_mut(|d| d.insert_temp(clicked_at, now));
         }
         if response.secondary_clicked() {
             let group = frame.group_of.get(index).copied().flatten();
@@ -1080,9 +1167,6 @@ impl Row {
         if let Some(digit) = frame.digits[index] {
             let action = Action::SwitchWorkspace(digit);
             key_hints::register_action(ctx, slot.intersect(frame.clip), action, model.mac, key_hints::Place::Bottom);
-        }
-        if !dragged {
-            response.on_hover_ui(|ui| frame.tooltip(ui, index));
         }
         self.pills.push(Placed { index, rect: slot });
         occupied.push(slot);
@@ -1110,15 +1194,7 @@ impl Row {
         let id = egui::Id::unique(("boo.header.workspace_group", &group.id));
         let response = ui.interact(rect, id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let dragged = ctx.dragged_id() == Some(id);
-        let target = Target::Group(group.id.clone());
-        if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
-            let field = rect.shrink2(vec2(Space::XXS, (HEIGHT - Type::ControlStrong.size()) / 2.0 - 2.0));
-            inline_rename::show(&mut self.renaming, ui, field, Type::ControlStrong, actions);
-            self.heads.push((g, rect));
-            occupied.push(rect);
-            return;
-        }
+        let renaming = self.renaming.as_ref().is_some_and(|r| r.is(&Target::Group(group.id.clone())));
         if dragged {
             // The origin keeps a hollow slot while the ghost follows.
             let hollow = tokens.text_faint.gamma_multiply(0.5);
@@ -1140,8 +1216,18 @@ impl Row {
         let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
         agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
         let mut left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
-        painter.galley(pos2(left, cap_top(look.name, Type::ControlStrong.size(), mid)), look.name.clone(), ink);
-        left += look.name.size().x + GLYPH_GAP;
+        let name = pos2(left, cap_top(look.name, Type::ControlStrong.size(), mid));
+        let room = name_room(look.name.size().x, renaming);
+        if renaming {
+            // The name is edited where it stands, in its type and ink.
+            let galley = Rect::from_min_size(name, vec2(room, look.name.size().y));
+            let field = Rect::from_center_size(galley.center(), vec2(room, HEIGHT));
+            let style = Look::inline(Type::ControlStrong.font(), ink, egui::Align::LEFT);
+            inline_rename::show(&mut self.renaming, ui, field, style, actions);
+        } else {
+            painter.galley(name, look.name.clone(), ink);
+        }
+        left += room + GLYPH_GAP;
         let badge = Rect::from_min_size(
             pos2(left, mid - COUNT_HEIGHT / 2.0),
             vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
@@ -1159,51 +1245,32 @@ impl Row {
             // A drag elsewhere owns the release.
         } else {
             let toggle = || ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone()));
-            match inline_rename::head_click(&response) {
-                HeadClick::Rename => {
-                    self.renaming = Some(Rename::group(&group.id, &group.name));
+            // A click folds or unfolds at once; Rename… in its menu renames.
+            if inline_rename::requested(ctx, &Target::Group(group.id.clone())) {
+                self.renaming = Some(Rename::group(&group.id, &group.name));
+                self.group_pop = None;
+            } else if response.clicked() {
+                if !look.collapsed {
+                    actions.push(toggle());
+                    if self.opened.as_deref() == Some(group.id.as_str()) {
+                        self.opened = None;
+                    }
+                } else if look.fits_open {
+                    // Kept open from now on, over the other trays.
+                    if group.is_collapsed {
+                        actions.push(toggle());
+                    }
+                    self.opened = Some(group.id.clone());
                     self.group_pop = None;
-                    // Undo what the first click toggled, if it toggled.
-                    if self.toggled.take().as_deref() == Some(group.id.as_str()) {
-                        actions.push(toggle());
-                    }
+                } else {
+                    // No room to open it: drop its members down.
+                    let open = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
+                    self.group_pop =
+                        (!open).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
                 }
-                HeadClick::Toggle => {
-                    self.toggled = None;
-                    if !look.collapsed {
-                        actions.push(toggle());
-                        self.toggled = Some(group.id.clone());
-                        if self.opened.as_deref() == Some(group.id.as_str()) {
-                            self.opened = None;
-                        }
-                    } else if look.fits_open {
-                        // Kept open from now on, over the other trays.
-                        if group.is_collapsed {
-                            actions.push(toggle());
-                            self.toggled = Some(group.id.clone());
-                        }
-                        self.opened = Some(group.id.clone());
-                        self.group_pop = None;
-                    } else {
-                        // No room to open it: drop its members down.
-                        let open = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
-                        self.group_pop =
-                            (!open).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
-                    }
-                }
-                HeadClick::None => {}
             }
         }
         group_menu(&response, group);
-        if !super::drag::any_active(ctx) {
-            let asking = look.members.iter().filter(|&&i| frame.statuses[i].attention()).count();
-            let n = look.members.len();
-            let mut text = format!("{} · {n} workspace{}", group.name, if n == 1 { "" } else { "s" });
-            if asking > 0 {
-                text.push_str(&format!(" · {asking} need{} you", if asking == 1 { "s" } else { "" }));
-            }
-            response.on_hover_text(Type::Body.rich(text));
-        }
         self.heads.push((g, rect));
         occupied.push(rect);
     }
@@ -1394,7 +1461,7 @@ impl Row {
                 let chip = !matches!(zone, Zone::Tray(_));
                 super::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
                     painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
-                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0);
+                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0, 0.0);
                 });
             }
             Dragged::Group(g) => {

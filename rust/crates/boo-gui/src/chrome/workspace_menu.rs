@@ -17,6 +17,7 @@ use boo_plugin::style::Icon;
 use eframe::egui::{self, Color32};
 
 use super::edit_popover::EditTarget;
+use super::inline_rename::Target;
 use super::workspace_ops::WorkspaceOp;
 use super::ChromeAction;
 use crate::workspaces::WorkspaceInfo;
@@ -53,6 +54,8 @@ pub fn group_of_each(workspaces: &[WorkspaceInfo], groups: &[WorkspaceGroup]) ->
 pub enum Choice {
     Do(ChromeAction),
     Edit(EditTarget),
+    /// Rename in place: the part that shows it opens its inline field.
+    Rename(Target),
 }
 
 /// The workspace menus' items.
@@ -185,8 +188,7 @@ pub fn group_items(menu: &mut Menu, group: &WorkspaceGroup) {
     let toggle = if group.is_collapsed { "Expand" } else { "Collapse" };
     menu.action(toggle, op(WorkspaceOp::ToggleGroup(id.clone())));
     let current = if group.custom_color_hex.is_some() { None } else { Some(group.color) };
-    let edit = EditTarget::WorkspaceGroup { id: id.clone(), name: group.name.clone(), color: current };
-    menu.add(MenuItem::new("", "Rename…").icon(Icon::Pencil), Choice::Edit(edit));
+    menu.add(MenuItem::new("", "Rename…").icon(Icon::Pencil), Choice::Rename(Target::Group(id.clone())));
     let target = id.clone();
     color_items(menu, current, move |color| op(WorkspaceOp::SetGroupColor { group: target.clone(), color }));
     menu.separator();

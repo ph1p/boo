@@ -559,17 +559,21 @@ impl Grip {
             return;
         }
         let eased = easing::cubic_out(self.shown);
-        let thick = if self.active { Space::XS } else { Space::XXS + 1.0 };
-        let y = egui::lerp(rect.top() - thick..=rect.top() + Space::XS, eased);
-        let bar = Rect::from_center_size(pos2(rect.center().x, y), egui::vec2(GRIP_BAR, thick));
+        let thick = if self.active { boo_plugin::ui::MOVE_ACTIVE } else { boo_plugin::ui::MOVE_REST };
+        let y = egui::lerp(rect.top() - thick..=rect.top() + GRIP_Y, eased);
         let color = if self.active { cx.tokens.accent } else { cx.tokens.text_muted };
-        ui.painter().with_clip_rect(rect).rect_filled(bar, thick / 2.0, color.gamma_multiply(self.shown));
+        let painter = ui.painter().with_clip_rect(rect);
+        let center = pos2(rect.center().x, y);
+        boo_plugin::ui::move_grip(&painter, center, GRIP_BAR, false, self.active, color.gamma_multiply(self.shown));
     }
 }
 
 /// The grip strip along the sidebar's top, and its bar.
 const GRIP: f32 = Space::MD;
 const GRIP_BAR: f32 = Size::CONTROL_SM;
+/// Where the grip bar's middle comes to rest below the card's top: halfway
+/// down the room above the first line of content, so it sits centred there.
+const GRIP_Y: f32 = Space::SM + 1.0;
 
 /// A pane's whole rect: its tab bar and body.
 fn pane_frame(area: &super::panes::PaneArea) -> Rect {

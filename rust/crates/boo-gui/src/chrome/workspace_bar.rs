@@ -17,9 +17,10 @@ use boo_core::workspace::{groups as group_list, WorkspaceGroup};
 use boo_core::Id;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Space, Type};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Key, Pos2, Rect, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Galley, Pos2, Rect, Sense, Stroke};
 
 use super::edge_fade::EdgeFade;
+use super::inline_rename::{self, Look, Rename, Target as RenameTarget};
 use super::text::drawable;
 use super::workspace_menu::{group_menu, group_tint, rgb, workspace_menu};
 use super::workspace_ops::WorkspaceOp;
@@ -39,7 +40,7 @@ const GROUP_GHOST_WIDTH: f32 = 120.0;
 pub struct WorkspaceBar {
     pub height: f32,
     /// The workspace being renamed and the text typed so far; `bool`: focus asked.
-    renaming: Option<(Id, String, bool)>,
+    renaming: Option<Rename>,
     /// How far the strip is scrolled, and where it is easing to.
     scroll: f32,
     target: f32,
@@ -347,8 +348,15 @@ impl WorkspaceBar {
                     pill_font.clone(),
                     Color32::PLACEHOLDER,
                 );
-                let renaming = self.renaming.as_ref().is_some_and(|(id, _, _)| *id == ws.id);
-                let text = if renaming { galley.size().x.max(RENAME_MIN_WIDTH) } else { galley.size().x };
+                // A pill being renamed grows with the text typed into it.
+                let text = match self.renaming.as_ref().filter(|r| r.is(&RenameTarget::Workspace(ws.id))) {
+                    Some(rename) => {
+                        let typed =
+                            painter.layout_no_wrap(rename.text.clone(), pill_font.clone(), Color32::PLACEHOLDER);
+                        (typed.size().x + Space::LG).max(RENAME_MIN_WIDTH)
+                    }
+                    None => galley.size().x,
+                };
                 names.push(galley);
                 let group = (!ws.pinned)
                     .then(|| by_member.get(&ws.id.to_string()))
@@ -528,7 +536,6 @@ impl WorkspaceBar {
         let cx = frame.cx;
         let tokens = cx.tokens;
         let model = cx.model;
-        let escape = ui.input(|i| i.key_pressed(Key::Escape));
         let closable = model.workspaces.len() > 1;
         let boost = if frame.translucent { material::PILL_FILL_BOOST as f32 } else { 1.0 };
         for (index, ws) in model.workspaces.iter().enumerate() {
@@ -590,14 +597,21 @@ impl WorkspaceBar {
                 );
             }
 
-            // Close button, on the shown pill and while hovered.
+            // Close button, while hovered. It fades in over the slot the
+            // centred name leaves free, and the name slides left to make room.
             let can_close = closable && !ws.pinned;
+            let renaming = self.renaming.as_ref().is_some_and(|r| r.is(&RenameTarget::Workspace(ws.id)));
             let close_rect = Rect::from_center_size(
                 pos2(item.right() - m::CLOSE_INSET - m::CLOSE_SIZE / 2.0, item.center().y),
                 vec2(m::CLOSE_SIZE, m::CLOSE_SIZE),
             );
             let mut close_hovered = false;
-            let close_shown = can_close && (active || hovered) && self.renaming.is_none() && drag.is_none();
+            let close_shown = can_close && response.contains_pointer() && self.renaming.is_none() && drag.is_none();
+            let reveal = ui.ctx().animate_bool_with_time(
+                egui::Id::unique(("workspace-close-reveal", ws.id)),
+                close_shown,
+                Motion::secs(ui.ctx(), Motion::HOVER),
+            );
             if close_shown {
                 let close =
                     ui.interact(close_rect.intersect(clip), egui::Id::unique(("workspace-close", ws.id)), Sense::CLICK);
@@ -606,16 +620,16 @@ impl WorkspaceBar {
                 if close_hovered {
                     frame.painter.circle_filled(close_rect.center(), m::CLOSE_SIZE / 2.0, alpha(ink, 0.16));
                 }
-                let ink = alpha(ink, if close_hovered { 1.0 } else { 0.75 });
+                let ink = alpha(ink, if close_hovered { 1.0 } else { 0.75 } * reveal);
                 paint_icon(&frame.painter, close_rect.center(), Icon::X, IconSize::INLINE, ink);
                 if close.clicked() {
                     actions.push(ChromeAction::AskClose(ws.id));
                 }
-            } else if frame.items[index].activity {
+            } else if frame.items[index].activity && !renaming {
                 // Activity sits in the close slot, so the two never overlap.
                 frame.painter.circle_filled(close_rect.center(), 3.0, alpha(tokens.warning, fade));
             }
-            if active && frame.items[index].activity && can_close {
+            if close_shown && frame.items[index].activity {
                 let corner = pos2(item.right() - Space::XS, item.top() + Space::XS);
                 frame.painter.circle_filled(corner, 2.5, tokens.warning);
             }
@@ -633,25 +647,34 @@ impl WorkspaceBar {
                     pos2(item.right() - m::CLOSE_SLOT, item.bottom()),
                 )
             };
-            if let Some((id, text, focused)) = self.renaming.as_mut().filter(|(id, _, _)| *id == ws.id) {
-                let edit = egui::TextEdit::singleline(text).font(font.clone()).margin(vec2(Space::XS, 1.0));
-                let edit_response = ui.put(text_rect.shrink2(vec2(0.0, Space::SM)), edit);
-                if !*focused {
-                    edit_response.request_focus();
-                    *focused = true;
-                }
-                if escape {
-                    self.renaming = None;
-                } else if edit_response.lost_focus() {
-                    actions.push(ChromeAction::Rename(*id, text.clone()));
-                    self.renaming = None;
-                }
+            if renaming {
+                // The name turns into a field in place: centred, in the
+                // pill's own ink, across the whole pill with the close slot.
+                // Full height: a shorter field grows downwards off centre.
+                let field = item.shrink2(vec2(Space::SM, 0.0)).intersect(clip);
+                let ink = label_color(color, active, tokens.text, tokens.text_muted);
+                inline_rename::show(
+                    &mut self.renaming,
+                    ui,
+                    field,
+                    Look::inline(font.clone(), ink, egui::Align::Center),
+                    actions,
+                );
                 continue;
             }
-            // A centred label owns the whole pill while no close button shows,
-            // so it is never cut by the close slot it does not use.
-            let centred = !(active || ws.pinned || close_shown);
-            let label_rect = if centred { item.shrink2(vec2(Space::SM, 0.0)) } else { text_rect };
+            // The name centres over the whole pill, the close slot included,
+            // and slides left onto the lead-in while the close button shows.
+            // A pinned pill keeps its name beside the pin.
+            let whole = item.shrink2(vec2(Space::SM, 0.0));
+            let label_rect = if ws.pinned {
+                text_rect
+            } else {
+                Rect::from_min_max(
+                    whole.min,
+                    pos2(egui::lerp(whole.right()..=text_rect.right(), reveal), whole.bottom()),
+                )
+            };
+            let centred = !ws.pinned;
             // A name too long for its pill ends in an ellipsis; the whole name
             // shows on hover.
             let mut galley = frame.names[index].clone();
@@ -662,11 +685,13 @@ impl WorkspaceBar {
                 job.wrap = egui::text::TextWrapping::truncate_at_width(label_rect.width());
                 galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             }
-            let response =
-                if truncated && drag.is_none() { response.on_hover_text(Type::Body.rich(&ws.name)) } else { response };
             let width = galley.size().x;
-            let left =
-                if centred && width < label_rect.width() { item.center().x - width / 2.0 } else { label_rect.left() };
+            let left = if centred && width < label_rect.width() {
+                let middle = item.center().x - width / 2.0;
+                egui::lerp(middle..=text_rect.left(), reveal).max(label_rect.left())
+            } else {
+                label_rect.left()
+            };
             // Swift draws the shown name semibold: `pill_font` gives it a real
             // semibold face.
             let at = pos2(left, super::text::cap_top(&galley, Type::Control.size(), item.center().y));
@@ -678,7 +703,7 @@ impl WorkspaceBar {
             if response.drag_started() && !ws.pinned {
                 set_dragging(ui.ctx(), Some(Dragging::Pill(index)));
             } else if response.double_clicked() {
-                self.renaming = Some((ws.id, ws.name.clone(), false));
+                self.renaming = Some(Rename::workspace(ws.id, &ws.name));
             } else if response.clicked() && !active {
                 actions.push(ChromeAction::Switch(index));
             } else if response.middle_clicked() && can_close && drag.is_none() {
