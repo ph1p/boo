@@ -299,7 +299,7 @@ impl PluginHost {
         core: &GuiCore,
         ws: &Workspace,
     ) -> Option<Rect> {
-        let (layout, _) = self.drawn_layout(core, ws);
+        let (layout, empty) = self.drawn_layout(core, ws);
         if layout.switcher != SwitcherPlace::Toolbar {
             return None;
         }
@@ -324,7 +324,7 @@ impl PluginHost {
             .on_hover_text(Type::Body.rich("Drag into the sidebar to move the switcher"));
         switcher_drag().arm(&handle, ());
         if handle.secondary_clicked() {
-            place_menu(&layout).show(ui.ctx(), switcher_menu());
+            place_menu(&layout, !empty).show(ui.ctx(), switcher_menu());
         }
         let painter = ui.painter();
         painter.rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
@@ -360,7 +360,10 @@ impl PluginHost {
         let background = ui.interact(strip, egui::Id::unique("boo.sidebar.switcher"), Sense::click());
         switcher_drag().arm(&background, ());
         if background.secondary_clicked() {
-            place_menu(layout).show(&ctx, switcher_menu());
+            // In the column or on its rail: whether it has more than the
+            // switcher, as drawn last frame.
+            let stacks = column::published(&ctx).is_some_and(|c| c.placed.iter().any(|p| p.id != SWITCHER));
+            place_menu(layout, stacks).show(&ctx, switcher_menu());
         }
 
         let room = if vertical { strip.height() } else { strip.width() } - TAB_CELL_MIN;
@@ -858,12 +861,15 @@ impl PluginHost {
 }
 
 /// The switcher's right-click menu: where it sits, and the layout's save
-/// and revert.
-fn place_menu(layout: &SidebarLayout) -> ActionMenu<SwitcherChoice> {
+/// and revert. A column with no panel or island (`stacks` false) offers
+/// no place in it: the switcher cannot stack alone.
+fn place_menu(layout: &SidebarLayout, stacks: bool) -> ActionMenu<SwitcherChoice> {
     let main = layout.index(MAIN).unwrap_or(0);
     let mut menu = ActionMenu::new();
-    menu.add(MenuItem::new("", "Above the Panel"), SwitcherChoice::Place(SwitcherPlace::Stack, Some(main)));
-    menu.add(MenuItem::new("", "Below the Panel"), SwitcherChoice::Place(SwitcherPlace::Stack, Some(main + 1)));
+    if stacks {
+        menu.add(MenuItem::new("", "Above the Panel"), SwitcherChoice::Place(SwitcherPlace::Stack, Some(main)));
+        menu.add(MenuItem::new("", "Below the Panel"), SwitcherChoice::Place(SwitcherPlace::Stack, Some(main + 1)));
+    }
     menu.add(MenuItem::new("", "Left Rail"), SwitcherChoice::Place(SwitcherPlace::Left, None));
     menu.add(MenuItem::new("", "Right Rail"), SwitcherChoice::Place(SwitcherPlace::Right, None));
     menu.add(MenuItem::new("", "In the Toolbar"), SwitcherChoice::Place(SwitcherPlace::Toolbar, None));
