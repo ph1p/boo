@@ -1109,8 +1109,11 @@ impl Row {
         if super::drag::any_active(ctx) {
             // A drag elsewhere owns the release.
         } else {
-            match inline_rename::head_click(ctx, &response) {
-                HeadClick::Rename => self.renaming = Some(Rename::group(&group.id, &group.name)),
+            match inline_rename::head_click(&response) {
+                HeadClick::Rename => {
+                    self.renaming = Some(Rename::group(&group.id, &group.name));
+                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                }
                 HeadClick::Toggle => {
                     actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
                 }

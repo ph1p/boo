@@ -359,10 +359,11 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, rail: &mut Rail, actions: &m
                 let count = members.len();
                 let noun = if count == 1 { "workspace" } else { "workspaces" };
                 let response = response.on_hover_text(Type::Body.rich(format!("{} · {count} {noun}", group.name)));
-                match inline_rename::head_click(ui.ctx(), &response) {
+                match inline_rename::head_click(&response) {
                     HeadClick::Rename => {
                         rail.renaming = Some(Rename::group(&group.id, &group.name));
                         field = Some(r);
+                        actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
                     }
                     HeadClick::Toggle => {
                         actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));

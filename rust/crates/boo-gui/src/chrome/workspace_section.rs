@@ -318,8 +318,11 @@ impl WorkspaceSection {
         controller().arm(&response, Dragging::Group(folder.run));
         // A release that ends a drag is not a click.
         if !drag::any_active(ui.ctx()) {
-            match inline_rename::head_click(ui.ctx(), &response) {
-                HeadClick::Rename => self.renaming = Some(Rename::group(&group.id, &group.name)),
+            match inline_rename::head_click(&response) {
+                HeadClick::Rename => {
+                    self.renaming = Some(Rename::group(&group.id, &group.name));
+                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                }
                 HeadClick::Toggle => {
                     actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
                 }
