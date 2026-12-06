@@ -24,7 +24,7 @@ use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Rect, Sense, Stroke, StrokeKind};
 
 use super::agent_status::{paint_badge, Status};
-use super::inline_rename::{self, Rename, Target};
+use super::inline_rename::{self, HeadClick, Rename, Target};
 use super::text::cap_top;
 use super::workspace_drop::{self as rules, Drop, Laid, Segment};
 use super::workspace_list::{clamp_scroll, Entry};
@@ -359,13 +359,15 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, rail: &mut Rail, actions: &m
                 let count = members.len();
                 let noun = if count == 1 { "workspace" } else { "workspaces" };
                 let response = response.on_hover_text(Type::Body.rich(format!("{} · {count} {noun}", group.name)));
-                if response.double_clicked() {
-                    // The first click of the two toggled the group: toggle it back.
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-                    rail.renaming = Some(Rename::group(&group.id, &group.name));
-                    field = Some(r);
-                } else if response.clicked() {
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                match inline_rename::head_click(ui.ctx(), &response) {
+                    HeadClick::Rename => {
+                        rail.renaming = Some(Rename::group(&group.id, &group.name));
+                        field = Some(r);
+                    }
+                    HeadClick::Toggle => {
+                        actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                    }
+                    HeadClick::None => {}
                 }
                 group_menu(&response, group);
             }

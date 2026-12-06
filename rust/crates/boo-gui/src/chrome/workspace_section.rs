@@ -17,7 +17,7 @@ use eframe::egui::{self, epaint::TextShape, pos2, vec2, Align2, Color32, CursorI
 
 use super::agent_status::{self, Status};
 use super::drag::{self, DragController, Step};
-use super::inline_rename::{self, Rename, Target};
+use super::inline_rename::{self, HeadClick, Rename, Target};
 use super::text::{cap_top, drawable};
 use super::workspace_drop::{self as rules, Drop};
 use super::workspace_list::{self as list, Entry, Heading, ListLayout, RowKind};
@@ -318,13 +318,12 @@ impl WorkspaceSection {
         controller().arm(&response, Dragging::Group(folder.run));
         // A release that ends a drag is not a click.
         if !drag::any_active(ui.ctx()) {
-            let toggle = ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone()));
-            if response.double_clicked() {
-                // The first click of the pair toggled the folder: undo that.
-                actions.push(toggle);
-                self.renaming = Some(Rename::group(&group.id, &group.name));
-            } else if response.clicked() {
-                actions.push(toggle);
+            match inline_rename::head_click(ui.ctx(), &response) {
+                HeadClick::Rename => self.renaming = Some(Rename::group(&group.id, &group.name)),
+                HeadClick::Toggle => {
+                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                }
+                HeadClick::None => {}
             }
         }
         group_menu(&response, group);

@@ -31,7 +31,7 @@ use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Key, Modifiers, Rect, Sense, Stroke, StrokeKind};
 
 use super::agent_status::{self, Status};
-use super::inline_rename::{self, Rename, Target};
+use super::inline_rename::{self, HeadClick, Rename, Target};
 use super::key_hints;
 use super::quick_switcher::Mru;
 use super::text::{cap_top, drawable};
@@ -1108,12 +1108,14 @@ impl Row {
 
         if super::drag::any_active(ctx) {
             // A drag elsewhere owns the release.
-        } else if response.double_clicked() {
-            // The first click of the two toggled the group: toggle it back.
-            actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
-            self.renaming = Some(Rename::group(&group.id, &group.name));
-        } else if response.clicked() {
-            actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+        } else {
+            match inline_rename::head_click(ctx, &response) {
+                HeadClick::Rename => self.renaming = Some(Rename::group(&group.id, &group.name)),
+                HeadClick::Toggle => {
+                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                }
+                HeadClick::None => {}
+            }
         }
         group_menu(&response, group);
         if !super::drag::any_active(ctx) {

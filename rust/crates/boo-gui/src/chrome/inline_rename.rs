@@ -109,9 +109,63 @@ pub fn show(rename: &mut Option<Rename>, ui: &mut egui::Ui, rect: Rect, style: T
     }
 }
 
+/// What a click on a group head asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadClick {
+    None,
+    /// A single click, once the double-click window has passed: toggle.
+    Toggle,
+    /// A double-click: rename, with the group left as it was.
+    Rename,
+}
+
+/// When a pending single click, pressed at `pressed`, turns into a toggle:
+/// after the double-click window, and only once the button is up (a slow
+/// second click is still on its way).
+pub fn click_settles(pressed: f64, now: f64, window: f64, button_down: bool) -> bool {
+    !button_down && now - pressed > window
+}
+
+/// A group head's `response` read as a toggle or a rename. A single click
+/// toggles only once the double-click window has passed, so a double-click
+/// renames without collapsing and re-expanding the group first. Call it
+/// every frame the head is drawn.
+pub fn head_click(ctx: &egui::Context, response: &egui::Response) -> HeadClick {
+    let key = response.id.with("boo.head_click");
+    if response.double_clicked() {
+        ctx.data_mut(|d| d.remove::<f64>(key));
+        return HeadClick::Rename;
+    }
+    let window = ctx.options(|o| o.input_options.max_double_click_delay);
+    let (now, down) = ctx.input(|i| (i.time, i.pointer.any_down()));
+    if response.clicked() {
+        ctx.data_mut(|d| d.insert_temp(key, now));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(window + 0.02));
+        return HeadClick::None;
+    }
+    match ctx.data(|d| d.get_temp::<f64>(key)) {
+        Some(pressed) if click_settles(pressed, now, window, down) => {
+            ctx.data_mut(|d| d.remove::<f64>(key));
+            HeadClick::Toggle
+        }
+        Some(_) => {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            HeadClick::None
+        }
+        None => HeadClick::None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_click_toggles_only_after_the_double_click_window_and_button_up() {
+        assert!(!click_settles(1.0, 1.2, 0.3, false));
+        assert!(!click_settles(1.0, 1.5, 0.3, true));
+        assert!(click_settles(1.0, 1.31, 0.3, false));
+    }
 
     #[test]
     fn escape_cancels_even_when_focus_goes_too() {
