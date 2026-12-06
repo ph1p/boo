@@ -39,7 +39,7 @@ mod cards;
 mod dialog;
 mod header;
 mod split_stack;
-pub use cards::{card, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
+pub use cards::{card, empty_state, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{label as field_label, swatch, swatches, text_field, Dialog, Outcome, DIALOG_WIDTH, SWATCH};
 pub use header::{action, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
@@ -220,7 +220,7 @@ pub fn tree_row_with<'a>(
     let badge_w = extras.badge.map_or(0.0, |(text, _)| badge_side(ui, text) + Space::SM);
     let count = extras.actions.len();
     let actions_w = if show_actions { count as f32 * (ACTION_SIDE + Space::XXS) - Space::XXS + Space::XS } else { 0.0 };
-    let layout = RowLayout { extras, actions_w, detail: if show_actions { "" } else { detail } };
+    let layout = RowLayout { extras, actions_w, detail: if show_actions { "" } else { detail }, label_first: false };
     paint_row_ext(ui, theme, rect, depth, lead.into(), lead_color, label, &layout, selected || hovered);
     let mut action = None;
     if show_actions {
@@ -292,6 +292,24 @@ struct RowLayout<'a, 'b> {
     /// Width the action buttons take left of the badge.
     actions_w: f32,
     detail: &'b str,
+    /// The label keeps its width and the detail takes what is left, cut
+    /// with an ellipsis (a task name before its long command). Otherwise
+    /// the detail keeps its width and the label is clipped.
+    label_first: bool,
+}
+
+/// How a label-first row splits `avail` between the label and the detail,
+/// both given at their natural widths: the label first (cut only when it
+/// alone does not fit), then `gap`, then the detail in what is left. A
+/// detail narrower than [`MIN_SECONDARY`] that does not fit whole is
+/// dropped. The two never overlap: `label + gap + detail <= avail` whenever
+/// the detail shows.
+fn label_first_widths(avail: f32, label: f32, detail: f32, gap: f32) -> (f32, f32) {
+    let avail = avail.max(0.0);
+    let label = label.min(avail);
+    let rest = avail - label - gap;
+    let detail = if detail > 0.0 && rest >= MIN_SECONDARY.min(detail) { detail.min(rest) } else { 0.0 };
+    (label, detail)
 }
 
 /// Paints a row into `rect`: the highlight when `highlighted`, then lead,
@@ -311,7 +329,7 @@ fn paint_row(
     reserve: f32,
 ) {
     let extras = RowExtras::default();
-    let layout = RowLayout { extras: &extras, actions_w: reserve, detail };
+    let layout = RowLayout { extras: &extras, actions_w: reserve, detail, label_first: false };
     paint_row_ext(ui, theme, rect, depth, lead, lead_color, label, &layout, highlighted);
 }
 
@@ -363,6 +381,11 @@ fn paint_row_ext(
         right = square.left() - Space::SM;
     }
     right -= layout.actions_w;
+    let font = if extras.strong { Type::BodyStrong.font() } else { UserFont::sidebar(ui.ctx()) };
+    if layout.label_first {
+        paint_label_first(&painter, theme, x, right, center_y, label, font, layout.detail);
+        return;
+    }
     // Both texts are centred on the row centre by their own row height, so
     // the label and the detail share one visual line.
     if !layout.detail.is_empty() {
@@ -378,7 +401,6 @@ fn paint_row_ext(
         painter.galley(egui::pos2(x, center_y - galley.size().y / 2.0), galley, theme.text_secondary);
         x += w + Space::SM;
     }
-    let font = if extras.strong { Type::BodyStrong.font() } else { UserFont::sidebar(ui.ctx()) };
     let label_galley = painter.layout_no_wrap(label.to_owned(), font, theme.foreground);
     let label_size = label_galley.size();
     let clip = Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(right.max(x), rect.bottom()));
@@ -399,9 +421,43 @@ fn paint_row_ext(
     }
 }
 
+/// The label and detail of a label-first row between `x` and `right`: the
+/// label at its full width (cut with an ellipsis only when it alone does
+/// not fit), the detail right-aligned in what is left and cut with an
+/// ellipsis, so the two never overlap. See [`label_first_widths`].
+#[allow(clippy::too_many_arguments)]
+fn paint_label_first(
+    painter: &egui::Painter,
+    theme: &Theme,
+    x: f32,
+    right: f32,
+    center_y: f32,
+    label: &str,
+    font: egui::FontId,
+    detail: &str,
+) {
+    let label_nat = painter.layout_no_wrap(label.to_owned(), font.clone(), theme.foreground).size().x;
+    let detail_nat = if detail.is_empty() {
+        0.0
+    } else {
+        painter.layout_no_wrap(detail.to_owned(), Type::Caption.font(), theme.text_secondary).size().x
+    };
+    let (label_w, detail_w) = label_first_widths(right - x, label_nat, detail_nat, Space::LG);
+    let name = truncated(painter, label, font, theme.foreground, label_w);
+    painter.galley(egui::pos2(x, center_y - name.size().y / 2.0), name, theme.foreground);
+    if detail_w > 0.0 {
+        let dim = truncated(painter, detail, Type::Caption.font(), theme.text_secondary, detail_w);
+        let at = egui::pos2(right - dim.size().x, center_y - dim.size().y / 2.0);
+        painter.galley(at, dim, theme.text_secondary);
+    }
+}
+
 /// [`tree_row`] with a slot at the right for a trailing widget (a run
 /// button). `trailing` runs in a right-to-left [`Size::ICON_BUTTON`]-wide
-/// slot, centred on the row; the detail and the label stop left of it. The
+/// slot, centred on the row. The label keeps its width; the detail takes
+/// what is left left of the slot and is cut with an ellipsis, so a long
+/// detail never runs over the label. Show the full detail as the row's
+/// hover text. The
 /// widget takes its clicks before the row. The row stays highlighted while
 /// the pointer is over the trailing widget.
 #[allow(clippy::too_many_arguments)]
@@ -416,7 +472,9 @@ pub fn row_with_trailing<'a>(
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::ROW), Sense::click());
     let hovered = response.hovered() || response.contains_pointer();
-    paint_row(ui, theme, rect, 0, lead.into(), theme.muted, label, detail, selected || hovered, TRAILING_SLOT);
+    let extras = RowExtras::default();
+    let layout = RowLayout { extras: &extras, actions_w: TRAILING_SLOT, detail, label_first: true };
+    paint_row_ext(ui, theme, rect, 0, lead.into(), theme.muted, label, &layout, selected || hovered);
     let slot = egui::Rect::from_min_max(
         egui::pos2(rect.right() - Space::SM - TRAILING_SLOT, rect.top()),
         egui::pos2(rect.right() - Space::SM, rect.bottom()),
@@ -559,6 +617,63 @@ mod tests {
             .clear();
         }
         assert_eq!(seen, None);
+    }
+
+    #[test]
+    fn label_first_rows_keep_the_label_and_cut_the_detail() {
+        // Room for both: each at its natural width.
+        assert_eq!(label_first_widths(300.0, 60.0, 100.0, 12.0), (60.0, 100.0));
+        // A long command takes only what the name leaves.
+        assert_eq!(label_first_widths(200.0, 60.0, 500.0, 12.0), (60.0, 128.0));
+        // Too little room left: the detail goes, the name stays whole.
+        assert_eq!(label_first_widths(80.0, 60.0, 500.0, 12.0), (60.0, 0.0));
+        // A short detail shows whole or not at all.
+        assert_eq!(label_first_widths(85.0, 60.0, 14.0, 12.0), (60.0, 0.0));
+        assert_eq!(label_first_widths(86.0, 60.0, 14.0, 12.0), (60.0, 14.0));
+        // A name wider than the row is cut and leaves nothing.
+        assert_eq!(label_first_widths(50.0, 60.0, 30.0, 12.0), (50.0, 0.0));
+        assert_eq!(label_first_widths(-5.0, 60.0, 30.0, 12.0), (0.0, 0.0));
+        // Never an overlap, whatever the widths.
+        for avail in [0.0, 40.0, 90.0, 150.0, 260.0] {
+            for label in [0.0, 30.0, 120.0, 400.0] {
+                for detail in [0.0, 10.0, 50.0, 900.0] {
+                    let (l, d) = label_first_widths(avail, label, detail, 12.0);
+                    assert!(l <= label && d <= detail && l <= avail);
+                    assert!(d == 0.0 || l + 12.0 + d <= avail, "{avail} {label} {detail}: {l} {d}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_rows_with_long_details_draw_inside_their_rect() {
+        let ctx = egui::Context::default();
+        let theme = Theme::default();
+        let long = r#"concurrently -n api,web -c blue,magenta "pnpm dev:api" "pnpm dev:web""#;
+        for width in [90.0, 140.0, 260.0, 600.0] {
+            let mut row = Rect::NOTHING;
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                ui.allocate_ui(vec2(width, Size::ROW), |ui| {
+                    row = row_with_trailing(ui, &theme, "pnpm", "dev:all", long, false, |_| {}).rect;
+                });
+            });
+            let texts: Vec<Rect> = output
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                    _ => None,
+                })
+                .collect();
+            output.textures_delta.clear();
+            assert!(texts.len() >= 2, "lead and name draw at {width}");
+            for (i, a) in texts.iter().enumerate() {
+                assert!(a.right() <= row.right() - TRAILING_SLOT + 0.5, "text runs into the slot at {width}");
+                for b in &texts[i + 1..] {
+                    assert!(a.right() <= b.left() + 0.5 || b.right() <= a.left() + 0.5, "texts overlap at {width}");
+                }
+            }
+        }
     }
 
     #[test]
