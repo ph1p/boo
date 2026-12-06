@@ -155,7 +155,11 @@ fn session_workspace(workspace: &mut Workspace, extras: &TabExtras) -> SessionWo
         sidebar_is_visible: workspace.sidebar_state.is_visible,
         sidebar_width: workspace.sidebar_state.width,
         settings: if workspace.settings.is_empty() { None } else { serde_json::to_value(&workspace.settings).ok() },
-        extra: Map::new(),
+        extra: workspace
+            .sidebar_layout
+            .as_ref()
+            .map(|layout| Map::from_iter([(SIDEBAR_LAYOUT_KEY.to_string(), layout.to_value())]))
+            .unwrap_or_default(),
     }
 }
 
@@ -231,12 +235,17 @@ pub fn workspaces_from_window(window: &SessionWindow, options: &RestoreOptions) 
     restored
 }
 
+/// Where a workspace keeps its own sidebar layout in the session file.
+const SIDEBAR_LAYOUT_KEY: &str = "sidebarLayout";
+
 fn restore_workspace(saved: &SessionWorkspace, options: &RestoreOptions, restored: &mut Restored) -> Workspace {
     let folder = saved.folder_path.as_str();
     let mut workspace = Workspace::restored(folder, saved.id, saved.split_tree.clone(), saved.active_pane_id);
     workspace.custom_name = saved.custom_name.clone();
     workspace.color = WorkspaceColor::from_raw(&saved.color).unwrap_or(WorkspaceColor::None);
     workspace.is_pinned = saved.is_pinned;
+    workspace.sidebar_layout =
+        saved.extra.get(SIDEBAR_LAYOUT_KEY).and_then(crate::sidebar_layout::SidebarLayout::from_value);
     workspace.settings = saved
         .settings
         .as_ref()

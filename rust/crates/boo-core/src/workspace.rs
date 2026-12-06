@@ -460,6 +460,8 @@ pub struct Workspace {
     pub sidebar_state: SidebarWorkspaceState,
     /// What this workspace overrides from the global settings.
     pub settings: WorkspaceSettings,
+    /// This workspace's own sidebar column; `None` uses the global one.
+    pub sidebar_layout: Option<crate::sidebar_layout::SidebarLayout>,
     split_tree: SplitTree,
     zoomed_pane_id: Option<Id>,
     panes: HashMap<Id, Pane>,
@@ -500,6 +502,7 @@ impl Workspace {
             tmux_window_id: None,
             sidebar_state: SidebarWorkspaceState::default(),
             settings: WorkspaceSettings::default(),
+            sidebar_layout: None,
             split_tree,
             zoomed_pane_id: None,
             panes: HashMap::new(),

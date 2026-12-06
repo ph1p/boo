@@ -58,6 +58,7 @@ fn example_recipe() -> String {
                 b: Box::new(Node::Tabs(Vec::new())),
             }),
         },
+        sidebar: None,
     };
     serde_json::to_string_pretty(&recipe.to_json()).unwrap_or_default()
 }

@@ -100,6 +100,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "open_panel",
     "save_layout",
     "forget_layout",
+    "revert_layout",
     "close_pane",
     "focus_pane",
     "resize_pane",
@@ -241,6 +242,7 @@ impl Control<'_> {
             "open_panel" => self.open_panel(message),
             "save_layout" => self.save_layout(message),
             "forget_layout" => self.forget_layout(message),
+            "revert_layout" => self.revert_layout(message),
             "close_pane" => self.close_pane(message),
             "focus_pane" => self.focus_pane(message),
             "resize_pane" => self.resize_pane(message),
@@ -548,6 +550,11 @@ impl Control<'_> {
         let (workspace, launches) = match plan {
             Some(plan) => {
                 let (mut workspace, planned) = plan.workspace();
+                // A global layout's sidebar is the settings' one: the new
+                // workspace follows it instead of copying it.
+                if !recipe::layout_path(&self.state.paths.layouts_dir(), Some(&path), &home).exists() {
+                    workspace.sidebar_layout = None;
+                }
                 // Keep the folder as given, like a workspace without a layout.
                 workspace.folder_path = path;
                 (workspace, crate::tasks::launches(planned, self.frontend.shell_syntax()))
@@ -575,23 +582,54 @@ impl Control<'_> {
         let (index, _) = self.target_pane(message)?;
         let home = self.home();
         let directory = self.state.paths.layouts_dir();
-        let path = recipe::Recipe::save_layout(self.workspace(index), global, &directory, &home)
+        // The column the workspace shows becomes part of the saved layout:
+        // its own for a workspace save, the global one for a global save.
+        let sidebar =
+            self.workspace(index).sidebar_layout.clone().unwrap_or_else(|| self.state.settings.sidebar_layout());
+        let path = recipe::Recipe::save_layout(self.workspace(index), Some(sidebar.clone()), global, &directory, &home)
             .map_err(|error| fail(format!("could not save the layout: {error}")))?;
+        if global {
+            self.state.settings.set_sidebar_layout(&sidebar);
+        } else {
+            self.workspace_mut(index).sidebar_layout = Some(sidebar);
+        }
         let mut reply = ok_reply();
         reply.insert("path".into(), json!(path));
         Ok(reply)
     }
 
-    /// `forget_layout`: new workspaces in this folder (or, with `scope:
-    /// "global"`, everywhere) open plain again.
+    /// `forget_layout`: new workspaces in this folder (or, with `global:
+    /// true`, everywhere) open plain again. Forgetting the folder's layout
+    /// also hands its sidebar back to the global one.
     fn forget_layout(&mut self, message: &Message) -> Reply {
         let global = message.bool("global").unwrap_or(false);
         let (index, _) = self.target_pane(message)?;
         let folder = (!global).then(|| self.workspace(index).folder_path.clone());
         let forgot = recipe::forget_layout(&self.state.paths.layouts_dir(), folder.as_deref(), &self.home());
+        if !global {
+            self.workspace_mut(index).sidebar_layout = None;
+        }
         let mut reply = ok_reply();
         reply.insert("forgot".into(), json!(forgot));
         Ok(reply)
+    }
+
+    /// `revert_layout`: drops unsaved sidebar changes. The workspace takes
+    /// its folder's saved column (or follows the global one), and the global
+    /// column goes back to the saved default layout's.
+    fn revert_layout(&mut self, message: &Message) -> Reply {
+        let (index, _) = self.target_pane(message)?;
+        let home = self.home();
+        let directory = self.state.paths.layouts_dir();
+        let saved = |folder: Option<&str>| {
+            recipe::load(&recipe::layout_path(&directory, folder, &home).to_string_lossy()).ok().and_then(|r| r.sidebar)
+        };
+        let folder = self.workspace(index).folder_path.clone();
+        let own = saved(Some(&folder));
+        let global = saved(None).unwrap_or_default();
+        self.workspace_mut(index).sidebar_layout = own;
+        self.state.settings.set_sidebar_layout(&global);
+        Ok(ok_reply())
     }
 
     fn new_window(&mut self) -> Reply {

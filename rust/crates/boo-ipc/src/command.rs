@@ -46,6 +46,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
     "open_panel",
     "save_layout",
     "forget_layout",
+    "revert_layout",
     "close_pane",
     "focus_pane",
     "resize_pane",

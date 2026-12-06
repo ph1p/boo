@@ -464,6 +464,7 @@ pub mod keys {
     pub const WELCOME_SHOWN: &str = "welcomeShown";
     pub const ACTIVE_SIDEBAR_TAB: &str = "activeSidebarTab";
     pub const STATUS_BAR_LAYOUT: &str = "statusBarLayout";
+    pub const SIDEBAR_LAYOUT: &str = "sidebarLayout";
 }
 
 /// Keys mirrored to the sync folder. Left out: machine paths, per-machine
@@ -859,6 +860,7 @@ impl<S: SettingsStore> AppSettings<S> {
         match key {
             keys::AUTO_THEME => Some(Value::Bool(self.auto_theme())),
             keys::STATUS_BAR_LAYOUT => Some(self.status_bar_layout().to_value()),
+            keys::SIDEBAR_LAYOUT => Some(self.sidebar_layout().to_value()),
             _ => self.object(key),
         }
     }
@@ -1575,6 +1577,18 @@ impl<S: SettingsStore> AppSettings<S> {
         self.object(keys::STATUS_BAR_LAYOUT)
             .and_then(|value| Layout::from_value(&value))
             .unwrap_or_else(|| self.legacy_status_bar_layout())
+    }
+
+    /// The global sidebar column (`sidebarLayout`): the switcher, the main
+    /// panel and the islands kept open. A workspace may override it.
+    pub fn sidebar_layout(&self) -> crate::sidebar_layout::SidebarLayout {
+        self.object(keys::SIDEBAR_LAYOUT)
+            .and_then(|value| crate::sidebar_layout::SidebarLayout::from_value(&value))
+            .unwrap_or_default()
+    }
+
+    pub fn set_sidebar_layout(&mut self, layout: &crate::sidebar_layout::SidebarLayout) {
+        self.put(keys::SIDEBAR_LAYOUT, layout.to_value());
     }
 
     pub fn set_status_bar_layout(&mut self, layout: &Layout) {
@@ -2311,6 +2325,9 @@ impl<S: SettingsStore> AppSettings<S> {
         ];
         if self.has(keys::STATUS_BAR_LAYOUT) {
             dict.push((keys::STATUS_BAR_LAYOUT, self.status_bar_layout().to_value()));
+        }
+        if self.has(keys::SIDEBAR_LAYOUT) {
+            dict.push((keys::SIDEBAR_LAYOUT, self.sidebar_layout().to_value()));
         }
         if let Some(approved) = self.ssh_control_master_approved() {
             dict.push((keys::SSH_CONTROL_MASTER_APPROVED, b(approved)));

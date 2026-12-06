@@ -20,6 +20,7 @@ pub mod rules;
 pub mod session;
 pub mod session_convert;
 pub mod settings;
+pub mod sidebar_layout;
 pub mod split_tree;
 pub mod status_layout;
 pub mod sync;

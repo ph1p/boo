@@ -20,6 +20,7 @@ use serde_json::{Map, Value};
 use crate::content::{ContentState, ContentType, PluginViewContentState};
 use crate::pane::{Pane, Tab as PaneTab, TabState};
 use crate::path::{expanding_tilde, standardizing};
+use crate::sidebar_layout::SidebarLayout;
 use crate::workspace::Workspace;
 use crate::worktree::abbreviate;
 use crate::{Id, SplitDirection, SplitTree};
@@ -29,6 +30,9 @@ pub struct Recipe {
     pub name: Option<String>,
     pub folder: String,
     pub layout: Node,
+    /// The sidebar column (switcher, islands, sizes); `None` keeps the
+    /// global one.
+    pub sidebar: Option<SidebarLayout>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +171,8 @@ impl Recipe {
         let name = optional_string(root, "name", &[])?;
         let folder = string(required(root, "folder", &[])?, &[], "folder")?;
         let layout = Node::decode(required(root, "layout", &[])?, &["layout".to_string()])?;
-        Ok(Recipe { name, folder, layout })
+        let sidebar = root.get("sidebar").and_then(SidebarLayout::from_value);
+        Ok(Recipe { name, folder, layout, sidebar })
     }
 }
 
@@ -259,6 +264,8 @@ pub struct RecipePlan {
     pub panes: HashMap<Id, Vec<PlanTab>>,
     /// The first leaf, which gets focus.
     pub first_pane: Id,
+    /// The workspace's own sidebar column, if the recipe has one.
+    pub sidebar: Option<SidebarLayout>,
 }
 
 impl Recipe {
@@ -278,7 +285,13 @@ impl Recipe {
         let mut panes = HashMap::new();
         let mut first = None;
         let tree = build(&self.layout, &folder, home, &mut panes, &mut first);
-        Ok(RecipePlan { folder, tree, panes, first_pane: first.expect("a layout has at least one leaf") })
+        Ok(RecipePlan {
+            folder,
+            tree,
+            panes,
+            first_pane: first.expect("a layout has at least one leaf"),
+            sidebar: self.sidebar.clone(),
+        })
     }
 }
 
@@ -328,6 +341,7 @@ impl RecipePlan {
     /// caller to start.
     pub fn workspace(&self) -> (Workspace, Vec<(Id, Id, PlanTab)>) {
         let mut workspace = Workspace::restored(self.folder.clone(), Id::new(), self.tree.clone(), self.first_pane);
+        workspace.sidebar_layout = self.sidebar.clone();
         let mut launches = Vec::new();
         for id in self.tree.leaf_ids() {
             let mut pane = Pane::new(id);
@@ -505,6 +519,7 @@ impl Recipe {
             name,
             folder: abbreviate(&ws.folder_path, Some(home)),
             layout: node(ws, ws.split_tree(), home, last_commands),
+            sidebar: ws.sidebar_layout.clone(),
         }
     }
 
@@ -516,6 +531,9 @@ impl Recipe {
         root.insert("layout".into(), self.layout.to_json());
         if let Some(name) = &self.name {
             root.insert("name".into(), Value::String(name.clone()));
+        }
+        if let Some(sidebar) = &self.sidebar {
+            root.insert("sidebar".into(), sidebar.to_value());
         }
         Value::Object(root)
     }
@@ -559,8 +577,17 @@ pub fn saved_layout(directory: &Path, folder: &str, home: &str) -> Option<Recipe
 impl Recipe {
     /// Saves `ws`'s layout for its folder, or as the default with
     /// `global`. The default keeps no folders, so it fits any workspace.
-    pub fn save_layout(ws: &Workspace, global: bool, directory: &Path, home: &str) -> std::io::Result<String> {
+    /// `sidebar` is the column the workspace shows (its own, or the global
+    /// one); it is saved with the layout.
+    pub fn save_layout(
+        ws: &Workspace,
+        sidebar: Option<SidebarLayout>,
+        global: bool,
+        directory: &Path,
+        home: &str,
+    ) -> std::io::Result<String> {
         let mut recipe = Recipe::from_workspace(ws, None, home, &HashMap::new());
+        recipe.sidebar = sidebar.or(recipe.sidebar);
         if global {
             recipe.folder = "~".into();
             recipe.layout.clear_folders();
@@ -729,6 +756,7 @@ mod tests {
                     Tab { env: Some(vec![("A".into(), "1".into())]), ..Tab::default() },
                 ])),
             },
+            sidebar: None,
         };
         let plan = recipe.plan("/home").unwrap();
         let SplitTree::Split { direction, first, second, ratio } = &plan.tree else { panic!("split") };
@@ -827,17 +855,25 @@ mod tests {
 
         let layouts = dir.join("layouts");
         assert!(saved_layout(&layouts, &folder, "/h").is_none(), "nothing saved yet");
-        Recipe::save_layout(&ws, true, &layouts, "/h").unwrap();
+        let mut global = SidebarLayout::default();
+        global.insert("tasks", None);
+        Recipe::save_layout(&ws, Some(global.clone()), true, &layouts, "/h").unwrap();
         let default = saved_layout(&layouts, &folder, "/h").expect("the default applies");
-        Recipe::save_layout(&ws, false, &layouts, "/h").unwrap();
+        assert_eq!(default.sidebar.as_ref(), Some(&global), "the sidebar saves with the layout");
+        let mut own_sidebar = SidebarLayout::default();
+        own_sidebar.insert("git/branches", Some(0));
+        ws.sidebar_layout = Some(own_sidebar.clone());
+        Recipe::save_layout(&ws, None, false, &layouts, "/h").unwrap();
         let own = saved_layout(&layouts, &folder, "/h").expect("the folder's own wins");
         assert_eq!(own.layout, default.layout, "a folder-less default has no cwd to differ in");
+        assert_eq!(own.sidebar.as_ref(), Some(&own_sidebar));
         assert!(layout_path(&layouts, Some(&folder), "/h").exists());
 
         let (built, launches) = own.plan_at(&folder, "/h").unwrap().workspace();
         assert!(launches.is_empty());
         let panes: Vec<&Pane> = built.split_tree().leaf_ids().iter().filter_map(|id| built.pane(*id)).collect();
         assert_eq!(panes.len(), 2);
+        assert_eq!(built.sidebar_layout.as_ref(), Some(&own_sidebar), "the plan carries the sidebar");
         assert_eq!(panes[0].tabs()[0].content_type(), ContentType::Terminal);
         let ContentState::PluginView(island) = &panes[1].tabs()[0].state.content_state else { panic!("an island") };
         assert_eq!(
@@ -855,7 +891,8 @@ mod tests {
     #[test]
     fn save_writes_the_file() {
         let dir = std::env::temp_dir().join(format!("boo-recipe-save-{}", Id::new()));
-        let recipe = Recipe { name: Some("w".into()), folder: "/w".into(), layout: Node::Tabs(Vec::new()) };
+        let recipe =
+            Recipe { name: Some("w".into()), folder: "/w".into(), layout: Node::Tabs(Vec::new()), sidebar: None };
         let path = recipe.save("w", &dir).unwrap();
         assert!(path.ends_with("w.json"));
         assert_eq!(load(&path).unwrap(), recipe);

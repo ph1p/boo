@@ -823,3 +823,39 @@ fn saved_layouts_shape_new_workspaces() {
     assert_eq!(app.control("forget_layout", json!({"global": true})).bool("forgot"), Some(false));
     assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(false));
 }
+
+#[test]
+fn saved_layouts_keep_the_sidebar_and_revert_to_it() {
+    use boo_core::sidebar_layout::SidebarLayout;
+    let app = App::fixture();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    app.control("new_workspace", json!({"path": folder}));
+    let column = |ids: &[&str]| {
+        let mut layout = SidebarLayout::default();
+        for id in ids {
+            layout.insert(id, None);
+        }
+        layout
+    };
+    let global = || app.handler.with_state(|state| state.settings.sidebar_layout());
+    let own = || app.handler.with_state(|state| state.active_workspace_mut().and_then(|ws| ws.sidebar_layout.clone()));
+
+    app.handler.with_state(|state| state.settings.set_sidebar_layout(&column(&["tasks"])));
+    app.control("save_layout", json!({"global": true}));
+    app.handler.with_state(|state| state.settings.set_sidebar_layout(&column(&["git"])));
+    assert_eq!(own(), None, "a workspace follows the global column");
+    app.control("revert_layout", json!({}));
+    assert_eq!(global(), column(&["tasks"]), "revert restores the saved column");
+
+    app.control("save_layout", json!({}));
+    assert_eq!(own(), Some(column(&["tasks"])), "a folder save gives the workspace its own column");
+    app.handler.with_state(|state| state.active_workspace_mut().unwrap().sidebar_layout = Some(column(&["agents"])));
+    app.control("revert_layout", json!({}));
+    assert_eq!(own(), Some(column(&["tasks"])));
+    app.control("new_workspace", json!({"path": folder}));
+    assert_eq!(own(), Some(column(&["tasks"])), "a new workspace in the folder gets its column");
+
+    app.control("forget_layout", json!({}));
+    assert_eq!(own(), None, "forgetting hands the workspace back to the global column");
+    app.control("forget_layout", json!({"global": true}));
+}

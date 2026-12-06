@@ -1,0 +1,103 @@
+use super::*;
+use serde_json::json;
+
+fn stack(layout: &SidebarLayout) -> Vec<&str> {
+    layout.stack.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn the_default_is_the_panel_over_the_switcher() {
+    let layout = SidebarLayout::default();
+    assert_eq!(stack(&layout), [MAIN, SWITCHER]);
+    assert_eq!(layout.islands().count(), 0);
+}
+
+#[test]
+fn a_new_island_lands_under_the_main_group() {
+    let mut layout = SidebarLayout::default();
+    assert!(layout.insert("tasks", None));
+    assert_eq!(stack(&layout), [MAIN, SWITCHER, "tasks"]);
+    // With the switcher on top, the island goes right under the panel.
+    let mut layout = SidebarLayout { stack: vec![SWITCHER.into(), MAIN.into()], ..SidebarLayout::default() };
+    layout.insert("git/branches", None);
+    assert_eq!(stack(&layout), [SWITCHER, MAIN, "git/branches"]);
+}
+
+#[test]
+fn islands_can_sit_between_the_switcher_and_the_panel() {
+    let mut layout = SidebarLayout { stack: vec![SWITCHER.into(), MAIN.into()], ..SidebarLayout::default() };
+    layout.insert("agents/inbox", Some(1));
+    assert_eq!(stack(&layout), [SWITCHER, "agents/inbox", MAIN]);
+    // Moving down counts the slot from before the move.
+    layout.insert("agents/inbox", Some(3));
+    assert_eq!(stack(&layout), [SWITCHER, MAIN, "agents/inbox"]);
+    assert!(!layout.insert("agents/inbox", Some(3)), "already there");
+}
+
+#[test]
+fn removing_keeps_the_fixed_entries() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("git", None);
+    layout.set_height("git", 300.0);
+    assert!(layout.is_pinned("git"));
+    assert!(layout.remove("git"));
+    assert!(!layout.is_pinned("git"));
+    assert!(layout.heights.is_empty());
+    assert!(!layout.remove(MAIN));
+    assert!(!layout.remove(SWITCHER));
+}
+
+#[test]
+fn stored_values_normalize() {
+    let layout = SidebarLayout::from_value(&json!({"stack": ["git", "git", ""], "heights": {"gone": 10}})).unwrap();
+    assert_eq!(stack(&layout), [MAIN, SWITCHER, "git"]);
+    assert!(layout.heights.is_empty());
+    let back = SidebarLayout::from_value(&layout.to_value()).unwrap();
+    assert_eq!(back, layout);
+    assert_eq!(SidebarLayout::from_value(&json!({"switcher": "toolbar"})).unwrap().switcher, SwitcherPlace::Toolbar);
+}
+
+#[test]
+fn the_switcher_leaves_the_column_on_a_side_or_the_toolbar() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("tasks", None);
+    layout.place_switcher(SwitcherPlace::Left, None);
+    assert_eq!(layout.column().collect::<Vec<_>>(), [MAIN, "tasks"]);
+    layout.place_switcher(SwitcherPlace::Stack, Some(0));
+    assert_eq!(layout.column().collect::<Vec<_>>(), [SWITCHER, MAIN, "tasks"]);
+    // Off the stack, a new island goes right under the panel.
+    layout.place_switcher(SwitcherPlace::Toolbar, None);
+    assert_eq!(layout.default_slot(), 2);
+}
+
+#[test]
+fn ids_name_their_plugin() {
+    assert_eq!(plugin_of("git/branches"), "git");
+    assert_eq!(plugin_of("git"), "git");
+    assert_eq!(island_id("git", ""), "git");
+    assert_eq!(island_id("git", "log"), "git/log");
+}
+
+#[test]
+fn heights_give_the_main_panel_the_rest() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("tasks", None);
+    layout.set_height("tasks", 200.0);
+    let entries = [MAIN, SWITCHER, "tasks"];
+    let h = heights(&layout, &entries, 800.0, 36.0, 8.0);
+    assert_eq!(h, vec![800.0 - 16.0 - 36.0 - 200.0, 36.0, 200.0]);
+    // Too tall: the islands shrink, the panel keeps a third.
+    layout.set_height("tasks", 2000.0);
+    let h = heights(&layout, &entries, 800.0, 36.0, 8.0);
+    assert!((h[0] - (800.0 - 16.0) / 3.0).abs() < 0.01, "{h:?}");
+    assert!((h.iter().sum::<f64>() + 16.0 - 800.0).abs() < 0.01);
+}
+
+#[test]
+fn without_the_main_panel_the_last_island_fills() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("git", None);
+    layout.insert("tasks", None);
+    let h = heights(&layout, &["git", "tasks"], 600.0, 36.0, 8.0);
+    assert_eq!(h, vec![DEFAULT_HEIGHT, 600.0 - 8.0 - DEFAULT_HEIGHT]);
+}
