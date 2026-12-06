@@ -7,8 +7,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use boo_plugin::egui::{self, vec2, Rect};
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::serde_json::Value;
-use boo_plugin::style::{Button, ButtonSize, Radius, Select, Size, Space, Type};
+use boo_plugin::style::{
+    chevron_box, paint_chevron_box, Button, ButtonSize, Radius, Select, Size, Slider, Space, Type,
+};
 use boo_plugin::{
     Command, FieldKind, FilePick, Host, Manifest, NativeFrame, NativeWindow, PluginContext, SettingField, Theme,
     ThemePreview, Window,
@@ -317,8 +320,15 @@ impl SettingsWindow {
                 Kind::Int { min, max, .. } => {
                     let mut v = value.as_i64().unwrap_or_default();
                     let response = if field.slider {
-                        ui.spacing_mut().slider_width = (width - SLIDER_VALUE).max(60.0);
-                        ui.add(egui::Slider::new(&mut v, min..=max).suffix(unit_suffix(field.unit)))
+                        let mut f = v as f64;
+                        let suffix = unit_suffix(field.unit);
+                        let slider = Slider::new(&mut f, min as f64..=max as f64)
+                            .step(1.0)
+                            .width(width)
+                            .format(|v| format!("{v:.0}{suffix}"));
+                        let response = ui.add(slider);
+                        v = f.round() as i64;
+                        response
                     } else {
                         ui.add(egui::DragValue::new(&mut v).range(min..=max).suffix(unit_suffix(field.unit)))
                     };
@@ -330,14 +340,16 @@ impl SettingsWindow {
                     let mut v = value.as_f64().unwrap_or_default();
                     let percent = field.unit == "%" && max <= 1.0;
                     let response = if field.slider {
-                        ui.spacing_mut().slider_width = (width - SLIDER_VALUE).max(60.0);
-                        let mut slider =
-                            egui::Slider::new(&mut v, min..=max).max_decimals(if max <= 1.0 { 2 } else { 1 });
-                        slider = if percent {
-                            slider.custom_formatter(format_percent).custom_parser(parse_percent)
-                        } else {
-                            slider.suffix(unit_suffix(field.unit))
-                        };
+                        let fine = max <= 1.0;
+                        let suffix = unit_suffix(field.unit);
+                        let slider = Slider::new(&mut v, min..=max)
+                            .step(if fine { 0.01 } else { 0.5 })
+                            .width(width)
+                            .format(|v| match (percent, fine) {
+                                (true, _) => format_percent(v, 0..=0),
+                                (false, true) => format!("{v:.2}{suffix}"),
+                                (false, false) => format!("{v:.1}{suffix}"),
+                            });
                         ui.add(slider)
                     } else {
                         let speed = if max <= 1.0 { 0.01 } else { 0.25 };
@@ -492,6 +504,22 @@ impl SettingsWindow {
                 new = Some(Value::from(text));
             }
             let field = ui.min_rect();
+            // The combo box button: every installed family in a native menu.
+            let button = chevron_box(field);
+            let menu_id = state_id.with("menu");
+            let response = ui.interact(button, menu_id, egui::Sense::click());
+            paint_chevron_box(ui.painter(), button, theme, !self.fonts.is_empty());
+            if response.clicked() && !self.fonts.is_empty() {
+                let mut menu = ActionMenu::new();
+                for (i, name) in self.fonts.iter().enumerate() {
+                    menu.add(MenuItem::new("", name.clone()).checked(*name == query), i);
+                }
+                menu.show_for(ui.ctx(), menu_id, &response);
+                state.dismissed = true;
+            }
+            if let Some(i) = ActionMenu::<usize>::take(ui.ctx(), menu_id) {
+                picked = self.fonts.get(i).cloned();
+            }
             if suggestions.is_empty() || state.dismissed {
                 return;
             }
@@ -772,8 +800,6 @@ impl SettingsWindow {
     }
 }
 
-/// The room a slider leaves for its value box.
-const SLIDER_VALUE: f32 = 72.0;
 /// The width of a Browse button, with its gap.
 const BROWSE_WIDTH: f32 = 76.0;
 

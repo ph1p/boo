@@ -43,12 +43,14 @@
 mod button;
 mod icon;
 mod select;
+mod slider;
 
 pub use button::{
     on_color, segment_width, Button, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Segmented, Switch,
 };
 pub use icon::{paint_icon, paint_icon_rotated, Icon, IconSize, UiExt};
-pub use select::Select;
+pub use select::{chevron_box, paint_chevron_box, Select};
+pub use slider::Slider;
 
 use std::sync::Arc;
 
@@ -348,6 +350,9 @@ impl Motion {
     pub const SIDEBAR: f32 = 0.18;
     /// A disclosure chevron turning.
     pub const CHEVRON: f32 = 0.12;
+    /// A group of workspaces folding or unfolding: its members shrink or
+    /// grow in place, so a fold shows where they went (ease-out).
+    pub const FOLD: f32 = 0.2;
     /// Dragged-past items sliding apart, or back on a cancel (ease-out).
     pub const SLIDE: f32 = 0.15;
     /// A control's hover fill fading in or out.

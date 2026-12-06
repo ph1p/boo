@@ -11,7 +11,7 @@
 //! if ui.add(Select::new("size", &mut size).option(InterfaceSize::Small, "Small")).changed() {}
 //! ```
 
-use egui::{pos2, vec2, Color32, IdSalt, Response, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo};
+use egui::{pos2, vec2, Color32, IdSalt, Rect, Response, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo};
 
 use super::{
     paint_icon, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Icon, IconSize, Motion, Radius, Size, Space, Type,
@@ -21,6 +21,8 @@ use crate::theme::Theme;
 
 /// The chevrons' side, and their overlap when stacked.
 const CHEVRON: f32 = 9.0;
+/// The accent box the chevrons sit in, as on an NSPopUpButton.
+const BOX: f32 = CHEVRON + 2.0 * Space::XS - 1.0;
 
 /// A pop-up button over `T`; `changed()` on a pick. Shows `placeholder`
 /// when the current value is none of the options.
@@ -125,7 +127,7 @@ impl<'a, T: PartialEq + Clone + Send + Sync + 'static> Select<'a, T> {
 
     /// The width for a widest label of `label` points.
     pub fn desired_width(&self, label: f32) -> f32 {
-        self.width.unwrap_or(label + 2.0 * self.size.padding() + Space::SM + CHEVRON)
+        self.width.unwrap_or(label + self.size.padding() + Space::SM + BOX + Space::XXS)
     }
 }
 
@@ -236,22 +238,42 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> Widget for Select<'_, T> {
                 (_, None) => theme.text_secondary,
             };
             let galley = painter.layout_no_wrap(self.label().to_string(), font, text_color);
-            let text_rect = rect.with_max_x(rect.right() - pad - CHEVRON - Space::SM);
+            let chevrons = chevron_box(rect);
+            let text_rect = rect.with_max_x(chevrons.left() - Space::SM);
             painter.with_clip_rect(text_rect).galley(
                 pos2(rect.left() + pad, mid - galley.size().y / 2.0),
                 galley,
                 text_color,
             );
-            let x = rect.right() - pad - CHEVRON / 2.0;
-            let chevron = if enabled { theme.text_secondary } else { theme.text_tertiary };
-            paint_icon(&painter, pos2(x, mid - CHEVRON * 0.3), Icon::ChevronUp, CHEVRON, chevron);
-            paint_icon(&painter, pos2(x, mid + CHEVRON * 0.3), Icon::ChevronDown, CHEVRON, chevron);
+            paint_chevron_box(&painter, chevrons, &theme, enabled);
             if response.has_focus() {
                 painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(2.0, theme.focus_ring), StrokeKind::Outside);
             }
         }
         response
     }
+}
+
+/// Where a pop-up button's chevron box sits in a control of `rect`: its
+/// right end, inset a little. A combo box puts its menu button there too.
+pub fn chevron_box(rect: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(rect.right() - Space::XXS - BOX, rect.top() + Space::XXS),
+        pos2(rect.right() - Space::XXS, rect.bottom() - Space::XXS),
+    )
+}
+
+/// Paints the up/down chevrons in `rect`, on an accent box while `enabled`.
+pub fn paint_chevron_box(painter: &egui::Painter, rect: Rect, theme: &Theme, enabled: bool) {
+    let chevron = if enabled {
+        painter.rect_filled(rect, (Radius::CONTROL - Space::XXS).max(1.0), theme.accent);
+        super::on_color(theme.accent, theme)
+    } else {
+        theme.text_tertiary
+    };
+    let c = rect.center();
+    paint_icon(painter, pos2(c.x, c.y - CHEVRON * 0.3), Icon::ChevronUp, CHEVRON, chevron);
+    paint_icon(painter, pos2(c.x, c.y + CHEVRON * 0.3), Icon::ChevronDown, CHEVRON, chevron);
 }
 
 #[cfg(test)]
