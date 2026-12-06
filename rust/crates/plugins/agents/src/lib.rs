@@ -64,7 +64,7 @@ impl AgentsPlugin {
 
 impl Plugin for AgentsPlugin {
     fn manifest(&self) -> Manifest {
-        Manifest::new(ID, "Agents", "cpu")
+        Manifest::new(ID, "Agents", "bot")
             .description("Agent inbox, task review, timelines and an overview of every agent")
     }
 

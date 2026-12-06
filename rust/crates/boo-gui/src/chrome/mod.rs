@@ -61,8 +61,6 @@ pub mod workspace_rail;
 pub mod workspace_row;
 pub mod workspace_section;
 
-#[cfg(feature = "sidebar-agents")]
-pub mod agents_panel;
 #[cfg(feature = "find-bar")]
 pub mod find_bar;
 #[cfg(feature = "tab-drag")]

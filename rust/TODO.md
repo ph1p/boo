@@ -215,8 +215,9 @@ agent's branch for you; Rex has no worktrees at all. Lead with that.
 - [x] Review Send: measured width, same-frame enabled state.
 - [x] `cargo gui -- --socket ~/.boo/boo-dev.sock` (`.cargo/config.toml`).
 - [x] Agents plugin sidebar tab: crew, start agent, worktrees, config;
-      running-agent title and status item. Built-in list is now
-      `agents.list` ("Workspace Agents"), always in the strip.
+      running-agent title and status item. It is the one agents panel
+      (robot icon); the built-in `agents.list` is retired and saved
+      layouts move to `agents` (`AppSettings::retire_sidebar_panel`).
 - [x] Sidebar docked between columns: left edge drags the split divider
       1:1 (`Hole::drag_x`); the right edge follows the pointer 1:1 and the
       left column stays put: `dock::EdgeDrag` re-ratios the split tree

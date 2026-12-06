@@ -32,23 +32,16 @@ pub trait SidebarPanel {
     fn show(&mut self, ui: &mut egui::Ui, rect: egui::Rect, cx: &Cx) -> Vec<ChromeAction>;
 }
 
-/// The app's own panels, in strip order.
-#[allow(clippy::vec_init_then_push)]
+/// The app's own panels, in strip order. None today: the agents list is
+/// the Agents plugin's panel ([`AGENTS_PANEL`]).
 pub fn standard_panels() -> Vec<Box<dyn SidebarPanel>> {
-    #[allow(unused_mut)]
-    let mut panels: Vec<Box<dyn SidebarPanel>> = Vec::new();
-    #[cfg(feature = "sidebar-agents")]
-    panels.push(Box::new(super::agents_panel::AgentsPanel::default()));
-    panels
+    Vec::new()
 }
 
-/// The built-in panel that lists the shown workspace's agents. Its id is not
-/// the Agents plugin's (`"agents"`, the inbox and orchestrator tab): both sit in
-/// the strip, which tells tabs apart by id. The plugin tab is the cross-window
-/// inbox; this one is the quick per-workspace list. Always in the strip, so it
-/// is reachable before any agent reports (an agent reports only through the
-/// Claude hook or OSC 7501; see the empty state's hint).
-pub const AGENTS_PANEL: &str = "agents.list";
+/// The Agents plugin's sidebar panel (robot icon): every agent, its state
+/// and project. The sidebar never opens on it by itself, so an agent starting
+/// does not take the sidebar over.
+pub const AGENTS_PANEL: &str = boo_core::settings::AGENTS_PLUGIN_ID;
 
 /// What a collapsed sidebar leaves on its edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
