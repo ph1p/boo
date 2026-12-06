@@ -126,8 +126,9 @@ the quick switcher.
 
 - **Anatomy**, left to right:
   1. Pinned pills.
-  2. The four most recent loose workspaces (`RECENTS`), newest first.
-  3. One tray per group.
+  2. The top level, in the list's order: loose workspaces and group trays
+     interleave freely (workspace, group, group, workspace). Only the four
+     most recent loose workspaces (`RECENTS`) show, each at its own place.
   4. "N more", which opens the overflow popover.
   5. On the right end: the jump button (search icon plus a `⌘P` chip) and "+".
 - **Pill**: 28 (`control`) high with a 6 left and 10 right pad. A 16 status
@@ -174,9 +175,18 @@ the quick switcher.
   Each newcomer starts `90 + 30·i` ms after the switch. The active fill fades
   over 100 ms and a group chevron turns over 120 ms. With Reduce Motion,
   every change jumps.
-- **Drag**: pills and trays reorder by drag. A ghost follows the pointer,
-  and a 20 high accent drop line marks the slot. Drop targets get a 15%
-  accent wash.
+- **Drag**: pills and group heads drag; a head carries its whole group. A
+  ghost follows the pointer and the origin keeps a hollow slot.
+  - A 20 high accent drop line marks an insertion between items.
+  - A drop on a group head, or between two of its members, joins the group:
+    its tray gets a 15% accent wash with a `focus_border` ring. A drop at a
+    tray's outer edge stays outside the group.
+  - A drop on the middle half of a pill stacks onto it, shown as a ring.
+  - A dragged group lands only between top-level items.
+- **Rename**: a double click on a pill or a group head swaps the name for a
+  text field. Return or a click outside commits, Escape cancels, and a
+  blank or unchanged name changes nothing. The sidebar and the rail do the
+  same; the rail's field floats beside it on a `floating` card.
 - **Shortcuts**: ⌘1–⌘9 follow the strip's visible order (`strip_target`,
   `strip_digit`), so the digit always matches what is on screen.
 - **Quick switcher** (⌘P), in search mode, puts workspaces into sections in
@@ -191,6 +201,11 @@ the quick switcher.
 - **Sidebar and rail**: the sidebar row draws the same status glyph, with
   its branch in `MonoCaption` / `text_faint`. A rail tile shows a corner
   badge dot ringed in `window` when its status badges.
+- **Rail groups**: the rail keeps the same top-level order. A group is a
+  tray, tinted with the group colour at 15% (or `hover`), behind a folder
+  tile and its members. A collapsed group shows only its active member, and
+  its folder badges for the members it hides. Drag and drop follow the
+  strip, with a horizontal drop line.
 
 ## Settings patterns
 

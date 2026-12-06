@@ -144,8 +144,8 @@ pub struct Sidebar {
     showing: bool,
     /// The workspace section at the top (`workspacesSlot = sidebar`).
     section: WorkspaceSection,
-    /// The collapsed rail's scroll offset.
-    rail_scroll: f32,
+    /// The collapsed rail: its scroll and an open rename.
+    rail: super::workspace_rail::Rail,
     /// The open/close animation is running.
     animating: bool,
     /// Docked between pane columns: the resize handle is on the right.
@@ -179,7 +179,7 @@ impl Sidebar {
             hiding: false,
             showing: false,
             section: WorkspaceSection::default(),
-            rail_scroll: 0.0,
+            rail: Default::default(),
             animating: false,
             between: false,
             moving: None,
@@ -311,7 +311,7 @@ impl Part for Sidebar {
     }
 
     fn keyboard(&self, _cx: &Cx) -> Keyboard {
-        if self.section.renaming() {
+        if self.section.renaming() || self.rail.renaming() {
             Keyboard::Exclusive
         } else {
             Keyboard::None
@@ -323,7 +323,7 @@ impl Part for Sidebar {
         // Collapsed (or on its way) to the rail: the workspace tiles. A
         // double click on the rail, or a drag of its edge, opens it again.
         if self.collapsed == Collapsed::Rail && rect.width() < Size::SIDEBAR_SNAP {
-            let reopen = super::workspace_rail::draw(ui, rect, cx, &mut self.rail_scroll, &mut actions);
+            let reopen = super::workspace_rail::draw(ui, rect, cx, &mut self.rail, &mut actions);
             if reopen && !cx.model.sidebar_visible {
                 actions.push(ChromeAction::Run(Action::ToggleSidebar));
             }

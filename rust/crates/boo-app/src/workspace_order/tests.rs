@@ -183,3 +183,56 @@ fn ranges_cover_each_run() {
     assert_eq!(ranges[0].1, 0..2);
     assert_eq!(ranges[1].1, 3..4);
 }
+
+#[test]
+fn a_loose_workspace_lands_between_two_groups_and_stays_loose() {
+    // a1 a2 b1 b2 x: drop x between the groups (index 2 is group A's end).
+    let mut w = window(&["a1", "a2", "b1", "b2", "x"]);
+    let mut list = vec![group(&w, "A", &["a1", "a2"]), group(&w, "B", &["b1", "b2"])];
+    assert!(reorder(&mut w, &mut list, 4, 2));
+    assert_eq!(names(&w), ["a1", "a2", "x", "b1", "b2"]);
+    assert_eq!(group_of(&w, &list, "x"), None);
+    assert!(!cluster(&mut w, &list), "the interleaved order is already valid");
+}
+
+#[test]
+fn a_member_dragged_between_two_groups_leaves_its_own() {
+    let mut w = window(&["a1", "a2", "b1", "b2", "c1", "c2"]);
+    let mut list = vec![group(&w, "A", &["a1", "a2"]), group(&w, "B", &["b1", "b2"]), group(&w, "C", &["c1", "c2"])];
+    // c2 between A and B.
+    assert!(reorder(&mut w, &mut list, 5, 2));
+    assert_eq!(names(&w), ["a1", "a2", "c2", "b1", "b2", "c1"]);
+    assert_eq!(group_of(&w, &list, "c2"), None);
+}
+
+#[test]
+fn a_group_moves_between_two_loose_workspaces() {
+    let mut w = window(&["p*", "x", "y", "g1", "g2"]);
+    w.active_workspace = Some(3);
+    let list = vec![group(&w, "G", &["g1", "g2"])];
+    assert!(move_group(&mut w, &list, &list[0].id, 2));
+    assert_eq!(names(&w), ["p", "x", "g1", "g2", "y"]);
+    assert_eq!(w.active_workspace, Some(2));
+    assert!(!cluster(&mut w, &list));
+}
+
+#[test]
+fn cluster_gathers_a_split_group_and_leaves_pinned_alone() {
+    let mut w = window(&["g1", "x", "p*", "g2"]);
+    w.active_workspace = Some(1);
+    let list = vec![group(&w, "G", &["g1", "g2"])];
+    assert!(cluster(&mut w, &list));
+    assert_eq!(names(&w), ["g1", "g2", "x", "p"]);
+    assert_eq!(w.active_workspace, Some(2), "the shown workspace stays shown");
+    assert!(!cluster(&mut w, &list));
+}
+
+#[test]
+fn apply_order_refuses_anything_but_a_permutation() {
+    let mut w = window(&["a", "b", "c"]);
+    assert!(!apply_order(&mut w, &[0, 1]));
+    assert!(!apply_order(&mut w, &[0, 0, 1]));
+    assert!(!apply_order(&mut w, &[0, 1, 2]));
+    assert!(apply_order(&mut w, &[2, 0, 1]));
+    assert_eq!(names(&w), ["c", "a", "b"]);
+}

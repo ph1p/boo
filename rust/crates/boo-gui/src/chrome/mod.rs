@@ -25,6 +25,7 @@ pub mod drag;
 pub mod edge_fade;
 pub mod edit_popover;
 pub mod header;
+pub mod inline_rename;
 pub mod input;
 pub mod islands;
 pub mod key_hints;

@@ -232,6 +232,7 @@ impl AppState {
             .unwrap_or_default();
         self.pending_resumes.clear();
         self.restored_terminals.clear();
+        let groups = self.settings.workspace_groups();
         for (index, saved) in snapshot.all_windows().iter().enumerate() {
             let restored = workspaces_from_window(saved, &options);
             if restored.workspaces.is_empty() {
@@ -251,6 +252,8 @@ impl AppState {
                 self.active_window = self.windows.len();
             }
             let mut window = Window::new(restored.workspaces, Some(active));
+            // Older sessions may split a group.
+            crate::workspace_order::cluster(&mut window, &groups);
             window.frame = saved.frame_rect().map(|rect| [rect.x, rect.y, rect.width, rect.height]);
             window.full_screen = saved.is_full_screen.unwrap_or(false);
             self.windows.push(window);
@@ -739,6 +742,7 @@ pub struct CommandRecord {
 mod tests {
     use super::*;
     use boo_core::session::{QuickTerminalSession, SessionDetachedPane};
+    use boo_core::workspace::WorkspaceGroup;
 
     /// A tab whose daemon terminal still runs reattaches and is not resumed again; the other resumes.
     #[test]
@@ -769,6 +773,30 @@ mod tests {
         assert_eq!(resumes[0].0["sessionID"], "b");
         assert_ne!(resumes[0].1, adopted[0].0);
         assert!(restored.adopt_terminals(&alive).is_empty(), "matches are taken once");
+    }
+
+    /// An older session that splits a group loads in the one top-level
+    /// order: each group together, a pinned workspace where it was.
+    #[test]
+    fn restore_migrates_a_split_group_into_one_run() {
+        let base = std::env::temp_dir().to_string_lossy().into_owned();
+        let named = |name: &str, pinned: bool| {
+            let mut ws = Workspace::new(format!("{base}/{name}"), SidebarWorkspaceState::default());
+            ws.is_pinned = pinned;
+            ws
+        };
+        let list = vec![named("a1", false), named("x", false), named("a2", false), named("p", true)];
+        let group = WorkspaceGroup::new("A", vec![list[0].id.to_string(), list[2].id.to_string()]);
+        let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+        state.settings.set_workspace_groups(&[group]);
+        state.windows = vec![Window::new(list, Some(1))];
+        let saved = state.snapshot();
+
+        state.restore(&saved, &|_| true);
+        let names: Vec<&str> =
+            state.windows[0].workspaces.iter().map(|ws| ws.folder_path.rsplit('/').next().unwrap()).collect();
+        assert_eq!(names, ["a1", "a2", "x", "p"]);
+        assert_eq!(state.windows[0].active_workspace, Some(2), "the shown workspace stays shown");
     }
 
     #[test]

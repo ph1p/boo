@@ -18,7 +18,7 @@ use eframe::egui::{self, pos2, vec2, Color32, Galley, Rect};
 use super::text::{cap_top, drawable};
 use super::workspace_menu::rgb;
 use super::workspace_row::{self, Row};
-use super::{ChromeAction, Cx, Part, Slot};
+use super::{ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::native::window::{custom_title_bar, leading_inset, DragArea};
 use crate::plugin_host::PluginHost;
 
@@ -34,6 +34,14 @@ impl Part for Header {
 
     fn slot(&self, _cx: &Cx) -> Slot {
         Slot::Top
+    }
+
+    fn keyboard(&self, _cx: &Cx) -> Keyboard {
+        if self.row.renaming() {
+            Keyboard::Exclusive
+        } else {
+            Keyboard::None
+        }
     }
 
     /// Only macOS draws its own title bar; elsewhere the system's sits above
@@ -55,10 +63,12 @@ impl Part for Header {
             if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) {
                 show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
             } else {
+                self.row.stop_renaming();
                 workspace_row::clear_order(ui.ctx());
                 paint_title(ui, rect, cx);
             }
         } else {
+            self.row.stop_renaming();
             workspace_row::clear_order(ui.ctx());
         }
         // The title is not a control: a drag on it still moves the window.
