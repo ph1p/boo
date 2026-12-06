@@ -2,11 +2,13 @@
 //! `AppState.moveWorkspace` and `MainWindowController+WorkspaceGroups` keep
 //! them: drag reorder, stacking one pill onto another, joining a group from
 //! its header, moving a whole group, and keeping each group contiguous.
+//! Loose workspaces and groups share one top-level order (see
+//! `boo_core::workspace::top_level`): any mix of the two is valid.
 //!
 //! Groups live in the settings (`workspaceGroups`), the order in the session;
 //! every function takes both and changes them together.
 
-use boo_core::workspace::{groups, WorkspaceGroup};
+use boo_core::workspace::{groups, top_level, WorkspaceGroup};
 
 use crate::Window;
 
@@ -98,37 +100,42 @@ pub fn sync_after_move(window: &Window, list: &mut Vec<WorkspaceGroup>, index: u
     false
 }
 
-/// Keeps each group's members contiguous: later members are pulled up behind
-/// the group's first run. Pinned workspaces are left alone. Returns whether
-/// anything moved.
+/// Keeps the top-level rules (see [`top_level`]): each group's members are
+/// gathered at its first member's place; pinned workspaces stay put. Runs
+/// after every change and on restore, which migrates older sessions whose
+/// groups were split. Returns whether anything moved.
 pub fn cluster(window: &mut Window, list: &[WorkspaceGroup]) -> bool {
-    let mut ids = group_ids(window, list);
-    let mut changed = false;
-    let mut i = 0;
-    while i < ids.len() {
-        let Some(gid) = ids[i].clone() else {
-            i += 1;
-            continue;
-        };
-        let mut end = i + 1;
-        while end < ids.len() && ids[end].as_deref() == Some(gid.as_str()) {
-            end += 1;
-        }
-        // Members past the run move up behind it, one by one.
-        let mut k = end;
-        while k < ids.len() {
-            if ids[k].as_deref() == Some(gid.as_str()) {
-                move_workspace(window, k, end);
-                let moved = ids.remove(k);
-                ids.insert(end, moved);
-                end += 1;
-                changed = true;
-            }
-            k += 1;
-        }
-        i = end;
+    let ids = group_ids(window, list);
+    let slots = slots(window, &ids);
+    let order = top_level::normalized(&slots);
+    apply_order(window, &order)
+}
+
+/// Each workspace's part in the top level, from [`group_ids`].
+pub fn slots<'a>(window: &Window, ids: &'a [Option<String>]) -> Vec<top_level::Slot<'a>> {
+    window
+        .workspaces
+        .iter()
+        .zip(ids)
+        .map(|(ws, gid)| top_level::Slot { pinned: ws.is_pinned, group: gid.as_deref() })
+        .collect()
+}
+
+/// Puts the workspaces in `order` (old indexes, a permutation); the shown
+/// workspace stays shown. Returns whether the order changed.
+pub fn apply_order(window: &mut Window, order: &[usize]) -> bool {
+    let count = window.workspaces.len();
+    let mut seen = vec![false; count];
+    if order.len() != count || order.iter().any(|&i| i >= count || std::mem::replace(&mut seen[i], true)) {
+        return false;
     }
-    changed
+    if order.iter().enumerate().all(|(new, &old)| new == old) {
+        return false;
+    }
+    let mut old: Vec<Option<boo_core::workspace::Workspace>> = window.workspaces.drain(..).map(Some).collect();
+    window.workspaces = order.iter().filter_map(|&i| old[i].take()).collect();
+    window.active_workspace = window.active_workspace.and_then(|active| order.iter().position(|&i| i == active));
+    true
 }
 
 /// Moves workspace `moved` right after `anchor`.

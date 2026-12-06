@@ -2,9 +2,12 @@
 //! sidebar`): pinned workspaces under a "Pinned" heading, then the rest,
 //! with groups as folders. Rows are [`Size::ROW`] tall. A click shows a
 //! workspace, a middle click or the hover close button asks to close it, a
-//! double click renames it, a right click opens the workspace menu the
-//! strip uses. A drag reorders, stacks or moves into and out of groups by
-//! the strip's rules ([`super::workspace_drop`]). The section takes at most
+//! double click renames it (a folder too, [`super::inline_rename`]), a
+//! right click opens the workspace menu the strip uses. A drag reorders,
+//! stacks or moves into and out of groups by the strip's rules
+//! ([`super::workspace_drop`]); loose rows and folders mix in any order. The
+//! insertion line takes a folder's indent, and the folder lights up, when a
+//! drop lands between its members. The section takes at most
 //! [`Size::SIDEBAR_WORKSPACES_SHARE`] of the sidebar and scrolls on its own.
 
 use boo_core::agents::State;
@@ -14,6 +17,7 @@ use eframe::egui::{self, epaint::TextShape, pos2, vec2, Align2, Color32, CursorI
 
 use super::agent_status::{self, Status};
 use super::drag::{self, DragController, Step};
+use super::inline_rename::{self, Rename, Target};
 use super::text::{cap_top, drawable};
 use super::workspace_drop::{self as rules, Drop};
 use super::workspace_list::{self as list, Entry, Heading, ListLayout, RowKind};
@@ -21,7 +25,6 @@ use super::workspace_menu::{group_menu, group_of_each, group_tint, rgb, workspac
 use super::workspace_ops::WorkspaceOp;
 use super::{ChromeAction, Cx};
 use crate::workspaces::attention_counts;
-use boo_core::Id;
 
 /// What a drag in the section carries.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,9 +38,8 @@ enum Dragging {
 #[derive(Debug, Default)]
 pub struct WorkspaceSection {
     scroll: f32,
-    /// The workspace being renamed, the text so far, and whether the field
-    /// took focus yet.
-    renaming: Option<(Id, String, bool)>,
+    /// The open rename field: a workspace row or a folder.
+    renaming: Option<Rename>,
     /// This frame's drag, from [`controller`].
     drag: Option<Dragging>,
 }
@@ -164,6 +166,11 @@ impl WorkspaceSection {
     ) {
         let shown = drop.map(|(_, shown)| shown);
         let clip = painter.clip_rect();
+        // A line between two members of a folder: the drop joins it.
+        let joins = match shown {
+            Some(Shown::Line(to)) => frame.layout.runs.iter().position(|r| r.start < *to && *to < r.end),
+            _ => None,
+        };
         for row in &frame.layout.rows {
             match &row.kind {
                 RowKind::Heading(heading) => {
@@ -177,7 +184,7 @@ impl WorkspaceSection {
                     if !rect.intersects(clip) {
                         continue;
                     }
-                    let target = shown == Some(&Shown::Folder(*run));
+                    let target = shown == Some(&Shown::Folder(*run)) || joins == Some(*run);
                     let folder = Folder { run: *run, group: *group, count: *count, collapsed: *collapsed };
                     self.folder(ui, painter, frame, rect, folder, *hidden_attention, target, actions);
                 }
@@ -193,8 +200,12 @@ impl WorkspaceSection {
         }
         if let Some(Shown::Line(index)) = shown {
             let y = frame.origin + frame.layout.indicator_y(*index);
-            let line =
-                Rect::from_center_size(pos2(frame.view.center().x, y), vec2(frame.view.width(), Size::DROP_LINE));
+            // Inside a folder the line takes the members' indent.
+            let left = frame.view.left() + if joins.is_some() { Space::XL } else { 0.0 };
+            let line = Rect::from_min_max(
+                pos2(left, y - Size::DROP_LINE / 2.0),
+                pos2(frame.view.right(), y + Size::DROP_LINE / 2.0),
+            );
             painter.rect_filled(line, Size::DROP_LINE / 2.0, frame.cx.tokens.accent);
         }
     }
@@ -290,10 +301,15 @@ impl WorkspaceSection {
             right -= Size::DOT + Space::SM;
         }
 
+        let name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(right.max(x), rect.bottom()));
+        if self.renaming.as_ref().is_some_and(|r| r.is(&Target::Group(group.id.clone()))) {
+            let field = name_rect.shrink2(vec2(0.0, Space::XS));
+            inline_rename::show(&mut self.renaming, ui, field, Type::Control, actions);
+            return;
+        }
         let font = Type::Control.font();
         let name = painter.layout_no_wrap(drawable(ui.ctx(), &font, &group.name).into_owned(), font, tokens.text);
-        let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right.max(x), rect.bottom()));
-        painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley(
+        painter.with_clip_rect(name_rect.intersect(painter.clip_rect())).galley(
             pos2(x, cap_top(&name, Type::Control.size(), mid)),
             name,
             tokens.text,
@@ -301,8 +317,15 @@ impl WorkspaceSection {
 
         controller().arm(&response, Dragging::Group(folder.run));
         // A release that ends a drag is not a click.
-        if response.clicked() && !drag::any_active(ui.ctx()) {
-            actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+        if !drag::any_active(ui.ctx()) {
+            let toggle = ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone()));
+            if response.double_clicked() {
+                // The first click of the pair toggled the folder: undo that.
+                actions.push(toggle);
+                self.renaming = Some(Rename::group(&group.id, &group.name));
+            } else if response.clicked() {
+                actions.push(toggle);
+            }
         }
         group_menu(&response, group);
     }
@@ -383,22 +406,10 @@ impl WorkspaceSection {
         }
         let right = slot.left() - Space::XS;
 
-        if let Some((id, text, focused)) = self.renaming.as_mut().filter(|(id, _, _)| *id == ws.id) {
-            let font = Type::Control.font();
+        if self.renaming.as_ref().is_some_and(|r| r.is(&Target::Workspace(ws.id))) {
             let field =
                 Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())).shrink2(vec2(0.0, Space::XS));
-            let edit = egui::TextEdit::singleline(text).font(font).margin(vec2(Space::XS, 1.0));
-            let edit = ui.put(field, edit);
-            if !*focused {
-                edit.request_focus();
-                *focused = true;
-            }
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.renaming = None;
-            } else if edit.lost_focus() {
-                actions.push(ChromeAction::Rename(*id, text.clone()));
-                self.renaming = None;
-            }
+            inline_rename::show(&mut self.renaming, ui, field, Type::Control, actions);
             return;
         }
 
@@ -448,7 +459,7 @@ impl WorkspaceSection {
         if !settled {
             // The release ended a drag.
         } else if response.double_clicked() {
-            self.renaming = Some((ws.id, ws.name.clone(), false));
+            self.renaming = Some(Rename::workspace(ws.id, &ws.name));
         } else if response.clicked() && !active {
             actions.push(ChromeAction::Switch(index));
         } else if response.middle_clicked() && closable {

@@ -376,6 +376,8 @@ pub mod groups {
     }
 }
 
+pub mod top_level;
+
 // MARK: - Workspace
 
 /// Where a floating pane sits over the layout, as fractions (0 to 1) of the

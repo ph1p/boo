@@ -1,6 +1,12 @@
-//! The title bar's workspace strip: pinned pills, then the four most recent
-//! loose workspaces, then a tray per group, then "N more" for the rest. A
-//! jump button (search, ⌘P) and "+" sit at the right end.
+//! The title bar's workspace strip: pinned pills, then the top level in
+//! model order, where the most recent loose workspaces and a tray per group
+//! interleave as they do in the list, then "N more" for the rest. A jump
+//! button (search, ⌘P) and "+" sit at the right end.
+//!
+//! A pill drags anywhere: a line marks where it lands, a wash on a tray
+//! that it joins (dropped on the head or between two members), a ring on a
+//! pill it stacks onto. A group head drags the whole group. A double click
+//! on a pill or a head renames it in place ([`super::inline_rename`]).
 //!
 //! Every pill leads with its agent status glyph ([`agent_status`]); the
 //! active one carries its branch. Switching to a workspace that is not in
@@ -19,15 +25,18 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use boo_core::workspace::WorkspaceGroup;
+use boo_core::workspace::{top_level, WorkspaceGroup};
 use boo_core::Id;
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Key, Modifiers, Rect, Sense, Stroke, StrokeKind};
 
 use super::agent_status::{self, Status};
+use super::inline_rename::{self, Rename, Target};
 use super::key_hints;
 use super::quick_switcher::Mru;
 use super::text::{cap_top, drawable};
+use super::workspace_drop::{self as rules, Drop, Laid};
+use super::workspace_list::Entry;
 use super::workspace_menu::{self, group_menu, group_tint, rgb, Menu};
 use super::workspace_ops::WorkspaceOp;
 use super::{ChromeAction, Cx, Tokens};
@@ -348,7 +357,7 @@ pub fn strip_digit(ctx: &egui::Context, workspaces: &[WorkspaceInfo], index: usi
     }
 }
 
-/// Where a pill sits: drags reorder within one.
+/// Where a pill sits: it sets the look and whether it drags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zone {
     Pinned,
@@ -360,7 +369,6 @@ enum Zone {
 struct Placed {
     index: usize,
     rect: Rect,
-    zone: Zone,
 }
 
 /// A recent on its way out.
@@ -380,13 +388,29 @@ struct Popover {
     focus: bool,
 }
 
-/// A drag in progress: the pill, its zone, and whether it was let go this
-/// frame.
+/// A drag in progress: a workspace pill (and its zone) or a group head, and
+/// whether it was let go this frame.
+#[derive(Clone, Copy, Debug)]
+enum Dragged {
+    Pill(usize, Zone),
+    Group(usize),
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Drag {
-    from: usize,
-    zone: Zone,
+    what: Dragged,
     released: bool,
+}
+
+/// What a drop would show while the drag goes on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shown {
+    /// A wash on this run's tray (and a ring on its head): the drop joins.
+    Tray(usize),
+    /// A ring on this pill: the drop stacks onto it.
+    Ring(usize),
+    /// An insertion line at this x; the run whose tray it falls in, if any.
+    Line(f32, Option<usize>),
 }
 
 /// What the row keeps between frames.
@@ -410,6 +434,12 @@ pub struct Row {
     popover: Option<Popover>,
     pills: Vec<Placed>,
     heads: Vec<(usize, Rect)>,
+    /// What this frame drew, in model order, for drops.
+    laid: Vec<Laid>,
+    /// The top-level group runs: group index and member range.
+    runs: Vec<(usize, Range<usize>)>,
+    /// An open inline rename of a pill or a head.
+    renaming: Option<Rename>,
     /// How many loose pills the room held last frame: the recents grow to
     /// it, so "N more" only takes what does not fit.
     fits: usize,
@@ -549,6 +579,17 @@ impl Frame<'_> {
 }
 
 impl Row {
+    /// Whether a pill or a head is being renamed: the header then claims
+    /// the keyboard.
+    pub fn renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// Drops an open rename, as when the strip goes away.
+    pub fn stop_renaming(&mut self) {
+        self.renaming = None;
+    }
+
     /// Draws the strip in `rect`, laid out within `span` (from clear of the
     /// traffic lights to the title bar's right end). Adds what it occupies
     /// (for the window drag) and the actions of its clicks; returns where
@@ -722,6 +763,18 @@ impl Row {
             ctx.request_repaint();
         }
 
+        // The top level in model order: loose workspaces and groups
+        // interleave freely.
+        let tops: Vec<top_level::TopItem> = {
+            let slots: Vec<top_level::Slot> = (0..count)
+                .map(|i| top_level::Slot {
+                    pinned: workspaces[i].pinned,
+                    group: frame.group_of[i].map(|g| frame.groups[g].id.as_str()),
+                })
+                .collect();
+            top_level::items(&slots)
+        };
+
         // Who shows where, and the strip's order for ⌘1-⌘9.
         let shown_recents: Vec<usize> =
             recents.iter().zip(&fitted.recents).filter(|(_, shown)| **shown).map(|(&i, _)| i).collect();
@@ -738,9 +791,16 @@ impl Row {
             }
         }
         let mut strip: Vec<usize> = pinned.clone();
-        strip.extend(&shown_recents);
-        for &(g, _) in &shown_trays {
-            strip.extend(&members[g]);
+        for top in &tops {
+            match top {
+                top_level::TopItem::Workspace(i) if shown_recents.contains(i) => strip.push(*i),
+                top_level::TopItem::Group { members: run, .. }
+                    if shown_trays.iter().any(|&(g, _)| frame.group_of[run.start] == Some(g)) =>
+                {
+                    strip.extend(run.clone());
+                }
+                _ => {}
+            }
         }
         publish_order(&ctx, strip.iter().map(|&i| ids[i]).collect());
         for (p, &i) in strip.iter().enumerate().take(9) {
@@ -750,6 +810,8 @@ impl Row {
         // Draw, left to right.
         self.pills.clear();
         self.heads.clear();
+        self.laid.clear();
+        self.runs.clear();
         let mid = frame.mid;
         let mut x = span.start;
         let mut drag = None;
@@ -757,6 +819,7 @@ impl Row {
             let width = frame.pill_width(i, true);
             let slot = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
             self.pill(ui, &frame, slot, i, Zone::Pinned, (0.0, 1.0), occupied, actions, &mut drag);
+            self.laid.push(Laid::Item { index: i, span: slot.left()..slot.right() });
             x += width + GAP;
         }
         if separator {
@@ -766,30 +829,95 @@ impl Row {
         }
         let since_deal = self.deal_at.map(|at| (now - at) as f32);
         let mut moving = false;
-        for &i in &shown_recents {
-            let width = frame.pill_width(i, true);
-            let slot = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
-            // Newcomers deal in, one after another; the others slide over
-            // to their new places while the leaving one collapses.
-            let shift = match self.dealing.iter().position(|id| *id == ids[i]) {
-                Some(k) => {
-                    let e = since_deal.map_or(1.0, |t| ease_out((t - DEAL_DELAY - DEAL_STEP * k as f32) / DEAL));
-                    moving |= e < 1.0;
-                    (DEAL_FROM * (1.0 - e), e)
-                }
-                None => match (self.slides.get(&ids[i]), since_deal) {
-                    (Some(&from), Some(t)) => {
-                        let e = ease_out(t / LEAVE);
-                        moving |= e < 1.0;
-                        ((from - x) * (1.0 - e), 1.0)
+        // After the pinned pills, the top level in model order: the shown
+        // recents and the trays interleave as the list does.
+        for top in &tops {
+            match top {
+                top_level::TopItem::Workspace(i) => {
+                    let i = *i;
+                    if shown_recents.contains(&i) {
+                        let width = frame.pill_width(i, true);
+                        let slot = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+                        // Newcomers deal in, one after another; the others
+                        // slide over to their new places while the leaving
+                        // one collapses.
+                        let shift = match self.dealing.iter().position(|id| *id == ids[i]) {
+                            Some(k) => {
+                                let e = since_deal
+                                    .map_or(1.0, |t| ease_out((t - DEAL_DELAY - DEAL_STEP * k as f32) / DEAL));
+                                moving |= e < 1.0;
+                                (DEAL_FROM * (1.0 - e), e)
+                            }
+                            None => match (self.slides.get(&ids[i]), since_deal) {
+                                (Some(&from), Some(t)) => {
+                                    let e = ease_out(t / LEAVE);
+                                    moving |= e < 1.0;
+                                    ((from - x) * (1.0 - e), 1.0)
+                                }
+                                _ => (0.0, 1.0),
+                            },
+                        };
+                        self.xs.insert(ids[i], x);
+                        self.pill(ui, &frame, slot, i, Zone::Recent, shift, occupied, actions, &mut drag);
+                        self.laid.push(Laid::Item { index: i, span: slot.left()..slot.right() });
+                        self.widths.insert(ids[i], width);
+                        x += width + GAP;
+                    } else if let Some(leaving) = self.leaving.filter(|l| l.id == ids[i]) {
+                        let e = ease_out((now - leaving.since) as f32 / LEAVE);
+                        let slot = Rect::from_min_size(
+                            pos2(x + LEAVE_TO * e, mid - HEIGHT / 2.0),
+                            vec2(leaving.width, HEIGHT),
+                        );
+                        // Clipped to the room it still takes, so what
+                        // follows never slides under it.
+                        let room =
+                            Rect::from_min_size(pos2(x, rect.top()), vec2(leaving.width * (1.0 - e), rect.height()));
+                        let mut faded = frame.painter.with_clip_rect(room.intersect(frame.clip));
+                        faded.multiply_opacity(1.0 - e);
+                        frame.paint_pill(&faded, slot, i, false, 0.0, 0.0);
+                        x += (leaving.width + GAP) * (1.0 - e);
+                        ctx.request_repaint();
                     }
-                    _ => (0.0, 1.0),
-                },
-            };
-            self.xs.insert(ids[i], x);
-            self.pill(ui, &frame, slot, i, Zone::Recent, shift, occupied, actions, &mut drag);
-            self.widths.insert(ids[i], width);
-            x += width + GAP;
+                }
+                top_level::TopItem::Group { members: run_members, .. } => {
+                    let Some(g) = frame.group_of[run_members.start] else { continue };
+                    let run = self.runs.len();
+                    self.runs.push((g, run_members.clone()));
+                    let Some(&(_, collapsed)) = shown_trays.iter().find(|(t, _)| *t == g) else { continue };
+                    let width = tray_width(&frame, g, collapsed);
+                    let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
+                    frame.painter.rect_filled(tray, Radius::ISLAND, tokens.theme.subtle_fill);
+                    occupied.push(tray);
+                    let head = Rect::from_min_size(pos2(x + TRAY_PAD, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
+                    let look = HeadLook {
+                        name: &head_names[g],
+                        count: &counts[g],
+                        members: &members[g],
+                        aggregate: aggregate[g],
+                        collapsed,
+                    };
+                    self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);
+                    let mut px = head.right();
+                    let mut pills = Vec::new();
+                    for i in tray_members(g, collapsed) {
+                        px += TRAY_GAP;
+                        let width = frame.pill_width(i, false);
+                        let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+                        self.pill(ui, &frame, slot, i, Zone::Tray(g), (0.0, 1.0), occupied, actions, &mut drag);
+                        pills.push((i, slot.left()..slot.right()));
+                        px += width;
+                    }
+                    self.laid.push(Laid::Group {
+                        run,
+                        group: g,
+                        members: run_members.clone(),
+                        span: tray.left()..tray.right(),
+                        head: head.left()..head.right(),
+                        items: pills,
+                    });
+                    x += width + GAP;
+                }
+            }
         }
         if moving {
             ctx.request_repaint();
@@ -797,44 +925,6 @@ impl Row {
             self.deal_at = None;
             self.dealing.clear();
             self.slides.clear();
-        }
-        if let Some(leaving) = self.leaving {
-            let e = ease_out((now - leaving.since) as f32 / LEAVE);
-            if let Some(i) = position(&leaving.id) {
-                let slot = Rect::from_min_size(pos2(x + LEAVE_TO * e, mid - HEIGHT / 2.0), vec2(leaving.width, HEIGHT));
-                // Clipped to the room it still takes, so what follows never
-                // slides under it.
-                let room = Rect::from_min_size(pos2(x, rect.top()), vec2(leaving.width * (1.0 - e), rect.height()));
-                let mut faded = frame.painter.with_clip_rect(room.intersect(frame.clip));
-                faded.multiply_opacity(1.0 - e);
-                frame.paint_pill(&faded, slot, i, false, 0.0, 0.0);
-            }
-            x += (leaving.width + GAP) * (1.0 - e);
-            ctx.request_repaint();
-        }
-        for &(g, collapsed) in &shown_trays {
-            let width = tray_width(&frame, g, collapsed);
-            let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
-            frame.painter.rect_filled(tray, Radius::ISLAND, tokens.theme.subtle_fill);
-            occupied.push(tray);
-            let head = Rect::from_min_size(pos2(x + TRAY_PAD, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
-            let look = HeadLook {
-                name: &head_names[g],
-                count: &counts[g],
-                members: &members[g],
-                aggregate: aggregate[g],
-                collapsed,
-            };
-            self.head(ui, &frame, head, g, look, occupied, actions);
-            let mut px = head.right();
-            for i in tray_members(g, collapsed) {
-                px += TRAY_GAP;
-                let width = frame.pill_width(i, false);
-                let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
-                self.pill(ui, &frame, slot, i, Zone::Tray(g), (0.0, 1.0), occupied, actions, &mut drag);
-                px += width;
-            }
-            x += width + GAP;
         }
         let more = (!hidden.is_empty()).then(|| {
             let label = more_label(&frame, hidden.len());
@@ -907,7 +997,13 @@ impl Row {
         painter.multiply_opacity(shift.1);
         let draw = slot.translate(vec2(shift.0, 0.0));
         let chip = !matches!(zone, Zone::Tray(_));
-        if dragged {
+        let target = Target::Workspace(ws.id);
+        if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
+            // The name turns into a field in place; the pill keeps its room.
+            painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
+            let field = draw.shrink2(vec2(Space::XXS, (HEIGHT - Type::Body.size()) / 2.0 - 2.0));
+            inline_rename::show(&mut self.renaming, ui, field, Type::Body, actions);
+        } else if dragged {
             // The origin keeps a hollow slot while the ghost follows.
             let hollow = tokens.text_faint.gamma_multiply(0.5);
             painter.rect_stroke(draw, Radius::CONTROL, Stroke::new(1.0, hollow), StrokeKind::Inside);
@@ -920,6 +1016,9 @@ impl Row {
 
         if super::drag::any_active(ctx) {
             // A drag elsewhere owns the release.
+        } else if response.double_clicked() {
+            // The first click of the two switched already.
+            self.renaming = Some(Rename::workspace(ws.id, &ws.name));
         } else if response.clicked() && !is_active {
             actions.push(ChromeAction::Switch(index));
         }
@@ -930,7 +1029,7 @@ impl Row {
             workspace_menu::show(ctx, menu);
         }
         if zone != Zone::Pinned && (dragged || response.drag_stopped()) {
-            *drag = Some(Drag { from: index, zone, released: response.drag_stopped() });
+            *drag = Some(Drag { what: Dragged::Pill(index, zone), released: response.drag_stopped() });
         }
         if let Some(digit) = frame.digits[index] {
             let action = Action::SwitchWorkspace(digit);
@@ -939,7 +1038,7 @@ impl Row {
         if !dragged {
             response.on_hover_ui(|ui| frame.tooltip(ui, index));
         }
-        self.pills.push(Placed { index, rect: slot, zone });
+        self.pills.push(Placed { index, rect: slot });
         occupied.push(slot);
     }
 
@@ -956,13 +1055,32 @@ impl Row {
         look: HeadLook,
         occupied: &mut Vec<Rect>,
         actions: &mut Vec<ChromeAction>,
+        drag: &mut Option<Drag>,
     ) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
         let painter = &frame.painter;
         let group = &frame.groups[g];
         let id = egui::Id::unique(("boo.header.workspace_group", &group.id));
-        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = ui.interact(rect, id, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let dragged = ctx.dragged_id() == Some(id);
+        let target = Target::Group(group.id.clone());
+        if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
+            let field = rect.shrink2(vec2(Space::XXS, (HEIGHT - Type::BodyStrong.size()) / 2.0 - 2.0));
+            inline_rename::show(&mut self.renaming, ui, field, Type::BodyStrong, actions);
+            self.heads.push((g, rect));
+            occupied.push(rect);
+            return;
+        }
+        if dragged {
+            // The origin keeps a hollow slot while the ghost follows.
+            let hollow = tokens.text_faint.gamma_multiply(0.5);
+            painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(1.0, hollow), StrokeKind::Inside);
+        }
+        if dragged || response.drag_stopped() {
+            *drag = Some(Drag { what: Dragged::Group(g), released: response.drag_stopped() });
+        }
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
         let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, CHEVRON_TURN));
         if hover > 0.0 {
@@ -988,7 +1106,13 @@ impl Row {
             agent_status::paint(ctx, painter, id.with("status"), center, look.aggregate, None, tokens);
         }
 
-        if response.clicked() {
+        if super::drag::any_active(ctx) {
+            // A drag elsewhere owns the release.
+        } else if response.double_clicked() {
+            // The first click of the two toggled the group: toggle it back.
+            actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+            self.renaming = Some(Rename::group(&group.id, &group.name));
+        } else if response.clicked() {
             actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
         }
         group_menu(&response, group);
@@ -1092,71 +1216,122 @@ impl Row {
         occupied.push(rect);
     }
 
-    /// Finishes a drag: a ghost under the pointer, a line where the pill
-    /// would land among its zone's pills, or a highlight on the group head
-    /// it would join. On release, the move.
+    /// Finishes a drag: a ghost under the pointer and what the drop would
+    /// do. A line marks where it lands among the top level, a wash on a
+    /// tray that it joins (over the head, or between two members), a ring
+    /// on a pill it stacks onto. On release, the move.
     fn drop(&mut self, frame: &Frame, drag: Drag, actions: &mut Vec<ChromeAction>) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
-        let Drag { from, zone, released } = drag;
         let Some(pointer) = ctx.pointer_interact_pos() else { return };
-        let Some(origin) = self.pills.iter().find(|p| p.index == from).copied() else { return };
-        if !released {
-            let ghost = follow(ctx, origin.rect);
-            let chip = zone == Zone::Recent;
-            super::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
-                painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
-                frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0);
-            });
+        if !drag.released {
+            self.ghost(frame, drag.what);
         }
         if !frame.clip.expand(Space::MD).contains(pointer) {
             return;
         }
-        let own = frame.group_of.get(from).copied().flatten();
-        if let Some(&(g, head)) = self.heads.iter().find(|(g, head)| head.contains(pointer) && Some(*g) != own) {
-            if released {
-                let group = frame.groups[g].id.clone();
-                actions.push(ChromeAction::Workspace(WorkspaceOp::JoinGroup { from, group }));
-            } else {
-                let painter = &frame.painter;
-                painter.rect_filled(head, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
-                painter.rect_stroke(head, Radius::CONTROL, Stroke::new(1.0, tokens.focus_border), StrokeKind::Inside);
+        let entries: Vec<Entry> = frame
+            .cx
+            .model
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, ws)| Entry { pinned: ws.pinned, group: frame.group_of[i], ..Entry::default() })
+            .collect();
+        let top_only = matches!(drag.what, Dragged::Group(_));
+        let Some((hover, nearest)) = rules::aim(&self.laid, pointer.x, GAP, top_only) else { return };
+        let runs: Vec<Range<usize>> = self.runs.iter().map(|(_, run)| run.clone()).collect();
+        let (op, shown) = match drag.what {
+            Dragged::Pill(from, _) => match rules::resolve(hover, from, &entries) {
+                Some(Drop::JoinGroup(run)) => {
+                    let Some((g, _)) = self.runs.get(run) else { return };
+                    (WorkspaceOp::JoinGroup { from, group: frame.groups[*g].id.clone() }, Shown::Tray(run))
+                }
+                Some(Drop::Stack(onto)) => (WorkspaceOp::Stack { from, onto }, Shown::Ring(onto)),
+                Some(Drop::Reorder(to)) => {
+                    (WorkspaceOp::Reorder { from, to }, Shown::Line(nearest.pos, rules::joined_run(&runs, from, to)))
+                }
+                None => return,
+            },
+            Dragged::Group(g) => {
+                let Some((_, moving)) = self.runs.iter().find(|(rg, _)| *rg == g) else { return };
+                let Some(to) = rules::group_drop_index(hover.insertion, moving.clone(), &runs, &entries) else {
+                    return;
+                };
+                // The snapped index may differ from the nearest boundary.
+                let line = rules::boundaries(&self.laid, GAP, true)
+                    .into_iter()
+                    .find(|b| b.at == to)
+                    .map_or(nearest.pos, |b| b.pos);
+                (WorkspaceOp::MoveGroup { group: frame.groups[g].id.clone(), to }, Shown::Line(line, None))
             }
+        };
+        if drag.released {
+            actions.push(ChromeAction::Workspace(op));
             return;
         }
-        let same: Vec<Placed> = self.pills.iter().copied().filter(|p| p.zone == zone).collect();
-        let Some(at) = same.iter().position(|p| p.index == from) else { return };
-        let to = same.iter().position(|p| pointer.x < p.rect.center().x).unwrap_or(same.len());
-        if to == at || to == at + 1 {
-            return;
-        }
-        if !released {
-            let line_x = same.get(to).map_or_else(
-                || same.last().map_or(origin.rect.right(), |p| p.rect.right()) + GAP / 2.0,
-                |p| p.rect.left() - GAP / 2.0,
-            );
-            let bar = Rect::from_center_size(pos2(line_x, frame.mid), vec2(Size::DROP_LINE, DROP_HEIGHT));
-            frame.painter.rect_filled(bar, Size::DROP_LINE / 2.0, tokens.accent);
-            return;
-        }
-        let workspaces = &frame.cx.model.workspaces;
-        match zone {
-            Zone::Recent => {
-                // Recents are the strip's own: reorder them here.
-                let moved = workspaces[from].id;
-                let before = same.get(to).map(|p| workspaces[p.index].id);
-                self.recent.retain(|r| *r != moved);
-                let slot = before.and_then(|b| self.recent.iter().position(|r| *r == b));
-                let last = same
-                    .last()
-                    .and_then(|p| self.recent.iter().position(|r| *r == workspaces[p.index].id))
-                    .map(|l| l + 1);
-                let slot = slot.or(last).unwrap_or(self.recent.len()).min(self.recent.len());
-                self.recent.insert(slot, moved);
+        let painter = &frame.painter;
+        let wash = |run: usize| {
+            let tray = self.laid.iter().find_map(|item| match item {
+                Laid::Group { run: r, span, .. } if *r == run => Some(span.clone()),
+                _ => None,
+            });
+            if let Some(span) = tray {
+                let rect = Rect::from_x_y_ranges(
+                    span.start..=span.end,
+                    frame.mid - TRAY_HEIGHT / 2.0..=frame.mid + TRAY_HEIGHT / 2.0,
+                );
+                painter.rect_filled(rect, Radius::ISLAND, tokens.accent.gamma_multiply(WASH));
+                painter.rect_stroke(rect, Radius::ISLAND, Stroke::new(1.0, tokens.focus_border), StrokeKind::Inside);
             }
-            Zone::Pinned | Zone::Tray(_) => {
-                let to = same.get(to).map_or_else(|| same.last().map_or(from, |p| p.index + 1), |p| p.index);
-                actions.push(ChromeAction::Workspace(WorkspaceOp::Reorder { from, to }));
+        };
+        match shown {
+            Shown::Tray(run) => wash(run),
+            Shown::Ring(onto) => {
+                if let Some(pill) = self.pills.iter().find(|p| p.index == onto) {
+                    painter.rect_filled(pill.rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
+                    let ring = Stroke::new(1.0, tokens.focus_border);
+                    painter.rect_stroke(pill.rect, Radius::CONTROL, ring, StrokeKind::Inside);
+                }
+            }
+            Shown::Line(x, run) => {
+                if let Some(run) = run {
+                    wash(run);
+                }
+                let bar = Rect::from_center_size(pos2(x, frame.mid), vec2(Size::DROP_LINE, DROP_HEIGHT));
+                painter.rect_filled(bar, Size::DROP_LINE / 2.0, tokens.accent);
+            }
+        }
+    }
+
+    /// The ghost of what is dragged, under the pointer.
+    fn ghost(&self, frame: &Frame, what: Dragged) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        match what {
+            Dragged::Pill(from, zone) => {
+                let Some(origin) = self.pills.iter().find(|p| p.index == from) else { return };
+                let ghost = follow(ctx, origin.rect);
+                let chip = !matches!(zone, Zone::Tray(_));
+                super::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
+                    painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0);
+                });
+            }
+            Dragged::Group(g) => {
+                let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
+                let ghost = follow(ctx, head);
+                let group = &frame.groups[g];
+                let name = line(&frame.painter, ctx, &group.name, Type::BodyStrong, tokens.text, NAME_MAX);
+                super::drag::paint_ghost(ctx, "workspace_group", ghost, Radius::CONTROL, |painter| {
+                    painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                    let mid = ghost.center().y;
+                    let chevron = pos2(ghost.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
+                    let ink = group_tint(group).unwrap_or(tokens.text_muted);
+                    agent_status::paint_chevron(painter, chevron, CHEVRON, 1.0, ink);
+                    let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
+                    painter.galley(pos2(left, cap_top(&name, Type::BodyStrong.size(), mid)), name, tokens.text);
+                });
             }
         }
     }
