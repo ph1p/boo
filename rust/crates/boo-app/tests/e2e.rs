@@ -424,6 +424,10 @@ fn open_panel_splits_once_then_focuses_the_island() {
     let docker = app.control("open_panel", json!({"panel": "docker"}));
     assert_eq!(docker.bool("created"), Some(true));
     assert_eq!(docker.str("pane_id"), Some(pane.as_str()));
+    // Unless it asks for a split of its own.
+    let tasks = app.control("open_panel", json!({"panel": "tasks", "direction": "left"}));
+    assert_eq!(tasks.bool("created"), Some(true));
+    assert_ne!(tasks.str("pane_id"), Some(pane.as_str()));
 }
 
 fn active_tab(app: &App, pane: &str) -> String {

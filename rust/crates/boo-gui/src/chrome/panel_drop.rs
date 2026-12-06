@@ -1,6 +1,6 @@
-//! Where a plugin dragged out of the switcher opens among the panes: as
-//! one more card of the panel pane when there is one, else as a new pane
-//! split off the pane under the pointer, toward its nearest edge. Pure
+//! Where a plugin dragged out of the switcher opens among the panes: over
+//! the panel pane as one more card of it, over any other pane as a new
+//! pane split off it, toward its nearest edge. Pure
 //! geometry; the plugin host paints the preview and opens the panel.
 
 use boo_core::{Id, PaneDirection};
@@ -65,33 +65,15 @@ pub fn half(rect: Rect, edge: PaneDirection) -> Rect {
 }
 
 impl Panes {
-    /// Every pane together.
-    pub fn area(&self) -> Option<Rect> {
-        self.panes.iter().map(|(_, r)| *r).reduce(|a, b| a.union(b))
-    }
-
-    /// Where a drop at `pointer` opens the panel: anywhere over the panes
-    /// lands in the panel pane when there is one.
+    /// Where a drop at `pointer` opens the panel: a card of the panel pane
+    /// under it, else a split of the pane under it.
     pub fn landing(&self, pointer: Pos2) -> Option<Landing> {
-        if !self.area()?.contains(pointer) {
-            return None;
-        }
-        if let Some((pane, rect)) = self.panel.and_then(|id| self.panes.iter().find(|(p, _)| *p == id)) {
+        let (pane, rect) = self.panes.iter().find(|(_, r)| r.contains(pointer))?;
+        if self.panel == Some(*pane) {
             return Some(Landing { pane: *pane, edge: None, preview: *rect });
         }
-        let (pane, rect) = self.panes.iter().find(|(_, r)| r.contains(pointer))?;
         let edge = nearest_edge(*rect, pointer);
         Some(Landing { pane: *pane, edge: Some(edge), preview: half(*rect, edge) })
-    }
-}
-
-/// The control protocol's name for `edge`.
-pub fn direction_name(edge: PaneDirection) -> &'static str {
-    match edge {
-        PaneDirection::Left => "left",
-        PaneDirection::Right => "right",
-        PaneDirection::Up => "up",
-        PaneDirection::Down => "down",
     }
 }
 
@@ -122,7 +104,9 @@ mod tests {
         assert_eq!((landing.pane, landing.edge), (b, Some(PaneDirection::Right)));
         assert_eq!(panes.landing(pos2(700.0, 200.0)), None, "outside the panes");
         panes.panel = Some(b);
-        let landing = panes.landing(pos2(20.0, 200.0)).unwrap();
+        let landing = panes.landing(pos2(450.0, 200.0)).unwrap();
         assert_eq!((landing.pane, landing.edge, landing.preview), (b, None, rect(300.0, 300.0)));
+        // Beside the panel pane, a pane still splits.
+        assert_eq!(panes.landing(pos2(20.0, 200.0)).unwrap().edge, Some(PaneDirection::Left));
     }
 }

@@ -61,6 +61,9 @@ pub struct Model {
     /// The sidebar's island card this frame: the sidebar paints it per
     /// island of its column. `None` draws them bare.
     pub sidebar_card: Option<super::islands::Card>,
+    /// The sidebar has nothing to show this frame (no workspaces, no
+    /// panel, no island): it takes no room.
+    pub sidebar_empty: bool,
 }
 
 impl Model {
@@ -71,6 +74,7 @@ impl Model {
             workspaces: Vec::new(),
             active: None,
             sidebar_visible: true,
+            sidebar_empty: false,
             sidebar_width: boo_plugin::style::Size::SIDEBAR_DEFAULT,
             sidebar_left: false,
             workspace_bar: boo_core::settings::WorkspaceBarPosition::Top,

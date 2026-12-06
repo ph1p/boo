@@ -587,6 +587,12 @@ impl Workspace {
         &self.panes
     }
 
+    /// The pane of plugin panels that takes new ones as cards: the first
+    /// panel pane in layout order.
+    pub fn panel_pane(&self) -> Option<Id> {
+        self.split_tree().leaf_ids().into_iter().find(|id| self.panes.get(id).is_some_and(Pane::is_panel_pane))
+    }
+
     pub fn pane(&self, id: Id) -> Option<&Pane> {
         self.panes.get(&id)
     }

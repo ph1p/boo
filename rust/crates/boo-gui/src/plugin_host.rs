@@ -356,6 +356,7 @@ const ISLAND_COMMAND: &str = "boo.island.";
 const PIN_COMMAND: &str = "boo.pin.";
 
 mod column;
+pub use column::column_drag;
 
 /// Runs `$body` with a [`Frame`] over the host's state; the registry stays
 /// borrowable beside it.

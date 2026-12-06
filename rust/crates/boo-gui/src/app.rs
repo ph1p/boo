@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use boo_core::content::ContentType;
-use boo_core::{Id, PaneDirection};
+use boo_core::Id;
 use eframe::egui::{self, FontId, Key, Modifiers, ViewportCommand};
 use serde_json::json;
 
@@ -611,13 +611,7 @@ impl BooApp {
                 self.refresh();
             }
             Action::Focus(direction) => {
-                let name = match direction {
-                    PaneDirection::Left => "left",
-                    PaneDirection::Right => "right",
-                    PaneDirection::Up => "up",
-                    PaneDirection::Down => "down",
-                };
-                self.control("focus_pane", json!({ "direction": name }));
+                self.control("focus_pane", json!({ "direction": direction.name() }));
             }
             Action::Copy => {
                 let view = self.model.focused_view();
@@ -1100,6 +1094,26 @@ impl BooApp {
         }
     }
 
+    /// Whether the sidebar has nothing to show: no workspace section and
+    /// an empty plugin column. A drag that can land in the column opens it
+    /// again once the pointer comes within its width of its edge.
+    fn sidebar_empty(&self, ctx: &egui::Context, window: egui::Rect) -> bool {
+        if self.model.workspaces_slot == boo_core::settings::WorkspacesSlot::Sidebar
+            || !self.plugins.column_empty(&self.core, &self.model.ws)
+        {
+            return false;
+        }
+        let reach = self.model.sidebar_width + boo_plugin::style::Space::XL;
+        let near = ctx.pointer_latest_pos().is_some_and(|p| {
+            if self.model.sidebar_left {
+                p.x < window.left() + reach
+            } else {
+                p.x > window.right() - reach
+            }
+        });
+        !(near && crate::plugin_host::column_drag(ctx))
+    }
+
     /// Draws the bars and side panels, then the panes, then the overlays.
     fn draw(&mut self, ui: &mut egui::Ui, style: &TermStyle) {
         let ctx = ui.ctx().clone();
@@ -1111,6 +1125,7 @@ impl BooApp {
 
         // Bars and side panels where the island layout puts them; the panes
         // get what is left. Island cards paint first, the parts over them.
+        self.model.sidebar_empty = self.sidebar_empty(&ctx, full);
         let prepared = {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
             self.chrome.prepare(&ctx, &cx)
@@ -1195,10 +1210,12 @@ impl BooApp {
         // A zoomed pane fills the window: no dividers to drag.
         let tree = self.model.ws.displayed_tree();
         let (rects, dividers) = self.chrome.layout.layout(&tree, outer);
-        // Where a plugin dragged out of the switcher can open.
-        let panel_pane = self.model.ws.panes().iter().find(|(_, pane)| pane.is_panel_pane()).map(|(id, _)| *id);
-        let tiled_rects = rects.iter().map(|(id, frame)| (*id, to_egui(*frame))).collect();
-        panel_drop::publish(&ctx, tiled_rects, panel_pane);
+        // Where a plugin dragged out of the switcher can open, while one
+        // drags (the drop reads the last frame's).
+        if crate::plugin_host::column_drag(&ctx) {
+            let tiled_rects = rects.iter().map(|(id, frame)| (*id, to_egui(*frame))).collect();
+            panel_drop::publish(&ctx, tiled_rects, self.model.ws.panel_pane());
+        }
         let padding = self.chrome.layout.padding();
         let window_focused = ctx.input(|i| i.focused);
         let ppp = ctx.pixels_per_point();

@@ -327,7 +327,6 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     actions
 }
 
-/// The sidebar panel `tab` shows, when it is a panel tab.
 /// Whether a tab (a panel when `panel`) may land in `zone` of a pane (a
 /// panel pane when `panels`): into the pane only when it is the same kind.
 fn fits(zone: DropZone, panels: bool, panel: bool) -> bool {
@@ -335,6 +334,7 @@ fn fits(zone: DropZone, panels: bool, panel: bool) -> bool {
     !into || panels == panel
 }
 
+/// The sidebar panel `tab` shows, when it is a panel tab.
 fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
     cx.model
         .ws

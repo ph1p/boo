@@ -36,6 +36,21 @@ impl PaneDirection {
         }
     }
 
+    /// The control protocol's name for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Up => "up",
+            Self::Down => "down",
+        }
+    }
+
+    /// The direction a control protocol name gives.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.name() == name)
+    }
+
     /// Whether this direction grows coordinates (right, down in a top-left origin).
     pub fn is_forward(self) -> bool {
         matches!(self, Self::Right | Self::Down)

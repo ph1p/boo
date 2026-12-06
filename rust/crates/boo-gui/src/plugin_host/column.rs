@@ -90,6 +90,14 @@ fn switcher_drag() -> DragController<()> {
     DragController::new("sidebar-switcher")
 }
 
+/// Whether something that can land in the column is being dragged: a
+/// plugin out of the switcher, an island, or the switcher itself.
+pub fn column_drag(ctx: &egui::Context) -> bool {
+    sidebar_strip::dragging(ctx).is_some()
+        || switcher_drag().dragging(ctx).is_some()
+        || island_drag().dragging(ctx).is_some()
+}
+
 fn island_menu() -> egui::Id {
     egui::Id::unique("boo.sidebar.island_menu")
 }
@@ -162,6 +170,46 @@ impl PluginHost {
         })
     }
 
+    /// The stack entries the column draws: the switcher when it is stacked,
+    /// the main panel when it has something to show, islands of active
+    /// plugins.
+    fn entries<'a>(&self, layout: &'a SidebarLayout, has_selection: bool) -> Vec<(usize, &'a str)> {
+        layout
+            .stack
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| match id.as_str() {
+                SWITCHER => layout.switcher == SwitcherPlace::Stack,
+                MAIN => column::shows_main(id, has_selection),
+                island => self.island_label(island).is_some(),
+            })
+            .map(|(index, id)| (index, id.as_str()))
+            .collect()
+    }
+
+    /// Whether the column would draw nothing: no switcher rail, no panel,
+    /// no island. The sidebar then takes no room.
+    pub fn column_empty(&self, core: &GuiCore, ws: &Workspace) -> bool {
+        let layout = core.sidebar_layout(ws);
+        if matches!(layout.switcher, SwitcherPlace::Left | SwitcherPlace::Right) {
+            return false;
+        }
+        let (_, selected) = self.switcher_tabs(core, ws, &layout);
+        self.entries(&layout, !selected.is_empty()).is_empty()
+    }
+
+    /// Whether `id` is one of the app's own panels, drawn by the app.
+    fn is_builtin(&self, id: &str) -> bool {
+        self.builtin.iter().any(|(builtin, _, _)| *builtin == id)
+    }
+
+    /// The panels and islands "+" can add to the column: those not in it.
+    fn addable(&self, layout: &SidebarLayout) -> Vec<(String, String, Icon)> {
+        let panels = self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon)));
+        let islands = self.islands.iter().map(|(id, name, icon)| (id.clone(), name.clone(), icons::icon(icon)));
+        panels.chain(islands).filter(|(id, _, _)| !layout.contains(id)).collect()
+    }
+
     /// Draws the sidebar column in `rect`: each entry of the workspace's
     /// [`SidebarLayout`] on a card in `style`, the switcher on a rail when
     /// it sits on a side. `builtin` are the app's own panels (id, name,
@@ -185,17 +233,7 @@ impl PluginHost {
         let gap = Metrics::default().gap;
         let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let (rail, col) = column::split_rail(rect, layout.switcher, SWITCHER_CARD, gap);
-        let entries: Vec<(usize, &str)> = layout
-            .stack
-            .iter()
-            .enumerate()
-            .filter(|(_, id)| match id.as_str() {
-                SWITCHER => layout.switcher == SwitcherPlace::Stack,
-                MAIN => column::shows_main(id, !selected.is_empty()),
-                island => self.island_label(island).is_some(),
-            })
-            .map(|(index, id)| (index, id.as_str()))
-            .collect();
+        let entries = self.entries(&layout, !selected.is_empty());
         let placed = column::lay_out(&layout, &entries, col, SWITCHER_CARD, gap);
         column::publish(&ctx, rect, &placed, layout.stack.len());
 
@@ -256,14 +294,40 @@ impl PluginHost {
             return None;
         }
         let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
-        let width = (tabs.len() as f32 * TAB_CELL_WIDTH + TAB_CELL_MIN).min(rect.width() / 2.0);
+        let add = !self.addable(&layout).is_empty();
+        // Nothing to switch to and nothing to add: no switcher to show.
+        if tabs.is_empty() && !add {
+            return None;
+        }
+        let cells = tabs.len() as f32 * TAB_CELL_WIDTH + if add { TAB_CELL_MIN } else { 0.0 };
+        let grip = IconSize::INLINE + Space::XS;
+        let width = (grip + cells).min(rect.width() / 2.0);
         let height = STRIP_HEIGHT.min(rect.height());
-        let strip = Rect::from_min_size(
+        let pill = Rect::from_min_size(
             pos2(rect.right() - Space::SM - width, rect.center().y - height / 2.0),
             vec2(width, height),
         );
+        // A pill of its own, apart from the toolbar's buttons. Registered
+        // before the cells, so they take their clicks; the grip moves it.
+        let handle = ui
+            .interact(pill, egui::Id::unique("boo.sidebar.switcher.toolbar"), Sense::click())
+            .on_hover_text(Type::Body.rich("Drag into the sidebar to move the switcher"));
+        switcher_drag().arm(&handle, ());
+        if handle.secondary_clicked() {
+            place_menu(&layout).show(ui.ctx(), switcher_menu());
+        }
+        let painter = ui.painter();
+        painter.rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
+        let grip_rect = Rect::from_min_size(pill.min, vec2(grip, height));
+        let hot = handle.hover_pos().is_some_and(|p| grip_rect.contains(p));
+        if hot {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let color = if hot { self.theme.foreground } else { self.theme.muted };
+        paint_icon(painter, grip_rect.center(), Icon::GripVertical, IconSize::INLINE, color);
+        let strip = Rect::from_min_max(pos2(grip_rect.right(), pill.top()), pill.max);
         self.draw_switcher(ui, strip, core, &layout, &tabs, &selected, false);
-        Some(strip)
+        Some(pill)
     }
 
     /// The switcher in `strip` (a column of cells when `vertical`): a cell
@@ -330,16 +394,14 @@ impl PluginHost {
         if let Some(id) = ActionMenu::<String>::take(&ctx, more) {
             self.selected = Some(id);
         }
-        // "+": keep a panel or island open in the column.
+        // "+": keep a panel or island open in the column, while one is left.
         let add = egui::Id::unique("boo.sidebar.add");
+        let addable = self.addable(layout);
         let r = cell_at(strip, vertical, lay.cell.max(TAB_CELL_MIN), next);
-        if self.strip_button(ui, r, add, Icon::Plus, "Add Island").clicked() {
+        if !addable.is_empty() && self.strip_button(ui, r, add, Icon::Plus, "Add Island").clicked() {
             let mut menu = ActionMenu::new();
-            for m in self.panels.iter().filter(|m| !layout.contains(m.id)) {
-                menu.add(MenuItem::new("", m.name.to_string()).icon(icons::icon(m.icon)), m.id.to_string());
-            }
-            for (id, name, icon) in self.islands.iter().filter(|(id, _, _)| !layout.contains(id)) {
-                menu.add(MenuItem::new("", name.clone()).icon(icons::icon(icon)), id.clone());
+            for (id, name, icon) in addable {
+                menu.add(MenuItem::new("", name).icon(icon), id);
             }
             menu.show(&ctx, add);
         }
@@ -368,8 +430,7 @@ impl PluginHost {
             self.drop_tab(&ctx, core, &id, pointer);
         }
         // From the first move the column and the panes show where it can go.
-        let dragged = sidebar_strip::dragging(&ctx).filter(|id| !self.builtin.iter().any(|(b, _, _)| b == id));
-        if dragged.is_some() {
+        if sidebar_strip::dragging(&ctx).is_some_and(|id| !self.is_builtin(&id)) {
             let pointer = ctx.pointer_latest_pos().filter(|p| !strip.expand(Space::SM).contains(*p));
             self.paint_drop_hints(&ctx, column::published(&ctx).map(|c| c.rect), pointer);
         }
@@ -411,7 +472,7 @@ impl PluginHost {
     /// A switcher icon let go off the switcher: in the column its plugin
     /// stays open there, elsewhere it opens as a pane tab.
     fn drop_tab(&mut self, ctx: &egui::Context, core: &GuiCore, id: &str, pointer: Pos2) {
-        if self.builtin.iter().any(|(builtin, _, _)| *builtin == id) {
+        if self.is_builtin(id) {
             return;
         }
         match column::drop_slot(ctx, pointer) {
@@ -424,14 +485,17 @@ impl PluginHost {
         }
     }
 
-    /// Opens uid=501(phlp) gid=20(staff) groups=20(staff),101(access_bpf),12(everyone),61(localaccounts),79(_appserverusr),80(admin),81(_appserveradm),98(_lpadmin),264(_webdeveloper),701(com.apple.sharepoint.group.1),33(_appstore),100(_lpoperator),204(_developer),250(_analyticsusers),395(com.apple.access_ftp),398(com.apple.access_screensharing),399(com.apple.access_ssh),400(com.apple.access_remote_ae) where [`panel_drop`] lands a drop at `pointer` among the
+    /// Opens `id` where [`panel_drop`] lands a drop at `pointer` among the
     /// panes. False (nothing opens) when the pointer is not over them.
     fn open_at(&mut self, ctx: &egui::Context, core: &GuiCore, id: &str, pointer: Pos2) -> bool {
         let Some(landing) = panel_drop::published(ctx).and_then(|panes| panes.landing(pointer)) else {
             return false;
         };
-        let direction = landing.edge.map_or("auto", panel_drop::direction_name);
-        let message = json!({ "panel": id, "pane_id": landing.pane.to_string(), "direction": direction });
+        // A card of the panel pane takes no side; a split names its side.
+        let mut message = json!({ "panel": id, "pane_id": landing.pane.to_string() });
+        if let Some(edge) = landing.edge {
+            message["direction"] = json!(edge.name());
+        }
         core.control("open_panel", message);
         self.requests.refresh = true;
         true
@@ -457,9 +521,8 @@ impl PluginHost {
             }
         }
         let Some(panes) = panel_drop::published(ctx) else { return };
-        let zone = panes.panel.and_then(|id| panes.panes.iter().find(|(p, _)| *p == id)).map(|(_, r)| *r);
-        if let Some(zone) = zone.or_else(|| panes.area()) {
-            painter.rect_stroke(zone, Radius::ISLAND, faint, inside);
+        for (_, pane) in &panes.panes {
+            painter.rect_stroke(*pane, Radius::ISLAND, faint, inside);
         }
         if let Some(landing) = pointer.and_then(|p| panes.landing(p)) {
             let preview = landing.preview.shrink(Space::XS);
@@ -492,9 +555,7 @@ impl PluginHost {
             Step::Idle => {}
             Step::Dragging { pointer, ghost, .. } => {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                if let Some(target) = self.switcher_target(ctx, pointer) {
-                    self.paint_switcher_target(ctx, target, strip);
-                }
+                self.paint_switcher_target(ctx, self.switcher_target(ctx, pointer), strip);
                 paint_ghost(ctx, "sidebar-switcher", ghost, Radius::CONTROL, |p| ghost_of(p, ghost, &self.theme));
                 ctx.request_repaint();
             }
@@ -510,31 +571,37 @@ impl PluginHost {
         }
     }
 
-    /// Marks where a dragged switcher would land: a side band, a stack
-    /// slot, or the toolbar above the sidebar.
-    fn paint_switcher_target(&self, ctx: &egui::Context, (place, slot): (SwitcherPlace, Option<usize>), strip: Rect) {
-        let Some(target) = column::published(ctx) else { return };
+    /// Marks every place a dragged switcher can go, faintly: both side
+    /// bands, the end of the stack and the toolbar above the sidebar. The
+    /// one it would land in (`target`) shows strong.
+    fn paint_switcher_target(&self, ctx: &egui::Context, target: Option<(SwitcherPlace, Option<usize>)>, strip: Rect) {
+        let Some(column) = column::published(ctx) else { return };
         let painter = drop_painter(ctx);
         let accent = self.theme.accent;
-        let rect = target.rect;
-        let band = |x: f32| Rect::from_x_y_ranges(x..=x + SWITCHER_CARD, rect.y_range());
-        match place {
-            SwitcherPlace::Left => {
-                painter.rect_filled(band(rect.left()), Radius::CONTROL, accent.gamma_multiply(0.15));
-            }
-            SwitcherPlace::Right => {
-                painter.rect_filled(band(rect.right() - SWITCHER_CARD), Radius::CONTROL, accent.gamma_multiply(0.15));
-            }
-            SwitcherPlace::Stack => {
-                let gap = Metrics::default().gap;
-                if let Some(y) = slot.and_then(|slot| column::slot_y(&target.placed, slot, gap)) {
-                    painter.hline(rect.x_range().shrink(Space::SM), y, Stroke::new(2.0, accent));
+        let rect = column.rect;
+        let gap = Metrics::default().gap;
+        let band = |x: f32| Rect::from_x_y_ranges(x..=x + SWITCHER_CARD, rect.y_range()).shrink(Space::XS);
+        let toolbar_y = rect.top() - strip.height().min(Space::LG) / 2.0;
+        let end_y = column::slot_y(&column.placed, column.stack_len, gap).unwrap_or(rect.bottom() - Space::LG);
+        let line = |y: f32, hot: bool| {
+            let stroke = if hot { Stroke::new(2.0, accent) } else { Stroke::new(1.0, accent.gamma_multiply(0.35)) };
+            painter.hline(rect.x_range().shrink(Space::SM), y, stroke);
+        };
+        let side = |r: Rect, hot: bool| {
+            let fill = accent.gamma_multiply(if hot { 0.18 } else { 0.06 });
+            let stroke = Stroke::new(1.0, accent.gamma_multiply(if hot { 0.8 } else { 0.3 }));
+            painter.rect(r, Radius::CONTROL, fill, stroke, egui::StrokeKind::Inside);
+        };
+        side(band(rect.left()), target.is_some_and(|t| t.0 == SwitcherPlace::Left));
+        side(band(rect.right() - SWITCHER_CARD), target.is_some_and(|t| t.0 == SwitcherPlace::Right));
+        line(toolbar_y, target.is_some_and(|t| t.0 == SwitcherPlace::Toolbar));
+        match target {
+            Some((SwitcherPlace::Stack, Some(slot))) => {
+                if let Some(y) = column::slot_y(&column.placed, slot, gap) {
+                    line(y, true);
                 }
             }
-            SwitcherPlace::Toolbar => {
-                let y = rect.top() - strip.height().min(Space::LG) / 2.0;
-                painter.hline(rect.x_range().shrink(Space::SM), y, Stroke::new(2.0, accent));
-            }
+            _ => line(end_y.min(rect.bottom() - Space::XS), false),
         }
     }
 

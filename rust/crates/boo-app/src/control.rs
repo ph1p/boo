@@ -840,8 +840,9 @@ impl Control<'_> {
     /// Shows the sidebar panel `panel` as a tab of its own (an "island"):
     /// in a new split beside the target pane, toward `direction` (default
     /// right; `auto` picks the roomier side). A tab that already shows the
-    /// panel in that workspace is focused instead, and a panel pane there
-    /// takes the new panel as one more card.
+    /// panel in that workspace is focused instead. With no side given (no
+    /// `direction`, or `auto`), a panel pane there takes the new panel as
+    /// one more card.
     fn open_panel(&mut self, message: &Message) -> Reply {
         let wanted = message.str("panel").filter(|p| !p.is_empty()).ok_or_else(|| fail("panel required"))?;
         let known = resolve_panel(&self.state.panels, wanted).cloned();
@@ -870,11 +871,12 @@ impl Control<'_> {
                 let view = PluginViewContentState::panel(&known.id, title, icon);
                 let ws = self.workspace_mut(index);
                 let tab = Tab::new(TabState::panel(view, ws.folder_path.clone()));
-                let stack = ws.panes().iter().find(|(_, pane)| pane.is_panel_pane()).map(|(id, _)| *id);
-                match stack.and_then(|id| Some((id, ws.pane_mut(id)?))) {
-                    Some((pane_id, pane)) => {
-                        pane.insert_tab(tab, isize::MAX);
-                        (pane_id, true)
+                // A side asked for splits; else the panel pane takes it.
+                let side = message.str("direction").is_some_and(|d| d != "auto");
+                let pane_id = match ws.panel_pane().filter(|_| !side) {
+                    Some(pane_id) => {
+                        ws.pane_mut(pane_id).ok_or_else(|| fail("pane not found"))?.insert_tab(tab, isize::MAX);
+                        pane_id
                     }
                     None => {
                         let new_id = ws
@@ -883,9 +885,10 @@ impl Control<'_> {
                         if let Some(pane) = ws.pane_mut(new_id) {
                             *pane = Pane::with_tabs(new_id, vec![tab], 0);
                         }
-                        (new_id, true)
+                        new_id
                     }
-                }
+                };
+                (pane_id, true)
             }
         };
         if focus {
@@ -1231,13 +1234,7 @@ fn fit_direction(frame: Rect) -> PaneDirection {
 /// `direction` as Swift's `ipcDirection` reads it.
 fn direction(message: &Message) -> Result<PaneDirection, Message> {
     let error = || fail("direction must be left, right, up or down");
-    match message.str("direction").ok_or_else(error)? {
-        "left" => Ok(PaneDirection::Left),
-        "right" => Ok(PaneDirection::Right),
-        "up" => Ok(PaneDirection::Up),
-        "down" => Ok(PaneDirection::Down),
-        _ => Err(error()),
-    }
+    message.str("direction").and_then(PaneDirection::from_name).ok_or_else(error)
 }
 
 /// `command` of `LaunchSpec.from(json:)`; empty reads as none.

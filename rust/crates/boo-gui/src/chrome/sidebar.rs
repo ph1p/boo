@@ -292,8 +292,11 @@ impl Part for Sidebar {
             }
         }
         let dragged_open = matches!(self.drag, Some(Drag { to: Width::Open(_), .. }));
+        // Empty, it folds away (to the rail when there is one) without
+        // turning the setting off: it comes back once it has something.
         let open = ((cx.model.sidebar_visible && !self.hiding) || self.showing || dragged_open)
-            && self.drag.as_ref().is_none_or(|d| d.to != Width::Collapsed);
+            && self.drag.as_ref().is_none_or(|d| d.to != Width::Collapsed)
+            && (!cx.model.sidebar_empty || dragged_open);
         let open_width = match self.drag {
             Some(Drag { to: Width::Open(width), .. }) => width,
             _ => self.width,
