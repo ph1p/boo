@@ -77,7 +77,7 @@ struct Requests {
     /// A control command ran: the app reads the model again.
     refresh: bool,
     /// Toasts asked for this frame.
-    toasts: Vec<String>,
+    toasts: Vec<Toast>,
     /// Tab contents viewers changed this frame.
     contents: Vec<(Id, ContentState)>,
     /// A question a plugin asked; shown until answered.
@@ -89,6 +89,29 @@ struct Requests {
 
 /// How long a toast stays up.
 const TOAST_TIME: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a toast with a button stays up, so there is time to reach it.
+const ACTION_TOAST_TIME: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// A toast: its text, and the app action its button runs.
+#[derive(Debug)]
+struct Toast {
+    text: String,
+    action: Option<(String, crate::keys::Action)>,
+}
+
+impl Toast {
+    fn plain(text: &str) -> Self {
+        Self { text: text.to_string(), action: None }
+    }
+
+    fn lifetime(&self) -> std::time::Duration {
+        if self.action.is_some() {
+            ACTION_TOAST_TIME
+        } else {
+            TOAST_TIME
+        }
+    }
+}
 
 /// [`Host`] over the core for one dispatch.
 struct GuiHost<'a> {
@@ -246,7 +269,7 @@ impl Host for GuiHost<'_> {
     }
 
     fn toast(&mut self, text: &str) {
-        self.requests.toasts.push(text.to_string());
+        self.requests.toasts.push(Toast::plain(text));
         self.ctx.request_repaint();
     }
 
@@ -319,7 +342,7 @@ pub struct PluginHost {
     command_seq: u64,
     started: bool,
     /// Toasts on screen, with when they appeared.
-    toasts: Vec<(String, std::time::Instant)>,
+    toasts: Vec<(Toast, std::time::Instant)>,
     /// App actions that cannot run now (as the menus show them).
     disabled: Vec<crate::keys::Action>,
 }
@@ -547,7 +570,13 @@ impl PluginHost {
 
     /// Shows `text` in a toast, like a plugin's.
     pub fn toast(&mut self, text: &str) {
-        self.requests.toasts.push(text.to_string());
+        self.requests.toasts.push(Toast::plain(text));
+    }
+
+    /// Shows `text` in a toast with a button `label` that runs the app
+    /// action `action`, as Undo after a close.
+    pub fn toast_with_action(&mut self, text: &str, label: &str, action: crate::keys::Action) {
+        self.requests.toasts.push(Toast { text: text.to_string(), action: Some((label.to_string(), action)) });
     }
 
     /// Opens `confirm` unless a dialog is open already; then its title shows
@@ -886,26 +915,51 @@ impl PluginHost {
 
     fn show_toasts(&mut self, ctx: &egui::Context) {
         let now = std::time::Instant::now();
-        self.toasts.extend(self.requests.toasts.drain(..).map(|text| (text, now)));
-        self.toasts.retain(|(_, at)| now.duration_since(*at) < TOAST_TIME);
-        let Some(oldest) = self.toasts.first().map(|(_, at)| *at) else { return };
-        ctx.request_repaint_after(TOAST_TIME.saturating_sub(now.duration_since(oldest)));
+        self.toasts.extend(self.requests.toasts.drain(..).map(|toast| (toast, now)));
+        self.toasts.retain(|(toast, at)| now.duration_since(*at) < toast.lifetime());
+        let Some(next) =
+            self.toasts.iter().map(|(toast, at)| toast.lifetime().saturating_sub(now.duration_since(*at))).min()
+        else {
+            return;
+        };
+        ctx.request_repaint_after(next);
         let theme = &self.theme;
+        // Only toasts with a button take the pointer; plain ones let clicks through.
+        let buttons = self.toasts.iter().any(|(toast, _)| toast.action.is_some());
+        let mut clicked = None;
         egui::Area::new(egui::Id::unique("plugin-toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-Space::LG, -(STATUS_BAR_HEIGHT + Space::LG)))
             .order(egui::Order::Tooltip)
-            .interactable(false)
+            .interactable(buttons)
             .show(ctx, |ui| {
-                for (text, _) in &self.toasts {
+                for (index, (toast, _)) in self.toasts.iter().enumerate() {
                     egui::Frame::new()
                         .fill(theme.surface)
                         .stroke(egui::Stroke::new(1.0, theme.border))
                         .corner_radius(Radius::CONTROL)
                         .inner_margin(Space::margin_xy(Space::LG, Space::SM))
-                        .show(ui, |ui| ui.label(Type::Body.rich(text).color(theme.foreground)));
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(Type::Body.rich(&toast.text).color(theme.foreground));
+                                if let Some((label, action)) = &toast.action {
+                                    ui.label(Type::Body.rich("·").color(theme.muted));
+                                    let button = ui.add(
+                                        egui::Label::new(Type::Body.rich(label).color(theme.accent).strong())
+                                            .sense(egui::Sense::click()),
+                                    );
+                                    if button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        clicked = Some((index, *action));
+                                    }
+                                }
+                            });
+                        });
                     ui.add_space(Space::SM);
                 }
             });
+        if let Some((index, action)) = clicked {
+            self.toasts.remove(index);
+            self.requests.app_actions.push(action);
+        }
     }
 }
 

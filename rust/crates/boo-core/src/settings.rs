@@ -498,6 +498,7 @@ pub const SYNCED_KEYS: &[&str] = &[
     "tabOverflowMode",
     "verticalTabSide",
     "undoCloseSeconds",
+    "keepClosedMinutes",
     "defaultTabType",
     "autoDetectContentType",
     "browserHomePage",
@@ -1153,6 +1154,27 @@ impl<S: SettingsStore> AppSettings<S> {
 
     pub fn set_undo_close_seconds(&mut self, value: i64) {
         self.put("undoCloseSeconds", Value::from(value.clamp(0, 60)));
+    }
+
+    /// Minutes a closed tab or workspace stays in Recently Closed, 0 to 60;
+    /// 0 keeps it until Boo quits. 10 when unset.
+    pub fn keep_closed_minutes(&self) -> i64 {
+        if !self.has("keepClosedMinutes") {
+            return 10;
+        }
+        self.integer("keepClosedMinutes").clamp(0, 60)
+    }
+
+    pub fn set_keep_closed_minutes(&mut self, value: i64) {
+        self.put("keepClosedMinutes", Value::from(value.clamp(0, 60)));
+    }
+
+    /// How long a recently closed item lives, in seconds; `None` until quit.
+    pub fn closed_items_lifetime(&self) -> Option<u64> {
+        match self.keep_closed_minutes() {
+            0 => None,
+            minutes => Some(minutes as u64 * 60),
+        }
     }
 
     /// The stored scope, else the one the old per-workspace toggle implies.
@@ -2064,6 +2086,7 @@ impl<S: SettingsStore> AppSettings<S> {
             ("tabOverflowMode", Value::from(self.tab_overflow_mode().raw())),
             ("verticalTabSide", Value::from(self.vertical_tab_side().raw())),
             ("undoCloseSeconds", Value::from(self.undo_close_seconds())),
+            ("keepClosedMinutes", Value::from(self.keep_closed_minutes())),
             ("defaultTabType", Value::from(self.default_tab_type().raw())),
             ("autoDetectContentType", b(self.auto_detect_content_type())),
             ("browserHomePage", s(self.browser_home_page())),

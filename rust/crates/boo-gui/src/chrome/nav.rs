@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use boo_core::broadcast::Broadcast;
-use boo_core::closed::{ClosedItem, ClosedItems};
+use boo_core::closed::{ClosedItem, ClosedKind};
 use boo_core::focus_history::FocusHistory;
 use boo_core::recipe::{self, Recipe};
 use boo_core::Id;
@@ -46,7 +46,9 @@ pub enum Pick {
 
 #[derive(Default)]
 pub struct Nav {
-    closed: ClosedItems,
+    /// Recently Closed, newest first (kind, name, when it closed), as of
+    /// the last refresh.
+    pub recently_closed: Vec<(ClosedKind, String, u64)>,
     history: FocusHistory<Place>,
     broadcast: Option<Broadcast>,
     /// Pick Pane shows its labels.
@@ -132,22 +134,22 @@ pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
 impl Nav {
     /// Notes the tab `tab` of `model`'s workspace is about to close; the
     /// ids of the tabs Undo Close can bring back.
-    pub fn closing_tab(&mut self, model: &Model, tab: Id) -> Vec<Id> {
+    pub fn closing_tab(&mut self, model: &Model, core: &GuiCore, tab: Id) -> Vec<Id> {
         let Some(item) = ClosedItem::closing_tab(&model.ws, tab) else { return Vec::new() };
         let ids = item.tab_ids();
-        self.closed.push(item);
+        core.record_closed(item);
         ids
     }
 
     /// Notes the focused pane is about to close; the ids of the tabs Undo
     /// Close can bring back.
-    pub fn closing_pane(&mut self, model: &Model) -> Vec<Id> {
+    pub fn closing_pane(&mut self, model: &Model, core: &GuiCore) -> Vec<Id> {
         let ws = &model.ws;
         let item = ClosedItem::closing_pane(ws, ws.active_pane_id())
             .or_else(|| model.focused_tab().and_then(|tab| ClosedItem::closing_tab(ws, tab)));
         let Some(item) = item else { return Vec::new() };
         let ids = item.tab_ids();
-        self.closed.push(item);
+        core.record_closed(item);
         ids
     }
 
@@ -176,12 +178,9 @@ impl Nav {
             }
         }
         model.broadcast = self.members(model);
-        let (windows, tabs, workspaces) = core.handler().with_state(|state| {
-            let workspaces: Vec<Id> = state.windows.iter().flat_map(|w| &w.workspaces).map(|ws| ws.id).collect();
-            (state.windows.len(), state.tab_ids(), workspaces)
-        });
+        let (windows, tabs) = core.handler().with_state(|state| (state.windows.len(), state.tab_ids()));
         self.windows = windows;
-        self.closed.retain_workspaces(|id| workspaces.contains(&id));
+        self.recently_closed = core.recently_closed();
         let valid = |place: &Place| tabs.contains(&place.tab);
         self.can_back = self.history.can_step(-1, valid);
         self.can_forward = self.history.can_step(1, valid);
@@ -200,7 +199,7 @@ impl Nav {
         let tabs = model.ws.pane(model.ws.active_pane_id()).map_or(0, |p| p.tabs().len());
         let eligible = Broadcast::members(&model.ws, |tab| model.agents.iter().any(|row| row.tab == tab)).len();
         let mut out = vec![
-            (Action::UndoClose, !self.closed.is_empty()),
+            (Action::UndoClose, !self.recently_closed.is_empty()),
             (Action::MoveWorkspaceToNewWindow, workspaces > 1 && movable),
             (Action::MergeAllWindows, self.windows > 1),
             (Action::CycleWindows { back: false }, self.windows > 1),
@@ -250,27 +249,10 @@ impl Nav {
                 core.wake();
             }
             Action::UndoClose => {
-                while let Some(item) = self.closed.pop() {
-                    let tab = core.handler().update(|state, frontend, _| {
-                        let ws = state
-                            .windows
-                            .iter_mut()
-                            .flat_map(|w| &mut w.workspaces)
-                            .find(|ws| ws.id == item.workspace())?;
-                        let tab = item.reopen(ws);
-                        if tab.is_some() {
-                            // Terminals kept alive since the close come back with their processes.
-                            for id in item.tab_ids() {
-                                frontend.revive_terminal(id);
-                            }
-                        }
-                        tab
-                    });
-                    if let Some(tab) = tab {
-                        core.focus_tab(tab);
-                        break;
-                    }
+                if !core.reopen_closed(0) {
+                    return false;
                 }
+                self.recently_closed = core.recently_closed();
             }
             Action::ToggleBroadcast => {
                 self.broadcast = match &self.broadcast {
@@ -523,7 +505,9 @@ mod tests {
         };
         assert_eq!(enabled(&nav, &model, Action::UndoClose), Some(false));
         let tab = model.focused_tab().unwrap();
-        nav.closing_tab(&model, tab);
+        let core = super::super::snapshot::core();
+        nav.closing_tab(&model, core, tab);
+        nav.recently_closed = core.recently_closed();
         assert_eq!(enabled(&nav, &model, Action::UndoClose), Some(true));
         assert_eq!(enabled(&nav, &model, Action::SelectTab(9)), Some(true));
         assert_eq!(enabled(&nav, &model, Action::MergeAllWindows), Some(false));

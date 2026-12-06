@@ -2,8 +2,9 @@
 //! commands and the files of the active folder. Cmd+P (Ctrl+Shift+G off
 //! macOS) opens it with a search field; an empty query lists workspaces
 //! (most recently used first), agents (those needing attention first), the
-//! files recently opened here, then tabs, commands and every file under the
-//! folder (listed off the UI thread, without git-ignored ones). Typing ranks
+//! files recently opened here, then tabs, recently closed tabs and
+//! workspaces, commands and every file under the folder (listed off the UI
+//! thread, without git-ignored ones). Typing ranks
 //! across all of them; a leading `>` (commands), `@` (agents), `#` (tabs) or
 //! `/` (files) narrows to one kind. Ctrl+Tab opens it without a search field
 //! and with workspaces only: it steps through them while Ctrl is held and
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use boo_core::agents::State;
+use boo_core::closed::{self, ClosedKind};
 use boo_core::content::ContentType;
 use boo_core::Id;
 use boo_plugin::picker::walk::{self, Listing};
@@ -51,6 +53,7 @@ const FILES: &str = "Files";
 const AGENTS: &str = "Agents";
 const TABS: &str = "Tabs";
 const COMMANDS: &str = "Commands";
+const CLOSED: &str = "Recently Closed";
 /// Lifts agents that wait for the user over other equal matches.
 const ATTENTION_BOOST: i32 = 8;
 /// The query prefixes that narrow the list to one kind. Each kind's items
@@ -221,6 +224,12 @@ enum Target {
     Agent(Id),
     /// An app command id.
     Command(String),
+    /// A Recently Closed item, by its place (0 the newest) and when it
+    /// closed, to find it again should the list have changed meanwhile.
+    Closed {
+        place: usize,
+        closed_at: u64,
+    },
 }
 
 /// One tab of the window, as listed.
@@ -343,6 +352,29 @@ fn agent_items(
                 item = item.boost(ATTENTION_BOOST);
             }
             (Target::Agent(row.tab), item)
+        })
+        .collect()
+}
+
+/// The Recently Closed items, newest first, under the tab prefix. Pure,
+/// for tests.
+fn closed_items(closed: &[(ClosedKind, String, u64)], now: u64) -> Vec<(Target, Item)> {
+    closed
+        .iter()
+        .enumerate()
+        .map(|(place, (kind, name, closed_at))| {
+            let (what, icon) = match kind {
+                ClosedKind::Tab(content) => ("Tab", tab_icon(*content)),
+                ClosedKind::Pane(_) => ("Pane", Icon::Columns2),
+                ClosedKind::Workspace => ("Workspace", Icon::LayoutGrid),
+            };
+            let subtitle = format!("{what} \u{00B7} closed {}", closed::age_label(*closed_at, now));
+            let item = Item::new(format!("x:{place}:{closed_at}"), name.clone())
+                .subtitle(subtitle)
+                .keywords(prefixed(TAB_PREFIX, &format!("{name} closed reopen {what}")))
+                .icon(icon)
+                .section(CLOSED);
+            (Target::Closed { place, closed_at: *closed_at }, item)
         })
         .collect()
 }
@@ -608,8 +640,11 @@ impl QuickSwitcher {
                     .partition(|(_, item)| item.section == RECENT_SECTION);
             let agents = agent_items(&cx.model.agents, &cx.model.workspaces, |state| t.agent_state(state));
             let tabs = tab_items(&collect_tabs(cx));
+            let closed = closed_items(&cx.core.recently_closed(), closed::now());
             let commands = command_items(&self.commands, cx.model.mac);
-            for (target, item) in agents.into_iter().chain(recent).chain(tabs).chain(commands).chain(listed) {
+            for (target, item) in
+                agents.into_iter().chain(recent).chain(tabs).chain(closed).chain(commands).chain(listed)
+            {
                 targets.push(target);
                 items.push(item);
             }
@@ -651,6 +686,18 @@ impl QuickSwitcher {
             }
             Some(Target::Agent(tab)) => vec![ChromeAction::JumpTo(*tab)],
             Some(Target::Command(id)) => vec![ChromeAction::Command(id.clone())],
+            Some(Target::Closed { place, closed_at }) => {
+                // Reopen it where it is now: items before it may have expired.
+                let closed = cx.core.recently_closed();
+                let at = match closed.get(*place) {
+                    Some((_, _, at)) if at == closed_at => Some(*place),
+                    _ => closed.iter().position(|(_, _, at)| at == closed_at),
+                };
+                match at {
+                    Some(at) if cx.core.reopen_closed(at) => vec![ChromeAction::Refresh],
+                    _ => Vec::new(),
+                }
+            }
             None => Vec::new(),
         }
     }
@@ -1033,5 +1080,19 @@ mod tests {
         assert_eq!(titles(&items, "/Cargo"), ["Cargo.toml"]);
         // Without a prefix the kinds mix.
         assert!(titles(&items, "bu").len() >= 3);
+    }
+
+    #[test]
+    fn closed_items_reopen_by_place_under_the_tab_prefix() {
+        let closed = [
+            (ClosedKind::Tab(ContentType::Browser), "docs".to_string(), 1_000),
+            (ClosedKind::Workspace, "api".to_string(), 700),
+        ];
+        let items = closed_items(&closed, 1_000 + 240);
+        assert_eq!(items.len(), 2);
+        assert!(matches!(items[1].0, Target::Closed { place: 1, closed_at: 700 }));
+        assert_eq!(items[0].1.subtitle, "Tab \u{00B7} closed 4 min ago");
+        assert_eq!(items[1].1.section, CLOSED);
+        assert!(items.iter().all(|(_, item)| item.keywords.starts_with(TAB_PREFIX)));
     }
 }

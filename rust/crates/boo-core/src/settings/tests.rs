@@ -723,3 +723,14 @@ fn theme_slots_round_trip_and_drive_the_appearance() {
     assert!(s.apply_system_appearance(true));
     assert_eq!(s.theme_name(), "Nord");
 }
+
+#[test]
+fn closed_items_live_ten_minutes_unless_set() {
+    let mut s = memory();
+    assert_eq!(s.keep_closed_minutes(), 10);
+    assert_eq!(s.closed_items_lifetime(), Some(600));
+    s.set_keep_closed_minutes(0);
+    assert_eq!(s.closed_items_lifetime(), None, "0 keeps them until quit");
+    s.put("keepClosedMinutes", json!(500));
+    assert_eq!(s.closed_items_lifetime(), Some(3_600));
+}
