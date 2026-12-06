@@ -399,39 +399,31 @@ pub fn run(
             }
             "panel" => {
                 let usage_line = "usage: boo panel <name> [--direction right|down|left|up|auto] [--focus]";
-                let mut message = boo_ipc::msg! {"cmd" => "open_panel", "focus" => false};
-                let mut name = None;
-                while !rest.is_empty() {
-                    let arg = rest.remove(0);
-                    match arg.as_str() {
-                        "--focus" => {
-                            message.insert("focus".into(), json!(true));
-                        }
-                        "--direction" if !rest.is_empty() => {
-                            message.insert("direction".into(), json!(rest.remove(0)));
-                        }
-                        flag if flag.starts_with("--") => return Ok(Output::new(usage_line, 2)),
-                        _ if name.is_none() => name = Some(arg),
-                        _ => return Ok(Output::new(usage_line, 2)),
-                    }
+                let focus = recipes::take_flag("--focus", &mut rest);
+                let Some(direction) = take_value("--direction", &mut rest) else {
+                    return Ok(Output::new(usage_line, 2));
+                };
+                let [name] = &rest[..] else { return Ok(Output::new(usage_line, 2)) };
+                if name.starts_with("--") {
+                    return Ok(Output::new(usage_line, 2));
                 }
-                let Some(name) = name else { return Ok(Output::new(usage_line, 2)) };
-                message.insert("panel".into(), json!(name));
+                let mut message = boo_ipc::msg! {"cmd" => "open_panel", "focus" => focus, "panel" => name.as_str()};
+                if let Some(direction) = direction {
+                    message.insert("direction".into(), json!(direction));
+                }
                 let reply = request(message, true)?;
                 let verb = if reply.bool("created") == Some(true) { "opened" } else { "focused" };
                 Output::new(format!("{verb} {name} in pane {}", reply.str("pane_id").unwrap_or_default()), 0)
             }
             "layout" => {
                 let usage_line = "usage: boo layout save|forget [--global]";
-                let global = rest.iter().any(|arg| arg == "--global");
-                let action =
-                    match rest.iter().filter(|arg| *arg != "--global").map(String::as_str).collect::<Vec<_>>()[..] {
-                        ["save"] => "save_layout",
-                        ["forget"] => "forget_layout",
-                        _ => return Ok(Output::new(usage_line, 2)),
-                    };
-                let scope = if global { "global" } else { "workspace" };
-                let reply = request(boo_ipc::msg! {"cmd" => action, "scope" => scope}, true)?;
+                let global = recipes::take_flag("--global", &mut rest);
+                let action = match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                    ["save"] => "save_layout",
+                    ["forget"] => "forget_layout",
+                    _ => return Ok(Output::new(usage_line, 2)),
+                };
+                let reply = request(boo_ipc::msg! {"cmd" => action, "global" => global}, true)?;
                 let text = match (action, reply.bool("forgot")) {
                     ("save_layout", _) => format!("saved {}", reply.str("path").unwrap_or_default()),
                     (_, Some(true)) => "forgot the layout".to_string(),

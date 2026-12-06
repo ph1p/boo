@@ -970,9 +970,8 @@ fn saved_layouts_shape_new_workspaces() {
     let folder = std::env::temp_dir().to_string_lossy().into_owned();
     assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(false));
     assert_eq!(app.control("open_panel", json!({"panel": "git", "title": "Git"})).bool("created"), Some(true));
-    let saved = app.control("save_layout", json!({"scope": "global"}));
+    let saved = app.control("save_layout", json!({"global": true}));
     assert!(saved.str("path").is_some_and(|path| path.ends_with("layouts/default.json")), "{saved:?}");
-    assert!(!ok(&app.control("save_layout", json!({"scope": "everywhere"}))));
 
     assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(true));
     let panels: Vec<String> = app
@@ -987,7 +986,7 @@ fn saved_layouts_shape_new_workspaces() {
     let skipped = app.control("new_workspace", json!({"path": folder, "layout": false}));
     assert_eq!(skipped.bool("layout"), Some(false));
 
-    assert_eq!(app.control("forget_layout", json!({"scope": "global"})).bool("forgot"), Some(true));
-    assert_eq!(app.control("forget_layout", json!({"scope": "global"})).bool("forgot"), Some(false));
+    assert_eq!(app.control("forget_layout", json!({"global": true})).bool("forgot"), Some(true));
+    assert_eq!(app.control("forget_layout", json!({"global": true})).bool("forgot"), Some(false));
     assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(false));
 }

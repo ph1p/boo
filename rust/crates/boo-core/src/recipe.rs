@@ -239,14 +239,14 @@ pub struct PlanTab {
     /// Typed into the shell when it starts; nil when the tab has nothing to run.
     pub command: Option<String>,
     pub env: Vec<(String, String)>,
-    /// An island tab: panel id, title and icon. It has no launch.
-    pub panel: Option<(String, String, String)>,
+    /// An island tab: the panel it shows. It has no launch.
+    pub panel: Option<PluginViewContentState>,
 }
 
 impl PlanTab {
     /// Whether the tab starts with a launch (a command or environment).
     pub fn has_launch(&self) -> bool {
-        self.panel.is_none() && (self.command.is_some() || !self.env.is_empty())
+        self.command.is_some() || !self.env.is_empty()
     }
 }
 
@@ -301,12 +301,9 @@ fn build(
                     cwd: tab.cwd.as_deref().map(|cwd| expand(cwd, Some(folder), home)).unwrap_or_else(|| folder.into()),
                     command: tab.command.clone().filter(|command| !command.is_empty()),
                     env: tab.env.clone().unwrap_or_default(),
-                    panel: tab.panel.clone().map(|panel| {
-                        let title =
-                            tab.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| panel.clone());
-                        let icon =
-                            tab.icon.clone().filter(|icon| !icon.is_empty()).unwrap_or_else(|| "puzzlepiece".into());
-                        (panel, title, icon)
+                    panel: tab.panel.as_deref().map(|panel| {
+                        let text = |value: &Option<String>| value.clone().unwrap_or_default();
+                        PluginViewContentState::panel(panel, &text(&tab.title), &text(&tab.icon))
                     }),
                 })
                 .collect();
@@ -336,10 +333,9 @@ impl RecipePlan {
             let mut pane = Pane::new(id);
             for tab in self.panes.get(&id).map(Vec::as_slice).unwrap_or_default() {
                 match &tab.panel {
-                    Some((panel, title, icon)) => {
-                        let content = ContentState::PluginView(PluginViewContentState::panel(panel, title, icon));
+                    Some(view) => {
                         let at = pane.tabs().len() as isize;
-                        pane.insert_tab(PaneTab::new(TabState::new(content, tab.cwd.clone(), title.clone())), at);
+                        pane.insert_tab(PaneTab::new(TabState::panel(view.clone(), tab.cwd.clone())), at);
                     }
                     None => {
                         let index = pane.add_tab(&tab.cwd, None);
@@ -545,9 +541,13 @@ const DEFAULT_LAYOUT: &str = "default";
 /// The layout file under `directory` (`~/.boo/layouts`) for `folder`, or
 /// the default layout's with None.
 pub fn layout_path(directory: &Path, folder: Option<&str>, home: &str) -> std::path::PathBuf {
-    let stem =
-        folder.map_or_else(|| DEFAULT_LAYOUT.to_string(), |folder| abbreviate(&expand(folder, None, home), Some(home)));
-    directory.join(file_name(&stem))
+    directory.join(file_name(&layout_stem(folder, home)))
+}
+
+/// The recipe name a layout is saved under: the abbreviated folder, or the
+/// global default.
+fn layout_stem(folder: Option<&str>, home: &str) -> String {
+    folder.map_or_else(|| DEFAULT_LAYOUT.to_string(), |folder| abbreviate(&expand(folder, None, home), Some(home)))
 }
 
 /// The layout a new workspace in `folder` opens with: the folder's own,
@@ -565,9 +565,7 @@ impl Recipe {
             recipe.folder = "~".into();
             recipe.layout.clear_folders();
         }
-        let path = layout_path(directory, (!global).then_some(ws.folder_path.as_str()), home);
-        let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        recipe.save(&stem, directory)
+        recipe.save(&layout_stem((!global).then_some(ws.folder_path.as_str()), home), directory)
     }
 }
 

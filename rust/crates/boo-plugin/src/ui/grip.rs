@@ -5,7 +5,7 @@
 use egui::{pos2, Color32, Painter, Rect};
 
 /// Space between the grip's ends and the ends of the edge it sits on.
-pub const GRIP_INSET: f32 = 6.0;
+const GRIP_INSET: f32 = 6.0;
 
 /// Paints the grip centered in `edge`: a rounded bar running along it,
 /// [`GRIP_INSET`] in from both ends; 2pt at 60% of `color` on hover, 3pt

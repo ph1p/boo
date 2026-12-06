@@ -299,7 +299,7 @@ impl Nav {
                 return false;
             }
             Action::SaveLayout { global } => {
-                let reply = core.control("save_layout", json!({ "scope": layout_scope(global) }));
+                let reply = core.control("save_layout", json!({ "global": global }));
                 let text = match reply.str("path") {
                     Some(_) if global => "New workspaces open with this layout".to_string(),
                     Some(_) => "New workspaces in this folder open with this layout".to_string(),
@@ -309,7 +309,7 @@ impl Nav {
                 return false;
             }
             Action::ForgetLayout { global } => {
-                let reply = core.control("forget_layout", json!({ "scope": layout_scope(global) }));
+                let reply = core.control("forget_layout", json!({ "global": global }));
                 let text = match (reply.bool("forgot"), global) {
                     (Some(true), true) => "Forgot the default layout",
                     (Some(true), false) => "Forgot this folder's layout",
@@ -386,15 +386,6 @@ impl Nav {
             top.rect_filled(tile, Radius::corners(Radius::ISLAND), fill);
             top.text(tile.center(), Align2::CENTER_CENTER, label, Type::Display.font(), tokens.on_accent);
         }
-    }
-}
-
-/// The `scope` `save_layout` and `forget_layout` take.
-fn layout_scope(global: bool) -> &'static str {
-    if global {
-        "global"
-    } else {
-        "workspace"
     }
 }
 

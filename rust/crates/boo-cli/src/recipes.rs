@@ -138,7 +138,7 @@ pub fn command(args: &[String], env: &HashMap<String, String>, sources: &mut Sou
     }
 }
 
-fn take_flag(name: &str, args: &mut Vec<String>) -> bool {
+pub(crate) fn take_flag(name: &str, args: &mut Vec<String>) -> bool {
     match args.iter().position(|a| a == name) {
         Some(index) => {
             args.remove(index);

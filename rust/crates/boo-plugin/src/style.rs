@@ -317,8 +317,6 @@ impl Size {
     pub const SIDEBAR_RAIL: f32 = 56.0;
     /// The invisible hit strip on a resizable edge.
     pub const RESIZE_HANDLE: f32 = 6.0;
-    /// The accent line a hovered or dragged resizable edge shows.
-    pub const RESIZE_LINE: f32 = 2.0;
     /// The accent line marking where a dragged row or pill lands.
     pub const DROP_LINE: f32 = 2.0;
     /// A workspace tile in the rail.

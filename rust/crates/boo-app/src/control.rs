@@ -6,7 +6,7 @@ use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::{AppState, Window};
 use crate::themes;
-use boo_core::content::{ContentState, ContentType, PluginViewContentState};
+use boo_core::content::{ContentType, PanelInfo, PluginViewContentState};
 use boo_core::pane::{Pane, Tab, TabState};
 use boo_core::path::expanding_tilde;
 use boo_core::recipe;
@@ -359,6 +359,16 @@ impl Control<'_> {
 
     /// Side that splits `pane` along its longer edge, from its frame in the
     /// container; right when the frame is unknown.
+    /// Where a new pane goes: `direction` (default right), or the roomiest
+    /// side of `pane` for "auto".
+    fn split_edge(&self, message: &Message, workspace: usize, pane: Id) -> Result<PaneDirection, Message> {
+        match message.get("direction") {
+            None => Ok(PaneDirection::Right),
+            Some(_) if message.str("direction") == Some("auto") => Ok(self.best_fit(workspace, pane)),
+            Some(_) => direction(message),
+        }
+    }
+
     fn best_fit(&self, workspace: usize, pane: Id) -> PaneDirection {
         let size = self.frontend.container_size();
         let frames = self.workspace(workspace).split_tree().leaf_frames(Rect::new(0.0, 0.0, size.width, size.height));
@@ -532,15 +542,16 @@ impl Control<'_> {
     fn new_workspace(&mut self, message: &Message) -> Reply {
         let path = message.str("path").map_or_else(|| self.home(), str::to_string);
         let home = self.home();
-        let plan = (message.bool("layout") != Some(false))
-            .then(|| recipe::saved_layout(&self.state.paths.layouts_dir(), &path, &home))
-            .flatten()
-            .and_then(|layout| layout.plan_at(&path, &home).ok());
+        let use_layout = message.bool("layout") != Some(false);
+        let plan = use_layout
+            .then(|| recipe::saved_layout(&self.state.paths.layouts_dir(), &path, &home)?.plan_at(&path, &home).ok())
+            .flatten();
         let (workspace, launches) = match plan {
             Some(plan) => {
-                let (mut workspace, launches) = plan.workspace();
+                let (mut workspace, planned) = plan.workspace();
+                // Keep the folder as given, like a workspace without a layout.
                 workspace.folder_path = path;
-                (workspace, launches)
+                (workspace, crate::tasks::launches(planned, self.frontend.shell_syntax()))
             }
             None => (Workspace::new(path, SidebarWorkspaceState::default()), Vec::new()),
         };
@@ -549,11 +560,8 @@ impl Control<'_> {
         window.workspaces.push(workspace);
         let index = window.workspaces.len() - 1;
         self.activate_workspace(index);
-        let syntax = self.frontend.shell_syntax();
-        for (tab, pane, planned) in launches {
-            if let Some(command) = crate::tasks::recipe_launch(&planned, syntax) {
-                self.frontend.open_terminal_in(tab, pane, &planned.cwd, Some(&command));
-            }
+        for (tab, pane, cwd, command) in launches {
+            self.frontend.open_terminal_in(tab, pane, &cwd, Some(&command));
         }
         let mut reply = ok_reply();
         reply.insert("layout".into(), json!(laid_out));
@@ -564,7 +572,7 @@ impl Control<'_> {
     /// `scope: "global"`, every folder without its own) open with its
     /// layout from now on.
     fn save_layout(&mut self, message: &Message) -> Reply {
-        let global = layout_scope(message)?;
+        let global = message.bool("global").unwrap_or(false);
         let (index, _) = self.target_pane(message)?;
         let home = self.home();
         let directory = self.state.paths.layouts_dir();
@@ -578,7 +586,7 @@ impl Control<'_> {
     /// `forget_layout`: new workspaces in this folder (or, with `scope:
     /// "global"`, everywhere) open plain again.
     fn forget_layout(&mut self, message: &Message) -> Reply {
-        let global = layout_scope(message)?;
+        let global = message.bool("global").unwrap_or(false);
         let (index, _) = self.target_pane(message)?;
         let folder = (!global).then(|| self.workspace(index).folder_path.clone());
         let forgot = recipe::forget_layout(&self.state.paths.layouts_dir(), folder.as_deref(), &self.home());
@@ -798,17 +806,16 @@ impl Control<'_> {
     /// panel in that workspace is focused instead.
     fn open_panel(&mut self, message: &Message) -> Reply {
         let wanted = message.str("panel").filter(|p| !p.is_empty()).ok_or_else(|| fail("panel required"))?;
-        let known = resolve_panel(&self.state.panels, wanted);
+        let known = resolve_panel(&self.state.panels, wanted).cloned();
         if known.is_none() && !self.state.panels.is_empty() {
-            let names: Vec<&str> = self.state.panels.iter().map(|(_, name, _)| name.as_str()).collect();
+            let names: Vec<&str> = self.state.panels.iter().map(|panel| panel.name.as_str()).collect();
             return Err(fail(format!("unknown panel {wanted}; panels: {}", names.join(", "))));
         }
-        let (panel, name, symbol) = known.unwrap_or((wanted, wanted, ""));
-        let (panel, name, symbol) = (panel.to_string(), name.to_string(), symbol.to_string());
-        let panel = panel.as_str();
+        let known = known.unwrap_or_else(|| PanelInfo { id: wanted.to_string(), ..PanelInfo::default() });
         let (index, target) = self.target_pane(message)?;
         let shown = self.workspace(index).panes().iter().find_map(|(pane_id, pane)| {
-            pane.tabs().iter().position(|tab| shows_panel(&tab.state.content_state, panel)).map(|at| (*pane_id, at))
+            let at = pane.tabs().iter().position(|tab| tab.state.content_state.panel() == Some(known.id.as_str()));
+            at.map(|at| (*pane_id, at))
         });
         let focus = message.bool("focus").unwrap_or(true);
         let (pane_id, created) = match shown {
@@ -819,20 +826,15 @@ impl Control<'_> {
                 (pane_id, false)
             }
             None => {
-                let edge = match message.str("direction") {
-                    None => PaneDirection::Right,
-                    Some("auto") => self.best_fit(index, target),
-                    Some(_) => direction(message)?,
-                };
-                let title = message.str("title").filter(|t| !t.is_empty()).unwrap_or(&name);
-                let icon = message.str("icon").filter(|i| !i.is_empty()).unwrap_or(&symbol);
-                let icon = if icon.is_empty() { "puzzlepiece" } else { icon };
+                let edge = self.split_edge(message, index, target)?;
+                let title = message.str("title").filter(|t| !t.is_empty()).unwrap_or(&known.name);
+                let icon = message.str("icon").filter(|i| !i.is_empty()).unwrap_or(&known.icon);
+                let view = PluginViewContentState::panel(&known.id, title, icon);
                 let ws = self.workspace_mut(index);
                 let folder = ws.folder_path.clone();
                 let new_id =
                     ws.split_pane_toward(target, edge, false, None, false).ok_or_else(|| fail("pane not found"))?;
-                let content = ContentState::PluginView(PluginViewContentState::panel(panel, title, icon));
-                let tab = Tab::new(TabState::new(content, folder, title));
+                let tab = Tab::new(TabState::panel(view, folder));
                 if let Some(pane) = ws.pane_mut(new_id) {
                     *pane = Pane::with_tabs(new_id, vec![tab], 0);
                 }
@@ -850,11 +852,7 @@ impl Control<'_> {
 
     fn split_pane(&mut self, message: &Message) -> Reply {
         let (index, target) = self.target_pane(message)?;
-        let edge = match message.get("direction") {
-            None => PaneDirection::Right,
-            Some(_) if message.str("direction") == Some("auto") => self.best_fit(index, target),
-            Some(_) => direction(message)?,
-        };
+        let edge = self.split_edge(message, index, target)?;
         let command = launch_command(message);
         let home = self.home();
         let cwd = message.str("cwd").map(|cwd| expanding_tilde(cwd, &home));
@@ -1255,10 +1253,8 @@ fn pane_list(workspace: &Workspace, _with_frames: bool) -> Vec<Value> {
                 info.insert("title".into(), json!(tab.title()));
                 info.insert("type".into(), json!(tab.content_type().raw()));
                 info.insert("active".into(), json!(pane.active_tab_index() == Some(index)));
-                if let ContentState::PluginView(view) = &tab.state.content_state {
-                    if !view.panel.is_empty() {
-                        info.insert("panel".into(), json!(view.panel));
-                    }
+                if let Some(panel) = tab.state.content_state.panel() {
+                    info.insert("panel".into(), json!(panel));
                 }
                 if tab.content_type() == ContentType::Terminal {
                     info.insert("cwd".into(), json!(tab.working_directory()));
@@ -1312,26 +1308,8 @@ fn rect_value(rect: Rect) -> Value {
 }
 
 /// The panel `wanted` names, by id or by name (any case), as (id, name, icon).
-fn resolve_panel<'a>(panels: &'a [(String, String, String)], wanted: &str) -> Option<(&'a str, &'a str, &'a str)> {
-    panels
-        .iter()
-        .find(|(id, name, _)| id == wanted || name.eq_ignore_ascii_case(wanted))
-        .map(|(id, name, icon)| (id.as_str(), name.as_str(), icon.as_str()))
-}
-
-/// `scope` of `save_layout`/`forget_layout`: true for "global", false
-/// for "workspace" (the default).
-fn layout_scope(message: &Message) -> Result<bool, Message> {
-    match message.str("scope") {
-        None | Some("workspace") => Ok(false),
-        Some("global") => Ok(true),
-        Some(other) => Err(fail(format!("scope must be workspace or global, not {other}"))),
-    }
-}
-
-/// Whether `state` is a panel tab showing `panel`.
-fn shows_panel(state: &ContentState, panel: &str) -> bool {
-    matches!(state, ContentState::PluginView(view) if view.panel == panel)
+fn resolve_panel<'a>(panels: &'a [PanelInfo], wanted: &str) -> Option<&'a PanelInfo> {
+    panels.iter().find(|panel| panel.id == wanted || panel.name.eq_ignore_ascii_case(wanted))
 }
 
 #[cfg(test)]

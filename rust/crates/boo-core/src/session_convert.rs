@@ -45,7 +45,7 @@ pub fn to_tab_group(group: &SessionTabGroup) -> TabGroup {
 /// and so can come back.
 fn is_persistable(state: &ContentState) -> bool {
     match state {
-        ContentState::PluginView(view) => !view.panel.is_empty(),
+        ContentState::PluginView(_) => state.panel().is_some(),
         _ => true,
     }
 }

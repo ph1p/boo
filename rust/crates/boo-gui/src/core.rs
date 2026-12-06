@@ -516,7 +516,7 @@ impl GuiCore {
 
     /// Publishes the sidebar panels as (id, name, icon symbol), so
     /// `open_panel` from an agent can name one.
-    pub fn set_panels(&self, panels: Vec<(String, String, String)>) {
+    pub fn set_panels(&self, panels: Vec<boo_core::content::PanelInfo>) {
         self.handler.update(|state, _, _| state.panels = panels);
     }
 

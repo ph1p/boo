@@ -97,7 +97,7 @@ pub struct AppState {
     pub side_windows: SideWindows,
     /// The sidebar panels a frontend offers as (id, name, icon symbol), for
     /// `open_panel` to resolve a name; empty without one (any id goes).
-    pub panels: Vec<(String, String, String)>,
+    pub panels: Vec<boo_core::content::PanelInfo>,
     /// Recently closed tabs, panes and workspaces: read from the session on
     /// load, without the expired ones, and written on save.
     pub closed: ClosedItems,

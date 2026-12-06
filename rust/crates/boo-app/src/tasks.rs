@@ -459,11 +459,7 @@ impl Tasks<'_> {
         let loaded = recipe::load(&path).map_err(|error| fail(error.message(Some(&home))))?;
         let plan = loaded.plan(&home).map_err(|error| fail(error.message(Some(&home))))?;
         let (mut workspace, planned) = plan.workspace();
-        let syntax = self.frontend.shell_syntax();
-        let launches: Vec<_> = planned
-            .into_iter()
-            .filter_map(|(tab, pane, planned)| Some((tab, pane, planned.cwd.clone(), recipe_launch(&planned, syntax)?)))
-            .collect();
+        let launches = launches(planned, self.frontend.shell_syntax());
         workspace.custom_name = Some(loaded.name.filter(|name| !name.is_empty()).unwrap_or(fallback));
         let id = workspace.id;
         let name = workspace.display_name();
@@ -815,8 +811,19 @@ fn split_helper_pane(workspace: &mut Workspace, anchor: Id, cwd: &str) -> Option
     Some((pane, tab))
 }
 
+/// The shell launches of a planned workspace: tab, pane, cwd and command line.
+pub(crate) fn launches(planned: Vec<(Id, Id, PlanTab)>, syntax: ShellSyntax) -> Vec<(Id, Id, String, String)> {
+    planned
+        .into_iter()
+        .filter_map(|(tab, pane, planned)| {
+            let command = recipe_launch(&planned, syntax)?;
+            Some((tab, pane, planned.cwd, command))
+        })
+        .collect()
+}
+
 /// What a recipe tab types into its shell: the environment, then the command.
-pub(crate) fn recipe_launch(tab: &PlanTab, syntax: ShellSyntax) -> Option<String> {
+fn recipe_launch(tab: &PlanTab, syntax: ShellSyntax) -> Option<String> {
     if !tab.has_launch() {
         return None;
     }

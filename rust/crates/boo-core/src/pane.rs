@@ -4,7 +4,7 @@
 //! an agent's tab (first) and the helpers it started: only helpers join it,
 //! and it dissolves once the parent or the last helper leaves.
 
-use crate::content::{ContentState, ContentType};
+use crate::content::{ContentState, ContentType, PluginViewContentState};
 use crate::path;
 use crate::remote::RemoteSessionType;
 use crate::Id;
@@ -237,6 +237,12 @@ pub struct TabState {
 }
 
 impl TabState {
+    /// A tab that shows a sidebar panel ("island"), titled like the view.
+    pub fn panel(view: PluginViewContentState, working_directory: impl Into<String>) -> Self {
+        let title = view.title.clone();
+        Self::new(ContentState::PluginView(view), working_directory, title)
+    }
+
     pub fn new(content_state: ContentState, working_directory: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
             content_type: content_state.content_type(),

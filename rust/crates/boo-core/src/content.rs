@@ -232,7 +232,7 @@ pub struct MarkdownPreviewContentState {
 /// A plugin-owned view. A plain viewer keeps only its icon; a panel tab
 /// (a sidebar panel shown in a pane, an "island") also keeps its panel id
 /// and title, so it comes back after a restart.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginViewContentState {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -245,10 +245,24 @@ pub struct PluginViewContentState {
 }
 
 impl PluginViewContentState {
-    /// A tab that shows the sidebar panel `panel`.
+    /// A tab that shows the sidebar panel `panel`. An empty title falls
+    /// back to the panel id, an empty icon to the default glyph.
     pub fn panel(panel: &str, title: &str, icon_symbol: &str) -> Self {
-        Self { title: title.to_string(), icon_symbol: icon_symbol.to_string(), panel: panel.to_string() }
+        let or = |value: &str, fallback: String| if value.is_empty() { fallback } else { value.to_string() };
+        Self {
+            title: or(title, panel.to_string()),
+            icon_symbol: or(icon_symbol, default_icon_symbol()),
+            panel: panel.to_string(),
+        }
     }
+}
+
+/// A sidebar panel that can open as a tab ("island").
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PanelInfo {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
 }
 
 impl Default for PluginViewContentState {
@@ -305,6 +319,14 @@ impl Default for ContentState {
 }
 
 impl ContentState {
+    /// The sidebar panel this tab shows, when it is a panel tab ("island").
+    pub fn panel(&self) -> Option<&str> {
+        match self {
+            Self::PluginView(view) if !view.panel.is_empty() => Some(&view.panel),
+            _ => None,
+        }
+    }
+
     pub fn content_type(&self) -> ContentType {
         match self {
             Self::Terminal(_) => ContentType::Terminal,

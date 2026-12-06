@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use boo_core::content::{ContentState, ContentType};
+use boo_core::content::ContentType;
 use boo_core::{Id, PaneDirection};
 use eframe::egui::{self, FontId, Key, Modifiers, ViewportCommand};
 use serde_json::json;
@@ -1278,12 +1278,10 @@ impl BooApp {
             });
             // A panel tab (an "island") draws its sidebar panel, as the
             // sidebar would.
-            let panel_tab = pane.active_tab().and_then(|tab| match &tab.state.content_state {
-                ContentState::PluginView(view) if !view.panel.is_empty() => Some((tab.id, view.panel.clone())),
-                _ => None,
-            });
+            let panel_tab =
+                pane.active_tab().and_then(|tab| Some((tab.id, tab.state.content_state.panel()?.to_string())));
             if let Some((tab, panel)) = panel_tab {
-                panel_refresh |= self.plugins.draw_panel(ui, body, &self.core, &panel, &tab.to_string());
+                panel_refresh |= self.plugins.draw_panel(ui, body, &self.core, &panel, Some(tab));
             } else if let Some(tab) = viewer {
                 let (id, state) = (tab.id, tab.state.content_state.clone());
                 self.plugins.show_content(ui, inner, id, &state, &self.core);
