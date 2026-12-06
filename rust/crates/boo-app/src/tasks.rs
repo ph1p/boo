@@ -1,51 +1,31 @@
 //! Agent tasks, recipes and the orchestrator's reads: `new_agent_task`,
-//! `task_status`, `task_diff`, `merge_task`, `discard_task`, `run_recipe`,
-//! `list_recipes`, `get_view`, `agent_timeline` and `wait_for_events`, as
-//! Swift's `MainWindowController+AgentTasks`, `+TaskIPC`, `+Recipes` and
-//! `WindowManager+Orchestrator` answer them. Reply keys and error texts
-//! match Swift's.
+//! `run_recipe`, `list_recipes`, `get_view`, `agent_timeline` and
+//! `wait_for_events`, as Swift's `MainWindowController+AgentTasks`,
+//! `+Recipes` and `WindowManager+Orchestrator` answer them. Reply keys and
+//! error texts match Swift's.
 //!
-//! The [`STAGED_COMMANDS`] run git between short model steps
-//! ([`run_staged`]): the socket handler locks the core per step, so other
-//! clients are answered while git works. `merge_task` and `discard_task` ask the user
-//! through [`Frontend::confirm`] with the card text Swift shows; a refusal
-//! (the default for a frontend that can't ask) changes nothing.
+//! A new agent always opens beside its caller, in the caller's folder:
+//! branches, worktrees and merging stay with the user.
 
 use crate::agents::{event_data, AgentRuntime, Host};
 use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::AppState;
-use boo_core::agents::kind::{with_task_setup, ShellSyntax};
+use boo_core::agents::kind::ShellSyntax;
 use boo_core::agents::{AgentCrew, AgentKind};
 use boo_core::orchestrator_events::wait_arguments;
-use boo_core::path::{expanding_tilde, last_path_component};
+use boo_core::path::expanding_tilde;
 use boo_core::recipe::{self, PlanTab};
-use boo_core::review;
-use boo_core::workspace::{SidebarWorkspaceState, Workspace};
-use boo_core::worktree::{self, Info, Snapshot};
+use boo_core::workspace::Workspace;
 use boo_core::{Id, PaneDirection, SplitDirection, SplitTree};
 use boo_ipc::server::{error_reply, ok_reply};
 use boo_ipc::{Message, MessageExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// The commands [`dispatch`] answers.
-pub const COMMANDS: &[&str] = &[
-    "new_agent_task",
-    "task_status",
-    "task_diff",
-    "merge_task",
-    "discard_task",
-    "run_recipe",
-    "list_recipes",
-    "get_view",
-    "agent_timeline",
-    "wait_for_events",
-];
-
-/// Swift's `MainWindowController.taskCommands`.
-pub const TASK_COMMANDS: &[&str] = &["task_status", "task_diff", "merge_task", "discard_task"];
+pub const COMMANDS: &[&str] =
+    &["new_agent_task", "run_recipe", "list_recipes", "get_view", "agent_timeline", "wait_for_events"];
 
 type Reply = Result<Message, Message>;
 
@@ -81,12 +61,6 @@ struct Tasks<'a> {
     events: &'a Events,
 }
 
-/// What `new_agent_task` opened.
-struct Launch {
-    tab: Option<Id>,
-    workspace: Id,
-}
-
 impl Tasks<'_> {
     fn run(&mut self, cmd: &str, message: &Message) -> Reply {
         let message = self.resolve_handle(message)?;
@@ -97,17 +71,12 @@ impl Tasks<'_> {
                 Ok(event_data(self.runtime.log.response(since)))
             }
             "agent_timeline" => self.agent_timeline(message),
-            _ if STAGED_COMMANDS.contains(&cmd) => {
-                let (runtime, state, frontend, events) =
-                    (&mut *self.runtime, &mut *self.state, &mut *self.frontend, self.events);
-                let mut lock = |access: &mut ModelAccess<'_>| access(runtime, state, frontend);
-                Ok(run_staged(events, cmd, message, false, &mut lock))
-            }
             _ => {
                 if self.state.window().is_none() {
                     return Err(fail("no window"));
                 }
                 match cmd {
+                    "new_agent_task" => self.new_agent_task(message),
                     "run_recipe" => self.run_recipe(message),
                     "list_recipes" => Ok(self.list_recipes()),
                     _ => Ok(self.get_view(message)),
@@ -169,132 +138,19 @@ impl Tasks<'_> {
 
     // MARK: new_agent_task (MainWindowController+AgentTasks)
 
-    /// `new_agent_task` up to git: checks the arguments and reads what the
-    /// worktree needs. A helper (`worktree: false`) opens here and is done.
-    fn agent_task_plan(&mut self, message: &Message) -> Result<TaskPlan, Message> {
-        let message = self.resolve_handle(message)?;
-        if self.state.window().is_none() {
-            return Err(fail("no window"));
-        }
-        let name = message.str("name").unwrap_or_default().to_string();
-        let prompt = message.str("prompt").unwrap_or_default().to_string();
+    /// `new_agent_task`: checks the arguments and opens the agent beside its
+    /// caller. Boo leaves branches, worktrees and merging to the user.
+    fn new_agent_task(&mut self, message: &Message) -> Reply {
+        let name = message.str("name").unwrap_or_default();
+        let prompt = message.str("prompt").unwrap_or_default();
         if name.is_empty() && prompt.is_empty() {
             return Err(fail("missing name or prompt"));
         }
         let Some(kind) = AgentKind::from_ipc_name(message.str("agent").unwrap_or("claude")) else {
             return Err(fail(format!("agent must be one of {}", AgentKind::ipc_name_list())));
         };
-        let caller = self.caller(&message);
-        if message.bool("worktree") == Some(false) {
-            return Err(self.new_helper_agent(&message, kind, &name, &prompt, caller).unwrap_or_else(|error| error));
-        }
-        let home = self.home();
-        let repo = message.str("repo").filter(|repo| !repo.is_empty()).map(|repo| expanding_tilde(repo, &home));
-        if self.state.active_workspace().is_none() && repo.is_none() {
-            return Err(fail("missing repo"));
-        }
-        let folders = if repo.is_some() { Vec::new() } else { self.candidate_folders() };
-        let title = if name.is_empty() { AgentCrew::short_name(&prompt, AgentCrew::SHORT_NAME_LIMIT) } else { name };
-        let root = worktree::default_root(
-            &self.state.settings.plugin_string("agents", "worktreeFolder", ""),
-            &self.state.paths.worktrees_dir().to_string_lossy(),
-            &home,
-        );
-        let profile = self.task_profile(&message);
-        let setup = self.state.settings.plugin_string("agents", "taskSetup", "");
-        let syntax = self.frontend.shell_syntax();
-        let launch = with_task_setup(&kind.start_command(message.str("model"), &prompt, syntax), &setup, syntax);
-        Ok(TaskPlan { message, kind, caller, title, repo, folders, root, home, launch, profile })
-    }
-
-    /// `new_agent_task` after git: opens the task's terminal on `info`.
-    fn open_agent_task(&mut self, plan: &TaskPlan, info: &Info) -> Message {
-        let (caller, title) = (plan.caller, &plan.title);
-        let opened = match caller
-            .and_then(|caller| self.open_beside_caller(caller, &info.path, &plan.launch, plan.profile.as_deref()))
-        {
-            Some(opened) => opened,
-            None => self.open_task_workspace(&info.path, title, &plan.launch, plan.profile.as_deref()),
-        };
-        if let (Some(caller), Some(tab)) = (caller, opened.tab) {
-            self.runtime.owned.insert(tab);
-            self.runtime.agents.link(tab, caller, title);
-            self.runtime.return_to_caller(caller, opened.workspace);
-        }
-        let handle = opened.tab.map(|tab| self.runtime.agents.crew.handle(tab));
-        let task = json!({
-            "tab_id": opened.tab.map(|tab| tab.to_string()),
-            "handle": handle,
-            "workspace_id": opened.workspace.to_string(),
-            "path": info.path,
-            "branch": info.branch,
-            "name": title,
-            "agent": plan.message.str("agent").unwrap_or("claude"),
-        });
-        self.post("task_spawned", task.clone());
-        let mut reply = event_data(task);
-        reply.insert("ok".into(), json!(true));
-        reply
-    }
-
-    /// Swift's `agentTaskCandidateFolders`: the active tab's folder when it is
-    /// inside the workspace folder, else both.
-    fn candidate_folders(&self) -> Vec<String> {
-        let Some(workspace) = self.state.active_workspace() else {
-            return vec![self.state.settings.default_folder()];
-        };
-        let folder = workspace.folder_path.clone();
-        let Some(cwd) = workspace.active_working_directory().map(|cwd| expanding_tilde(cwd, &self.home())) else {
-            return vec![folder];
-        };
-        let inside = cwd == folder || Path::new(&cwd).starts_with(Path::new(&folder));
-        if inside {
-            vec![cwd]
-        } else {
-            vec![cwd, folder]
-        }
-    }
-
-    /// Swift's `openTaskBesideCaller`: a tab behind the caller's in its pane.
-    fn open_beside_caller(&mut self, caller: Id, cwd: &str, launch: &str, profile: Option<&str>) -> Option<Launch> {
-        let location = self.state.locate_tab(caller)?;
-        let workspace = &mut self.state.windows[location.window].workspaces[location.workspace];
-        if workspace.tmux_window_id.is_some() {
-            return None;
-        }
-        let workspace_id = workspace.id;
-        let (pane, tab) = open_helper_tab(workspace, location.pane, caller, cwd)?;
-        crate::launch::prepare_task(self.state, self.frontend, tab, cwd, profile);
-        self.frontend.open_terminal_in(tab, pane, cwd, Some(launch));
-        Some(Launch { tab: Some(tab), workspace: workspace_id })
-    }
-
-    /// Swift's `openWorkspace(path:name:initialLaunch:)`.
-    fn open_task_workspace(&mut self, path: &str, title: &str, launch: &str, profile: Option<&str>) -> Launch {
-        let mut workspace = Workspace::new(path, SidebarWorkspaceState::default());
-        let name = if title.is_empty() { last_path_component(path).to_string() } else { title.to_string() };
-        workspace.custom_name = Some(name);
-        let pane = workspace.active_pane_id();
-        let tab = workspace.pane(pane).and_then(|pane| pane.tabs().last()).map(|tab| tab.id);
-        let id = workspace.id;
-        self.push_workspace(workspace);
-        if let Some(tab) = tab {
-            crate::launch::prepare_task(self.state, self.frontend, tab, path, profile);
-            self.frontend.open_terminal_in(tab, pane, path, Some(launch));
-        }
-        Launch { tab, workspace: id }
-    }
-
-    fn push_workspace(&mut self, workspace: Workspace) {
-        let id = workspace.id;
-        let Some(window) = self.state.window_mut() else { return };
-        window.workspaces.push(workspace);
-        let index = window.workspaces.len() - 1;
-        let changed = window.active_workspace != Some(index);
-        window.active_workspace = Some(index);
-        if changed {
-            self.events.workspace_switched(id);
-        }
+        let caller = self.caller(message);
+        self.new_helper_agent(message, kind, name, prompt, caller)
     }
 
     /// Swift's `ipcNewHelperAgent`: an agent beside the caller, in its folder.
@@ -364,83 +220,16 @@ impl Tasks<'_> {
         Ok(reply)
     }
 
-    // MARK: Task commands (MainWindowController+TaskIPC)
-
-    /// The tab, folders and ids a task command needs, read under the lock.
-    fn task_target(&self, message: &Message) -> Result<TaskTarget, Message> {
-        let message = self.resolve_handle(message)?;
-        let tab = message.str("tab_id").and_then(|raw| raw.parse::<Id>().ok()).ok_or_else(|| fail("missing tab_id"))?;
-        let location = self.state.locate_tab(tab).ok_or_else(|| fail("no tab with that tab_id"))?;
-        let workspace = &self.state.windows[location.window].workspaces[location.workspace];
-        let mut folders = Vec::new();
-        // A task opened beside its caller shares the caller's workspace, so its
-        // worktree is the tab's directory, not the workspace folder.
-        if let Some(tab) = workspace.pane(location.pane).and_then(|pane| pane.tabs().get(location.tab_index)) {
-            folders.push(tab.working_directory().to_string());
+    fn push_workspace(&mut self, workspace: Workspace) {
+        let id = workspace.id;
+        let Some(window) = self.state.window_mut() else { return };
+        window.workspaces.push(workspace);
+        let index = window.workspaces.len() - 1;
+        let changed = window.active_workspace != Some(index);
+        window.active_workspace = Some(index);
+        if changed {
+            self.events.workspace_switched(id);
         }
-        folders.push(workspace.folder_path.clone());
-        Ok(TaskTarget { tab, folders, workspace: workspace.id, home: self.home(), message })
-    }
-
-    /// The approval card's text (Swift's `prepareTaskCard`) with the agent's
-    /// `summary` after it; true when the user approved.
-    fn approve(&mut self, cmd: &str, tab: Id, card: String, message: &Message) -> bool {
-        let summary = message.str("summary").map(str::trim).unwrap_or_default();
-        let text = if summary.is_empty() { card } else { format!("{card}\n\nAgent: {summary}") };
-        let approved = self.frontend.confirm(&text);
-        if !approved {
-            self.resolved(cmd, tab, "denied", None);
-        }
-        approved
-    }
-
-    /// Swift's `OrchestratorEvents.approvalResolved`.
-    fn resolved(&mut self, cmd: &str, tab: Id, outcome: &str, reply: Option<&Message>) {
-        let mut data = json!({
-            "approval_id": Id::new().to_string(),
-            "cmd": cmd,
-            "outcome": outcome,
-            "tab_ids": [tab.to_string()],
-        });
-        if let Some(reply) = reply {
-            data["result"] = json!(if reply.bool("ok") == Some(false) { "error" } else { "ok" });
-            if let Some(error) = reply.str("error") {
-                data["error"] = json!(error);
-            }
-        }
-        self.post("approval_resolved", data);
-    }
-
-    /// Swift's `closeAndRemoveAgentTask`: the task's tab when it runs beside
-    /// its caller, else its whole workspace.
-    fn close_task(&mut self, info: &Info, tab: Id) {
-        let Some(location) = self.state.locate_tab(tab) else { return };
-        let window = &mut self.state.windows[location.window];
-        let owns_workspace = worktree::standardized(&window.workspaces[location.workspace].folder_path) == info.path;
-        if !owns_workspace {
-            self.frontend.close_terminal(tab);
-            self.state.close_tab(tab);
-            return;
-        }
-        if window.workspaces.len() == 1 {
-            let folder = self.state.settings.default_folder();
-            let window = &mut self.state.windows[location.window];
-            window.workspaces[0] = Workspace::new(folder, SidebarWorkspaceState::default());
-            window.active_workspace = Some(0);
-            return;
-        }
-        window.workspaces.remove(location.workspace);
-        let count = window.workspaces.len();
-        window.active_workspace =
-            window.active_workspace.map(
-                |active| {
-                    if active > location.workspace {
-                        active - 1
-                    } else {
-                        active.min(count - 1)
-                    }
-                },
-            );
     }
 
     // MARK: Recipes (MainWindowController+Recipes)
@@ -571,207 +360,6 @@ impl Tasks<'_> {
     }
 }
 
-/// What `new_agent_task` needs once the lock is let go.
-struct TaskPlan {
-    message: Message,
-    kind: AgentKind,
-    caller: Option<Id>,
-    title: String,
-    /// The `repo` argument; else the repo is found among `folders`.
-    repo: Option<String>,
-    folders: Vec<String>,
-    root: String,
-    home: String,
-    launch: String,
-    /// The profile the task's tab starts with; none leaves the normal rules.
-    profile: Option<String>,
-}
-
-/// The commands [`run_staged`] answers.
-pub const STAGED_COMMANDS: &[&str] = &["new_agent_task", "task_status", "task_diff", "merge_task", "discard_task"];
-
-/// `new_agent_task` or one of [`TASK_COMMANDS`], with git run outside `lock`
-/// (see [`run_task_command`]). `ask_frontend` lets
-/// [`Frontend::handle_command`] answer first.
-pub fn run_staged(events: &Events, cmd: &str, message: &Message, ask_frontend: bool, lock: &mut Lock<'_>) -> Message {
-    if cmd != "new_agent_task" {
-        return run_task_command(events, cmd, message, ask_frontend, lock);
-    }
-    let plan = locked(lock, events, |tasks| {
-        if ask_frontend {
-            if let Some(reply) = tasks.frontend.handle_command(cmd, message) {
-                return Err(reply);
-            }
-        }
-        tasks.agent_task_plan(message)
-    });
-    let plan = match plan {
-        Ok(plan) => plan,
-        Err(reply) => return reply,
-    };
-    let repo = plan.repo.clone().unwrap_or_else(|| {
-        plan.folders
-            .iter()
-            .filter(|folder| Path::new(folder).exists())
-            .find_map(|folder| worktree::main_root(folder))
-            .unwrap_or_else(|| plan.folders[0].clone())
-    });
-    let home = Some(plan.home.as_str());
-    let info = match worktree::create(&repo, &plan.title, plan.message.str("base"), &plan.root, home) {
-        Ok(info) => info,
-        Err(error) => return fail(error.0),
-    };
-    worktree::record_agent_kind(plan.kind.ipc_name(), &info.path);
-    locked(lock, events, |tasks| tasks.open_agent_task(&plan, &info))
-}
-
-// MARK: Task commands in stages (MainWindowController+TaskIPC)
-
-/// Runs `f` on the model: what [`run_task_command`]'s `lock` hands over.
-pub type ModelAccess<'a> = dyn FnMut(&mut AgentRuntime, &mut AppState, &mut dyn Frontend) + 'a;
-
-/// Gives a [`ModelAccess`] the model, e.g. by locking the app core first.
-pub type Lock<'a> = dyn FnMut(&mut ModelAccess<'_>) + 'a;
-
-/// Runs `f` with the model under `lock` and returns what it returns.
-fn locked<R>(lock: &mut Lock<'_>, events: &Events, f: impl FnOnce(&mut Tasks<'_>) -> R) -> R {
-    let mut f = Some(f);
-    let mut out = None;
-    lock(&mut |runtime, state, frontend| {
-        if let Some(f) = f.take() {
-            let mut tasks = Tasks { runtime, state, frontend, events };
-            out = Some(f(&mut tasks));
-        }
-    });
-    out.expect("the lock runs its closure")
-}
-
-/// What a task command acts on, read from the model.
-struct TaskTarget {
-    message: Message,
-    tab: Id,
-    folders: Vec<String>,
-    workspace: Id,
-    home: String,
-}
-
-/// One of [`TASK_COMMANDS`] as Swift's `handleTaskCommand` runs it: the model
-/// is read and changed under `lock`, git runs between those steps without it
-/// (Swift's `Task.detached`), so a slow repository blocks no other command.
-/// The approval question is asked under `lock`, since the frontend lives
-/// there. `ask_frontend` lets [`Frontend::handle_command`] answer first.
-pub fn run_task_command(
-    events: &Events,
-    cmd: &str,
-    message: &Message,
-    ask_frontend: bool,
-    lock: &mut Lock<'_>,
-) -> Message {
-    let target = locked(lock, events, |tasks| {
-        if ask_frontend {
-            if let Some(reply) = tasks.frontend.handle_command(cmd, message) {
-                return Err(reply);
-            }
-        }
-        tasks.task_target(message)
-    });
-    let target = match target {
-        Ok(target) => target,
-        Err(reply) => return reply,
-    };
-    let mut reply = task_git(events, cmd, &target, lock).unwrap_or_else(|error| error);
-    // Swift merges the ids in, the reply's own keys first.
-    for (key, value) in [("tab_id", target.tab), ("workspace_id", target.workspace)] {
-        reply.entry(key).or_insert_with(|| json!(value.to_string()));
-    }
-    reply
-}
-
-fn task_git(events: &Events, cmd: &str, target: &TaskTarget, lock: &mut Lock<'_>) -> Reply {
-    let home = Some(target.home.as_str());
-    let Some(info) = target.folders.iter().find_map(|folder| worktree::info(folder)) else {
-        let folder = worktree::abbreviate(&target.folders[0], home);
-        return Err(fail(format!("{folder} is not an agent task worktree")));
-    };
-    let (message, tab) = (&target.message, target.tab);
-    match cmd {
-        "task_status" => Ok(status_reply(&info, home)),
-        "task_diff" => {
-            let changes = review::changes(&info.path, home).map_err(|error| fail(error.0))?;
-            Ok(diff_reply(&changes, message.bool("stat_only").unwrap_or(false)))
-        }
-        "merge_task" => {
-            let cleanup = message.bool("cleanup").unwrap_or(true);
-            let (card, head) = worktree::merge_card(&info, cleanup, home);
-            if !locked(lock, events, |tasks| tasks.approve(cmd, tab, card, message)) {
-                return Err(fail("The user denied merge_task"));
-            }
-            let reply = merge_approved(events, &info, head.as_deref(), cleanup, tab, home, lock);
-            locked(lock, events, |tasks| tasks.resolved(cmd, tab, "allowed", Some(&reply)));
-            Ok(reply)
-        }
-        _ => {
-            let status = worktree::status(&info);
-            let card = worktree::discard_summary(&info, &status);
-            let pinned = worktree::snapshot(&info);
-            if !locked(lock, events, |tasks| tasks.approve(cmd, tab, card, message)) {
-                return Err(fail("The user denied discard_task"));
-            }
-            let reply = discard_approved(events, &info, &pinned, tab, lock);
-            locked(lock, events, |tasks| tasks.resolved(cmd, tab, "allowed", Some(&reply)));
-            Ok(reply)
-        }
-    }
-}
-
-fn merge_approved(
-    events: &Events,
-    info: &Info,
-    head: Option<&str>,
-    cleanup: bool,
-    tab: Id,
-    home: Option<&str>,
-    lock: &mut Lock<'_>,
-) -> Message {
-    let check = worktree::merge_check(info);
-    if let Some(blocker) = check.blocker() {
-        let mut reply = fail(check.blocker_message(info, home).unwrap_or_default());
-        reply.insert("blocker".into(), json!(blocker));
-        return reply;
-    }
-    if let Err(error) = worktree::merge(info, head, home) {
-        return fail(error.0);
-    }
-    let mut reply = ok_reply();
-    reply.insert("merged".into(), json!(check.status.ahead));
-    reply.insert("target".into(), json!(check.status.target));
-    if cleanup {
-        locked(lock, events, |tasks| tasks.close_task(info, tab));
-        if let Some(kept) = worktree::remove_merged(info, home) {
-            reply.insert("kept".into(), json!(kept));
-        }
-    }
-    reply
-}
-
-fn discard_approved(events: &Events, info: &Info, approved: &Snapshot, tab: Id, lock: &mut Lock<'_>) -> Message {
-    // Checked before the agent's tab closes, and again before deleting.
-    if let Some(change) = worktree::changes(approved, &worktree::snapshot(info), info) {
-        return fail(format!(
-            "The task changed since the user approved discarding it: {change}. Nothing was deleted; ask again."
-        ));
-    }
-    locked(lock, events, |tasks| tasks.close_task(info, tab));
-    match worktree::discard(info, Some(approved), SystemTime::now()) {
-        Ok(restore) => {
-            let mut reply = ok_reply();
-            reply.insert("restore".into(), json!(restore));
-            reply
-        }
-        Err(error) => fail(error.0),
-    }
-}
-
 /// `get_state`'s `agents`: those waiting for the user.
 pub fn remote_agents(
     runtime: &mut AgentRuntime,
@@ -830,64 +418,6 @@ fn recipe_launch(tab: &PlanTab, syntax: ShellSyntax) -> Option<String> {
     let mut parts: Vec<String> = tab.env.iter().map(|(key, value)| syntax.set_env(key, value)).collect();
     parts.extend(tab.command.clone());
     parts.into_iter().reduce(|line, next| syntax.then(&line, &next))
-}
-
-/// `task_status`'s reply.
-fn status_reply(info: &Info, home: Option<&str>) -> Message {
-    let check = worktree::merge_check(info);
-    event_data(json!({
-        "ok": true,
-        "path": info.path,
-        "branch": info.branch,
-        "target": check.status.target,
-        "ahead": check.status.ahead,
-        "behind": check.behind,
-        "dirty": check.status.is_dirty,
-        "target_dirty": check.target_dirty,
-        "conflicts": check.conflicts,
-        "mergeable": check.blocker().is_none(),
-        "blocker": check.blocker(),
-        "hint": check.blocker_message(info, home),
-    }))
-}
-
-/// `task_diff`'s reply; `stat_only` leaves out the text.
-fn diff_reply(changes: &review::Changes, stat_only: bool) -> Message {
-    let files: Vec<Value> = changes
-        .files
-        .iter()
-        .map(|file| {
-            let mut entry = json!({
-                "path": file.path,
-                "status": file.status.name(),
-                "additions": file.additions(),
-                "deletions": file.deletions(),
-            });
-            if let Some(old) = &file.old_path {
-                entry["old_path"] = json!(old);
-            }
-            if file.is_binary {
-                entry["binary"] = json!(true);
-            }
-            entry
-        })
-        .collect();
-    let mut reply = event_data(json!({
-        "ok": true,
-        "base": changes.base,
-        "branch": changes.branch,
-        "files": files,
-        "additions": changes.files.iter().map(review::FileDiff::additions).sum::<usize>(),
-        "deletions": changes.files.iter().map(review::FileDiff::deletions).sum::<usize>(),
-    }));
-    if !stat_only {
-        let text = review::unified_text(&changes.files);
-        let count = text.chars().count();
-        let diff: String = text.chars().take(review::TASK_DIFF_LIMIT).collect();
-        reply.insert("diff".into(), json!(diff));
-        reply.insert("truncated".into(), json!(count > review::TASK_DIFF_LIMIT));
-    }
-    reply
 }
 
 /// `get_view`'s `hash` of a pane: hex, since a JS number can't hold 64 bits.

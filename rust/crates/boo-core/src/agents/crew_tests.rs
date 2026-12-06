@@ -403,20 +403,16 @@ fn helpers_close_with_the_tab_that_started_them() {
 }
 
 #[test]
-fn agent_close_leaves_its_own_tab_and_worktree_tasks() {
+fn agent_close_leaves_its_own_tab() {
     let mut w = World::new();
     let parent = w.tab();
     let helper = w.tab();
-    let task = w.tab();
     w.link(helper, parent, "docs");
-    w.link(task, parent, "fix");
-    w.host.tasks.insert(task, "fix".to_string());
     let close = |w: &mut World, tab: Id, caller: Option<Id>| {
         w.command("agent_close", json!({ "tab_id": tab.to_string() }), caller).unwrap()["ok"].clone()
     };
 
     assert_eq!(close(&mut w, parent, Some(parent)), json!(false), "not its own tab");
-    assert_eq!(close(&mut w, task, Some(parent)), json!(false), "worktree tasks go through merge or discard");
     assert!(w.host.closed.is_empty());
 
     assert_eq!(close(&mut w, helper, Some(parent)), json!(true));
@@ -523,23 +519,18 @@ fn helper_names_are_the_first_sentence_cut_at_a_word() {
     assert_eq!(short(&"x".repeat(50)), "x".repeat(40) + "…");
 }
 
-/// A task started from the New Task dialog has no parent link; the crew
-/// still calls it what its workspace is called, not what Claude titles its tab.
 /// A plain shell that sends a message reads "shell", not its last command.
 #[test]
-fn names_follow_the_task_workspace_and_shells_read_shell() {
+fn names_follow_the_link_and_shells_read_shell() {
     let mut w = World::new();
-    let task = w.tab();
+    let parent = w.tab();
     let shell = w.tab();
     let agent = w.tab();
-    w.event("working", task);
     w.event("working", agent);
-    w.host.tasks.insert(task, "Add a.txt".to_string());
-    assert_eq!(w.name(task), "Add a.txt");
     assert_eq!(w.name(shell), "shell");
     assert_eq!(w.name(agent), "tab");
     assert_eq!(w.name(Id::new()), "", "a tab in no window has no name");
-    w.link(agent, task, "reviewer");
+    w.link(agent, parent, "reviewer");
     assert_eq!(w.name(agent), "reviewer");
     let label = w.label(shell);
     assert_eq!(label, format!("t{} shell", w.agents.crew.handles()[&shell]));

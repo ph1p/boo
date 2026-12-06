@@ -4,14 +4,13 @@
 //!
 //! ```text
 //! boo agents                          list agents with handles
-//! boo run [--here] [--agent codex] [--name N] [--model M] "prompt"
+//! boo run [--agent codex] [--name N] [--model M] "prompt"
 //! boo send t3 "text"                  message an agent (or `parent`)
 //! boo inbox                           read messages waiting for this tab
 //! boo wait t3                         block until t3 finishes its turn
 //! boo read t3 [--lines N]             print t3's screen
-//! boo close t3                        close a --here helper you started
+//! boo close t3                        close a helper you started
 //! boo status working|blocked|done|error [message]
-//! boo diff t3 | merge t3 [--keep] | discard t3   a task's worktree
 //! boo recipe list|export|import      share workspace layouts as files or links
 //! ```
 //!
@@ -49,13 +48,12 @@ pub fn usage() -> String {
         r#"usage: boo <command> [args]
 
   agents                       Agents in every Boo window, with handles (t1, t2, ...)
-  run [options] <prompt>       Start an agent that reports back to this tab
-      --here                   In a tab next to this one instead of its own worktree
+  run [options] <prompt>       Start a helper agent in a tab next to this one, in this
+                               folder; it reports back to this tab
       --agent {}
-      --name <name>            Task name (branch boo/<name>)
+      --name <name>            Name of its tab
       --model <model>
-      --base <branch>          Branch the worktree starts from (default: HEAD)
-      --profile <name>         Profile for the task's terminal (default: the usual rules)
+      --profile <name>         Profile for the helper's terminal (default: the usual rules)
   send <to> <text>             Message an agent: a handle (t3), parent, or tab id.
                                Delivered when it finishes its current turn.
   inbox                        Read and clear messages waiting for this tab
@@ -64,7 +62,7 @@ pub fn usage() -> String {
                                124 still working after S seconds (default 540,
                                0 waits forever): call it again
   read <agent> [--lines N]     Print the agent's screen (default 60 lines)
-  close <agent>                Close a helper you started with run --here, once you are
+  close <agent>                Close a helper you started with run, once you are
                                done with it
   status <state> [message]     Report this tab's state: working, blocked, done, error
   tmux mode [always|ask|never] Print or set what a plain `tmux` in a Boo shell does
@@ -81,12 +79,6 @@ pub fn usage() -> String {
   recipe export <name> [file]  Print a recipe or write it to a file, to share it
   recipe import <file|url> [--name N] [--force]
                                Save a recipe from a file, link or gist (- reads stdin)
-
-Tasks started with `boo run` (their own worktree and branch):
-  diff <agent> [--stat]        Print what the task changed
-  merge <agent> [--keep]       Merge its branch into the main checkout's branch and close
-                               it (--keep leaves the tab and worktree)
-  discard <agent>              Close it and delete its worktree and branch
 
 The built-in browser (on in Settings › Browser), to check a web app you build:
   browser open <url> [--show] [--viewport V] [--mobile]
@@ -188,15 +180,13 @@ pub fn run(
                 Output::new(agents_table(&request(boo_ipc::msg! {"cmd" => "agent_inbox"}, true)?, tab.as_deref()), 0)
             }
             "run" => {
-                let mut message = boo_ipc::msg! {"cmd" => "new_agent_task", "repo" => cwd};
+                let mut message = boo_ipc::msg! {"cmd" => "new_agent_task", "cwd" => cwd};
                 while let Some(flag) = rest.first().filter(|f| f.starts_with("--")).cloned() {
                     rest.remove(0);
                     match flag.as_str() {
-                        "--here" => {
-                            message.insert("worktree".into(), json!(false));
-                            message.insert("cwd".into(), json!(cwd));
-                        }
-                        "--agent" | "--name" | "--model" | "--base" | "--profile" => {
+                        // Kept for old scripts: every helper starts next to this tab.
+                        "--here" => {}
+                        "--agent" | "--name" | "--model" | "--profile" => {
                             if rest.is_empty() {
                                 return Ok(Output::new(format!("{flag} needs a value"), 2));
                             }
@@ -216,8 +206,7 @@ pub fn run(
                     return Ok(Output::new("waiting for your approval in Boo", 0));
                 }
                 let handle = reply.str("handle").unwrap_or("?");
-                let place = reply.str("branch").map(|b| format!(" on {b}")).unwrap_or(" next to this tab".into());
-                Output::new(format!("started {handle}{place}; it reports back here when done"), 0)
+                Output::new(format!("started {handle} next to this tab; it reports back here when done"), 0)
             }
             "send" => {
                 if rest.len() < 2 {
@@ -326,43 +315,6 @@ pub fn run(
                 }
                 request(message, true)?;
                 Output::new("", 0)
-            }
-            "diff" => {
-                let Some(target) = rest.first().cloned() else {
-                    return Ok(Output::new("usage: boo diff <agent> [--stat]", 2));
-                };
-                let stat = rest[1..].iter().any(|a| a == "--stat");
-                let reply =
-                    request(boo_ipc::msg! {"cmd" => "task_diff", "tab_id" => target, "stat_only" => stat}, false)?;
-                Output::new(diff_text(&reply), 0)
-            }
-            "merge" => {
-                let Some(target) = rest.first().cloned() else {
-                    return Ok(Output::new("usage: boo merge <agent> [--keep]", 2));
-                };
-                let keep = rest[1..].iter().any(|a| a == "--keep");
-                let reply =
-                    request(boo_ipc::msg! {"cmd" => "merge_task", "tab_id" => target, "cleanup" => !keep}, false)?;
-                let commits = reply.int("merged").unwrap_or(0);
-                let into = reply.str("target").map(|t| format!(" into {t}")).unwrap_or_default();
-                let closed = if keep {
-                    String::new()
-                } else {
-                    reply
-                        .str("kept")
-                        .map(|k| format!("; {k}"))
-                        .unwrap_or_else(|| "; its tab and worktree are closed".into())
-                };
-                let plural = if commits == 1 { "" } else { "s" };
-                Output::new(format!("merged {commits} commit{plural}{into}{closed}"), 0)
-            }
-            "discard" => {
-                let Some(target) = rest.first().cloned() else {
-                    return Ok(Output::new("usage: boo discard <agent>", 2));
-                };
-                let reply = request(boo_ipc::msg! {"cmd" => "discard_task", "tab_id" => target.clone()}, false)?;
-                let restore = reply.str("restore").map(|r| format!(" (undo within 14 days: {r})")).unwrap_or_default();
-                Output::new(format!("discarded {target}: its worktree and branch are deleted{restore}"), 0)
             }
             "close" => {
                 if rest.len() != 1 {
@@ -793,33 +745,6 @@ pub fn take_value(name: &str, args: &mut Vec<String>) -> Option<Option<String>> 
     let value = args[index + 1].clone();
     args.drain(index..=index + 1);
     Some(Some(value))
-}
-
-/// `+3 -1 calc.py` per file, then the diff unless it was `--stat`.
-pub fn diff_text(reply: &Message) -> String {
-    let files = reply.objects("files").unwrap_or_default();
-    if files.is_empty() {
-        return "no changes".into();
-    }
-    let mut lines: Vec<String> = files
-        .iter()
-        .map(|f| {
-            format!(
-                "+{} -{} {}",
-                f.int("additions").unwrap_or(0),
-                f.int("deletions").unwrap_or(0),
-                f.str("path").unwrap_or("?")
-            )
-        })
-        .collect();
-    if let Some(diff) = reply.str("diff").filter(|d| !d.is_empty()) {
-        lines.push(String::new());
-        lines.push(diff.strip_suffix('\n').unwrap_or(diff).to_string());
-        if reply.bool("truncated") == Some(true) {
-            lines.push("[diff truncated]".into());
-        }
-    }
-    lines.join("\n")
 }
 
 /// Pads or cuts `text` to exactly `width` characters (Swift's `padding(toLength:)`).

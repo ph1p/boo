@@ -206,12 +206,6 @@ pub trait Frontend: Send {
         ShellSyntax::of_program(&boo_term::default_shell())
     }
 
-    /// Asks the user to approve `prompt` (merging or discarding an agent task).
-    /// A frontend that can't ask refuses.
-    fn confirm(&mut self, _prompt: &str) -> bool {
-        false
-    }
-
     /// The grid of the tab's terminal as `(cols, rows)`; None when unknown.
     /// With it `get_view` sends `cols`, `rows` and a `hash` per pane.
     fn grid_size(&self, _tab: Id) -> Option<(u16, u16)> {
@@ -253,10 +247,6 @@ pub type OutputFeed = Arc<Mutex<Vec<(Id, Vec<u8>)>>>;
 pub struct HeadlessFrontend {
     screens: HashMap<Id, String>,
     commands: HashMap<Id, String>,
-    /// What [`Frontend::confirm`] answers.
-    approve: bool,
-    /// Every prompt [`Frontend::confirm`] was asked, shared with whoever built it.
-    prompts: Arc<Mutex<Vec<String>>>,
     /// What [`Frontend::grid_size`] answers for every open tab.
     grid: Option<(u16, u16)>,
     /// Launch specs [`Frontend::prepare_launch`] got, shared with whoever built it.
@@ -272,21 +262,10 @@ impl HeadlessFrontend {
         Self::default()
     }
 
-    /// Answers every confirmation with `approve` (default: refuse).
-    pub fn confirming(mut self, approve: bool) -> Self {
-        self.approve = approve;
-        self
-    }
-
     /// Reports every open tab with a `cols` x `rows` grid (default: unknown).
     pub fn with_grid(mut self, cols: u16, rows: u16) -> Self {
         self.grid = Some((cols, rows));
         self
-    }
-
-    /// The prompts confirmations asked, readable after the frontend moved into an app.
-    pub fn prompts(&self) -> Arc<Mutex<Vec<String>>> {
-        self.prompts.clone()
     }
 
     /// The command a tab was started with.
@@ -352,11 +331,6 @@ impl Frontend for HeadlessFrontend {
         let all: Vec<&str> = screen.lines().collect();
         let start = all.len().saturating_sub(lines);
         Some(all[start..].join("\n"))
-    }
-
-    fn confirm(&mut self, prompt: &str) -> bool {
-        self.prompts.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(prompt.to_string());
-        self.approve
     }
 
     fn prepare_launch(&mut self, tab: Id, spec: LaunchSpec) {

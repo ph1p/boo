@@ -49,29 +49,29 @@ fn first(sent: &[Message]) -> Message {
 }
 
 #[test]
-fn run_starts_worktree_task_with_options() {
+fn run_starts_helper_with_options() {
     let (output, sent) = run_reply(
         &["run", "--agent", "codex", "--name", "lint", "fix", "the", "lint"],
-        json!({"ok": true, "handle": "t4", "branch": "boo/lint"}),
+        json!({"ok": true, "handle": "t4"}),
     );
     assert_eq!(output.status, 0);
-    assert_eq!(output.text, "started t4 on boo/lint; it reports back here when done");
+    assert_eq!(output.text, "started t4 next to this tab; it reports back here when done");
     let message = first(&sent);
     assert_eq!(message.str("cmd"), Some("new_agent_task"));
-    assert_eq!(message.str("repo"), Some("/work/repo"));
+    assert_eq!(message.str("cwd"), Some("/work/repo"));
     assert_eq!(message.str("agent"), Some("codex"));
     assert_eq!(message.str("name"), Some("lint"));
     assert_eq!(message.str("prompt"), Some("fix the lint"));
     assert_eq!(message.str("token"), Some("tok"));
     assert_eq!(message.str("pane_id"), Some(PANE));
-    assert!(message.get("worktree").is_none());
+    assert!(message.get("repo").is_none());
+    assert_eq!(run(&["run", "--base", "main", "x"]).0.status, 2);
 }
 
 #[test]
-fn run_here_starts_helper_beside() {
+fn run_here_is_still_accepted() {
     let (output, sent) = run_reply(&["run", "--here", "--", "--not-a-flag"], json!({"ok": true, "handle": "t5"}));
     assert_eq!(output.text, "started t5 next to this tab; it reports back here when done");
-    assert_eq!(first(&sent).bool("worktree"), Some(false));
     assert_eq!(first(&sent).str("cwd"), Some("/work/repo"));
     assert_eq!(first(&sent).str("prompt"), Some("--not-a-flag"));
 }
@@ -387,36 +387,13 @@ fn read_targets_the_other_tab_not_this_pane() {
 }
 
 #[test]
-fn task_commands_target_the_task() {
-    let (merged, sent) = run_reply(&["merge", "t5"], json!({"ok": true, "merged": 1, "target": "main"}));
-    assert_eq!(merged.text, "merged 1 commit into main; its tab and worktree are closed");
-    assert_eq!(first(&sent).str("cmd"), Some("merge_task"));
-    assert_eq!(first(&sent).str("tab_id"), Some("t5"));
-    assert_eq!(first(&sent).bool("cleanup"), Some(true));
-    assert!(first(&sent).get("pane_id").is_none(), "this pane would route the merge to the caller");
-
-    assert_eq!(first(&run(&["merge", "t5", "--keep"]).1).bool("cleanup"), Some(false));
-    let (refused, _) = run_reply(&["merge", "t5"], json!({"ok": false, "error": "boo/x has uncommitted changes."}));
-    assert_eq!(refused, Output::new("boo: boo/x has uncommitted changes.", 1));
-
-    let (diff, diff_sent) = run_reply(
-        &["diff", "t5"],
-        json!({"ok": true, "files": [{"path": "calc.py", "additions": 1, "deletions": 1}], "diff": "--- calc.py\n"}),
-    );
-    assert_eq!(diff.text, "+1 -1 calc.py\n\n--- calc.py");
-    assert_eq!(first(&diff_sent).bool("stat_only"), Some(false));
-    assert_eq!(run_reply(&["diff", "t5"], json!({"ok": true, "files": []})).0.text, "no changes");
-
-    let (discarded, discard_sent) = run(&["discard", "t5"]);
-    assert_eq!(discarded.text, "discarded t5: its worktree and branch are deleted");
-    assert_eq!(first(&discard_sent).str("cmd"), Some("discard_task"));
-
+fn close_targets_the_helper() {
     let (closed, close_sent) = run_reply(&["close", "t5"], json!({"ok": true, "closed": "t5 docs"}));
     assert_eq!(closed.text, "closed t5 docs");
     assert_eq!(first(&close_sent).str("cmd"), Some("agent_close"));
     assert_eq!(first(&close_sent).str("tab_id"), Some("t5"));
     assert_eq!(run(&["close"]).0.status, 2);
-    assert_eq!(run(&["merge"]).0.status, 2);
+    assert_eq!(run(&["merge", "t5"]).0.status, 2);
 }
 
 #[test]

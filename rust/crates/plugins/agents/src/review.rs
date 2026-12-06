@@ -1,6 +1,7 @@
-//! The task review: every `boo run` task, its changes against the branch it
-//! left, a colored unified diff, line comments for the agent, and Merge and
-//! Discard through the backend (which asks the user first).
+//! The task review: the git folder of every agent, its changes (against
+//! the branch it left, on a linked worktree; else against HEAD), a colored
+//! unified diff and line comments for the agent. Committing and merging
+//! stay with the user.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,7 +105,7 @@ impl ReviewWindow {
         let mut clicked = None;
         for task in tasks {
             let selected = self.selected.as_deref() == Some(task.candidate.folder.as_str());
-            let branch = task.info.branch.clone().unwrap_or_else(|| task.candidate.workspace.clone());
+            let branch = task.branch.clone().unwrap_or_else(|| task.candidate.workspace.clone());
             let detail = task.candidate.agent.clone().unwrap_or_default();
             if ui::row(ui, theme, Icon::GitBranch, &branch, &detail, selected).clicked() {
                 clicked = Some(task.candidate.folder.clone());
@@ -126,7 +127,7 @@ impl ReviewWindow {
             ui.set_min_height(Size::CONTROL_LG);
             ui.spacing_mut().item_spacing.x = Space::SM;
             ui.label(Icon::GitBranch.rich(IconSize::INLINE).color(theme.text_secondary));
-            let branch = task.info.branch.clone().unwrap_or_else(|| "detached".into());
+            let branch = task.branch.clone().unwrap_or_else(|| "detached".into());
             ui.label(Type::Headline.rich(branch).color(theme.text));
             if let Some(Ok(changes)) = review.map(|review| &review.changes) {
                 let added: usize = changes.files.iter().map(FileDiff::additions).sum();
@@ -135,27 +136,6 @@ impl ReviewWindow {
                 ui.label(Type::MonoCaption.rich(format!("\u{2212}{removed}")).color(theme.red));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let tab = task.candidate.tab_id.clone();
-                let blocker = review.and_then(|review| review.blocker.clone());
-                let merge = ui.add(Button::primary("Merge\u{2026}").size(ButtonSize::Lg).enabled(blocker.is_none()));
-                let merge = match &blocker {
-                    Some(blocker) => merge.on_disabled_hover_text(blocker),
-                    None => merge.on_hover_text("Merge the branch into the main checkout"),
-                };
-                if merge.clicked() {
-                    self.result = Some(self.shared.borrow_mut().task_action(cx.host, "merge_task", &tab));
-                    self.tasks.refresh();
-                    self.review.refresh();
-                }
-                let discard = Button::destructive("Discard\u{2026}")
-                    .size(ButtonSize::Lg)
-                    .tooltip("Delete the worktree and branch");
-                if ui.add(discard).clicked() {
-                    self.result = Some(self.shared.borrow_mut().task_action(cx.host, "discard_task", &tab));
-                    self.tasks.refresh();
-                    self.review.refresh();
-                }
-                ui.add_space(Space::SM);
                 if ui::tool_button(ui, Icon::RefreshCw, "Refresh").clicked() {
                     self.review.refresh();
                 }
@@ -170,10 +150,6 @@ impl ReviewWindow {
             let count = changes.files.len();
             let summary = format!("{count} file{} changed against {}", if count == 1 { "" } else { "s" }, changes.base);
             ui.label(Type::Caption.rich(summary).color(theme.text_secondary));
-        }
-        if let Some(blocker) = review.and_then(|review| review.blocker.as_deref()) {
-            ui.add_space(Space::XS);
-            ui.label(Type::Body.rich(blocker).color(theme.warning));
         }
         feedback(ui, theme, &self.result);
     }

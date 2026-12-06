@@ -320,41 +320,6 @@ fn the_sidebar_lists_agents_by_workspace() {
     assert!(ok(&app.core.control("agent_jump", json!({ "tab_id": tab }))));
 }
 
-/// A merge or discard asks the window from a socket thread and waits, with the
-/// core locked, until the window answers; the window's own thread is refused.
-#[test]
-fn approvals_wait_for_the_window() {
-    let app = App::start();
-    let ask = |core: &GuiCore| {
-        let handler = Arc::clone(core.handler());
-        std::thread::spawn(move || handler.with_frontend(|_, frontend| frontend.confirm("Merge t1?")))
-    };
-    // No window yet: refused at once.
-    assert!(!ask(&app.core).join().unwrap());
-    app.core.set_repaint(|| {});
-    assert!(!app.core.handler().with_frontend(|_, frontend| frontend.confirm("same thread")));
-
-    for approve in [true, false] {
-        let asking = ask(&app.core);
-        let deadline = std::time::Instant::now() + TIMEOUT;
-        while app.core.pending_approval().is_none() && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
-        }
-        assert_eq!(app.core.pending_approval().as_deref(), Some("Merge t1?"));
-        app.core.answer_approval(approve);
-        assert_eq!(asking.join().unwrap(), approve);
-        assert_eq!(app.core.pending_approval(), None);
-    }
-
-    // Closing answers a waiting question with no.
-    let asking = ask(&app.core);
-    while app.core.pending_approval().is_none() {
-        std::thread::yield_now();
-    }
-    app.core.shutdown().unwrap();
-    assert!(!asking.join().unwrap());
-}
-
 /// Each core window is an OS window: the key window follows activation,
 /// frames are kept per window, and closing one closes its terminals but
 /// never the last window.

@@ -65,10 +65,6 @@ fn switcher(room: f32, count: usize, selected: Option<usize>) -> Switcher {
 /// Height of the status bar.
 pub const STATUS_BAR_HEIGHT: f32 = boo_app::themes::chrome::metrics::STATUS_BAR_HEIGHT;
 
-/// Control commands that ask the user first. They run off the window thread,
-/// which has to stay free to show the approval dialog.
-const NEEDS_APPROVAL: &[&str] = &["merge_task", "discard_task"];
-
 /// What plugins asked for during a dispatch, run once the registry is free.
 #[derive(Debug, Default)]
 struct Requests {
@@ -162,13 +158,6 @@ impl Host for GuiHost<'_> {
             _ => {}
         }
         self.requests.refresh = true;
-        if NEEDS_APPROVAL.contains(&cmd) {
-            self.core.control_detached(cmd, args);
-            let mut reply = Message::new();
-            reply.insert("ok".into(), Value::Bool(true));
-            reply.insert("pending".into(), Value::Bool(true));
-            return reply;
-        }
         self.core.control(cmd, args)
     }
 

@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread::ThreadId;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use boo_app::pty::Waker;
 use boo_app::remote_control::RemoteControl;
@@ -61,22 +60,6 @@ struct Shared {
     clipboard: Mutex<Vec<String>>,
     /// The last tab's program exited: the window closes.
     quit: AtomicBool,
-    /// The question a merge or discard waits on, for the window to answer.
-    approval: Mutex<Approval>,
-    /// Signalled when `approval` is answered or closed.
-    answered: Condvar,
-    /// The thread drawing the window; unset until the window exists.
-    window: Mutex<Option<ThreadId>>,
-}
-
-/// A confirmation the core waits on (`Frontend::confirm`).
-#[derive(Debug, Default)]
-struct Approval {
-    /// The question, while it waits.
-    prompt: Option<String>,
-    answer: Option<bool>,
-    /// The window is gone: questions are refused.
-    closed: bool,
 }
 
 impl Shared {
@@ -254,35 +237,6 @@ impl Frontend for GuiFrontend {
     fn echoes(&self, tab: Id) -> Option<bool> {
         self.inner.echoes(tab)
     }
-
-    /// Waits for the window to answer. The core stays locked meanwhile, so the
-    /// window draws only the question until then (`GuiCore::pending_approval`).
-    /// Refused without a window, on the window's own thread (it could never
-    /// answer) and once the app is closing.
-    fn confirm(&mut self, prompt: &str) -> bool {
-        let window = *lock(&self.shared.window);
-        if window.is_none_or(|thread| thread == std::thread::current().id()) {
-            return false;
-        }
-        let mut approval = lock(&self.shared.approval);
-        if approval.closed || approval.prompt.is_some() {
-            return false;
-        }
-        approval.prompt = Some(prompt.to_string());
-        approval.answer = None;
-        self.shared.wake();
-        loop {
-            if approval.closed {
-                approval.prompt = None;
-                return false;
-            }
-            if let Some(answer) = approval.answer.take() {
-                approval.prompt = None;
-                return answer;
-            }
-            approval = self.shared.answered.wait(approval).unwrap_or_else(|poisoned| poisoned.into_inner());
-        }
-    }
 }
 
 /// What the window draws this frame: the active workspace and its terminals,
@@ -361,9 +315,6 @@ impl GuiCore {
             grid: Mutex::new(TermSize::default()),
             clipboard: Mutex::new(Vec::new()),
             quit: AtomicBool::new(false),
-            approval: Mutex::default(),
-            answered: Condvar::new(),
-            window: Mutex::new(None),
         });
         let wake_shared = Arc::clone(&shared);
         let waker: Waker = Arc::new(move || wake_shared.wake());
@@ -429,33 +380,8 @@ impl GuiCore {
     }
 
     /// Redraws the window after terminal output and model changes.
-    /// Call it on the thread that draws: approvals are asked there.
     pub fn set_repaint(&self, repaint: impl Fn() + Send + Sync + 'static) {
         *lock(&self.shared.repaint) = Some(Arc::new(repaint));
-        *lock(&self.shared.window) = Some(std::thread::current().id());
-    }
-
-    /// The merge or discard question the core waits on, if any. While one
-    /// waits the core is locked: the window must not call into it.
-    pub fn pending_approval(&self) -> Option<String> {
-        let approval = lock(&self.shared.approval);
-        approval.answer.is_none().then(|| approval.prompt.clone()).flatten()
-    }
-
-    /// Answers the pending question.
-    pub fn answer_approval(&self, approve: bool) {
-        let mut approval = lock(&self.shared.approval);
-        if approval.prompt.is_some() {
-            approval.answer = Some(approve);
-            self.shared.answered.notify_all();
-        }
-    }
-
-    /// Refuses the pending question and every later one, so no socket thread
-    /// waits on a window that is gone.
-    fn close_approvals(&self) {
-        lock(&self.shared.approval).closed = true;
-        self.shared.answered.notify_all();
     }
 
     /// The panes' area in points.
@@ -582,24 +508,6 @@ impl GuiCore {
             reply.insert("url".into(), Value::from(server.url()));
         }
         reply
-    }
-
-    /// Runs `cmd` on its own thread, for commands that ask the user for
-    /// approval (`merge_task`, `discard_task`): asked from the window thread
-    /// they would be refused, since the window must stay free to show the
-    /// dialog. The reply is dropped; its effects show in the next frames.
-    pub fn control_detached(&self, cmd: &str, args: Value) {
-        let message = match args {
-            Value::Object(map) => map,
-            _ => Message::new(),
-        };
-        let handler = self.handler.clone();
-        let shared = self.shared.clone();
-        let cmd = cmd.to_string();
-        std::thread::spawn(move || {
-            handler.control(&cmd, &message);
-            shared.wake();
-        });
     }
 
     /// Every agent in the inbox with its crew handle, read again only after
@@ -880,7 +788,6 @@ impl GuiCore {
 
     /// Stops serving the socket and saves when `--save` was given.
     pub fn shutdown(&self) -> std::io::Result<()> {
-        self.close_approvals();
         self.handler.with_frontend(|_, frontend| frontend.discard_retired());
         if let Some(mut server) = lock(&self.server).take() {
             server.stop();
@@ -896,7 +803,6 @@ impl GuiCore {
 
 impl Drop for GuiCore {
     fn drop(&mut self) {
-        self.close_approvals();
         self.handler.with_frontend(|_, frontend| frontend.discard_retired());
         if let Some(mut server) = lock(&self.server).take() {
             server.stop();

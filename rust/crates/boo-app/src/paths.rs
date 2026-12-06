@@ -92,11 +92,6 @@ impl BooPaths {
     pub fn recordings_dir(&self) -> PathBuf {
         self.config_dir().join("recordings")
     }
-
-    /// `~/.boo/worktrees/`: where agent tasks get their worktrees by default.
-    pub fn worktrees_dir(&self) -> PathBuf {
-        self.config_dir().join("worktrees")
-    }
 }
 
 #[cfg(test)]
@@ -115,7 +110,6 @@ mod tests {
         assert_eq!(paths.hooks_dir(), PathBuf::from("/home/me/.boo/hooks"));
         assert_eq!(paths.agents_doc_file(), PathBuf::from("/home/me/.boo/AGENTS.md"));
         assert_eq!(paths.recipes_dir(), PathBuf::from("/home/me/.boo/recipes"));
-        assert_eq!(paths.worktrees_dir(), PathBuf::from("/home/me/.boo/worktrees"));
         assert_eq!(paths.recordings_dir(), PathBuf::from("/home/me/.boo/recordings"));
     }
 }

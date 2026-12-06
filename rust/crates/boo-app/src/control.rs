@@ -292,7 +292,6 @@ impl Control<'_> {
                             "name": workspace.display_name(),
                             "folder": workspace.folder_path,
                             "active": window.active_workspace == Some(index),
-                            "agent_task": looks_like_worktree(&workspace.folder_path),
                             "panes": pane_list(workspace, false),
                         })
                     })
@@ -1219,12 +1218,6 @@ pub fn key_text(key: &str) -> Option<&'static str> {
         "ctrl_l" => "\u{c}",
         _ => return None,
     })
-}
-
-/// Swift's `AgentWorktree.looksLikeWorktree`: a linked worktree has a
-/// `.git` file, not a folder.
-fn looks_like_worktree(folder: &str) -> bool {
-    !folder.is_empty() && std::path::Path::new(folder).join(".git").is_file()
 }
 
 /// Panes with their tabs, as `get_layout` lists them: tiled panes in leaf

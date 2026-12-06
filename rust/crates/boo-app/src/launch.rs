@@ -49,7 +49,7 @@ pub fn prepare(state: &mut AppState, frontend: &mut dyn Frontend, tab: Id, cwd: 
 
 /// [`prepare`] for an agent task: `profile` (when it names a profile) is the
 /// tab's own pick, and the profile's folder is dropped so the task keeps the
-/// folder it was opened in (a worktree).
+/// folder it was opened in.
 pub fn prepare_task(state: &mut AppState, frontend: &mut dyn Frontend, tab: Id, cwd: &str, profile: Option<&str>) {
     let known = profile.filter(|name| state.profiles.iter().any(|p| p.name == *name));
     if let Some(name) = known {

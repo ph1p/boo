@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use boo_plugin::serde_json::{json, Value};
+use boo_plugin::serde_json::json;
 use boo_plugin::Host;
 
 use crate::model::{self, agent_rows, parse_events, parse_layout, AgentRow, EventLog, Inbox, LayoutTab};
@@ -139,31 +139,12 @@ impl Agents {
         self.invalidate();
         model::reply_error(&reply).map_or(Ok(()), Err)
     }
-
-    /// `merge_task` or `discard_task`; the backend asks the user first.
-    pub fn task_action(&mut self, host: &mut dyn Host, cmd: &str, tab_id: &str) -> Result<String, String> {
-        let reply = host.control(cmd, json!({ "tab_id": tab_id }));
-        self.invalidate();
-        if let Some(error) = model::reply_error(&reply) {
-            let blocker = reply.get("blocker").and_then(Value::as_str);
-            return Err(match blocker {
-                Some(blocker) if !error.contains(blocker) => format!("{error} ({blocker})"),
-                _ => error,
-            });
-        }
-        Ok(match cmd {
-            "merge_task" => {
-                let target = reply.get("target").and_then(Value::as_str).unwrap_or("the main checkout");
-                format!("Merged into {target}.")
-            }
-            _ => "Discarded the task.".to_string(),
-        })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use boo_plugin::serde_json::Value;
     use boo_plugin::RecordingHost;
 
     fn object(value: Value) -> model::Reply {
@@ -213,15 +194,11 @@ mod tests {
     #[test]
     fn actions_send_control_commands() {
         let mut host = RecordingHost::new();
-        host.replies.insert("merge_task".into(), object(json!({"ok": false, "error": "The user denied merge_task"})));
-        host.replies.insert("discard_task".into(), object(json!({"ok": true, "restore": "boo/x"})));
         let mut agents = Agents::default();
         assert!(agents.jump(&mut host, Some("A")).is_ok());
         assert!(agents.jump(&mut host, None).is_ok());
         assert!(agents.send(&mut host, "A", "go on").is_ok());
         assert!(agents.answer(&mut host, "A", true, 5.0).is_ok());
-        assert_eq!(agents.task_action(&mut host, "merge_task", "A"), Err("The user denied merge_task".into()));
-        assert_eq!(agents.task_action(&mut host, "discard_task", "A"), Ok("Discarded the task.".into()));
         assert_eq!(
             host.calls_to("control agent_"),
             [

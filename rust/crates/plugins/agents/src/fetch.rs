@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use boo_core::agents::timeline::{AgentTimeline, TimelineStore};
 use boo_core::path::expanding_tilde;
 use boo_core::review::{self, Changes};
-use boo_core::worktree::{self, Info, MergeCheck};
+use boo_core::worktree;
 
 use crate::model::TaskCandidate;
 
@@ -16,22 +16,26 @@ pub fn home() -> Option<String> {
     std::env::var("HOME").ok().or_else(|| std::env::var("USERPROFILE").ok()).filter(|home| !home.is_empty())
 }
 
-/// A workspace on a linked worktree: a `boo run` task.
+/// A workspace whose folder is in a git repository.
 #[derive(Clone, Debug)]
 pub struct Task {
     pub candidate: TaskCandidate,
-    pub info: Info,
+    /// The repository's top folder.
+    pub root: String,
+    /// The branch checked out; None when detached.
+    pub branch: Option<String>,
 }
 
-/// The candidates whose folder is a linked worktree, one per worktree.
+/// The candidates whose folder is in a git repository, one per repository.
 pub fn load_tasks(candidates: Vec<TaskCandidate>) -> Vec<Task> {
     let mut tasks: Vec<Task> = Vec::new();
     for candidate in candidates {
-        let Some(info) = worktree::info(&candidate.folder) else { continue };
-        if tasks.iter().any(|task| task.info.path == info.path) {
+        let Some(root) = worktree::repo_root(&candidate.folder) else { continue };
+        if tasks.iter().any(|task| task.root == root) {
             continue;
         }
-        tasks.push(Task { candidate, info });
+        let branch = worktree::branch(&root);
+        tasks.push(Task { candidate, root, branch });
     }
     tasks
 }
@@ -40,22 +44,13 @@ pub fn load_tasks(candidates: Vec<TaskCandidate>) -> Vec<Task> {
 #[derive(Clone, Debug)]
 pub struct Review {
     pub changes: Result<Changes, String>,
-    /// None when the folder is not a linked worktree.
-    pub check: Option<MergeCheck>,
-    pub blocker: Option<String>,
 }
 
-/// The task's changes against its merge base, and whether it can merge.
+/// The folder's changes: against the merge base on a linked worktree, else
+/// against HEAD.
 pub fn load_review(folder: &str) -> Review {
     let home = home();
-    let changes = review::changes(folder, home.as_deref()).map_err(|error| error.0);
-    let info = worktree::info(folder);
-    let check = info.as_ref().map(worktree::merge_check);
-    let blocker = match (&info, &check) {
-        (Some(info), Some(check)) => check.blocker_message(info, home.as_deref()),
-        _ => None,
-    };
-    Review { changes, check, blocker }
+    Review { changes: review::changes(folder, home.as_deref()).map_err(|error| error.0) }
 }
 
 /// The transcript of a Claude session, as `agent_timeline` finds it.
@@ -98,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_folders_are_not_tasks() {
+    fn folders_outside_git_are_not_tasks() {
         let candidate = TaskCandidate {
             tab_id: "A".into(),
             workspace_id: "W".into(),
@@ -109,6 +104,5 @@ mod tests {
         assert!(load_tasks(vec![candidate]).is_empty());
         let review = load_review("/nonexistent-folder");
         assert!(review.changes.is_err());
-        assert!(review.check.is_none());
     }
 }

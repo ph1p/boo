@@ -236,8 +236,6 @@ pub struct LayoutTab {
     pub workspace_id: String,
     pub workspace: String,
     pub folder: String,
-    /// The workspace is an agent task worktree (Swift sets this).
-    pub agent_task: bool,
     /// Index of the window, front first as the backend lists them.
     pub window: usize,
     pub agent: Option<TabAgent>,
@@ -253,7 +251,6 @@ pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
             let workspace_id = text(ws, "id").unwrap_or_default();
             let workspace = text(ws, "name").unwrap_or_default();
             let folder = text(ws, "folder").unwrap_or_default();
-            let agent_task = flag(ws, "agent_task");
             for pane in objects(ws, "panes") {
                 for tab in objects(pane, "tabs") {
                     let Some(tab_id) = text(tab, "id") else { continue };
@@ -274,7 +271,6 @@ pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
                         workspace_id: workspace_id.clone(),
                         workspace: workspace.clone(),
                         folder: folder.clone(),
-                        agent_task,
                         window,
                         agent,
                     });
@@ -388,8 +384,8 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
     rows
 }
 
-/// A workspace that may be a `boo run` task, with the tab that addresses it
-/// in `merge_task` and `discard_task`.
+/// A workspace whose changes the review may show, with the tab its line
+/// comments go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskCandidate {
     pub tab_id: String,

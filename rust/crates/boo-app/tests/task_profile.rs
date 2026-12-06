@@ -30,7 +30,6 @@ fn handler(setting: Option<&str>) -> (std::sync::Arc<AppHandler>, Launches) {
 fn helper(handler: &AppHandler, args: Value) -> Message {
     let Value::Object(mut message) = args else { panic!("not an object") };
     message.insert("prompt".into(), json!("review"));
-    message.insert("worktree".into(), json!(false));
     message.insert("cwd".into(), json!("/tmp"));
     handler.control("new_agent_task", &message)
 }

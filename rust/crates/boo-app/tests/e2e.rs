@@ -361,7 +361,7 @@ fn workspaces_windows_and_unknown_commands() {
     assert_eq!(app.control("toggle_sidebar", json!({})).bool("visible"), Some(false));
     assert_eq!(error(&app.control("set_theme", json!({"name": "Nope"}))), "unknown theme: Nope");
     assert_eq!(error(&app.control("frobnicate", json!({}))), "unknown command: frobnicate");
-    assert_eq!(error(&app.control("task_status", json!({}))), "missing tab_id");
+    assert_eq!(error(&app.control("agent_close", json!({}))), "missing tab_id (a handle like t3)");
 }
 
 // MARK: Session files
@@ -574,156 +574,24 @@ fn agent_state_changes_reach_subscribers_and_closed_tabs_leave() {
     assert!(app.control("agent_inbox", json!({})).objects("items").unwrap().is_empty());
 }
 
-// MARK: Agent tasks, recipes and the orchestrator's reads
+// MARK: Agent helpers, recipes and the orchestrator's reads
 
-/// An app on an empty session whose frontend answers approvals with `approve`.
-fn task_app(approve: bool) -> (App, Arc<std::sync::Mutex<Vec<String>>>) {
-    let frontend = HeadlessFrontend::new().confirming(approve);
-    let prompts = frontend.prompts();
-    let app = App::start_with(TempDir::new(), LoadOptions { save: false, session_file: None }, frontend);
-    (app, prompts)
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().expect("git runs");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-/// A git repo on `main` with one commit, inside the app's temp home.
-fn temp_repo(app: &App) -> PathBuf {
-    let repo = app._dir.0.join("repo");
-    std::fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
-    for (key, value) in [
-        ("user.name", "Test"),
-        ("user.email", "test@example.com"),
-        ("commit.gpgsign", "false"),
-        ("core.autocrlf", "false"),
-    ] {
-        git(&repo, &["config", key, value]);
-    }
-    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "first"]);
-    repo
-}
-
-/// Starts a worktree task in `repo` and commits a file in it.
-fn start_task(app: &App, repo: &Path) -> (String, PathBuf) {
-    let reply = app.control("new_agent_task", json!({"name": "Fix bug", "prompt": "fix it", "repo": repo}));
-    assert!(ok(&reply), "{reply:?}");
-    assert_eq!(reply.str("branch"), Some("boo/fix-bug"));
-    assert_eq!(reply.str("name"), Some("Fix bug"));
-    assert_eq!(reply.str("agent"), Some("claude"));
-    let path = PathBuf::from(reply.str("path").unwrap());
-    assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("fix-bug"));
-    std::fs::write(path.join("b.txt"), "two\n").unwrap();
-    git(&path, &["add", "."]);
-    git(&path, &["commit", "-q", "-m", "second"]);
-    (reply.str("tab_id").unwrap().to_string(), path)
-}
-
+/// A new agent always opens beside its caller, in the folder it names; Boo
+/// keeps no task commands for branches, worktrees or merging.
 #[test]
-fn new_agent_task_opens_a_worktree_and_reports_its_status_and_diff() {
-    let (app, prompts) = task_app(false);
-    let repo = temp_repo(&app);
-    let (tab, path) = start_task(&app, &repo);
-    assert!(path.starts_with(app._dir.home()), "worktree under the temp home: {path:?}");
-    let screen = app.control("get_screen", json!({"tab_id": tab}));
-    assert!(screen.str("text").unwrap().contains("claude"), "{screen:?}");
-    let workspaces = app.control("get_workspaces", json!({}));
-    assert!(format!("{workspaces:?}").contains("Fix bug"));
-
-    let status = app.control("task_status", json!({"tab_id": tab}));
-    assert!(ok(&status), "{status:?}");
-    assert_eq!(status.str("branch"), Some("boo/fix-bug"));
-    assert_eq!(status.str("target"), Some("main"));
-    assert_eq!(status.int("ahead"), Some(1));
-    assert_eq!(status.int("behind"), Some(0));
-    assert_eq!(status.bool("dirty"), Some(false));
-    assert_eq!(status.bool("mergeable"), Some(true));
-    assert_eq!(status.get("blocker"), Some(&Value::Null));
-    assert_eq!(status.str("tab_id"), Some(tab.as_str()));
-    assert!(status.str("workspace_id").is_some());
-
-    let diff = app.control("task_diff", json!({"tab_id": tab}));
-    assert!(ok(&diff), "{diff:?}");
-    assert_eq!(diff.str("base"), Some("main"));
-    let files = diff.objects("files").unwrap();
-    assert_eq!(files.len(), 1);
-    assert_eq!(
-        (files[0].str("path"), files[0].str("status"), files[0].int("additions")),
-        (Some("b.txt"), Some("added"), Some(1))
+fn new_agent_task_opens_a_helper_in_the_named_folder() {
+    let app = App::fixture();
+    let reply = app.control(
+        "new_agent_task",
+        json!({"name": "Fix bug", "prompt": "fix it", "cwd": "/tmp", "pane_id": FIXTURE_PANE_A}),
     );
-    assert!(diff.str("diff").unwrap().contains("+two"));
-    assert_eq!(diff.bool("truncated"), Some(false));
-    let stat = app.control("task_diff", json!({"tab_id": tab, "stat_only": true}));
-    assert!(stat.get("diff").is_none() && stat.int("additions") == Some(1));
-
-    // The default frontend can't ask, so a merge is refused and nothing changes.
-    let merge = app.control("merge_task", json!({"tab_id": tab, "summary": "done"}));
-    assert_eq!(error(&merge), "The user denied merge_task");
-    assert_eq!(merge.str("tab_id"), Some(tab.as_str()));
-    let asked = prompts.lock().unwrap().clone();
-    assert_eq!(asked.len(), 1);
-    assert!(asked[0].contains("boo/fix-bug") && asked[0].ends_with("\n\nAgent: done"), "{asked:?}");
-    assert!(path.exists());
-    assert!(!repo.join("b.txt").exists());
-
-    let events = app.control("wait_for_events", json!({"since": 0, "timeout": 0}));
-    let kinds: Vec<&str> = events.objects("events").unwrap().iter().filter_map(|event| event.str("type")).collect();
-    assert_eq!(kinds, ["task_spawned", "approval_resolved"]);
-    let resolved = events.objects("events").unwrap()[1].clone();
-    assert_eq!((resolved.str("cmd"), resolved.str("outcome")), (Some("merge_task"), Some("denied")));
-}
-
-#[test]
-fn approved_merge_lands_the_branch_and_closes_the_task() {
-    let (app, prompts) = task_app(true);
-    let repo = temp_repo(&app);
-    let (tab, path) = start_task(&app, &repo);
-    let merge = app.control("merge_task", json!({"tab_id": tab}));
-    assert!(ok(&merge), "{merge:?}");
-    assert_eq!(merge.int("merged"), Some(1));
-    assert_eq!(merge.str("target"), Some("main"));
-    assert_eq!(prompts.lock().unwrap().len(), 1);
-    assert_eq!(std::fs::read_to_string(repo.join("b.txt")).unwrap(), "two\n");
-    assert!(!path.exists(), "the merged worktree is removed");
-    assert_eq!(error(&app.control("task_status", json!({"tab_id": tab}))), "no tab with that tab_id");
-    let events = app.control("wait_for_events", json!({"since": 0, "timeout": 0}));
-    let events = events.objects("events").unwrap();
-    let resolved = events.iter().find(|event| event.str("type") == Some("approval_resolved")).unwrap();
-    assert_eq!((resolved.str("outcome"), resolved.str("result")), (Some("allowed"), Some("ok")));
-}
-
-#[test]
-fn approved_discard_removes_the_worktree() {
-    let (app, _) = task_app(true);
-    let repo = temp_repo(&app);
-    let (tab, path) = start_task(&app, &repo);
-    let discard = app.control("discard_task", json!({"tab_id": tab}));
-    assert!(ok(&discard), "{discard:?}");
-    assert!(discard.contains_key("restore"));
-    assert!(!path.exists());
-    assert!(!repo.join("b.txt").exists());
-}
-
-#[test]
-fn task_commands_need_a_task_tab() {
-    let (app, prompts) = task_app(true);
-    assert_eq!(error(&app.control("task_status", json!({}))), "missing tab_id");
-    assert_eq!(error(&app.control("task_diff", json!({"tab_id": UNKNOWN_TAB}))), "no tab with that tab_id");
-    assert_eq!(error(&app.control("merge_task", json!({"tab_id": "t9"}))), "no agent t9 (list_agents shows handles)");
-    let repo = temp_repo(&app);
-    let opened = app.control("new_workspace", json!({"path": repo}));
-    assert!(ok(&opened), "{opened:?}");
-    let layout = app.control("get_layout", json!({}));
-    let pane = layout.objects("panes").unwrap()[0].str("id").unwrap().to_string();
-    let tab = active_tab(&app, &pane);
-    let reply = app.control("discard_task", json!({"tab_id": tab}));
-    assert!(error(&reply).ends_with("is not an agent task worktree"), "{reply:?}");
-    assert!(prompts.lock().unwrap().is_empty(), "a plain checkout is never offered for approval");
+    assert!(ok(&reply), "{reply:?}");
+    assert_eq!((reply.str("path"), reply.str("name")), (Some("/tmp"), Some("Fix bug")));
+    assert!(!reply.contains_key("branch"));
+    let tab = reply.str("tab_id").unwrap();
+    for cmd in ["task_status", "task_diff", "merge_task", "discard_task"] {
+        assert!(!ok(&app.control(cmd, json!({"tab_id": tab}))), "{cmd} is gone");
+    }
     assert_eq!(error(&app.control("new_agent_task", json!({}))), "missing name or prompt");
     assert_eq!(
         error(&app.control("new_agent_task", json!({"prompt": "x", "agent": "nope"}))),
@@ -735,8 +603,7 @@ fn task_commands_need_a_task_tab() {
 fn helper_agents_open_beside_their_caller() {
     let app = App::fixture();
     let shown = active_tab(&app, FIXTURE_PANE_A);
-    let helper = app
-        .control("new_agent_task", json!({"prompt": "review the diff", "worktree": false, "pane_id": FIXTURE_PANE_A}));
+    let helper = app.control("new_agent_task", json!({"prompt": "review the diff", "pane_id": FIXTURE_PANE_A}));
     assert!(ok(&helper), "{helper:?}");
     assert_eq!(helper.str("pane_id"), Some(FIXTURE_PANE_A));
     assert_eq!(helper.str("path"), Some("/tmp"));
@@ -744,7 +611,7 @@ fn helper_agents_open_beside_their_caller() {
     let screen = app.control("get_screen", json!({"tab_id": helper.str("tab_id").unwrap()}));
     assert!(screen.str("text").unwrap().contains("'review the diff'"), "{screen:?}");
 
-    let split = app.control("new_agent_task", json!({"prompt": "run tests", "worktree": false}));
+    let split = app.control("new_agent_task", json!({"prompt": "run tests"}));
     assert!(ok(&split), "{split:?}");
     let pane = split.str("pane_id").unwrap();
     assert!(pane != FIXTURE_PANE_A && pane != FIXTURE_PANE_B);
@@ -811,7 +678,7 @@ fn wait_for_events_holds_until_an_event_or_the_timeout() {
         request(&message, &socket, TIMEOUT).unwrap()
     });
     std::thread::sleep(Duration::from_millis(200));
-    assert!(ok(&app.control("new_agent_task", json!({"prompt": "x", "worktree": false}))));
+    assert!(ok(&app.control("new_agent_task", json!({"prompt": "x"}))));
     let woke = waiting.join().unwrap();
     assert_eq!(woke.int("seq"), Some(1));
     assert_eq!(woke.objects("events").unwrap()[0].str("type"), Some("task_spawned"));
@@ -855,40 +722,6 @@ fn agent_timeline_reads_the_transcript() {
     assert_eq!(reply["turns"].as_array().map(Vec::len), Some(1));
     assert_eq!(reply["turns"][0]["prompt"], json!("second"));
     assert_eq!(reply["turns"][0]["duration"], json!(30.0));
-}
-
-/// Swift's `returnToCaller`: a task that opens its own workspace shows it,
-/// then the window goes back to the caller's workspace on a later tick.
-#[test]
-fn a_task_in_its_own_workspace_returns_to_the_caller() {
-    let (app, _) = task_app(true);
-    let repo = temp_repo(&app);
-    assert!(ok(&app.control("new_workspace", json!({"path": repo}))));
-    let shown = || app.handler.with_state(|state| state.active_workspace().map(|space| space.id));
-    let caller_workspace = shown().unwrap();
-    // A tmux workspace takes no helper tabs, so the task gets its own workspace.
-    app.handler.with_state(|state| {
-        state.window_mut().unwrap().workspaces.iter_mut().for_each(|space| space.tmux_window_id = Some("@1".into()))
-    });
-    let pane = app.control("get_layout", json!({})).objects("panes").unwrap()[0].str("id").unwrap().to_string();
-    let reply = app.control("new_agent_task", json!({"name": "Fix bug", "prompt": "fix it", "pane_id": pane}));
-    assert!(ok(&reply), "{reply:?}");
-    let task_workspace = reply.str("workspace_id").unwrap().to_string();
-    assert_eq!(shown().map(|id| id.to_string()).as_deref(), Some(task_workspace.as_str()));
-    app.handler.tick();
-    assert_eq!(shown().map(|id| id.to_string()).as_deref(), Some(task_workspace.as_str()), "not before the delay");
-    std::thread::sleep(boo_app::agents::RETURN_TO_CALLER_DELAY + Duration::from_millis(50));
-    assert!(app.handler.tick());
-    assert_eq!(shown(), Some(caller_workspace));
-
-    // The task workspace sits on a linked worktree: its layout says agent_task.
-    let layout = app.control("get_layout", json!({"scope": "app"}));
-    let workspaces = layout.objects("windows").unwrap()[0].objects("workspaces").unwrap();
-    let flags: Vec<(bool, bool)> = workspaces
-        .iter()
-        .map(|space| (space.str("id") == Some(task_workspace.as_str()), space.bool("agent_task") == Some(true)))
-        .collect();
-    assert!(flags.iter().all(|(task, flagged)| task == flagged), "{flags:?}");
 }
 
 /// With a known grid `get_view` sends a hash per pane and leaves out a

@@ -123,11 +123,6 @@ pub trait Windows {
     fn signal_attention(&mut self, location: &TabLocation, body: &str);
     /// Closes a helper's tab without asking.
     fn close_tab(&mut self, tab: Id);
-    /// The name of the task workspace (on its own worktree) the tab runs in.
-    fn task_name(&self, tab: Id) -> Option<String> {
-        let _ = tab;
-        None
-    }
 }
 
 /// Everything the agent code needs from the app.

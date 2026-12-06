@@ -212,11 +212,11 @@ impl AgentCrew {
         format!("{}…", words.trim_matches(|character: char| is_space(character) || is_punctuation(character)))
     }
 
-    /// What the crew calls a tab: the name it was started with, its task
-    /// workspace's name, else its title without status glyphs. A plain shell
+    /// What the crew calls a tab: the name it was started with, else its
+    /// title without status glyphs. A plain shell
     /// (someone running `boo send`) is "shell": its title is the last command.
     pub fn name(&self, tab: Id, inbox: &AgentInbox, host: &dyn AgentHost) -> String {
-        if let Some(name) = self.links.get(&tab).map(|link| link.name.clone()).or_else(|| host.task_name(tab)) {
+        if let Some(name) = self.links.get(&tab).map(|link| link.name.clone()) {
             return name;
         }
         let title = host.locate(tab).map(|location| location.title);
@@ -447,8 +447,7 @@ impl AgentCrew {
         }
     }
 
-    /// A tab closed: its helpers close with it. Their worktrees and branches
-    /// stay, so Review, Merge and Discard still work on them.
+    /// A tab closed: its helpers close with it.
     pub fn tab_closed(&mut self, tab: Id, host: &mut dyn AgentHost) {
         let helpers = self.children(tab);
         self.forget(tab);
@@ -459,8 +458,7 @@ impl AgentCrew {
         }
     }
 
-    /// Closes a helper `caller` started, once it is done with it. A task on
-    /// its own worktree is left to `boo merge` / `boo discard`, which the user approves.
+    /// Closes a helper `caller` started, once it is done with it.
     pub fn close_helper(&mut self, helper: Id, caller: Id, inbox: &AgentInbox, host: &mut dyn AgentHost) -> Value {
         if helper == caller {
             return json!({ "ok": false, "error": "that is your own tab" });
@@ -471,12 +469,6 @@ impl AgentCrew {
         let name = self.label(helper, inbox, host);
         if self.links.get(&helper).map(|link| link.parent) != Some(caller) {
             return json!({ "ok": false, "error": format!("{name} was not started by you") });
-        }
-        if host.task_name(helper).is_some() {
-            return json!({
-                "ok": false,
-                "error": format!("{name} runs on its own worktree: use boo merge or boo discard (the user approves)"),
-            });
         }
         host.close_tab(helper);
         json!({ "ok": true, "closed": name })

@@ -30,19 +30,19 @@ pub const INSTRUCTIONS: &str = "Boo is the terminal you are running in. Use thes
 open a pane next to yours for a dev server, test watcher or log tail and read its output \
 later, instead of blocking your own shell. New panes leave focus with the user. \
 get_layout shows every pane, its tabs and running processes; your_pane is yours; \
-scope app covers every window. new_agent_task hands independent work to another agent \
-on its own worktree (or, with worktree false, in a pane beside yours for reviews, tests or \
-questions). Every agent has a short handle like t3; tools that take tab_id accept it. \
+scope app covers every window. new_agent_task starts a helper agent in a tab beside \
+yours, in your folder (or cwd), for parallel work, reviews, tests or questions; Boo does not \
+create worktrees or branches, so the user decides about git. Every agent has a short \
+handle like t3; tools that take tab_id accept it. \
 Agents you start report back on their own: when one finishes, gets stuck on a question or \
 exits, Boo types <boo from=\"t3 name\" state=\"done\">its answer</boo> into your prompt, so \
 do not poll them. Messages from other agents and the user arrive the same way. Reply or \
 steer with send_message (to: a handle, or parent for the agent that started you); it waits \
 until the receiver finishes its turn. Only when you coordinate several agents and have nothing \
 else to do, block on wait_for_events (pass the last seq as since) instead of polling; their \
-reports still arrive in your prompt, so do not act on one twice. task_status says whether a task can \
-merge and why not; merge_task and discard_task always wait for the user's approval. \
+reports still arrive in your prompt, so do not act on one twice. \
 run_recipe opens one of the user's saved workspace layouts. \
-Clean up after yourself: once a helper from new_agent_task with worktree false is done and \
+Clean up after yourself: once a helper from new_agent_task is done and \
 you have its answer, close it with close_agent.";
 
 /// Appended to [`INSTRUCTIONS`] when the browser tools are on.
@@ -295,7 +295,7 @@ fn core_tools() -> Vec<Value> {
         }),
         json!({
             "name": "close_agent",
-            "description": "Closes a helper agent you started with new_agent_task and worktree false, once you are done with it. Only your own helpers; a task on its own worktree goes through merge_task or discard_task.",
+            "description": "Closes a helper agent you started with new_agent_task, once you are done with it. Only your own helpers.",
             "inputSchema": object(json!({"tab_id": tab}), &["tab_id"]),
             "annotations": {"destructiveHint": true}
         }),
@@ -307,20 +307,14 @@ fn core_tools() -> Vec<Value> {
         }),
         json!({
             "name": "new_agent_task",
-            "description": "Starts another coding agent with prompt as its first message and returns its handle (t3). By default it gets its own git worktree and branch (boo/<name>) in a new Boo workspace, for independent work that runs in parallel. With worktree false it opens in a pane beside yours, in your folder, for reviews, test runs or questions that change no code. It reports back to you when it finishes, needs input or exits.",
+            "description": "Starts another coding agent with prompt as its first message and returns its handle (t3). It opens in a tab beside yours, in your folder unless cwd names another, for parallel work, reviews, test runs or questions. Boo creates no worktree or branch; leave git to the user. It reports back to you when it finishes, needs input or exits.",
             "inputSchema": object(json!({
-                "name": {"type": "string", "description": "Short task name, used for the branch"},
+                "name": {"type": "string", "description": "Short name for its tab"},
                 "prompt": {"type": "string", "description": "First message for the agent"},
-                "repo": {"type": "string", "description": "Repository path (default: your cwd)"},
-                "base": {"type": "string", "description": "Branch or commit to start from (default: the repo's HEAD)"},
                 "agent": {"type": "string", "enum": AGENT_KINDS, "description": "Which agent (default claude)"},
                 "model": {"type": "string", "description": "Model for the agent (default: its own)"},
                 "profile": {"type": "string", "description": "Boo profile for the agent's terminal (default: the usual rules)"},
-                "worktree": {
-                    "type": "boolean",
-                    "description": "Own worktree and workspace (default true); false opens a helper tab in your crew"
-                },
-                "cwd": {"type": "string", "description": "Folder for a helper (worktree false; default: yours)"}
+                "cwd": {"type": "string", "description": "Folder for the helper (default: yours)"}
             }), &["prompt"])
         }),
         json!({
@@ -375,37 +369,6 @@ fn core_tools() -> Vec<Value> {
             "name": "focus_pane",
             "description": "Brings an agent's tab to the front for the user, in whatever window it is.",
             "inputSchema": object(json!({"tab_id": tab}), &["tab_id"])
-        }),
-        json!({
-            "name": "task_status",
-            "description": "Whether an agent task can merge: branch, target, commits ahead and behind, uncommitted changes in the task or the main checkout, files that would conflict, and blocker with a hint when it cannot.",
-            "inputSchema": object(json!({"tab_id": tab}), &["tab_id"]),
-            "annotations": {"readOnlyHint": true}
-        }),
-        json!({
-            "name": "task_diff",
-            "description": "An agent task's changes against its target branch: files with line counts and, unless stat_only, the diff.",
-            "inputSchema": object(json!({
-                "tab_id": tab,
-                "stat_only": {"type": "boolean", "description": "Only the file list (default false)"}
-            }), &["tab_id"]),
-            "annotations": {"readOnlyHint": true}
-        }),
-        json!({
-            "name": "merge_task",
-            "description": "Merges an agent task's branch into the main checkout's branch, after the user approves. Check task_status first. With cleanup (default true) the workspace, worktree and branch are removed after.",
-            "inputSchema": object(json!({
-                "tab_id": tab,
-                "cleanup": {"type": "boolean", "description": "Remove the task after merging (default true)"},
-                "summary": {"type": "string", "description": "One line for the user's approval card"}
-            }), &["tab_id"]),
-            "annotations": {"destructiveHint": true}
-        }),
-        json!({
-            "name": "discard_task",
-            "description": "Closes an agent task and deletes its worktree and branch, after the user approves. Unmerged work is lost.",
-            "inputSchema": object(json!({"tab_id": tab}), &["tab_id"]),
-            "annotations": {"destructiveHint": true}
         }),
     ]
 }

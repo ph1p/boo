@@ -20,7 +20,6 @@ pub(crate) struct FakeHost {
     pub remote: bool,
     pub screens: BTreeMap<Id, String>,
     pub recent: BTreeMap<Id, String>,
-    pub tasks: BTreeMap<Id, String>,
     pub orchestrator: Option<Id>,
     pub orchestrator_pane: Option<Id>,
     pub enabled: bool,
@@ -46,7 +45,6 @@ impl Default for FakeHost {
             remote: false,
             screens: BTreeMap::new(),
             recent: BTreeMap::new(),
-            tasks: BTreeMap::new(),
             orchestrator: None,
             orchestrator_pane: None,
             enabled: true,
@@ -163,10 +161,6 @@ impl Windows for FakeHost {
     fn close_tab(&mut self, tab: Id) {
         self.closed.push(tab);
         self.open.remove(&tab);
-    }
-
-    fn task_name(&self, tab: Id) -> Option<String> {
-        self.tasks.get(&tab).cloned()
     }
 }
 

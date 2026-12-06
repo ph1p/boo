@@ -1,5 +1,5 @@
 //! Modal dialogs: close a workspace, discard an editor's changes, move a
-//! workspace's last tab out, pick a folder, and the agent approval the app asks before anything else.
+//! workspace's last tab out, and pick a folder.
 //! Every one is the shared sheet ([`Dialog`]), so they read alike.
 
 use std::path::PathBuf;
@@ -263,29 +263,6 @@ impl Part for SaveRecipePrompt {
         Vec::new()
     }
 }
-
-/// Asks the user to allow an agent's merge or discard (`Frontend::confirm`):
-/// `Some(answer)` once given.
-pub fn approval(ctx: &egui::Context, prompt: &str) -> Option<bool> {
-    let outcome = Dialog::alert("task-approval", "An agent asks for approval")
-        .icon(Icon::Bot)
-        .width(APPROVAL_WIDTH)
-        .primary("Allow")
-        .cancel(Some("Deny"))
-        .show(ctx, |ui, theme| {
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                ui.add(egui::Label::new(Type::Body.rich(prompt).color(theme.text_secondary)).wrap());
-            });
-        });
-    match outcome {
-        DialogOutcome::Open => None,
-        DialogOutcome::Confirm => Some(true),
-        DialogOutcome::Alternate | DialogOutcome::Cancel => Some(false),
-    }
-}
-
-/// The approval's content width: its prompt can run long.
-const APPROVAL_WIDTH: f32 = 420.0;
 
 fn plural(count: usize, noun: &str) -> String {
     if count == 1 {

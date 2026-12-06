@@ -1,6 +1,7 @@
-//! What an agent task changed (Swift `AgentReview`): `git diff` against the
-//! point its branch left the target, untracked files included, parsed into
-//! files and hunks for `task_diff`.
+//! What an agent folder changed (Swift `AgentReview`): `git diff` against the
+//! point a linked worktree's branch left the main checkout's branch (or
+//! against HEAD), untracked files included, parsed into files and hunks for
+//! the review window.
 
 use std::path::Path;
 
@@ -8,8 +9,6 @@ use crate::worktree::{self, abbreviate, git, GitError};
 
 /// Untracked files larger than this are listed without content.
 pub const MAX_UNTRACKED_BYTES: u64 = 512 * 1024;
-/// Largest diff text `task_diff` returns (characters); the file list is always complete.
-pub const TASK_DIFF_LIMIT: usize = 100_000;
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +87,7 @@ pub fn changes(folder: &str, home: Option<&str>) -> Result<Changes, GitError> {
     let info = worktree::info(&root);
     let mut base = "HEAD".to_string();
     let mut label = "HEAD".to_string();
-    if let Some(target) = info.as_ref().and_then(|info| worktree::status(info).target) {
+    if let Some(target) = info.as_ref().and_then(worktree::target) {
         if let Ok(merge_base) = git(&root, &["merge-base", &target, "HEAD"]) {
             if !merge_base.is_empty() {
                 base = merge_base;
@@ -240,6 +239,7 @@ pub fn unified_text(files: &[FileDiff]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worktree::join;
     use crate::worktree::tests::TempRepo;
 
     const SAMPLE: &str = "diff --git a/a.txt b/a.txt
@@ -301,7 +301,9 @@ Binary files /dev/null and b/img.png differ";
     #[test]
     fn task_changes_include_commits_and_untracked() {
         let temp = TempRepo::new("review");
-        let info = worktree::create(&temp.repo, "review me", None, &temp.worktrees(), None).unwrap();
+        let path = join(&temp.worktrees(), "review-me");
+        git(&temp.repo, &["worktree", "add", "-q", "-b", "boo/review-me", &path]).unwrap();
+        let info = worktree::info(&path).unwrap();
         std::fs::write(Path::new(&info.path).join("a.txt"), "one\ntwo\n").unwrap();
         git(&info.path, &["commit", "-qam", "edit"]).unwrap();
         std::fs::write(Path::new(&info.path).join("new.txt"), "fresh\n").unwrap();

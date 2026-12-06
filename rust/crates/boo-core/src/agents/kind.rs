@@ -239,18 +239,6 @@ impl ShellSyntax {
     }
 }
 
-/// `setup; command` when the Agents setting "Setup command" is set: it runs
-/// in a new task's worktree before the agent, in the same terminal. `;`, not
-/// `&&`: a failed install still starts the agent, which can fix it.
-pub fn with_task_setup(command: &str, setup: &str, syntax: ShellSyntax) -> String {
-    let setup = setup.trim();
-    if setup.is_empty() {
-        command.to_string()
-    } else {
-        syntax.then(setup, command)
-    }
-}
-
 impl AgentKind {
     /// The shell command that reopens the session `session_id` in this agent,
     /// for a tab restored after a quit or reboot. None where the agent has no
@@ -335,8 +323,6 @@ mod tests {
             "_BOO_FIRST_PROMPT='go' hermes chat --model 'm'"
         );
         assert_eq!(AgentKind::Custom.start_command(None, "go", Posix), "claude 'go'");
-        assert_eq!(with_task_setup("claude", " pnpm i \n", Posix), "pnpm i; claude");
-        assert_eq!(with_task_setup("claude", " ", Posix), "claude");
 
         assert_eq!(AgentKind::ClaudeCode.start_command(None, "it's", PowerShell), "claude 'it''s'");
         assert_eq!(AgentKind::Hermes.start_command(None, "go", PowerShell), "$env:_BOO_FIRST_PROMPT='go'; hermes chat");
@@ -345,7 +331,6 @@ mod tests {
             "claude \"say \"\"a & b\"\" ok\""
         );
         assert_eq!(AgentKind::Hermes.start_command(None, "go", Cmd), "set \"_BOO_FIRST_PROMPT=go\" & hermes chat");
-        assert_eq!(with_task_setup("claude", "pnpm i", Cmd), "pnpm i & claude");
     }
 
     #[test]

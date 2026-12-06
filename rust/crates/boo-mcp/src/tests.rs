@@ -99,11 +99,7 @@ fn initialize_and_tool_list() {
             "open_review",
             "wait_for_events",
             "agent_respond",
-            "focus_pane",
-            "task_status",
-            "task_diff",
-            "merge_task",
-            "discard_task"
+            "focus_pane"
         ],
         "browser tools are opt-in"
     );
@@ -221,23 +217,18 @@ fn read_and_send_target_other_panes() {
 
 #[test]
 fn app_scope_and_task_spawn_arguments() {
-    let mut h = Harness::new(|_| {
-        Ok(msg! {"ok" => true, "tab_id" => "t1", "workspace_id" => "w", "path" => "/wt/x", "branch" => "boo/x"})
-    });
+    let mut h = Harness::new(|_| Ok(msg! {"ok" => true, "tab_id" => "t1", "workspace_id" => "w", "path" => "/other"}));
     h.call("get_layout", json!({"scope": "app"}));
     assert_eq!(h.last().str("scope"), Some("app"));
 
-    let spawned = text(&h.call(
-        "new_agent_task",
-        json!({"prompt": "p", "repo": "/other", "base": "dev", "model": "opus", "agent": "codex"}),
-    ));
+    let spawned =
+        text(&h.call("new_agent_task", json!({"prompt": "p", "cwd": "/other", "model": "opus", "agent": "codex"})));
     let message = h.last();
-    assert_eq!(message.str("repo"), Some("/other"));
-    assert_eq!(message.str("base"), Some("dev"));
+    assert_eq!(message.str("cwd"), Some("/other"));
     assert_eq!(message.str("model"), Some("opus"));
     assert_eq!(message.str("agent"), Some("codex"));
     assert!(spawned.contains("\"tab_id\" : \"t1\""), "{spawned}");
-    assert!(spawned.contains("\"branch\" : \"boo/x\""));
+    assert!(spawned.contains("\"path\" : \"/other\""));
 }
 
 #[test]
@@ -257,13 +248,9 @@ fn orchestrator_tools_forward_by_tab() {
 
     h.call("focus_pane", json!({"tab_id": "t"}));
     assert_eq!(h.last().str("cmd"), Some("agent_jump"));
-    h.call("task_diff", json!({"tab_id": "t", "stat_only": true}));
-    assert_eq!(h.last().bool("stat_only"), Some(true));
-    h.call("merge_task", json!({"tab_id": "t"}));
-    assert_eq!(h.last().bool("cleanup"), Some(true));
 
     let count = h.sent.len();
-    for tool in ["task_status", "task_diff", "merge_task", "discard_task", "focus_pane"] {
+    for tool in ["focus_pane", "close_agent"] {
         assert!(is_error(&h.call(tool, json!({}))), "{tool} needs tab_id");
     }
     assert_eq!(h.sent.len(), count);
@@ -272,7 +259,7 @@ fn orchestrator_tools_forward_by_tab() {
 #[test]
 fn pending_approval_is_explained() {
     let mut h = Harness::new(|_| Ok(msg! {"ok" => true, "status" => "pending", "approval_id" => "A1"}));
-    let result = text(&h.call("merge_task", json!({"tab_id": "t"})));
+    let result = text(&h.call("close_pane", json!({"pane_id": OTHER})));
     assert!(result.contains("approval_id A1"));
     assert!(result.contains("approval_resolved"));
     assert!(text(&h.call("send_text", json!({"pane_id": OTHER, "text": "y"}))).contains("A1"));
@@ -313,12 +300,12 @@ fn boo_errors_and_missing_socket_become_tool_errors() {
 }
 
 #[test]
-fn layout_names_your_pane_and_task_uses_repo() {
+fn layout_names_your_pane_and_helper_uses_cwd() {
     let mut h = Harness::new(|_| Ok(msg! {"ok" => true, "path" => "/wt/x", "workspace_id" => "w"}));
     assert!(text(&h.call("get_layout", json!({}))).contains(&format!("\"your_pane\" : \"{OWN}\"")));
     h.call("new_agent_task", json!({"prompt": "fix the flaky test", "name": "flaky"}));
     let task = h.last();
-    assert_eq!(task.str("repo"), Some("/work/repo"));
+    assert_eq!(task.str("cwd"), Some("/work/repo"));
     assert_eq!(task.str("prompt"), Some("fix the flaky test"));
     assert!(task.get("pane_id").is_none());
 }
@@ -342,11 +329,11 @@ fn send_message_reports_queued_or_delivered() {
 }
 
 #[test]
-fn helper_agent_starts_beside_without_worktree() {
+fn helper_agent_ignores_old_worktree_argument() {
     let mut h = Harness::new(|_| Ok(msg! {"ok" => true, "tab_id" => "u", "handle" => "t4"}));
     let output = text(&h.call("new_agent_task", json!({"prompt": "check the docs", "worktree": false})));
     let message = h.last();
-    assert_eq!(message.bool("worktree"), Some(false));
+    assert!(message.get("worktree").is_none());
     assert_eq!(message.str("cwd"), Some("/work/repo"));
     assert!(output.contains("\"handle\" : \"t4\""));
     assert!(output.contains("<boo from"));

@@ -83,7 +83,7 @@ fn layout_reply() -> Reply {
         "ok": true, "scope": "app", "attention": 0,
         "windows": [
             {"active": true, "workspaces": [
-                {"id": "W1", "name": "boo", "folder": "/w/a", "active": true, "agent_task": false, "panes": [
+                {"id": "W1", "name": "boo", "folder": "/w/a", "active": true, "panes": [
                     {"id": "P1", "active": true, "tabs": [
                         {"id": "X", "title": "zsh", "type": "terminal", "active": true, "cwd": "/w/a"},
                         {"id": "A", "title": "claude", "type": "terminal", "active": false, "cwd": "/w/a",
@@ -93,7 +93,7 @@ fn layout_reply() -> Reply {
                 ]}
             ]},
             {"active": false, "workspaces": [
-                {"id": "W2", "name": "task", "folder": "/w/b", "agent_task": true, "panes": [
+                {"id": "W2", "name": "task", "folder": "/w/b", "panes": [
                     {"id": "P2", "tabs": [
                         {"id": "B", "title": "codex", "type": "terminal", "cwd": "/w/b"},
                         {"id": "S", "title": "swift agent", "type": "terminal", "cwd": "/w/b",
@@ -114,7 +114,6 @@ fn layout_flattens_tabs_with_their_workspace() {
     assert_eq!((a.workspace.as_str(), a.folder.as_str(), a.window), ("boo", "/w/a", 0));
     assert_eq!(a.process.as_deref(), Some("claude"));
     let s = tabs.iter().find(|tab| tab.tab_id == "S").unwrap();
-    assert!(s.agent_task);
     assert_eq!(s.window, 1);
     assert_eq!(s.agent.as_ref().map(|agent| agent.owned), Some(true));
 }

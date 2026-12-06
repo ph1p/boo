@@ -233,10 +233,9 @@ fn run_choice(ctx: &egui::Context, core: &GuiCore, tab: Id, choice: Choice) {
             args["to"] = json!(to);
             ("agent_handoff", args)
         }
-        Choice::Fix => (
-            "new_agent_task",
-            json!({"prompt": pending.fix_request, "agent": "claude", "worktree": false, "tab_id": tab.to_string()}),
-        ),
+        Choice::Fix => {
+            ("new_agent_task", json!({"prompt": pending.fix_request, "agent": "claude", "tab_id": tab.to_string()}))
+        }
     };
     let reply = core.control(command, std::mem::take(&mut args));
     if reply.get("ok").and_then(Value::as_bool) == Some(true) {

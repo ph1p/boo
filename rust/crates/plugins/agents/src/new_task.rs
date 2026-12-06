@@ -1,6 +1,6 @@
 //! New Agent Task… (Swift's `promptForAgentTask`): a name, an optional first
-//! message and the agent, then `new_agent_task` makes the branch, the
-//! worktree and the workspace the agent starts in.
+//! message and the agent, then `new_agent_task` starts the agent in a pane
+//! beside the terminal, in its folder. Branches and worktrees stay with the user.
 
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
@@ -26,9 +26,7 @@ const NUDGE: &str = "Name the task or write a first message.";
 /// What the dialog holds while open.
 #[derive(Default)]
 struct Form {
-    /// The main checkout the task branches from; `None`: not in a repo.
-    repo: Option<String>,
-    /// The folder that is not a repository, for the error.
+    /// The folder the agent starts in: the terminal's.
     folder: String,
     name: String,
     prompt: String,
@@ -68,21 +66,16 @@ impl Default for NewTaskWindow {
     }
 }
 
-/// The dialog's message for `repo`.
-pub fn message(repo: &str) -> String {
-    let name = repo.trim_end_matches('/').rsplit('/').next().unwrap_or(repo);
-    format!("Creates a branch and worktree of {name} and starts the agent in a new workspace.")
-}
-
-/// The error when `folder` is no repository, `~` for the home folder.
-pub fn not_a_repo(folder: &str, home: Option<&str>) -> String {
-    format!("{} is not a git repository.", boo_core::agents::handoff::abbreviating_with_tilde(folder, home))
+/// The dialog's message for `folder`, `~` for the home folder.
+pub fn message(folder: &str, home: Option<&str>) -> String {
+    let folder = boo_core::agents::handoff::abbreviating_with_tilde(folder, home);
+    format!("Starts the agent in a pane beside this terminal, in {folder}.")
 }
 
 /// The `new_agent_task` arguments. An empty name leaves naming to the app,
 /// which takes the first words of the prompt.
-pub fn task_args(repo: &str, name: &str, prompt: &str, kind: AgentKind) -> Value {
-    json!({"repo": repo, "name": name.trim(), "prompt": prompt, "agent": kind.ipc_name()})
+pub fn task_args(folder: &str, name: &str, prompt: &str, kind: AgentKind) -> Value {
+    json!({"cwd": folder, "name": name.trim(), "prompt": prompt, "agent": kind.ipc_name()})
 }
 
 /// Whether Start can run: a name or a first message.
@@ -111,13 +104,7 @@ impl Window for NewTaskWindow {
         let terminal = cx.terminal;
         let folder =
             if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
-        self.form = Form {
-            repo: terminal.git_root.clone(),
-            folder,
-            kind: Some(AgentKind::TASK_KINDS[0]),
-            focus: true,
-            ..Form::default()
-        };
+        self.form = Form { folder, kind: Some(AgentKind::TASK_KINDS[0]), focus: true, ..Form::default() };
     }
 
     fn native(&self) -> Option<NativeWindow> {
@@ -128,12 +115,7 @@ impl Window for NewTaskWindow {
     fn show_native(&mut self, ui: &mut egui::Ui, frame: NativeFrame, open: &mut bool, cx: &mut PluginContext) {
         let top = frame.title_bar;
         let form = &mut self.form;
-        let failure = match (&form.repo, &form.error) {
-            (_, Some(error)) => Some(error.clone()),
-            (None, None) => Some(not_a_repo(&form.folder, std::env::var("HOME").ok().as_deref())),
-            _ => None,
-        };
-        if let Some(error) = failure {
+        if let Some(error) = form.error.clone() {
             let outcome = Dialog::alert("agents.new_task.error", ERROR_TITLE)
                 .icon(Icon::TriangleAlert)
                 .message(&error)
@@ -146,8 +128,7 @@ impl Window for NewTaskWindow {
             }
             return;
         }
-        let repo = form.repo.clone().unwrap_or_default();
-        let message = message(&repo);
+        let message = message(&form.folder, std::env::var("HOME").ok().as_deref());
         let outcome = Dialog::new("agents.new_task", TITLE)
             .icon(Icon::Bot)
             .width(WIDTH)
@@ -182,7 +163,7 @@ impl Window for NewTaskWindow {
             Outcome::Confirm if !form.start_pressed() => false,
             Outcome::Confirm => {
                 let kind = form.kind.unwrap_or(AgentKind::TASK_KINDS[0]);
-                let reply = cx.host.control("new_agent_task", task_args(&repo, &form.name, &form.prompt, kind));
+                let reply = cx.host.control("new_agent_task", task_args(&form.folder, &form.name, &form.prompt, kind));
                 match reply_error(&reply) {
                     Some(error) => {
                         form.error = Some(error);
@@ -204,18 +185,17 @@ mod tests {
     use boo_plugin::{RecordingHost, TerminalContext, Theme};
 
     #[test]
-    fn message_names_the_repo_folder() {
+    fn message_names_the_folder() {
         assert_eq!(
-            message("/Users/me/dev/boo/"),
-            "Creates a branch and worktree of boo and starts the agent in a new workspace."
+            message("/Users/me/dev/boo", Some("/Users/me")),
+            "Starts the agent in a pane beside this terminal, in ~/dev/boo."
         );
-        assert_eq!(not_a_repo("/Users/me/tmp", Some("/Users/me")), "~/tmp is not a git repository.");
     }
 
     #[test]
     fn args_carry_the_agent_and_trimmed_name() {
         let args = task_args("/r", " fix login ", "go", AgentKind::Codex);
-        assert_eq!(args, json!({"repo": "/r", "name": "fix login", "prompt": "go", "agent": "codex"}));
+        assert_eq!(args, json!({"cwd": "/r", "name": "fix login", "prompt": "go", "agent": "codex"}));
         assert!(can_start("", "do it"));
         assert!(can_start("x", ""));
         assert!(!can_start(" ", "\n"));
@@ -232,15 +212,14 @@ mod tests {
     }
 
     #[test]
-    fn opening_reads_the_repo_from_the_terminal() {
+    fn opening_reads_the_folder_from_the_terminal() {
         let mut window = NewTaskWindow::new();
-        let mut terminal = TerminalContext::local("/Users/me/dev/boo/src");
-        terminal.git_root = Some("/Users/me/dev/boo".into());
+        let terminal = TerminalContext::local("/Users/me/dev/boo/src");
         let theme = Theme::default();
         let mut host = RecordingHost::new();
         let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
         window.opened(&mut cx);
-        assert_eq!(window.form.repo.as_deref(), Some("/Users/me/dev/boo"));
+        assert_eq!(window.form.folder, "/Users/me/dev/boo/src");
         assert_eq!(window.form.kind, Some(AgentKind::ClaudeCode));
         assert!(window.form.focus);
     }

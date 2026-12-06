@@ -15,7 +15,7 @@ use crate::actions;
 use crate::chrome::input::{resolve_key, Gate, InputCx, InputRouter};
 use crate::chrome::modes::ModeStep;
 use crate::chrome::panes::{self, divider_cursor, to_core, to_egui, FloatEdit};
-use crate::chrome::{dialogs, islands, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
+use crate::chrome::{islands, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
 use crate::content_view::{self, Block, Body, EditorView};
 use crate::core::GuiCore;
 use crate::digits;
@@ -1469,14 +1469,6 @@ impl eframe::App for BooApp {
         crate::fonts::apply_app_font(&ctx, &cfg.app_font);
         set_user_fonts(&ctx, &cfg);
         let mut style = self.style(&ctx, &cfg);
-        // A merge or discard waits for the user with the core locked: ask, and
-        // touch nothing else until it is answered.
-        if let Some(prompt) = self.core.pending_approval() {
-            if let Some(approve) = dialogs::approval(&ctx, &prompt) {
-                self.core.answer_approval(approve);
-            }
-            return;
-        }
         self.sync(&ctx);
         self.bind_windows(&ctx, frame);
         // Plugins, the menu bar and the palette follow the key window.

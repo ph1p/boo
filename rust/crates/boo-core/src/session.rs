@@ -292,7 +292,7 @@ pub struct SessionSnapshot {
     pub windows: Option<Vec<SessionWindow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_window_index: Option<i64>,
-    /// The orchestrator conversation and the task worktrees it owns.
+    /// The orchestrator conversation (Swift), kept raw.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub orchestrator: Option<Value>,
     /// The quick terminal's tabs ([`QuickTerminalSession`]); raw, so a

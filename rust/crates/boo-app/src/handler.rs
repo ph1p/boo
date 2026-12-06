@@ -325,13 +325,6 @@ impl Handler for AppHandler {
 
 impl AppHandler {
     fn answer(&self, client: ClientId, command: Command, reply: Responder) {
-        // Task commands and new_agent_task run git without the core lock (Swift's `Task.detached`).
-        if let Command::Control { cmd, message } = &command {
-            if tasks::STAGED_COMMANDS.contains(&cmd.as_str()) {
-                reply.send(self.task_command(cmd, message));
-                return;
-            }
-        }
         #[cfg(unix)]
         if let Command::Control { cmd, message } = &command {
             if let Some(answer) = crate::remote_hosts::command(cmd, message) {
@@ -427,20 +420,6 @@ impl AppHandler {
 }
 
 impl AppHandler {
-    /// A task command for a socket client: the core is locked only to read
-    /// and change the model and to ask for approval, never while git runs.
-    fn task_command(&self, cmd: &str, message: &Message) -> Message {
-        let events = &self.events;
-        let mut lock = |access: &mut tasks::ModelAccess<'_>| {
-            let core = &mut *self.core();
-            access(&mut core.agents, &mut core.state, core.frontend.as_mut());
-        };
-        let reply = tasks::run_staged(events, cmd, message, true, &mut lock);
-        let core = &mut *self.core();
-        core.agents.settle(&mut core.state, core.frontend.as_mut(), events);
-        core.resolve_waiters();
-        reply
-    }
     /// Answers the waits whose deadline passed once `wait` is over.
     fn wake_after(&self, wait: Duration) {
         let weak = self.this.clone();

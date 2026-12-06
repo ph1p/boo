@@ -204,16 +204,13 @@ impl Server {
             }
             "list_agents" => Ok(pretty(&Value::Object(self.boo(cmd("agent_inbox"), None, send)?))),
             "new_agent_task" => {
-                let repo = args.str("repo").filter(|repo| !repo.is_empty()).unwrap_or(&self.cwd);
+                let cwd = args.str("cwd").filter(|cwd| !cwd.is_empty()).unwrap_or(&self.cwd);
                 let mut message = cmd("new_agent_task");
-                message.insert("repo".into(), repo.into());
-                copy(args, &mut message, &["name", "prompt", "agent", "base", "model", "worktree", "profile"]);
-                if args.bool("worktree") == Some(false) {
-                    message.insert("cwd".into(), args.str("cwd").unwrap_or(&self.cwd).into());
-                }
+                message.insert("cwd".into(), cwd.into());
+                copy(args, &mut message, &["name", "prompt", "agent", "model", "profile"]);
                 let reply = self.boo(message, None, send)?;
                 let mut out = Message::new();
-                for key in ["handle", "tab_id", "workspace_id", "path", "branch"] {
+                for key in ["handle", "tab_id", "workspace_id", "path"] {
                     out.insert(key.into(), reply.get(key).cloned().unwrap_or(Value::Null));
                 }
                 out.insert(
@@ -289,17 +286,6 @@ impl Server {
                 self.boo(message, None, send)?;
                 Ok("focused".into())
             }
-            "task_status" => {
-                let mut message = cmd("task_status");
-                message.insert("tab_id".into(), required_tab(args)?.into());
-                Ok(pretty(&Value::Object(self.boo(message, None, send)?)))
-            }
-            "task_diff" => {
-                let mut message = cmd("task_diff");
-                message.insert("tab_id".into(), required_tab(args)?.into());
-                message.insert("stat_only".into(), args.bool("stat_only").unwrap_or(false).into());
-                Ok(pretty(&Value::Object(self.boo(message, None, send)?)))
-            }
             _ if is_browser_command(name) => {
                 let mut message = cmd(name);
                 message.insert("via".into(), "mcp".into());
@@ -316,18 +302,6 @@ impl Server {
                 message.insert("tab_id".into(), required_tab(args)?.into());
                 let reply = self.boo(message, None, send)?;
                 Ok(format!("closed {}", reply.str("closed").unwrap_or("")))
-            }
-            "merge_task" | "discard_task" => {
-                let mut message = cmd(name);
-                message.insert("tab_id".into(), required_tab(args)?.into());
-                if name == "merge_task" {
-                    message.insert("cleanup".into(), args.bool("cleanup").unwrap_or(true).into());
-                    if let Some(summary) = args.str("summary") {
-                        message.insert("summary".into(), summary.into());
-                    }
-                }
-                let reply = self.boo(message, None, send)?;
-                Ok(pending(&reply).unwrap_or_else(|| pretty(&Value::Object(reply))))
             }
             _ => Err(Failure(format!("unknown tool: {name}"))),
         }

@@ -56,8 +56,6 @@ pub struct AgentRuntime {
     last_liveness: Instant,
     last_background: Instant,
     last_start: Instant,
-    /// Callers to show again once their new task has started (Swift's `returnToCaller`).
-    returns: Vec<PendingReturn>,
     /// Restored agents whose resume command waits for their shell.
     resuming: Vec<PendingResume>,
     /// Restored agents that have not reported yet: kept in the saved session.
@@ -85,16 +83,6 @@ struct PendingResume {
     ready_at: Option<Instant>,
 }
 
-/// How long after a task opens its window goes back to the caller.
-pub const RETURN_TO_CALLER_DELAY: Duration = Duration::from_millis(500);
-
-/// A caller whose workspace comes back after `due`, unless the user moved on.
-struct PendingReturn {
-    caller: Id,
-    task_workspace: Id,
-    due: Instant,
-}
-
 impl AgentRuntime {
     pub fn new(state: &AppState) -> Self {
         let now = Instant::now();
@@ -108,7 +96,6 @@ impl AgentRuntime {
             last_liveness: now,
             last_background: now,
             last_start: now,
-            returns: Vec::new(),
             resuming: Vec::new(),
             carried: HashMap::new(),
         }
@@ -287,10 +274,9 @@ impl AgentRuntime {
         if self.agents.crew.wants_start_watch() && due(&mut self.last_start, now, AgentCrew::START_CHECK_INTERVAL) {
             self.agents.check_starts(&mut host);
         }
-        let returned = self.return_to_callers(state, events, now);
         self.type_resumes(state, frontend, events, now);
         self.sync_sessions(state);
-        self.settle(state, frontend, events) || reported || returned
+        self.settle(state, frontend, events) || reported
     }
 
     /// Takes the agents the loaded session had running and, unless Agent
@@ -360,37 +346,6 @@ impl AgentRuntime {
             true
         });
         state.set_agent_sessions(sessions);
-    }
-
-    /// After a task opened `task_workspace`, shows `caller`'s workspace again
-    /// once [`RETURN_TO_CALLER_DELAY`] has passed (on a later [`tick`](Self::tick)),
-    /// unless the user switched elsewhere meanwhile.
-    pub fn return_to_caller(&mut self, caller: Id, task_workspace: Id) {
-        let due = Instant::now() + RETURN_TO_CALLER_DELAY;
-        self.returns.push(PendingReturn { caller, task_workspace, due });
-    }
-
-    /// Swift's `returnToCaller` for the due returns; true when one switched.
-    fn return_to_callers(&mut self, state: &mut AppState, events: &Events, now: Instant) -> bool {
-        if self.returns.is_empty() {
-            return false;
-        }
-        let (due, held): (Vec<_>, Vec<_>) = self.returns.drain(..).partition(|pending| pending.due <= now);
-        self.returns = held;
-        let mut switched = false;
-        for pending in due {
-            let Some(home) = state.locate_tab(pending.caller) else { continue };
-            let window = &mut state.windows[home.window];
-            let shown = window.active_workspace.and_then(|index| window.workspaces.get(index)).map(|space| space.id);
-            let caller_workspace = window.workspaces[home.workspace].id;
-            if shown != Some(pending.task_workspace) || caller_workspace == pending.task_workspace {
-                continue;
-            }
-            window.active_workspace = Some(home.workspace);
-            events.workspace_switched(caller_workspace);
-            switched = true;
-        }
-        switched
     }
 
     /// After a change: tells the agents about closed tabs (which can close
