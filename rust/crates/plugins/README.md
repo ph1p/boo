@@ -42,6 +42,12 @@ The smallest complete example is `debug/`. Start a new plugin by copying it.
      `open_island(id, direction)`. A window whose `Window::island` returns
      `true` opens that way too, in place of an OS window: its `show_native`
      draws into the tab with no title band and a clear backdrop.
+   - Offer parts of the panel as islands of their own with `islands()`
+     (`IslandSpec::new("branches", "Branches").icon("git-branch")`) and
+     draw each in `island(id, ui, cx)`. The host draws the header and
+     scrolls; draw only the rows. Each island can sit in the sidebar
+     column or open as a pane tab, under the id `plugin/id`. The main
+     panel is always an island too, under the plugin id.
 4. **Settings are compatible with the Swift app.** Read the Swift plugin's
    manifest (`Boo/Plugins/<X>/`). Keep the same plugin id and setting keys.
    Declare each setting as a `SettingField` in the manifest; the Settings

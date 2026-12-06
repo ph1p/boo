@@ -58,6 +58,9 @@ pub struct Model {
     pub mac: bool,
     /// Broadcast Input's member panes and their front tabs; empty when it is off.
     pub broadcast: Vec<(Id, Id)>,
+    /// The sidebar's island card this frame: the sidebar paints it per
+    /// island of its column. `None` draws them bare.
+    pub sidebar_card: Option<super::islands::Card>,
 }
 
 impl Model {
@@ -85,6 +88,7 @@ impl Model {
             mac: cfg!(target_os = "macos"),
             broadcast: Vec::new(),
             pane_cells: HashMap::new(),
+            sidebar_card: None,
         }
     }
 

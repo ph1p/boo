@@ -18,7 +18,7 @@ mod timeline;
 mod widgets;
 
 use boo_plugin::style::Icon;
-use boo_plugin::{Command, Manifest, Plugin, PluginContext, Registry, StatusItem};
+use boo_plugin::{Command, IslandSpec, Manifest, Plugin, PluginContext, Registry, StatusItem};
 
 use crate::state::{Agents, Need, Shared};
 
@@ -78,6 +78,16 @@ impl Plugin for AgentsPlugin {
 
     fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
         self.sidebar.body(ui, cx);
+    }
+
+    fn islands(&self) -> Vec<IslandSpec> {
+        sidebar::Part::ALL.into_iter().map(|part| IslandSpec::new(part.id(), part.title()).icon(part.icon())).collect()
+    }
+
+    fn island(&mut self, id: &str, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        if let Some(part) = sidebar::Part::from_id(id) {
+            self.sidebar.island(part, ui, cx);
+        }
     }
 
     fn sidebar_title(&self, cx: &PluginContext) -> Option<String> {

@@ -48,17 +48,29 @@ impl Part for Header {
     /// the window and the header takes no room, unless it names the shown
     /// workspace.
     fn extent(&self, cx: &Cx) -> f32 {
-        if custom_title_bar() || cx.model.workspaces_slot != WorkspacesSlot::Top {
+        if custom_title_bar() || cx.model.workspaces_slot != WorkspacesSlot::Top || toolbar_switcher(cx) {
             metrics::COMPACT_TOOLBAR_HEIGHT
         } else {
             0.0
         }
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
+    fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, plugins: &mut PluginHost) -> Vec<ChromeAction> {
         let drag = DragArea::new(ui, rect, egui::Id::unique("boo.header"));
         let mut occupied = Vec::new();
         let mut actions = Vec::new();
+        // The plugin switcher, when the sidebar layout puts it here: at the
+        // end, the row in what is left.
+        let mut rect = rect;
+        if cx.model.sidebar_visible {
+            if let Some(used) = plugins.draw_toolbar_switcher(ui, rect, cx.core, &cx.model.ws) {
+                occupied.push(used);
+                rect.max.x = (used.left() - Space::SM).max(rect.left());
+                if plugins.take_refresh() {
+                    actions.push(ChromeAction::Refresh);
+                }
+            }
+        }
         if cx.model.workspaces_slot != WorkspacesSlot::Top {
             if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) {
                 show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
@@ -76,6 +88,12 @@ impl Part for Header {
         drag.finish(ui, &occupied);
         actions
     }
+}
+
+/// Whether the sidebar layout puts the plugin switcher in the toolbar.
+fn toolbar_switcher(cx: &Cx) -> bool {
+    cx.model.sidebar_visible
+        && cx.core.sidebar_layout(&cx.model.ws).switcher == boo_core::sidebar_layout::SwitcherPlace::Toolbar
 }
 
 /// Whether the header holds the workspace row: always for

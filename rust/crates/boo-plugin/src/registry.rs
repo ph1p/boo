@@ -157,6 +157,35 @@ impl Registry {
         Some(title)
     }
 
+    /// The extra islands ([`crate::Plugin::islands`]) of the plugins in
+    /// `panels`, as (full id `plugin/island`, title, icon).
+    pub fn plugin_islands(&self, panels: &[Manifest]) -> Vec<(String, String, &'static str)> {
+        panels
+            .iter()
+            .filter_map(|m| self.plugins.iter().find(|p| p.manifest().id == m.id).map(|p| (m, p)))
+            .flat_map(|(m, p)| {
+                p.islands().into_iter().map(move |spec| {
+                    let icon = if spec.icon.is_empty() { m.icon } else { spec.icon };
+                    (format!("{}/{}", m.id, spec.id), spec.title, icon)
+                })
+            })
+            .collect()
+    }
+
+    /// Draws island `id` (`plugin/island`) of an active plugin. `false`
+    /// when no plugin has it.
+    pub fn show_plugin_island(&mut self, id: &str, ui: &mut egui::Ui, frame: &mut Frame) -> bool {
+        let Some((plugin_id, island)) = id.split_once('/') else { return false };
+        let active = &self.active;
+        let Some(plugin) = self.plugins.iter_mut().find(|p| p.manifest().id == plugin_id && active.contains(plugin_id))
+        else {
+            return false;
+        };
+        let mut cx = frame.cx(plugin.manifest().id);
+        plugin.island(island, ui, &mut cx);
+        true
+    }
+
     /// Draws plugin `id`'s pinned header; `false` if it is not loaded.
     pub fn show_sidebar_header(&mut self, id: &str, ui: &mut egui::Ui, frame: &mut Frame) -> bool {
         let Some(plugin) = self.plugins.iter_mut().find(|p| p.manifest().id == id) else {
@@ -383,6 +412,12 @@ mod tests {
         }
         fn commands(&self) -> Vec<Command> {
             vec![Command::new(format!("{}.go", self.id), "Go")]
+        }
+        fn islands(&self) -> Vec<crate::IslandSpec> {
+            vec![crate::IslandSpec::new("log", "Log"), crate::IslandSpec::new("branches", "Branches").icon("tree")]
+        }
+        fn island(&mut self, id: &str, _ui: &mut egui::Ui, cx: &mut PluginContext) {
+            cx.set_setting("island", id);
         }
         fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
             if id != format!("{}.go", self.id) {
@@ -614,5 +649,36 @@ mod tests {
         registry.sync_enabled(&mut Frame { terminal: &terminal, theme: &theme, host: &mut host });
         let ids: Vec<&str> = registry.sidebar_panels(&terminal).iter().map(|m| m.id).collect();
         assert_eq!(ids, ["b", "a"]);
+    }
+
+    #[test]
+    fn plugin_islands_name_their_plugin_and_draw_through_it() {
+        let mut registry = registry();
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut frame = Frame { terminal: &terminal, theme: &theme, host: &mut host };
+        registry.sync_enabled(&mut frame);
+        let panels = registry.sidebar_panels(&terminal);
+        let islands = registry.plugin_islands(&panels[..1]);
+        assert_eq!(
+            islands,
+            [
+                ("b/log".to_string(), "Log".to_string(), "puzzlepiece"),
+                ("b/branches".to_string(), "Branches".to_string(), "tree"),
+            ]
+        );
+        let ctx = egui::Context::default();
+        let mut drawn = (false, false);
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            drawn = (
+                registry.show_plugin_island("b/log", ui, &mut frame),
+                registry.show_plugin_island("b", ui, &mut frame),
+            );
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(drawn, (true, false), "only plugin/island ids");
+        assert_eq!(host.plugin_setting("b", "island"), Some(serde_json::json!("log")));
     }
 }

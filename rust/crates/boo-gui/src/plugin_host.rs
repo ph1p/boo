@@ -9,12 +9,11 @@ use boo_core::content::{ContentState, ContentType, PanelInfo};
 use boo_core::workspace::Workspace;
 use boo_core::Id;
 use boo_ipc::Message;
-use boo_plugin::icons;
 use boo_plugin::registry::Frame;
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::style::{Icon, Radius, Space, Type};
 use boo_plugin::ui::{text_field, Dialog, Outcome as DialogOutcome};
 use boo_plugin::{Command, Host, Manifest, PluginEvent, Registry, StatusItem, TerminalContext, Theme};
-use eframe::egui::{self, pos2, vec2, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Stroke};
 use serde_json::Value;
 
 use crate::core::GuiCore;
@@ -326,6 +325,15 @@ pub struct PluginHost {
     /// The sidebar panels as of this frame, each with an "Open … as Island"
     /// command in `commands`.
     panels: Vec<Manifest>,
+    /// The plugins' other islands as of this frame: full id
+    /// (`plugin/island`), "Plugin · Island" name and icon.
+    islands: Vec<(String, String, &'static str)>,
+    /// A sidebar island being resized: its id and height so far.
+    resize: Option<(String, f64)>,
+    /// The app's own sidebar panels (id, name, icon) as of this frame.
+    builtin: Vec<(&'static str, &'static str, &'static str)>,
+    /// Where the sidebar column and switcher drew last, for drops.
+    targets: column::Targets,
     /// The panels last given to the core, for `open_panel`.
     published: Vec<PanelInfo>,
     /// The theme `theme` was cloned from.
@@ -342,8 +350,12 @@ pub struct PluginHost {
     disabled: Vec<crate::keys::Action>,
 }
 
-/// The id prefix of the "Open … as Island" command of each panel.
+/// The id prefix of the "Open … as Island" command of each island.
 const ISLAND_COMMAND: &str = "boo.island.";
+/// The id prefix of the "Keep … in Sidebar" command of each island.
+const PIN_COMMAND: &str = "boo.pin.";
+
+mod column;
 
 /// Runs `$body` with a [`Frame`] over the host's state; the registry stays
 /// borrowable beside it.
@@ -384,6 +396,10 @@ impl PluginHost {
             plugin_commands: 0,
             app_commands_stale: true,
             panels: Vec::new(),
+            islands: Vec::new(),
+            resize: None,
+            builtin: Vec::new(),
+            targets: column::Targets::default(),
             published: Vec::new(),
             applied: None,
             status: Vec::new(),
@@ -481,9 +497,16 @@ impl PluginHost {
         // changed, and the list is replaced only when something differs.
         let plugin_commands = self.registry.commands();
         let panels = self.registry.sidebar_panels(&self.terminal);
+        let islands: Vec<(String, String, &'static str)> = (self.registry.plugin_islands(&panels).into_iter())
+            .map(|(id, title, icon)| {
+                let plugin = panels.iter().find(|m| m.id == boo_core::sidebar_layout::plugin_of(&id));
+                (id, plugin.map_or(title.clone(), |m| format!("{} · {title}", m.name)), icon)
+            })
+            .collect();
         if self.app_commands_stale
             || self.commands[..self.plugin_commands] != plugin_commands[..]
             || panels != self.panels
+            || islands != self.islands
         {
             let disabled = &self.disabled;
             self.plugin_commands = plugin_commands.len();
@@ -492,17 +515,23 @@ impl PluginHost {
                 let off = crate::app_commands::action(&command.id).is_some_and(|action| disabled.contains(&action));
                 command.clone().enabled(!off)
             }));
-            self.commands.extend(
-                panels
-                    .iter()
-                    .map(|m| Command::new(format!("{ISLAND_COMMAND}{}", m.id), format!("Open {} as Island", m.name))),
-            );
+            let every: Vec<(&str, &str)> = (panels.iter().map(|m| (m.id, m.name)))
+                .chain(islands.iter().map(|(id, name, _)| (id.as_str(), name.as_str())))
+                .collect();
+            self.commands.extend(every.iter().flat_map(|(id, name)| {
+                [
+                    Command::new(format!("{ISLAND_COMMAND}{id}"), format!("Open {name} as Island")),
+                    Command::new(format!("{PIN_COMMAND}{id}"), format!("Keep {name} in Sidebar")),
+                ]
+            }));
             self.panels = panels;
+            self.islands = islands;
             self.app_commands_stale = false;
         }
         // What a tab can show: the sidebar panels and the island windows.
         let info = |id: &str, name: &str, icon: &str| PanelInfo { id: id.into(), name: name.into(), icon: icon.into() };
         let published: Vec<PanelInfo> = (self.panels.iter().map(|m| info(m.id, m.name, m.icon)))
+            .chain(self.islands.iter().map(|(id, name, icon)| info(id, name, icon)))
             .chain(self.registry.island_windows().into_iter().map(|(id, title, icon)| info(id, title, icon)))
             .collect();
         if published != self.published {
@@ -582,6 +611,14 @@ impl PluginHost {
             self.open_island(core, panel);
             return (true, std::mem::take(&mut self.requests.refresh));
         }
+        if let Some(island) = id.strip_prefix(PIN_COMMAND) {
+            core.edit_sidebar_layout(|layout| {
+                if !layout.contains(island) {
+                    layout.insert(island, None);
+                }
+            });
+            return (true, true);
+        }
         if let Some(action) = crate::app_commands::action(id) {
             self.requests.app_actions.push(action);
             return (true, false);
@@ -638,108 +675,6 @@ impl PluginHost {
         self.selected = Some(id.to_string());
     }
 
-    /// Draws the sidebar into `rect`: a tab strip of the panels' icons, then
-    /// the selected panel. `builtin` lists the host's own panels (id, name,
-    /// icon); when one of them is selected the host draws it into the body
-    /// rect returned.
-    pub fn draw_sidebar(
-        &mut self,
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        core: &GuiCore,
-        builtin: &[(&'static str, &'static str, &'static str)],
-    ) -> SidebarOutcome {
-        let ctx = ui.ctx().clone();
-        let mut tabs: Vec<(String, String, Icon)> =
-            builtin.iter().map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon))).collect();
-        tabs.extend(self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))));
-        let saved = core.read_settings(|s| s.sidebar_tab_order());
-        crate::chrome::sidebar_strip::sort_by_saved(&mut tabs, |t| t.0.as_str(), &saved);
-        // Nothing picked yet: the first panel that is not the agents list
-        // (an agent starting must not take the sidebar over).
-        let selected = match &self.selected {
-            Some(id) if tabs.iter().any(|t| &t.0 == id) => id.clone(),
-            _ => tabs
-                .iter()
-                .find(|t| t.0 != crate::chrome::sidebar::AGENTS_PANEL)
-                .or(tabs.first())
-                .map(|t| t.0.clone())
-                .unwrap_or_default(),
-        };
-
-        // The panel switcher always sits at the bottom of the sidebar.
-        let strip = egui::Rect::from_min_max(pos2(rect.left(), rect.bottom() - STRIP_HEIGHT), rect.max);
-        let painter = ui.painter().clone();
-        painter.hline(strip.x_range(), strip.top() + 0.5, Stroke::new(1.0, self.theme.border));
-        let layout =
-            switcher(strip.width() - 2.0 * Space::XS, tabs.len(), tabs.iter().position(|(id, _, _)| *id == selected));
-        let cell_at = |slot: usize| {
-            egui::Rect::from_min_size(
-                pos2(strip.left() + Space::XS + slot as f32 * layout.cell, strip.top()),
-                vec2(layout.cell, STRIP_HEIGHT),
-            )
-        };
-        let mut drawn: Vec<(usize, egui::Rect)> = Vec::new();
-        for (slot, &index) in layout.shown.iter().enumerate() {
-            let (id, name, icon) = &tabs[index];
-            let r = cell_at(slot);
-            let response = ui
-                .interact(r, egui::Id::unique(("sidebar-tab", id)), Sense::click())
-                .on_hover_text(Type::Body.rich(name));
-            crate::chrome::sidebar_strip::drag().arm(&response, id.clone());
-            crate::chrome::sidebar_strip::context_menu(&ctx, &response, id, name);
-            drawn.push((index, r));
-            let active = *id == selected;
-            if active || response.hovered() {
-                painter.rect_filled(r.shrink(Space::XS), Radius::CONTROL, self.theme.highlight);
-            }
-            let color = if active { self.theme.foreground } else { self.theme.muted };
-            paint_icon(&painter, r.center(), *icon, IconSize::STANDARD, color);
-            if response.clicked() && crate::chrome::sidebar_strip::drag().dragged(&ctx).is_none() {
-                self.selected = Some(id.clone());
-            }
-        }
-        let order: Vec<String> = tabs.iter().map(|t| t.0.clone()).collect();
-        crate::chrome::sidebar_strip::finish(&ctx, core, strip, &order, &drawn, self.theme.accent, |p, r, id| {
-            if let Some((_, _, icon)) = tabs.iter().find(|t| t.0 == id) {
-                paint_icon(p, r.center(), *icon, IconSize::STANDARD, self.theme.foreground);
-            }
-        });
-        if let Some(id) = crate::chrome::sidebar_strip::take_choice(&ctx, core) {
-            self.open_island(core, &id);
-        }
-        // The tabs without a cell, in a native menu behind "…".
-        let more = egui::Id::unique("boo.sidebar.more");
-        if layout.overflow {
-            let r = cell_at(layout.shown.len());
-            let response = ui.interact(r, more, Sense::click()).on_hover_text(Type::Body.rich("More Panels"));
-            if response.hovered() {
-                painter.rect_filled(r.shrink(Space::XS), Radius::CONTROL, self.theme.highlight);
-            }
-            let color = if response.hovered() { self.theme.foreground } else { self.theme.muted };
-            paint_icon(&painter, r.center(), Icon::Ellipsis, IconSize::STANDARD, color);
-            if response.clicked() {
-                let mut menu = boo_plugin::menu::ActionMenu::new();
-                for (index, (id, name, icon)) in tabs.iter().enumerate() {
-                    if !layout.shown.contains(&index) {
-                        menu.add(boo_plugin::menu::MenuItem::new("", name.clone()).icon(*icon), id.clone());
-                    }
-                }
-                menu.show_for(&ctx, more, &response);
-            }
-        }
-        if let Some(id) = boo_plugin::menu::ActionMenu::<String>::take(&ctx, more) {
-            self.selected = Some(id);
-        }
-
-        let body = egui::Rect::from_min_max(rect.min, pos2(rect.right(), strip.top()));
-        if let Some((id, _, _)) = builtin.iter().find(|(id, _, _)| *id == selected) {
-            return SidebarOutcome { builtin: Some((id, body)), refresh: false };
-        }
-        let refresh = self.draw_panel(ui, body, core, &selected, None);
-        SidebarOutcome { builtin: None, refresh }
-    }
-
     /// Draws the plugin panel `panel` in `body`: its pinned header, then its
     /// body scrolling under it. The sidebar and panel tabs ("islands") share
     /// it; `salt` keeps two copies of one panel apart (none for the sidebar).
@@ -764,6 +699,21 @@ impl PluginHost {
                 core.close_tab(tab);
                 self.requests.refresh = true;
             }
+            self.run_requests(core, &ctx);
+            return std::mem::take(&mut self.requests.refresh);
+        }
+        // A plugin's other island: its body scrolls in the card, under the
+        // header the sidebar or tab draws.
+        if panel.contains('/') {
+            let inner = body.shrink2(vec2(Space::MD, Space::SM));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("island-body", &panel, salt)));
+            child.set_clip_rect(clip);
+            egui::ScrollArea::vertical().id_salt(("island-scroll", &panel, salt)).auto_shrink([false, false]).show(
+                &mut child,
+                |ui| {
+                    with_frame!(self, core, &ctx, |registry, frame| registry.show_plugin_island(panel, ui, &mut frame));
+                },
+            );
             self.run_requests(core, &ctx);
             return std::mem::take(&mut self.requests.refresh);
         }

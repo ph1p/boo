@@ -43,6 +43,7 @@ pub mod quick_switcher;
 #[cfg(all(test, feature = "windows"))]
 mod settings_snapshots;
 pub mod sidebar;
+pub mod sidebar_column;
 pub mod sidebar_strip;
 #[cfg(test)]
 pub mod snapshot;
@@ -129,6 +130,13 @@ pub enum ChromeAction {
     /// Move a tab, or change a tab group (drag and drop, tab menus). A
     /// drop moving a workspace's last tab out asks first.
     Tab(tab_ops::TabOp),
+    /// Keep the panel tab `tab` open in the sidebar column instead, as
+    /// island `island` at stack slot `slot`.
+    PinIsland {
+        tab: Id,
+        island: String,
+        slot: usize,
+    },
     /// Keep the tab a confirmation asked about where it is.
     CancelTabMove,
     /// Reorder workspaces, or change a workspace group.
@@ -245,6 +253,8 @@ pub struct Arranged {
     pub panes: egui::Rect,
     /// The card each pane paints, if any.
     pub pane_card: Option<islands::Card>,
+    /// The sidebar's card: not in `cards`, the sidebar paints it per island.
+    pub sidebar_card: Option<islands::Card>,
 }
 
 impl Chrome {
@@ -366,15 +376,21 @@ impl Chrome {
                 slots.push((index, placed.rect));
             }
         }
-        let mut arranged =
-            Arranged { slots, cards, panes: resolved.fill, pane_card: layout.fill().and_then(|r| r.card) };
+        let mut arranged = Arranged {
+            slots,
+            cards,
+            panes: resolved.fill,
+            pane_card: layout.fill().and_then(|r| r.card),
+            sidebar_card: None,
+        };
         let hole = self.dock_between(&mut arranged, cx);
         self.layout.set_hole(hole);
-        // A moving sidebar draws its own card; its slot stays open for it.
-        if self.sidebar_preview.is_some() {
-            let sidebar = arranged.slots.iter().find(|&&(index, _)| self.parts[index].id() == islands::part::SIDEBAR);
-            if let Some(&(_, side)) = sidebar {
-                arranged.cards.retain(|(rect, _)| *rect != side);
+        // The sidebar paints its card per island of its column, moving or
+        // not; its slot stays open for it.
+        let sidebar = arranged.slots.iter().find(|&&(index, _)| self.parts[index].id() == islands::part::SIDEBAR);
+        if let Some(&(_, side)) = sidebar {
+            if let Some(at) = arranged.cards.iter().position(|(rect, _)| *rect == side) {
+                arranged.sidebar_card = Some(arranged.cards.remove(at).1);
             }
         }
         arranged

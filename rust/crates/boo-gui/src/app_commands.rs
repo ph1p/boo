@@ -309,6 +309,7 @@ const UNBOUND: &[(&str, &str, &str, Action)] = &[
     ("app.save_default_layout", "Save Layout as Default", "Workspace", Action::SaveLayout { global: true }),
     ("app.forget_layout", "Forget Layout for This Folder", "Workspace", Action::ForgetLayout { global: false }),
     ("app.forget_default_layout", "Forget Default Layout", "Workspace", Action::ForgetLayout { global: true }),
+    ("app.revert_layout", "Revert Sidebar Layout", "Workspace", Action::RevertLayout),
     ("app.secure_keyboard_entry", "Secure Keyboard Entry", "Boo", Action::ToggleSecureKeyboardEntry),
 ];
 

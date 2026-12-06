@@ -14,6 +14,7 @@ use boo_app::{AppHandler, AppState, BooPaths, Events, Frontend, LoadOptions, Pty
 use boo_core::closed::{self, ClosedItem, ClosedKind};
 use boo_core::content::{BrowserContentState, ContentState, ContentType};
 use boo_core::settings::{AppSettings, MemoryStore, SidebarPosition, WorkspaceBarPosition, WorkspacesSlot};
+use boo_core::sidebar_layout::SidebarLayout;
 use boo_core::workspace::Workspace;
 use boo_core::{Id, Size};
 use boo_ipc::server::{Config, Handler, Server};
@@ -866,6 +867,26 @@ impl GuiCore {
     /// Reads the app settings.
     pub fn read_settings<T>(&self, f: impl FnOnce(&AppSettings<MemoryStore>) -> T) -> T {
         self.handler.with_state(|state| f(&state.settings))
+    }
+
+    /// The sidebar column `ws` shows: its own, else the global one.
+    pub fn sidebar_layout(&self, ws: &Workspace) -> SidebarLayout {
+        ws.sidebar_layout.clone().unwrap_or_else(|| self.read_settings(AppSettings::sidebar_layout))
+    }
+
+    /// Changes the active workspace's sidebar column: its own when it has
+    /// one, else the global one every other workspace follows too.
+    pub fn edit_sidebar_layout(&self, f: impl FnOnce(&mut SidebarLayout)) {
+        self.handler.update(|state, _, _| {
+            if let Some(own) = state.active_workspace_mut().and_then(|ws| ws.sidebar_layout.as_mut()) {
+                f(own);
+                return;
+            }
+            let mut global = state.settings.sidebar_layout();
+            f(&mut global);
+            state.settings.set_sidebar_layout(&global);
+        });
+        self.shared.wake();
     }
 
     /// Replaces tab `tab`'s content with `state` when both have the same type.

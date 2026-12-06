@@ -318,6 +318,11 @@ impl Nav {
                 plugins.toast(text);
                 return false;
             }
+            Action::RevertLayout => {
+                core.control("revert_layout", json!({}));
+                plugins.toast("Reverted the sidebar layout");
+                return true;
+            }
             Action::ToggleOrchestrator => {
                 // An island: opens its tab, or focuses the one showing it.
                 plugins.open_window(ORCHESTRATOR, core, ctx);

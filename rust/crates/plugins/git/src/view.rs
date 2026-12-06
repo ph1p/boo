@@ -515,6 +515,83 @@ pub fn draw(
     dismiss_error
 }
 
+/// A part of the panel a user can keep open as its own island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Changes,
+    Branches,
+    Stashes,
+    Log,
+}
+
+impl Part {
+    pub const ALL: [Part; 4] = [Part::Changes, Part::Branches, Part::Stashes, Part::Log];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Part::Changes => "changes",
+            Part::Branches => "branches",
+            Part::Stashes => "stashes",
+            Part::Log => "log",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Part::Changes => "Changes",
+            Part::Branches => "Branches",
+            Part::Stashes => "Stashes",
+            Part::Log => "Recent Commits",
+        }
+    }
+
+    /// A Lucide name, for the island's header and tab.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Part::Changes => "file-diff",
+            Part::Branches => "git-branch",
+            Part::Stashes => "archive",
+            Part::Log => "git-commit-horizontal",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|part| part.id() == id)
+    }
+
+    /// The section's open flag, for the parts that collapse as one.
+    fn open(self, state: &mut ViewState) -> Option<&mut bool> {
+        match self {
+            Part::Changes => None,
+            Part::Branches => Some(&mut state.branches),
+            Part::Stashes => Some(&mut state.stashes),
+            Part::Log => Some(&mut state.log),
+        }
+    }
+}
+
+/// Draws `part` alone, for its island. It shows open there whatever the
+/// panel's section does, and leaves the panel's state as it was.
+pub fn draw_part(
+    ui: &mut Ui,
+    theme: &Theme,
+    snapshot: &Snapshot,
+    state: &mut ViewState,
+    part: Part,
+    out: &mut Vec<Intent>,
+) {
+    ui.spacing_mut().item_spacing.y = Space::XS;
+    let was = part.open(state).map(|open| std::mem::replace(open, true));
+    match part {
+        Part::Changes => changes(ui, theme, snapshot, state, out),
+        Part::Branches => branches(ui, theme, snapshot, state, out),
+        Part::Stashes => stashes(ui, theme, snapshot, state, out),
+        Part::Log => log(ui, theme, snapshot, state, out),
+    }
+    if let (Some(was), Some(open)) = (was, part.open(state)) {
+        *open = was;
+    }
+}
 /// "Git" and the fetch, pull, push and refresh buttons.
 pub fn title_bar(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, busy: Option<&str>, out: &mut Vec<Intent>) {
     let status = &snapshot.status;
@@ -1231,6 +1308,24 @@ mod tests {
         })
         .textures_delta
         .clear();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_part_shows_open_in_its_island_and_keeps_the_panel_folded() {
+        assert!(Part::ALL.iter().all(|part| Part::from_id(part.id()) == Some(*part)));
+        assert_eq!(Part::from_id("nope"), None);
+        let ctx = egui::Context::default();
+        let theme = Theme::default();
+        let snap = snapshot(true, 2);
+        let mut state = ViewState::default();
+        let mut out = Vec::new();
+        for part in Part::ALL {
+            ctx.run_ui(Default::default(), |ui| draw_part(ui, &theme, &snap, &mut state, part, &mut out))
+                .textures_delta
+                .clear();
+        }
+        assert!(!state.branches && !state.stashes && !state.log, "the panel's folds stay");
         assert!(out.is_empty());
     }
 }

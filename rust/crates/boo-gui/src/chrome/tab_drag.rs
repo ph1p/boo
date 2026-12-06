@@ -260,12 +260,22 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     };
     let target = if over_workspace.is_some() { None } else { resolve_drop(&query) };
 
+    // A panel tab over the sidebar column lands there as an island; a
+    // terminal has no place there and slides back.
+    let island = if over_workspace.is_none() && target.is_none() {
+        panel_of(cx, dragged.tab).zip(super::sidebar_column::drop_slot(&ctx, pointer))
+    } else {
+        None
+    };
+
     let Some(ghost) = ghost else {
         // Released.
         if let Some((index, _)) = over_workspace {
             actions.extend(workspace_drop(&dragged, index, holds(index)));
         } else if let Some(target) = target {
             actions.push(drop_action(&dragged, target));
+        } else if let Some((island, slot)) = island {
+            actions.push(ChromeAction::PinIsland { tab: dragged.tab, island, slot });
         }
         return actions;
     };
@@ -280,6 +290,16 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         if let Some(pane) = panes.iter().find(|pane| pane.pane == target.pane) {
             let gap = drag_gap(pane);
             paint_landing(&painter, cx, pane, &dragged, workspace.unwrap_or(egui::Rect::NOTHING), target, gap);
+        }
+    }
+    if let Some((_, slot)) = &island {
+        let column = super::sidebar_column::published(&ctx);
+        let gap = super::islands::Metrics::default().gap;
+        if let Some((column, y)) =
+            column.and_then(|c| super::sidebar_column::slot_y(&c.placed, *slot, gap).map(|y| (c, y)))
+        {
+            let x = column.rect.x_range().shrink(Space::SM);
+            painter.hline(x, y, Stroke::new(2.0, cx.tokens.accent));
         }
     }
     paint_ghost(&ctx, cx, &dragged, ghost);
@@ -298,6 +318,20 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         next.dwell = dwell;
     });
     actions
+}
+
+/// The sidebar panel `tab` shows, when it is a panel tab.
+fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
+    cx.model
+        .ws
+        .panes()
+        .values()
+        .flat_map(|pane| pane.tabs())
+        .find(|t| t.id == tab)?
+        .state
+        .content_state
+        .panel()
+        .map(str::to_string)
 }
 
 /// One tab's length along its strip.

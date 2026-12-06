@@ -295,6 +295,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         action(mac, Action::SaveAsRecipe),
         action(mac, Action::SaveLayout { global: false }),
         action(mac, Action::SaveLayout { global: true }),
+        action(mac, Action::RevertLayout),
         Separator,
     ];
     // Workspace 9 is the last one, whatever the count.

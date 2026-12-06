@@ -16,7 +16,7 @@ use eframe::egui::{self, emath::easing, emath::TSTransform, pos2, CursorIcon, Po
 
 use super::dock;
 use super::drag::{DragController, Step};
-use super::islands::Metrics;
+use super::islands::{paint_island, IslandStyle, Metrics};
 use super::workspace_section::WorkspaceSection;
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::keys::Action;
@@ -323,9 +323,16 @@ impl Part for Sidebar {
 
     fn show(&mut self, ui: &mut egui::Ui, rect: egui::Rect, cx: &Cx, plugins: &mut PluginHost) -> Vec<ChromeAction> {
         let mut actions = Vec::new();
+        // The sidebar's card, taken out of the window's: each of its
+        // islands (the workspace section, the switcher, the panels) is one.
+        let style = cx.model.sidebar_card.map_or(
+            IslandStyle { fill: egui::Color32::TRANSPARENT, border: egui::Stroke::NONE, radius: 0.0 },
+            |card| IslandStyle::of(&card, cx.tokens, &Metrics::default(), false),
+        );
         // Collapsed (or on its way) to the rail: the workspace tiles. A
         // double click on the rail, or a drag of its edge, opens it again.
         if self.collapsed == Collapsed::Rail && rect.width() < Size::SIDEBAR_SNAP {
+            paint_island(ui.painter(), rect, &style);
             let reopen = super::workspace_rail::draw(ui, rect, cx, &mut self.rail, &mut actions);
             if reopen && !cx.model.sidebar_visible {
                 actions.push(ChromeAction::Run(Action::ToggleSidebar));
@@ -356,20 +363,21 @@ impl Part for Sidebar {
         let ui = &mut body_ui;
         if grip.offset.is_some() {
             super::panes::paint_float_shadow(ui.ctx(), ui.painter(), rect, Radius::ISLAND);
-            let border = egui::Stroke::new(Metrics::default().border_width, cx.tokens.border);
-            ui.painter().rect(rect, Radius::ISLAND, cx.tokens.surface, border, egui::StrokeKind::Inside);
         }
         // The workspace section, then the panels below it.
         let mut body = rect;
         if cx.model.workspaces_slot == WorkspacesSlot::Sidebar {
+            let section = egui::Rect::from_min_max(body.min, egui::pos2(body.right(), body.top()));
+            let fill = ui.painter().add(egui::Shape::Noop);
             let used = self.section.show(ui, body, cx, &mut actions);
-            let section = egui::Rect::from_min_max(body.min, egui::pos2(body.right(), body.top() + used));
+            let section = egui::Rect::from_min_max(section.min, egui::pos2(section.right(), section.top() + used));
+            ui.painter().set(fill, egui::Shape::rect_filled(section, style.radius, style.fill));
+            paint_island(ui.painter(), section, &style.border_only());
             crate::digits::mark(ui, section, crate::digits::Level::Workspaces);
-            body.min.y = (body.top() + used).min(rect.bottom());
+            body.min.y = (body.top() + used + Metrics::default().gap).min(rect.bottom());
         }
-        // The island card behind the sidebar (see `islands`) is its background.
         let builtin: Vec<_> = self.panels.iter().map(|p| (p.id(), p.title(), p.icon())).collect();
-        let outcome = plugins.draw_sidebar(ui, body, cx.core, &builtin);
+        let outcome = plugins.draw_sidebar(ui, body, cx.core, &cx.model.ws, &builtin, style);
         if outcome.refresh {
             actions.push(ChromeAction::Refresh);
         }

@@ -17,6 +17,8 @@ use crate::core::GuiCore;
 pub enum StripChoice {
     /// Show the panel as a tab of its own in a new split (an "island").
     Island(String),
+    /// Keep the panel open as an island of the sidebar column.
+    Pin(String),
     /// Turn the panel's plugin off.
     Hide(String),
 }
@@ -50,23 +52,26 @@ pub fn reorder(order: &[String], from: &str, before: usize) -> Option<Vec<String
     Some(next)
 }
 
-/// The tab index a drop at `x` lands before, given the drawn `cells` (tab
-/// index and rect, left to right): before the first cell whose centre is
-/// right of `x`, else after the last one.
-pub fn insertion(cells: &[(usize, Rect)], x: f32) -> usize {
+/// The tab index a drop at `at` (x, or y for a `vertical` rail) lands
+/// before, given the drawn `cells` (tab index and rect, in order): before
+/// the first cell whose centre is past `at`, else after the last one.
+pub fn insertion(cells: &[(usize, Rect)], at: f32, vertical: bool) -> usize {
+    let along = |rect: &Rect| if vertical { rect.center().y } else { rect.center().x };
     cells
         .iter()
-        .find(|(_, rect)| x < rect.center().x)
+        .find(|(_, rect)| at < along(rect))
         .map_or_else(|| cells.last().map_or(0, |&(index, _)| index + 1), |&(index, _)| index)
 }
 
-/// The x of the drop indicator for a drop before tab `before`.
-fn indicator_x(cells: &[(usize, Rect)], before: usize) -> Option<f32> {
+/// The x (y for a `vertical` rail) of the drop indicator for a drop
+/// before tab `before`.
+fn indicator_x(cells: &[(usize, Rect)], before: usize, vertical: bool) -> Option<f32> {
+    let edges = |rect: &Rect| if vertical { (rect.top(), rect.bottom()) } else { (rect.left(), rect.right()) };
     cells
         .iter()
         .find(|(index, _)| *index == before)
-        .map(|(_, rect)| rect.left())
-        .or_else(|| cells.last().map(|(_, rect)| rect.right()))
+        .map(|(_, rect)| edges(rect).0)
+        .or_else(|| cells.last().map(|(_, rect)| edges(rect).1))
 }
 
 /// Opens the hide menu when `response` (the tab `id`, named `name`) was
@@ -77,6 +82,7 @@ pub fn context_menu(ctx: &egui::Context, response: &egui::Response, id: &str, na
     }
     let mut menu = ActionMenu::new();
     menu.add(MenuItem::new("", "Open as Island").icon(Icon::Columns2), StripChoice::Island(id.to_string()));
+    menu.add(MenuItem::new("", "Keep in Sidebar").icon(Icon::Pin), StripChoice::Pin(id.to_string()));
     menu.add(MenuItem::new("", format!("Hide {name}")).icon(Icon::EyeOff), StripChoice::Hide(id.to_string()));
     menu.show(ctx, menu_owner());
 }
@@ -90,37 +96,53 @@ pub fn take_choice(ctx: &egui::Context, core: &GuiCore) -> Option<String> {
             core.write_settings(|s| s.set_plugin_enabled(&id, false));
             None
         }
+        StripChoice::Pin(id) => {
+            core.edit_sidebar_layout(|layout| {
+                layout.insert(&id, None);
+            });
+            None
+        }
         StripChoice::Island(id) => Some(id),
     }
 }
 
 /// Advances the drag after the cells drew: the indicator and ghost while it
-/// drags, the new order saved on a drop inside `strip`. `order` is every
-/// tab's id as listed, `cells` the ones drawn; `icon` paints a tab's icon.
+/// drags, the new order saved on a drop inside `strip` (a column when
+/// `vertical`). `order` is every tab's id as listed, `cells` the ones drawn;
+/// `icon` paints a tab's icon. A drop elsewhere is returned, with where.
+#[allow(clippy::too_many_arguments)]
 pub fn finish(
     ctx: &egui::Context,
     core: &GuiCore,
     strip: Rect,
+    vertical: bool,
     order: &[String],
     cells: &[(usize, Rect)],
     accent: Color32,
     icon: impl Fn(&egui::Painter, Rect, &str),
-) {
+) -> Option<(String, egui::Pos2)> {
     let drag = drag();
-    let over = |pointer: egui::Pos2| strip.expand2(egui::vec2(0.0, strip.height())).contains(pointer);
+    let reach = if vertical { egui::vec2(strip.width() / 2.0, 0.0) } else { egui::vec2(0.0, strip.height() / 2.0) };
+    let over = |pointer: egui::Pos2| strip.expand2(reach).contains(pointer);
+    let along = |pointer: egui::Pos2| if vertical { pointer.y } else { pointer.x };
     match drag.update(ctx) {
         Step::Idle => {}
         Step::Dragging { payload, pointer, ghost } => {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             if over(pointer) {
-                let before = insertion(cells, pointer.x);
+                let before = insertion(cells, along(pointer), vertical);
                 let moves = reorder(order, &payload, before).is_some();
-                if let (true, Some(x)) = (moves, indicator_x(cells, before)) {
+                if let (true, Some(at)) = (moves, indicator_x(cells, before, vertical)) {
                     let painter = ctx.layer_painter(egui::LayerId::new(
                         egui::Order::Foreground,
                         egui::Id::unique("boo.sidebar.drop"),
                     ));
-                    painter.vline(x, strip.y_range().shrink(4.0), Stroke::new(2.0, accent));
+                    let stroke = Stroke::new(2.0, accent);
+                    if vertical {
+                        painter.hline(strip.x_range().shrink(4.0), at, stroke);
+                    } else {
+                        painter.vline(at, strip.y_range().shrink(4.0), stroke);
+                    }
                 }
             }
             paint_ghost(ctx, "sidebar-tab", ghost, Radius::CONTROL, |p| icon(p, ghost, &payload));
@@ -131,13 +153,15 @@ pub fn finish(
             ctx.request_repaint();
         }
         Step::Dropped { payload, pointer } => {
-            if over(pointer) {
-                if let Some(next) = reorder(order, &payload, insertion(cells, pointer.x)) {
-                    core.write_settings(|s| s.set_sidebar_tab_order(&next));
-                }
+            if !over(pointer) {
+                return Some((payload, pointer));
+            }
+            if let Some(next) = reorder(order, &payload, insertion(cells, along(pointer), vertical)) {
+                core.write_settings(|s| s.set_sidebar_tab_order(&next));
             }
         }
     }
+    None
 }
 
 #[cfg(test)]
@@ -182,10 +206,12 @@ mod tests {
     fn a_drop_lands_by_cell_centre() {
         let cell = |i: usize| (i, Rect::from_min_size(pos2(i as f32 * 30.0, 0.0), vec2(30.0, 30.0)));
         let cells = [cell(0), cell(1), cell(2)];
-        assert_eq!(insertion(&cells, 5.0), 0);
-        assert_eq!(insertion(&cells, 20.0), 1);
-        assert_eq!(insertion(&cells, 200.0), 3);
-        assert_eq!(indicator_x(&cells, 1), Some(30.0));
-        assert_eq!(indicator_x(&cells, 3), Some(90.0));
+        assert_eq!(insertion(&cells, 5.0, false), 0);
+        assert_eq!(insertion(&cells, 20.0, false), 1);
+        assert_eq!(insertion(&cells, 200.0, false), 3);
+        assert_eq!(indicator_x(&cells, 1, false), Some(30.0));
+        assert_eq!(indicator_x(&cells, 3, false), Some(90.0));
+        assert_eq!(insertion(&cells, 40.0, true), 3, "every centre is at y 15");
+        assert_eq!(indicator_x(&cells, 0, true), Some(0.0));
     }
 }

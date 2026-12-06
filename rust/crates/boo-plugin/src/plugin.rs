@@ -225,6 +225,29 @@ impl Command {
     }
 }
 
+/// One more island a plugin offers beside its main panel (the
+/// [`Plugin::sidebar`]): a part of it to keep open on its own, in the sidebar
+/// column or as a pane tab. Its full id is `plugin/id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IslandSpec {
+    /// Unique within the plugin; no `/`.
+    pub id: &'static str,
+    pub title: String,
+    /// An SF Symbol name; empty uses the plugin's icon.
+    pub icon: &'static str,
+}
+
+impl IslandSpec {
+    pub fn new(id: &'static str, title: impl Into<String>) -> Self {
+        Self { id, title: title.into(), icon: "" }
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = icon;
+        self
+    }
+}
+
 pub trait Plugin {
     fn manifest(&self) -> Manifest;
 
@@ -260,6 +283,16 @@ pub trait Plugin {
     fn sidebar_title(&self, _cx: &PluginContext) -> Option<String> {
         None
     }
+
+    /// The islands this plugin offers beside its main panel, for the
+    /// "+ Island" menu and the palette. The main panel is always one.
+    fn islands(&self) -> Vec<IslandSpec> {
+        Vec::new()
+    }
+
+    /// Draws island `id` (one of [`Plugin::islands`]) into `ui`: full width,
+    /// under a header the host draws, scrolling.
+    fn island(&mut self, _id: &str, _ui: &mut Ui, _cx: &mut PluginContext) {}
 
     fn status(&mut self, _cx: &mut PluginContext) -> Vec<StatusItem> {
         Vec::new()

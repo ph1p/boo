@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::{
-    process, ui, Command, Host, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, SettingField,
-    StatusItem, Task, TerminalContext, Tone,
+    process, ui, Command, Host, IslandSpec, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry,
+    SettingField, StatusItem, Task, TerminalContext, Tone,
 };
 
 use fetch::{Action, Snapshot};
 use model::{FileChange, Section};
-use view::{Intent, ViewState};
+use view::{Intent, Part, ViewState};
 
 pub const ID: &str = "git-panel";
 
@@ -99,6 +99,56 @@ pub struct GitPlugin {
 }
 
 impl GitPlugin {
+    /// Draws the view with `draw` once a snapshot is there (a notice
+    /// before), then runs what it asked for. `draw` returns whether the
+    /// error card was dismissed.
+    fn draw_view(
+        &mut self,
+        ui: &mut boo_plugin::egui::Ui,
+        cx: &mut PluginContext,
+        draw: impl FnOnce(
+            &mut boo_plugin::egui::Ui,
+            &boo_plugin::Theme,
+            &Snapshot,
+            &mut ViewState,
+            Option<&str>,
+            Option<&str>,
+            &mut Vec<Intent>,
+        ) -> bool,
+    ) {
+        if self.waker.is_none() {
+            self.waker = Some(poll::waker(ui.ctx()));
+        }
+        // The poller only runs on frames; ask for one when the next is due.
+        ui.ctx().request_repaint_after(POLL_INTERVAL);
+        let Some(snapshot) = self.snapshot.clone() else {
+            match &self.fetch_error {
+                Some(e) => {
+                    if ui::notice(ui, cx.theme, "Could not read git status", e, Some("Retry")) {
+                        self.refresh();
+                    }
+                }
+                None if self.root.is_some() => ui::loading(ui, cx.theme, "Reading repository\u{2026}"),
+                None => {
+                    ui::notice(ui, cx.theme, "Not a git repository", "Open a terminal inside a repository.", None);
+                }
+            }
+            return;
+        };
+        let mut intents = Vec::new();
+        let busy = self.running.as_ref().map(|a| a.label().to_string());
+        let error = self.last_error.clone();
+        if draw(ui, cx.theme, &snapshot, &mut self.view, busy.as_deref(), error.as_deref(), &mut intents) {
+            self.last_error = None;
+        }
+        if let Some(confirm) = self.view.confirm.take() {
+            self.ask(confirm, cx.host);
+        }
+        for intent in intents {
+            self.handle(intent, cx);
+        }
+    }
+
     fn git_installed(&self) -> bool {
         *self.git_installed.get_or_init(|| process::exists("git"))
     }
@@ -340,39 +390,21 @@ impl Plugin for GitPlugin {
     }
 
     fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
-        if self.waker.is_none() {
-            self.waker = Some(poll::waker(ui.ctx()));
-        }
-        // The poller only runs on frames; ask for one when the next is due.
-        ui.ctx().request_repaint_after(POLL_INTERVAL);
-        let Some(snapshot) = self.snapshot.clone() else {
-            match &self.fetch_error {
-                Some(e) => {
-                    if ui::notice(ui, cx.theme, "Could not read git status", e, Some("Retry")) {
-                        self.refresh();
-                    }
-                }
-                None if self.root.is_some() => ui::loading(ui, cx.theme, "Reading repository\u{2026}"),
-                None => {
-                    ui::notice(ui, cx.theme, "Not a git repository", "Open a terminal inside a repository.", None);
-                }
-            }
-            return;
-        };
-        let mut intents = Vec::new();
-        let busy = self.running.as_ref().map(|a| a.label().to_string());
-        let error = self.last_error.clone();
-        let dismiss =
-            view::draw(ui, cx.theme, &snapshot, &mut self.view, busy.as_deref(), error.as_deref(), &mut intents);
-        if dismiss {
-            self.last_error = None;
-        }
-        if let Some(confirm) = self.view.confirm.take() {
-            self.ask(confirm, cx.host);
-        }
-        for intent in intents {
-            self.handle(intent, cx);
-        }
+        self.draw_view(ui, cx, |ui, theme, snapshot, view, busy, error, intents| {
+            view::draw(ui, theme, snapshot, view, busy, error, intents)
+        });
+    }
+
+    fn islands(&self) -> Vec<IslandSpec> {
+        Part::ALL.into_iter().map(|part| IslandSpec::new(part.id(), part.title()).icon(part.icon())).collect()
+    }
+
+    fn island(&mut self, id: &str, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        let Some(part) = Part::from_id(id) else { return };
+        self.draw_view(ui, cx, |ui, theme, snapshot, view, _, _, intents| {
+            view::draw_part(ui, theme, snapshot, view, part, intents);
+            false
+        });
     }
 
     fn status(&mut self, cx: &mut PluginContext) -> Vec<StatusItem> {

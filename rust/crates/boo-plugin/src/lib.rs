@@ -53,7 +53,7 @@ pub use egui;
 pub use event::PluginEvent;
 pub use host::{Capture, Confirm, ConfirmInput};
 pub use host::{Host, RecordingHost};
-pub use plugin::{Command, Manifest, MenuItem, Plugin, StatusItem, StatusSide, Tone};
+pub use plugin::{Command, IslandSpec, Manifest, MenuItem, Plugin, StatusItem, StatusSide, Tone};
 pub use poll::{Poller, Task};
 pub use registry::Registry;
 pub use serde_json;

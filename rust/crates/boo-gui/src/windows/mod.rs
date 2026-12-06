@@ -122,6 +122,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::SaveAsRecipe
         | Action::SaveLayout { .. }
         | Action::ForgetLayout { .. }
+        | Action::RevertLayout
         | Action::ToggleOrchestrator
         | Action::BookmarkFolder
         | Action::JumpToBookmark(_) => KeyRoute::Swallow,

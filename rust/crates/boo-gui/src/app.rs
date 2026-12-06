@@ -733,6 +733,7 @@ impl BooApp {
             | Action::SaveAsRecipe
             | Action::SaveLayout { .. }
             | Action::ForgetLayout { .. }
+            | Action::RevertLayout
             | Action::ToggleOrchestrator
             | Action::BookmarkFolder
             | Action::JumpToBookmark(_) => {
@@ -1045,6 +1046,13 @@ impl BooApp {
                 self.refresh();
             }
             ChromeAction::CloseTab(tab) => self.close(ctx, tab),
+            ChromeAction::PinIsland { tab, island, slot } => {
+                self.core.edit_sidebar_layout(|layout| {
+                    layout.insert(&island, Some(slot));
+                });
+                self.close(ctx, tab);
+                self.refresh();
+            }
             ChromeAction::SaveAndClose(tab) => {
                 // A failed save keeps the tab open; the editor shows why.
                 if self.editors.get_mut(&tab).is_some_and(EditorView::save) {
@@ -1142,6 +1150,7 @@ impl BooApp {
         for (rect, card) in &arranged.cards {
             islands::paint_island(&painter, *rect, &islands::IslandStyle::of(card, &self.tokens, &metrics, false));
         }
+        self.model.sidebar_card = arranged.sidebar_card;
         let (rest, pane_card) = (arranged.panes, arranged.pane_card);
         // Where each bar and side panel landed, for overlays that point at them.
         self.model.regions =

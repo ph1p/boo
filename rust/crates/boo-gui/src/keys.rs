@@ -290,6 +290,9 @@ pub enum Action {
     ForgetLayout {
         global: bool,
     },
+    /// Put the sidebar column back as last saved, for this folder and the
+    /// global one.
+    RevertLayout,
     /// Show or hide the agents' orchestrator window.
     ToggleOrchestrator,
     /// Bookmark the focused terminal's folder, or remove its bookmark.

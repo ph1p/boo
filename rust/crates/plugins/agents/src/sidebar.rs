@@ -69,96 +69,90 @@ impl Sidebar {
     }
 
     pub fn body(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        self.draw(ui, cx, None);
+    }
+
+    /// Draws `part` alone, for its island: its rows without the fold.
+    pub fn island(&mut self, part: Part, ui: &mut Ui, cx: &mut PluginContext) {
+        self.draw(ui, cx, Some(part));
+    }
+
+    /// The panel, or only the part `only`.
+    fn draw(&mut self, ui: &mut Ui, cx: &mut PluginContext, only: Option<Part>) {
         let theme = cx.theme;
         let home = crate::fetch::home();
         self.shared.borrow_mut().refresh(cx.host, Need { inbox: true, events: false, layout: true });
-        let cwd = cx.terminal.local_cwd.clone();
-        let wake = waker(ui.ctx());
-        let scan_home = home.clone();
-        self.scan.poll(&cwd, Some(wake), move |cwd| scan(&cwd, scan_home.as_deref()));
-
-        let (rows, workspaces) = {
-            let shared = self.shared.borrow();
-            let workspaces: HashMap<String, String> =
-                shared.tabs.iter().map(|tab| (tab.tab_id.clone(), tab.workspace_id.clone())).collect();
-            (shared.rows(), workspaces)
-        };
+        let shows = |part: Part| only.is_none_or(|only| only == part);
         let mut intent = None;
-        let found = self.scan.value();
 
-        if rows.is_empty() {
-            if empty_state(ui, theme, "No agents are running") {
-                intent = Some(Intent::NewTask);
-            }
-        } else {
-            ui.add_space(Space::XS);
-            ui::rows(ui, |ui| {
-                for row in &rows {
-                    if let Some(picked) = crew_row(ui, cx, row, workspaces.get(&row.item.tab_id).map(String::as_str)) {
-                        intent = Some(picked);
-                    }
+        if shows(Part::Crew) {
+            let (rows, workspaces) = {
+                let shared = self.shared.borrow();
+                let workspaces: HashMap<String, String> =
+                    shared.tabs.iter().map(|tab| (tab.tab_id.clone(), tab.workspace_id.clone())).collect();
+                (shared.rows(), workspaces)
+            };
+            if rows.is_empty() {
+                if empty_state(ui, theme, "No agents are running") {
+                    intent = Some(Intent::NewTask);
                 }
-            });
-        }
-
-        ui.add_space(Space::SM);
-        match found {
-            None if self.scan.loading() => ui::loading(ui, theme, "Scanning\u{2026}"),
-            None => {}
-            Some(scan) => {
-                let count = Some(scan.worktrees.len());
-                if !scan.worktrees.is_empty() && ui::collapsible(ui, theme, "agents.worktrees", "Worktrees", count) {
-                    ui::rows(ui, |ui| {
-                        for tree in &scan.worktrees {
-                            let response = ui::row(ui, theme, Icon::GitBranch, tree.name(), &tree.branch, false)
-                                .on_hover_text(tilde(&tree.path, home.as_deref()));
-                            if response.clicked() {
-                                intent = Some(Intent::OpenWorktree(tree.path.clone()));
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("Open in New Tab").clicked() {
-                                    intent = Some(Intent::OpenWorktree(tree.path.clone()));
-                                    ui.close();
-                                }
-                                if ui.button("Reveal in Finder").clicked() {
-                                    intent = Some(Intent::Reveal(tree.path.clone()));
-                                    ui.close();
-                                }
-                                if ui.button("Copy Path").clicked() {
-                                    intent = Some(Intent::Copy(tree.path.clone()));
-                                    ui.close();
-                                }
-                            });
-                        }
-                    });
-                }
-                let open = ui::collapsible(ui, theme, "agents.config", "Config", Some(scan.config.len()));
-                if open && scan.config.is_empty() {
-                    ui::empty(ui, theme, "No agent config in this project");
-                }
-                let shown: &[_] = if open { &scan.config } else { &[] };
+            } else {
+                ui.add_space(Space::XS);
                 ui::rows(ui, |ui| {
-                    for file in shown {
-                        let response = ui::row(ui, theme, file.icon, &file.name, file.scope.label(), false)
-                            .on_hover_text(tilde(&file.path, home.as_deref()));
-                        if response.clicked() {
-                            intent = Some(Intent::OpenFile(file.path.clone()));
+                    for row in &rows {
+                        let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
+                        if let Some(picked) = crew_row(ui, cx, row, workspace) {
+                            intent = Some(picked);
                         }
-                        response.context_menu(|ui| {
-                            if ui.button("Reveal in Finder").clicked() {
-                                intent = Some(Intent::Reveal(file.path.clone()));
-                                ui.close();
-                            }
-                            if ui.button("Copy Path").clicked() {
-                                intent = Some(Intent::Copy(file.path.clone()));
-                                ui.close();
-                            }
-                        });
                     }
                 });
             }
         }
-        ui.add_space(Space::MD);
+
+        if only != Some(Part::Crew) {
+            let cwd = cx.terminal.local_cwd.clone();
+            let wake = waker(ui.ctx());
+            let scan_home = home.clone();
+            self.scan.poll(&cwd, Some(wake), move |cwd| scan(&cwd, scan_home.as_deref()));
+            if only.is_none() {
+                ui.add_space(Space::SM);
+            }
+            match self.scan.value() {
+                None if self.scan.loading() => ui::loading(ui, theme, "Scanning\u{2026}"),
+                None => {}
+                Some(scan) => {
+                    if shows(Part::Worktrees) {
+                        let count = Some(scan.worktrees.len());
+                        let open = match only {
+                            Some(_) => true,
+                            None => {
+                                !scan.worktrees.is_empty()
+                                    && ui::collapsible(ui, theme, "agents.worktrees", "Worktrees", count)
+                            }
+                        };
+                        if open && scan.worktrees.is_empty() {
+                            ui::empty(ui, theme, "No linked worktrees in this project");
+                        }
+                        if open {
+                            worktree_rows(ui, cx, scan, home.as_deref(), &mut intent);
+                        }
+                    }
+                    if shows(Part::Config) {
+                        let open = only.is_some()
+                            || ui::collapsible(ui, theme, "agents.config", "Config", Some(scan.config.len()));
+                        if open && scan.config.is_empty() {
+                            ui::empty(ui, theme, "No agent config in this project");
+                        }
+                        if open {
+                            config_rows(ui, cx, scan, home.as_deref(), &mut intent);
+                        }
+                    }
+                }
+            }
+        }
+        if only.is_none() {
+            ui.add_space(Space::MD);
+        }
 
         if let Some(intent) = intent {
             self.run(intent, cx);
@@ -206,4 +200,95 @@ fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&
         }
     });
     intent
+}
+
+/// The linked worktrees of the terminal's project.
+fn worktree_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>, intent: &mut Option<Intent>) {
+    ui::rows(ui, |ui| {
+        for tree in &scan.worktrees {
+            let response = ui::row(ui, cx.theme, Icon::GitBranch, tree.name(), &tree.branch, false)
+                .on_hover_text(tilde(&tree.path, home));
+            if response.clicked() {
+                *intent = Some(Intent::OpenWorktree(tree.path.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Open in New Tab").clicked() {
+                    *intent = Some(Intent::OpenWorktree(tree.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Reveal in Finder").clicked() {
+                    *intent = Some(Intent::Reveal(tree.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy Path").clicked() {
+                    *intent = Some(Intent::Copy(tree.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
+/// The config files agents read in the terminal's project.
+fn config_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>, intent: &mut Option<Intent>) {
+    ui::rows(ui, |ui| {
+        for file in &scan.config {
+            let response = ui::row(ui, cx.theme, file.icon, &file.name, file.scope.label(), false)
+                .on_hover_text(tilde(&file.path, home));
+            if response.clicked() {
+                *intent = Some(Intent::OpenFile(file.path.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Reveal in Finder").clicked() {
+                    *intent = Some(Intent::Reveal(file.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy Path").clicked() {
+                    *intent = Some(Intent::Copy(file.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
+/// A part of the panel a user can keep open as its own island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Crew,
+    Worktrees,
+    Config,
+}
+
+impl Part {
+    pub const ALL: [Part; 3] = [Part::Crew, Part::Worktrees, Part::Config];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Part::Crew => "crew",
+            Part::Worktrees => "worktrees",
+            Part::Config => "config",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Part::Crew => "Crew",
+            Part::Worktrees => "Worktrees",
+            Part::Config => "Config",
+        }
+    }
+
+    /// A Lucide name, for the island's header and tab.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Part::Crew => "users",
+            Part::Worktrees => "git-branch",
+            Part::Config => "settings",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|part| part.id() == id)
+    }
 }
