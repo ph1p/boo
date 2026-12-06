@@ -511,6 +511,10 @@ impl Picker {
     /// Moves the selection `delta` places; wraps at the ends with `wrap`,
     /// stops there without.
     pub fn move_by(&mut self, delta: isize, wrap: bool) {
+        // No move: a reveal would pin the list where a wheel scrolled it.
+        if delta == 0 {
+            return;
+        }
         let len = self.hits.len() as isize;
         if len == 0 {
             self.selected = 0;
@@ -691,8 +695,6 @@ impl Picker {
         let left = icon_x + IconSize::LARGE / 2.0 + Space::MD;
         let field_rect = Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right() - Space::LG, rect.bottom()));
         let font = Type::Headline.font();
-        let field_height = font.size + Space::SM;
-        let field_rect = Rect::from_center_size(field_rect.center(), vec2(field_rect.width(), field_height));
         let hint = egui::RichText::new(&self.placeholder).font(Type::Headline.font()).color(theme.text_tertiary);
         let response = ui.put(
             field_rect,
@@ -703,6 +705,7 @@ impl Picker {
                 .text_color(theme.text)
                 .hint_text(hint)
                 .margin(vec2(0.0, 0.0))
+                .align(egui::Align2::LEFT_CENTER)
                 .desired_width(field_rect.width()),
         );
         self.field = Some(response.id);
