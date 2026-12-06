@@ -16,7 +16,7 @@ use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::process::{self, Output};
 use boo_plugin::serde_json::Value;
-use boo_plugin::style::{Button, ButtonSize, Icon, Select, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Type};
 use boo_plugin::{
     ui, Command, ContentType, Host, Manifest, Plugin, PluginContext, Registry, SettingField, Task, TerminalContext,
 };
@@ -34,6 +34,10 @@ const RECENT_LIMIT: usize = 5;
 const STALE_AFTER: Duration = Duration::from_secs(15 * 60);
 /// A copied secret is wiped from the clipboard after this long.
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(90);
+/// The signed-out empty state.
+const SIGN_IN_TITLE: &str = "Sign in to 1Password";
+const SIGN_IN_HELP: &str =
+    "Turn on 1Password \u{203A} Settings \u{203A} Developer \u{203A} Integrate with 1Password CLI, then retry.";
 const RUN_PREFIX: &str = "op run --env-file=.env -- ";
 const SETTINGS: &[SettingField] =
     &[SettingField::choice(LINK_MODE_KEY, "Open item websites in", "browserTab", &["browserTab", "externalBrowser"])];
@@ -155,6 +159,8 @@ pub struct OnePasswordPlugin {
     loaded: Option<Loaded>,
     loaded_at: Option<Instant>,
     error: Option<String>,
+    /// The raw `op` error is shown under the signed-out state.
+    error_details: bool,
     query: String,
     /// Fields without values, per item id, for the Fields submenu.
     details: HashMap<String, Vec<Field>>,
@@ -175,6 +181,7 @@ impl OnePasswordPlugin {
             loaded: None,
             loaded_at: None,
             error: None,
+            error_details: false,
             query: String::new(),
             details: HashMap::new(),
             detail_tasks: Vec::new(),
@@ -422,14 +429,35 @@ impl OnePasswordPlugin {
             ui::error_card(ui, theme, error, false);
             return;
         }
-        let body = "Turn on 1Password › Settings › Developer › Integrate with 1Password CLI, then reload.";
-        if ui::notice(ui, theme, "op is not signed in", body, Some("Sign in")) {
+        ui::empty_state(ui, theme, Icon::Lock, SIGN_IN_TITLE, SIGN_IN_HELP);
+        ui.add_space(Space::LG);
+        let sign_in = Button::primary("Sign in").size(ButtonSize::Lg).full_width().tooltip("Open the 1Password app");
+        if ui.add(sign_in).clicked() {
             self.open_app(cx);
         }
-        ui.add(egui::Label::new(Type::Caption.rich(error).color(theme.text_secondary)).wrap());
-        if ui.add(Button::secondary("Reload").icon(Icon::RefreshCw)).clicked() {
+        ui.add_space(Space::XS);
+        let retry = Button::secondary("Retry").icon(Icon::RefreshCw).size(ButtonSize::Lg).full_width();
+        if ui.add(retry).clicked() {
             self.reload(cx);
         }
+        ui.add_space(Space::MD);
+        let chevron = if self.error_details { Icon::ChevronDown } else { Icon::ChevronRight };
+        let toggle = Button::plain("Details").icon(chevron).size(ButtonSize::Sm).tooltip("The op CLI's error");
+        if ui.add(toggle).clicked() {
+            self.error_details = !self.error_details;
+        }
+        if self.error_details {
+            ui::card(ui, theme, |ui| {
+                let text = Type::MonoCaption.rich(error.trim()).color(theme.text_secondary);
+                ui.add(egui::Label::new(text).wrap().selectable(true));
+            });
+        }
+    }
+
+    /// Whether the list can show: the filter hides while an error (signed
+    /// out, say) stands in for the items.
+    fn shows_filter(&self) -> bool {
+        self.error.is_none()
     }
 }
 
@@ -534,7 +562,9 @@ impl Plugin for OnePasswordPlugin {
     /// Pinned header: title, actions, account and vault pickers, filter field.
     fn sidebar_header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         self.header(ui, cx);
-        ui::search(ui, &mut self.query, "Filter items");
+        if self.shows_filter() {
+            ui::search(ui, &mut self.query, "Filter items");
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
@@ -647,6 +677,32 @@ mod tests {
 
     fn job(act: Act, target: Target) -> Job {
         Job { act, target, item: item("LOGIN") }
+    }
+
+    #[test]
+    fn signed_out_hides_the_filter_and_draws_one_empty_state() {
+        let mut plugin = OnePasswordPlugin::with_runner(Arc::new(|_: &[&str]| {
+            Ok(Output { status: Some(0), stdout: "[]".into(), stderr: String::new() })
+        }));
+        assert!(plugin.shows_filter());
+        let raw = "[ERROR] 2026/01/01 10:00:00 You are not currently signed in.\nPlease run op signin.";
+        plugin.error = Some(raw.into());
+        assert!(!plugin.shows_filter());
+        let (terminal, theme, mut host) = (TerminalContext::default(), Theme::default(), RecordingHost::new());
+        let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+        let ctx = egui::Context::default();
+        for open in [false, true] {
+            plugin.error_details = open;
+            ctx.run_ui(Default::default(), |ui| {
+                plugin.sidebar_header(ui, &mut cx);
+                plugin.error_view(ui, &mut cx, raw);
+            })
+            .textures_delta
+            .clear();
+        }
+        assert!(plugin.query.is_empty());
+        plugin.error = None;
+        assert!(plugin.shows_filter());
     }
 
     #[test]
