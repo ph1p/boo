@@ -71,7 +71,7 @@ pub fn extract_binaries(
                 if !entry.is_file() {
                     continue;
                 }
-                let path = entry.name().to_string();
+                let path = entry.name().map_err(|e| err("archive", e))?.to_string();
                 take(&path, &mut entry)?;
             }
         }

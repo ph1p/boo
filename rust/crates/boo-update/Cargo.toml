@@ -8,19 +8,22 @@ version.workspace = true
 [features]
 default = ["net", "install"]
 # Talks to the feed and downloads archives (ureq with rustls, no OpenSSL).
-net = ["dep:ureq"]
+net = ["dep:ureq", "dep:rustls"]
 # Unpacks release archives and swaps the installed binaries.
 install = ["dep:tar", "dep:flate2", "dep:zip"]
 
 [dependencies]
 serde_json.workspace = true
-sha2 = { version = "0.10", default-features = false }
-ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
+sha2 = { version = "0.11", default-features = false }
+# ureq 3.6 bundles aws-lc (C, cmake) under "rustls"; ring keeps the
+# static release builds plain Rust.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 tar = { version = "0.4", default-features = false, optional = true }
 flate2 = { version = "1", optional = true }
-zip = { version = "6", default-features = false, features = ["deflate-flate2"], optional = true }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
 
 [dev-dependencies]
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
-zip = { version = "6", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

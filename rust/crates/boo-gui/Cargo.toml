@@ -76,7 +76,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = { version = "0.8", optional = true }
 # The focused window of a second viewport (`native::os_window`).
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
 
 # The native menu bar (`native::menu`). Not on Linux: muda needs GTK there.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

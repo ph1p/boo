@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::checksum::{find_in_sums, ChecksumSource, Hasher, Sha256Hex};
@@ -14,11 +15,19 @@ const USER_AGENT: &str = concat!("boo-updater/", env!("CARGO_PKG_VERSION"));
 /// Largest archive accepted.
 const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 
+// ring has no post-quantum key exchange; aws-lc (which does) needs a C
+// toolchain the static release builds avoid.
+#[allow(deprecated)]
 fn agent(total: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .user_agent(USER_AGENT)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(total))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .build(),
+        )
         .build()
         .into()
 }
