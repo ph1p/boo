@@ -165,6 +165,19 @@ pub enum FloatEdit {
     Dock(Id),
 }
 
+/// A panel pane's cards: `count` islands stacked top to bottom in
+/// `rect`, `gap` apart, sharing its height.
+pub fn panel_cards(rect: egui::Rect, count: usize, gap: f32) -> Vec<egui::Rect> {
+    let count_f = count as f32;
+    let height = ((rect.height() - gap * (count_f - 1.0)) / count_f).max(0.0);
+    (0..count)
+        .map(|index| {
+            let top = rect.top() + index as f32 * (height + gap);
+            egui::Rect::from_x_y_ranges(rect.x_range(), top..=top + height)
+        })
+        .collect()
+}
+
 /// Where a floating pane lies in the pane area `outer`.
 pub fn float_frame(outer: egui::Rect, rect: FloatRect) -> egui::Rect {
     let rect = rect.clamped();
@@ -310,6 +323,16 @@ mod tests {
         let grown = float_dragged(area, FloatRect::centred(), egui::vec2(100.0, -50.0), true);
         assert!((grown.width - 0.7).abs() < 1e-9 && (grown.height - 0.5).abs() < 1e-9);
         assert_eq!((grown.x, grown.y), (0.2, 0.2));
+    }
+
+    #[test]
+    fn panel_cards_share_the_pane() {
+        let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 208.0));
+        let cards = panel_cards(rect, 2, 8.0);
+        assert_eq!(cards[0], egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)));
+        assert_eq!(cards[1].top(), 108.0);
+        assert_eq!(cards[1].bottom(), 208.0);
+        assert!(panel_cards(rect, 0, 8.0).is_empty());
     }
 
     #[test]

@@ -703,7 +703,7 @@ impl PluginHost {
             return std::mem::take(&mut self.requests.refresh);
         }
         // A plugin's other island: its body scrolls in the card, under the
-        // header the sidebar or tab draws.
+        // island header the column or panel pane draws.
         if panel.contains('/') {
             let inner = body.shrink2(vec2(Space::MD, Space::SM));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("island-body", &panel, salt)));

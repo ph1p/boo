@@ -35,6 +35,7 @@ pub mod nav;
 pub mod nav_keys;
 pub mod onboarding;
 pub mod pane_menu;
+pub mod panel_drop;
 pub mod panes;
 pub mod path_drop;
 #[cfg(test)]

@@ -3,9 +3,10 @@
 //! beside them.
 //!
 //! Drags: a switcher icon dropped in the column pins its plugin as an
-//! island there (elsewhere it opens as a pane tab); an island's header moves
-//! it in the column, tucks it back into the switcher, or opens it as a pane
-//! tab; the switcher's own background moves it to a rail, the toolbar or
+//! island there; over the panes it opens as a pane split off the one under
+//! it, or as a card of the panel pane. While it drags, outlines show both
+//! places. An island's header moves it in the column, tucks it back into the
+//! switcher, or opens it among the panes the same way; the switcher's own background moves it to a rail, the toolbar or
 //! another slot. The gaps between islands resize them.
 
 use boo_core::sidebar_layout::{SidebarLayout, SwitcherPlace, MAIN, MIN_HEIGHT, SWITCHER};
@@ -14,12 +15,14 @@ use boo_ipc::MessageExt;
 use boo_plugin::icons;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::ui::offer_row as header_offer_row;
 use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Sense, Stroke};
 use serde_json::json;
 
 use super::{switcher, PluginHost, SidebarOutcome, STRIP_HEIGHT, TAB_CELL_MIN, TAB_CELL_WIDTH};
 use crate::chrome::drag::{paint_ghost, DragController, Step};
 use crate::chrome::islands::{paint_island, IslandStyle, Metrics};
+use crate::chrome::panel_drop;
 use crate::chrome::sidebar_column::{self as column, Placed};
 use crate::chrome::sidebar_strip;
 use crate::core::GuiCore;
@@ -31,6 +34,16 @@ const HEADER: f32 = 28.0;
 
 /// A switcher tab: plugin id, name and icon.
 type Tab = (String, String, Icon);
+
+/// An island card's header as drawn: its response (the drag handle),
+/// whether its close button was clicked, the row left for the panel's
+/// own header, and the body under it.
+struct IslandHead {
+    response: egui::Response,
+    closed: bool,
+    row: Rect,
+    body: Rect,
+}
 
 /// Where the switcher drew last: the drop target of an island's drag
 /// (the column publishes its own, see [`column::published`]).
@@ -109,13 +122,18 @@ impl PluginHost {
 
     /// The switcher's tabs (pinned plugins left out) in their saved order,
     /// and the one selected.
-    fn switcher_tabs(&self, core: &GuiCore, layout: &SidebarLayout) -> (Vec<Tab>, String) {
+    fn switcher_tabs(&self, core: &GuiCore, ws: &Workspace, layout: &SidebarLayout) -> (Vec<Tab>, String) {
+        // A plugin whose panel shows elsewhere (an island here, a pane's
+        // card) leaves the switcher.
+        let in_pane = |id: &str| {
+            ws.panes().values().flat_map(|pane| pane.tabs()).any(|tab| tab.state.content_state.panel() == Some(id))
+        };
         let mut tabs: Vec<Tab> = self
             .builtin
             .iter()
             .map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon)))
             .chain(self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))))
-            .filter(|(id, _, _)| !layout.is_pinned(id))
+            .filter(|(id, _, _)| !layout.is_pinned(id) && !in_pane(id))
             .collect();
         let saved = core.read_settings(|s| s.sidebar_tab_order());
         sidebar_strip::sort_by_saved(&mut tabs, |t| t.0.as_str(), &saved);
@@ -165,7 +183,7 @@ impl PluginHost {
             layout.set_height(id, *height);
         }
         let gap = Metrics::default().gap;
-        let (tabs, selected) = self.switcher_tabs(core, &layout);
+        let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let (rail, col) = column::split_rail(rect, layout.switcher, SWITCHER_CARD, gap);
         let entries: Vec<(usize, &str)> = layout
             .stack
@@ -237,7 +255,7 @@ impl PluginHost {
         if layout.switcher != SwitcherPlace::Toolbar {
             return None;
         }
-        let (tabs, selected) = self.switcher_tabs(core, &layout);
+        let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let width = (tabs.len() as f32 * TAB_CELL_WIDTH + TAB_CELL_MIN).min(rect.width() / 2.0);
         let height = STRIP_HEIGHT.min(rect.height());
         let strip = Rect::from_min_size(
@@ -349,6 +367,12 @@ impl PluginHost {
         if let Some((id, pointer)) = dropped {
             self.drop_tab(&ctx, core, &id, pointer);
         }
+        // From the first move the column and the panes show where it can go.
+        let dragged = sidebar_strip::dragging(&ctx).filter(|id| !self.builtin.iter().any(|(b, _, _)| b == id));
+        if dragged.is_some() {
+            let pointer = ctx.pointer_latest_pos().filter(|p| !strip.expand(Space::SM).contains(*p));
+            self.paint_drop_hints(&ctx, column::published(&ctx).map(|c| c.rect), pointer);
+        }
         if let Some(id) = sidebar_strip::take_choice(&ctx, core) {
             self.open_island(core, &id);
         }
@@ -394,7 +418,53 @@ impl PluginHost {
             Some(slot) => self.edit_layout(core, |l| {
                 l.insert(id, Some(slot));
             }),
-            None => self.open_island(core, id),
+            None => {
+                self.open_at(ctx, core, id, pointer);
+            }
+        }
+    }
+
+    /// Opens uid=501(phlp) gid=20(staff) groups=20(staff),101(access_bpf),12(everyone),61(localaccounts),79(_appserverusr),80(admin),81(_appserveradm),98(_lpadmin),264(_webdeveloper),701(com.apple.sharepoint.group.1),33(_appstore),100(_lpoperator),204(_developer),250(_analyticsusers),395(com.apple.access_ftp),398(com.apple.access_screensharing),399(com.apple.access_ssh),400(com.apple.access_remote_ae) where [`panel_drop`] lands a drop at `pointer` among the
+    /// panes. False (nothing opens) when the pointer is not over them.
+    fn open_at(&mut self, ctx: &egui::Context, core: &GuiCore, id: &str, pointer: Pos2) -> bool {
+        let Some(landing) = panel_drop::published(ctx).and_then(|panes| panes.landing(pointer)) else {
+            return false;
+        };
+        let direction = landing.edge.map_or("auto", panel_drop::direction_name);
+        let message = json!({ "panel": id, "pane_id": landing.pane.to_string(), "direction": direction });
+        core.control("open_panel", message);
+        self.requests.refresh = true;
+        true
+    }
+
+    /// While a plugin drags: every place it can go, outlined, and the one
+    /// under `pointer` marked (none while it is over the strip). `col` is
+    /// the column.
+    fn paint_drop_hints(&self, ctx: &egui::Context, col: Option<Rect>, pointer: Option<Pos2>) {
+        let painter = drop_painter(ctx);
+        let accent = self.theme.accent;
+        let faint = Stroke::new(1.0, accent.gamma_multiply(0.45));
+        let hot = Stroke::new(2.0, accent);
+        let inside = egui::StrokeKind::Inside;
+        if let Some(col) = col {
+            painter.rect_stroke(col, Radius::ISLAND, faint, inside);
+            let over = pointer.filter(|p| col.contains(*p));
+            if let (Some(column), Some(pointer)) = (column::published(ctx).filter(|c| c.rect == col), over) {
+                let slot = column::slot_at(&column.placed, pointer.y, column.stack_len);
+                if let Some(y) = column::slot_y(&column.placed, slot, Metrics::default().gap) {
+                    painter.hline(col.x_range().shrink(Space::SM), y, hot);
+                }
+            }
+        }
+        let Some(panes) = panel_drop::published(ctx) else { return };
+        let zone = panes.panel.and_then(|id| panes.panes.iter().find(|(p, _)| *p == id)).map(|(_, r)| *r);
+        if let Some(zone) = zone.or_else(|| panes.area()) {
+            painter.rect_stroke(zone, Radius::ISLAND, faint, inside);
+        }
+        if let Some(landing) = pointer.and_then(|p| panes.landing(p)) {
+            let preview = landing.preview.shrink(Space::XS);
+            painter.rect_filled(preview, Radius::ISLAND, accent.gamma_multiply(0.12));
+            painter.rect_stroke(preview, Radius::ISLAND, hot, inside);
         }
     }
 
@@ -474,24 +544,67 @@ impl PluginHost {
     fn draw_island(&mut self, ui: &mut egui::Ui, rect: Rect, core: &GuiCore, id: &str) -> bool {
         let ctx = ui.ctx().clone();
         let Some((name, icon)) = self.island_label(id) else { return false };
-        let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER.min(rect.height())));
-        let painter = ui.painter_at(rect);
-        let response = ui
-            .interact(head, egui::Id::unique(("sidebar-island", id)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::Grab);
-        island_drag().arm(&response, id.to_string());
-        if response.secondary_clicked() {
+        let head = self.island_head(ui, rect, ("sidebar-island", id), &name, icon, "Close Island");
+        head.response.clone().on_hover_cursor(egui::CursorIcon::Grab);
+        island_drag().arm(&head.response, id.to_string());
+        if head.response.secondary_clicked() {
             let mut menu = ActionMenu::new();
             menu.add(MenuItem::new("", "Open as Tab").icon(Icon::Columns2), IslandChoice::Tab(id.to_string()));
             menu.add(MenuItem::new("", "Close Island").icon(Icon::X), IslandChoice::Close(id.to_string()));
             menu.show(&ctx, island_menu());
         }
+        if head.closed {
+            self.edit_layout(core, |l| {
+                l.remove(id);
+            });
+        }
+        self.island_body(ui, head, core, id, None)
+    }
+
+    /// A panel pane's card for the panel tab `tab`: an island like the
+    /// sidebar's, its header the tab's drag handle. Closing it closes the
+    /// tab. Returns the header's response and whether the panel asks for
+    /// a refresh.
+    pub fn draw_panel_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        core: &GuiCore,
+        panel: &str,
+        tab: boo_core::Id,
+    ) -> (egui::Response, bool) {
+        let (name, icon) = self.island_label(panel).unwrap_or_else(|| (panel.to_string(), icons::icon("")));
+        let head = self.island_head(ui, rect, ("panel-card", tab), &name, icon, "Close Panel");
+        let response = head.response.clone();
+        if head.closed {
+            core.close_tab(tab);
+            return (response, true);
+        }
+        let refresh = self.island_body(ui, head, core, panel, Some(tab));
+        (response, refresh)
+    }
+
+    /// An island's header in `rect`: icon, title and close button over a
+    /// hairline. The space between title and close is the plugin's
+    /// header row ([`header_offer_row`]).
+    fn island_head(
+        &self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+        name: &str,
+        icon: Icon,
+        close_tip: &str,
+    ) -> IslandHead {
+        let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER.min(rect.height())));
+        let painter = ui.painter_at(rect);
+        let response = ui.interact(head, egui::Id::unique(("island-head", salt)), Sense::click());
         let size = 20.0;
         let close =
             Rect::from_center_size(pos2(head.right() - Space::SM - size / 2.0, head.center().y), vec2(size, size));
         let closer = ui
-            .interact(close, egui::Id::unique(("sidebar-island-close", id)), Sense::click())
-            .on_hover_text(Type::Body.rich("Close Island"));
+            .interact(close, egui::Id::unique(("island-close", salt)), Sense::click())
+            .on_hover_text(Type::Body.rich(close_tip));
         if closer.hovered() {
             painter.rect_filled(close, Radius::CONTROL, self.theme.hover_fill);
         }
@@ -501,7 +614,7 @@ impl PluginHost {
         paint_icon(&painter, pos2(icon_x, head.center().y), icon, IconSize::INLINE, self.theme.text_secondary);
         let title_x = icon_x + IconSize::INLINE / 2.0 + Space::SM;
         let title_clip = Rect::from_x_y_ranges(title_x..=close.left() - Space::XS, head.y_range());
-        painter.with_clip_rect(title_clip).text(
+        let title = painter.with_clip_rect(title_clip).text(
             pos2(title_x, head.center().y),
             Align2::LEFT_CENTER,
             name,
@@ -509,13 +622,30 @@ impl PluginHost {
             self.theme.text,
         );
         painter.hline(rect.x_range(), head.bottom() - 0.5, Stroke::new(1.0, self.theme.separator));
-        if closer.clicked() {
-            self.edit_layout(core, |l| {
-                l.remove(id);
-            });
-        }
+        let row_left = (title.right() + Space::SM).min(close.left());
+        let row = Rect::from_x_y_ranges(row_left..=close.left() - Space::XXS, head.y_range());
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
-        body.height() > 0.0 && self.draw_panel(ui, body, core, id, None)
+        IslandHead { response, closed: closer.clicked(), row, body }
+    }
+
+    /// The panel `id` under its island header; the panel's own header
+    /// moves into the island's (no second title).
+    fn island_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        head: IslandHead,
+        core: &GuiCore,
+        id: &str,
+        tab: Option<boo_core::Id>,
+    ) -> bool {
+        if head.body.height() <= 0.0 {
+            return false;
+        }
+        let ctx = ui.ctx().clone();
+        header_offer_row(&ctx, Some(head.row));
+        let refresh = self.draw_panel(ui, head.body, core, id, tab);
+        header_offer_row(&ctx, None);
+        refresh
     }
 
     /// The gaps between the column's entries resize the island beside
@@ -525,8 +655,10 @@ impl PluginHost {
             let (above, below) = (&pair[0], &pair[1]);
             let Some((target, grows_down)) = column::resized(&above.id, &below.id) else { continue };
             let band = Rect::from_x_y_ranges(above.rect.x_range(), above.rect.bottom() - 2.0..=below.rect.top() + 2.0);
+            // Keyed by the gap: an island between two entries has a handle on
+            // each side, both resizing it.
             let response = ui
-                .interact(band, egui::Id::unique(("sidebar-resize", target)), Sense::drag())
+                .interact(band, egui::Id::unique(("sidebar-resize", &above.id, &below.id)), Sense::drag())
                 .on_hover_cursor(egui::CursorIcon::ResizeVertical);
             if response.drag_started() {
                 let drawn = if grows_down { above.rect.height() } else { below.rect.height() };
@@ -580,6 +712,8 @@ impl PluginHost {
                     if let Some(y) = column::slot_y(placed, slot, gap) {
                         painter.hline(col.x_range().shrink(Space::SM), y, Stroke::new(2.0, accent));
                     }
+                } else {
+                    self.paint_drop_hints(ctx, None, Some(pointer));
                 }
                 self.paint_island_ghost(ctx, ghost, &payload);
                 ctx.request_repaint();
@@ -606,8 +740,7 @@ impl PluginHost {
                     self.edit_layout(core, |l| {
                         l.insert(&payload, Some(slot));
                     });
-                } else {
-                    self.open_island(core, &payload);
+                } else if self.open_at(ctx, core, &payload, pointer) {
                     self.edit_layout(core, |l| {
                         l.remove(&payload);
                     });

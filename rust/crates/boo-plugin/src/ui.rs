@@ -47,7 +47,9 @@ pub use dialog::{
     Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
 pub use grip::resize_grip;
-pub use header::{action, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS};
+pub use header::{
+    action, offer_row, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS,
+};
 pub use native_window::{backdrop as native_backdrop, collapsible, footer, in_rect, island, FOOTER_HEIGHT};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
 

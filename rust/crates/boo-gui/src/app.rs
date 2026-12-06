@@ -15,7 +15,7 @@ use crate::actions;
 use crate::chrome::input::{resolve_key, Gate, InputCx, InputRouter};
 use crate::chrome::modes::ModeStep;
 use crate::chrome::panes::{self, divider_cursor, to_core, to_egui, FloatEdit};
-use crate::chrome::{islands, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
+use crate::chrome::{islands, panel_drop, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
 use crate::content_view::{self, Block, Body, EditorView};
 use crate::core::GuiCore;
 use crate::digits;
@@ -1195,6 +1195,10 @@ impl BooApp {
         // A zoomed pane fills the window: no dividers to drag.
         let tree = self.model.ws.displayed_tree();
         let (rects, dividers) = self.chrome.layout.layout(&tree, outer);
+        // Where a plugin dragged out of the switcher can open.
+        let panel_pane = self.model.ws.panes().iter().find(|(_, pane)| pane.is_panel_pane()).map(|(id, _)| *id);
+        let tiled_rects = rects.iter().map(|(id, frame)| (*id, to_egui(*frame))).collect();
+        panel_drop::publish(&ctx, tiled_rects, panel_pane);
         let padding = self.chrome.layout.padding();
         let window_focused = ctx.input(|i| i.focused);
         let ppp = ctx.pixels_per_point();
@@ -1223,6 +1227,56 @@ impl BooApp {
             let pane_focused = pane_id == focused_pane;
             // Each pane is its own island; the focused one takes the focus border.
             let island = pane_card.map(|card| islands::IslandStyle::of(&card, &self.tokens, &metrics, pane_focused));
+            // A pane of plugin panels: a stack of island cards like the
+            // sidebar's, no tab bar. Each card's header drags its tab.
+            if pane.is_panel_pane() && !floating {
+                let frame = to_egui(full_frame);
+                let cards: Vec<(usize, Id, String)> = pane
+                    .tabs()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, tab)| Some((index, tab.id, tab.state.content_state.panel()?.to_string())))
+                    .collect();
+                let rects = panes::panel_cards(frame, cards.len(), metrics.gap);
+                let style = pane_card.map(|card| islands::IslandStyle::of(&card, &self.tokens, &metrics, false));
+                for rect in &rects {
+                    match &style {
+                        Some(style) => islands::paint_island(&painter, *rect, &style.fill_only()),
+                        None => {
+                            painter.rect_filled(*rect, 0.0, self.tokens.pane);
+                        }
+                    }
+                }
+                let mut heads = Vec::new();
+                for ((index, tab, panel), rect) in cards.iter().zip(&rects) {
+                    let (head, refresh) = self.plugins.draw_panel_card(ui, *rect, &self.core, panel, *tab);
+                    panel_refresh |= refresh;
+                    if head.clicked() {
+                        actions.push(ChromeAction::SelectTab { pane: pane_id, index: *index });
+                    }
+                    heads.push((*index, *tab, head));
+                }
+                if let Some(style) = &style {
+                    for rect in &rects {
+                        islands::paint_island(&painter, *rect, &style.border_only());
+                    }
+                }
+                let bar = egui::Rect::from_min_max(frame.min, egui::pos2(frame.right(), frame.top()));
+                #[cfg(feature = "tab-drag")]
+                if let Some(pane) = self.model.ws.pane(pane_id) {
+                    use crate::chrome::{tab_bar, tab_drag};
+                    let cx =
+                        Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
+                    for (index, tab, head) in &heads {
+                        tab_drag::track(head, pane_id, *index, *tab, tab_bar::face(pane, *index, &cx));
+                    }
+                    tab_drag::record(&ctx, pane, bar, Vec::new(), false);
+                }
+                #[cfg(not(feature = "tab-drag"))]
+                drop(heads);
+                areas.push(PaneArea { pane: pane_id, bar, body: frame, inner: frame });
+                continue;
+            }
             let mut frame = full_frame;
             if floating {
                 panes::paint_float_shadow(&ctx, &painter, to_egui(full_frame), metrics.radius);

@@ -106,6 +106,11 @@ pub fn take_choice(ctx: &egui::Context, core: &GuiCore) -> Option<String> {
     }
 }
 
+/// The tab being dragged, while it drags.
+pub fn dragging(ctx: &egui::Context) -> Option<String> {
+    drag().dragging(ctx)
+}
+
 /// Advances the drag after the cells drew: the indicator and ghost while it
 /// drags, the new order saved on a drop inside `strip` (a column when
 /// `vertical`). `order` is every tab's id as listed, `cells` the ones drawn;

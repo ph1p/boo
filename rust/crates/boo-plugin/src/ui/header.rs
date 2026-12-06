@@ -95,13 +95,35 @@ impl<'a> Header<'a> {
         self
     }
 
-    /// Draws the header; `actions` adds the buttons, rightmost first.
+    /// Draws the header; `actions` adds the buttons, rightmost first. In
+    /// a row the host offered ([`offer_row`]) it takes no room of its own:
+    /// the host names the panel, so only a menu title shows.
     pub fn show<R>(
         self,
         ui: &mut Ui,
         theme: &Theme,
         actions: impl FnOnce(&mut HeaderActions<'_>) -> R,
     ) -> HeaderResponse<R> {
+        if let Some(row) = ui.ctx().data_mut(|data| data.remove_temp::<Option<egui::Rect>>(row_id()).flatten()) {
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)).id_salt("header-row"),
+            );
+            ui.set_clip_rect(row);
+            ui.spacing_mut().item_spacing.x = Space::XXS;
+            let inner = actions(&mut HeaderActions { ui: &mut ui, count: 0 });
+            self.status_label(&mut ui, theme);
+            ui.add_space(Space::SM);
+            let title = ui
+                .with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if self.menu || self.context.is_some() {
+                        self.title_job(ui, theme, self.menu)
+                    } else {
+                        ui.allocate_response(egui::Vec2::ZERO, Sense::hover())
+                    }
+                })
+                .inner;
+            return HeaderResponse { title, inner };
+        }
         // The row reaches past the right edge by the action box's inner gap,
         // so the rightmost icon glyph lines up with the panel inset the way
         // the title does on the left.
@@ -110,29 +132,37 @@ impl<'a> Header<'a> {
             ui.set_min_size(size);
             ui.spacing_mut().item_spacing.x = Space::XXS;
             let inner = actions(&mut HeaderActions { ui, count: 0 });
-            if let Some(label) = self.status {
-                ui.add_space(Space::XS);
-                ui.add(egui::Spinner::new().size(IconSize::INLINE).color(theme.text_secondary));
-                let text = Type::Caption.rich(format!("{label}\u{2026}")).color(theme.text_secondary);
-                ui.add(egui::Label::new(text).truncate());
-            }
+            self.status_label(ui, theme);
             ui.add_space(Space::SM);
             // Title and context are one line of text, so they share a
             // baseline and the context truncates before the title does.
-            let title = ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.title(ui, theme)).inner;
+            let title =
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.title_job(ui, theme, true)).inner;
             HeaderResponse { title, inner }
         });
         ui.add_space(Space::XS);
         out.inner
     }
 
-    fn title(&self, ui: &mut Ui, theme: &Theme) -> Response {
+    fn status_label(&self, ui: &mut Ui, theme: &Theme) {
+        if let Some(label) = self.status {
+            ui.add_space(Space::XS);
+            ui.add(egui::Spinner::new().size(IconSize::INLINE).color(theme.text_secondary));
+            let text = Type::Caption.rich(format!("{label}\u{2026}")).color(theme.text_secondary);
+            ui.add(egui::Label::new(text).truncate());
+        }
+    }
+
+    /// The title (when `named`) and the context, as one line of text.
+    fn title_job(&self, ui: &mut Ui, theme: &Theme, named: bool) -> Response {
         let mut job = egui::text::LayoutJob::default();
         let style = ui.style().clone();
         let append = |job: &mut egui::text::LayoutJob, text: RichText| {
             text.append_to(job, &style, egui::FontSelection::Default, Align::BOTTOM);
         };
-        append(&mut job, Type::Headline.rich(self.title).color(theme.text));
+        if named {
+            append(&mut job, Type::Headline.rich(self.title).color(theme.text));
+        }
         if self.menu {
             job.append(" ", 0.0, egui::TextFormat::default());
             append(
@@ -144,7 +174,8 @@ impl<'a> Header<'a> {
         }
         if let Some((text, _)) = self.context {
             let color = if self.accent { theme.accent } else { theme.text_secondary };
-            job.append(" ", Space::XS, egui::TextFormat::default());
+            let gap = if job.text.is_empty() { 0.0 } else { Space::XS };
+            job.append(if gap > 0.0 { " " } else { "" }, gap, egui::TextFormat::default());
             append(&mut job, Type::Body.rich(text).color(color));
         }
         let sense = if self.menu { Sense::click() } else { Sense::hover() };
@@ -157,6 +188,18 @@ impl<'a> Header<'a> {
         }
         label
     }
+}
+
+fn row_id() -> egui::Id {
+    egui::Id::unique("boo.header.row")
+}
+
+/// Offers the next [`Header`] drawn this frame the host's own header row
+/// (an island's, which already names the panel): its actions, status and
+/// context go there instead of a row of their own. `None` takes the offer
+/// back when no header came.
+pub fn offer_row(ctx: &egui::Context, row: Option<egui::Rect>) {
+    ctx.data_mut(|data| data.insert_temp(row_id(), row));
 }
 
 /// The header's action area: add buttons right to left.

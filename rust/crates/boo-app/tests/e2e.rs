@@ -418,6 +418,12 @@ fn open_panel_splits_once_then_focuses_the_island() {
     assert_eq!(again.str("pane_id"), Some(pane.as_str()));
     assert_eq!(app.control("get_layout", json!({})).str("active_pane"), Some(pane.as_str()));
     assert!(!ok(&app.control("open_panel", json!({}))));
+
+    // Another panel joins the panel pane as one more card.
+    app.control("focus_pane", json!({"pane_id": FIXTURE_PANE_A}));
+    let docker = app.control("open_panel", json!({"panel": "docker"}));
+    assert_eq!(docker.bool("created"), Some(true));
+    assert_eq!(docker.str("pane_id"), Some(pane.as_str()));
 }
 
 fn active_tab(app: &App, pane: &str) -> String {

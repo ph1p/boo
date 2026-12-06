@@ -385,6 +385,12 @@ impl Pane {
         &self.tabs
     }
 
+    /// Whether every tab shows a plugin panel: a panel pane, drawn as a
+    /// stack of island cards with no tab bar. Terminals stay out of it.
+    pub fn is_panel_pane(&self) -> bool {
+        !self.tabs.is_empty() && self.tabs.iter().all(|tab| tab.state.content_state.panel().is_some())
+    }
+
     pub fn tab_mut(&mut self, index: usize) -> Option<&mut Tab> {
         self.tabs.get_mut(index)
     }

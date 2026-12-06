@@ -258,12 +258,19 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         source,
         swap,
     };
+    let panel = panel_of(cx, dragged.tab);
     let target = if over_workspace.is_some() { None } else { resolve_drop(&query) };
+    // Terminals and panels do not share a pane: a drop into the other kind
+    // slides back (a split beside it is fine).
+    let target = target.filter(|target| {
+        let panels = cx.model.ws.pane(target.pane).is_some_and(boo_core::pane::Pane::is_panel_pane);
+        fits(target.zone, panels, panel.is_some())
+    });
 
     // A panel tab over the sidebar column lands there as an island; a
     // terminal has no place there and slides back.
     let island = if over_workspace.is_none() && target.is_none() {
-        panel_of(cx, dragged.tab).zip(super::sidebar_column::drop_slot(&ctx, pointer))
+        panel.zip(super::sidebar_column::drop_slot(&ctx, pointer))
     } else {
         None
     };
@@ -321,6 +328,13 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
 }
 
 /// The sidebar panel `tab` shows, when it is a panel tab.
+/// Whether a tab (a panel when `panel`) may land in `zone` of a pane (a
+/// panel pane when `panels`): into the pane only when it is the same kind.
+fn fits(zone: DropZone, panels: bool, panel: bool) -> bool {
+    let into = matches!(zone, DropZone::Insert(_) | DropZone::Center | DropZone::Group(_));
+    !into || panels == panel
+}
+
 fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
     cx.model
         .ws
@@ -499,6 +513,17 @@ mod tests {
         assert_eq!(strip_positions(&shown, other, &d, insert(other, 0)), (None, Some(0)));
         let split = Some(DropTarget { pane: d.pane, zone: DropZone::Left });
         assert_eq!(strip_positions(&shown, d.pane, &d, split), (Some(1), None));
+    }
+
+    #[test]
+    fn terminals_and_panels_keep_to_their_own_panes() {
+        assert!(fits(DropZone::Center, true, true));
+        assert!(fits(DropZone::Insert(0), false, false));
+        assert!(!fits(DropZone::Center, true, false), "a terminal into a panel pane");
+        assert!(!fits(DropZone::Insert(1), false, true), "a panel into a terminal pane");
+        assert!(!fits(DropZone::Group(0), false, true));
+        assert!(fits(DropZone::Left, false, true), "a split beside is fine");
+        assert!(fits(DropZone::SwapPanes, true, false));
     }
 
     #[test]

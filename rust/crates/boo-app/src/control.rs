@@ -840,7 +840,8 @@ impl Control<'_> {
     /// Shows the sidebar panel `panel` as a tab of its own (an "island"):
     /// in a new split beside the target pane, toward `direction` (default
     /// right; `auto` picks the roomier side). A tab that already shows the
-    /// panel in that workspace is focused instead.
+    /// panel in that workspace is focused instead, and a panel pane there
+    /// takes the new panel as one more card.
     fn open_panel(&mut self, message: &Message) -> Reply {
         let wanted = message.str("panel").filter(|p| !p.is_empty()).ok_or_else(|| fail("panel required"))?;
         let known = resolve_panel(&self.state.panels, wanted).cloned();
@@ -868,14 +869,23 @@ impl Control<'_> {
                 let icon = message.str("icon").filter(|i| !i.is_empty()).unwrap_or(&known.icon);
                 let view = PluginViewContentState::panel(&known.id, title, icon);
                 let ws = self.workspace_mut(index);
-                let folder = ws.folder_path.clone();
-                let new_id =
-                    ws.split_pane_toward(target, edge, false, None, false).ok_or_else(|| fail("pane not found"))?;
-                let tab = Tab::new(TabState::panel(view, folder));
-                if let Some(pane) = ws.pane_mut(new_id) {
-                    *pane = Pane::with_tabs(new_id, vec![tab], 0);
+                let tab = Tab::new(TabState::panel(view, ws.folder_path.clone()));
+                let stack = ws.panes().iter().find(|(_, pane)| pane.is_panel_pane()).map(|(id, _)| *id);
+                match stack.and_then(|id| Some((id, ws.pane_mut(id)?))) {
+                    Some((pane_id, pane)) => {
+                        pane.insert_tab(tab, isize::MAX);
+                        (pane_id, true)
+                    }
+                    None => {
+                        let new_id = ws
+                            .split_pane_toward(target, edge, false, None, false)
+                            .ok_or_else(|| fail("pane not found"))?;
+                        if let Some(pane) = ws.pane_mut(new_id) {
+                            *pane = Pane::with_tabs(new_id, vec![tab], 0);
+                        }
+                        (new_id, true)
+                    }
                 }
-                (new_id, true)
             }
         };
         if focus {

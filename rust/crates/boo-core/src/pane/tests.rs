@@ -518,3 +518,14 @@ fn set_progress_reports_visible_changes() {
     assert!(!pane.set_progress(later, 0));
     assert!(pane.set_progress(None, 0));
 }
+
+#[test]
+fn a_pane_of_panels_only_is_a_panel_pane() {
+    let panel = |id: &str| Tab::new(TabState::panel(crate::content::PluginViewContentState::panel(id, "", ""), "/tmp"));
+    assert!(!Pane::default().is_panel_pane(), "empty");
+    assert!(Pane::with_tabs(Id::new(), vec![panel("git"), panel("docker")], 0).is_panel_pane());
+    let mut mixed = Pane::with_tabs(Id::new(), vec![panel("git")], 0);
+    mixed.add_tab("/tmp", None);
+    assert!(!mixed.is_panel_pane());
+    assert!(!pane(1).is_panel_pane());
+}
