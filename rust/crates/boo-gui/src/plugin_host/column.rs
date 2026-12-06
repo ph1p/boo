@@ -306,9 +306,13 @@ impl PluginHost {
         if layout.switcher != SwitcherPlace::Toolbar {
             return None;
         }
-        let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
+        let (mut tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let add = !self.addable(&layout).is_empty();
-        // Nothing to switch to and nothing to add: no switcher to show.
+        // A lone tab is always the one showing: nothing to switch to, so
+        // only the "+" stays, and without it no switcher at all.
+        if tabs.len() <= 1 {
+            tabs.clear();
+        }
         if tabs.is_empty() && !add {
             return None;
         }
@@ -327,7 +331,7 @@ impl PluginHost {
             .on_hover_text(Type::Body.rich("Drag into the sidebar to move the switcher"));
         switcher_drag().arm(&handle, ());
         if handle.secondary_clicked() {
-            place_menu(&layout, !empty && tabs.len() > 1).show(ui.ctx(), switcher_menu());
+            place_menu(&layout, !empty && !tabs.is_empty()).show(ui.ctx(), switcher_menu());
         }
         let painter = ui.painter();
         painter.rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
@@ -604,7 +608,10 @@ impl PluginHost {
             let fill = accent.gamma_multiply(if hot { 0.22 } else { 0.06 });
             let stroke = Stroke::new(if hot { 1.5 } else { 1.0 }, accent.gamma_multiply(if hot { 0.9 } else { 0.3 }));
             painter.rect(r, Radius::CONTROL, fill, stroke, egui::StrokeKind::Inside);
-            if hot && r.width() > r.height() {
+            if !hot {
+                return;
+            }
+            if r.width() > r.height() {
                 painter.text(
                     r.center(),
                     egui::Align2::CENTER_CENTER,
@@ -612,7 +619,19 @@ impl PluginHost {
                     Type::Caption.font(),
                     self.theme.foreground,
                 );
+                return;
             }
+            // A rail band is too narrow for its name: a tag beside it, inside the column.
+            let galley = painter.layout_no_wrap(name.to_owned(), Type::Caption.font(), self.theme.foreground);
+            let size = galley.size() + vec2(Space::SM, Space::XS) * 2.0;
+            let x = if r.center().x < column.rect.center().x {
+                r.right() + Space::XS
+            } else {
+                r.left() - Space::XS - size.x
+            };
+            let tag = Rect::from_min_size(pos2(x, r.center().y - size.y / 2.0), size);
+            painter.rect(tag, Radius::CONTROL, self.theme.surface, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            painter.galley(tag.center() - galley.size() / 2.0, galley, self.theme.foreground);
         };
         let (place, slot) = target.unwrap_or((SwitcherPlace::Stack, None));
         let hot = |p: SwitcherPlace| target.is_some() && place == p;
