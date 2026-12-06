@@ -73,6 +73,10 @@ pub fn usage() -> String {
                                Show a sidebar panel (Git, Agents, ...) as an island: a
                                tab of its own in a split beside this pane. D: right
                                (default), down, left, up or auto
+  layout save|forget [--global]
+                               New workspaces in this folder (--global: in any folder
+                               without its own) open with this layout, islands included;
+                               forget drops it
   recipe list|path             Saved workspace layouts (recipes) and where they live
   recipe export <name> [file]  Print a recipe or write it to a file, to share it
   recipe import <file|url> [--name N] [--force]
@@ -416,6 +420,24 @@ pub fn run(
                 let reply = request(message, true)?;
                 let verb = if reply.bool("created") == Some(true) { "opened" } else { "focused" };
                 Output::new(format!("{verb} {name} in pane {}", reply.str("pane_id").unwrap_or_default()), 0)
+            }
+            "layout" => {
+                let usage_line = "usage: boo layout save|forget [--global]";
+                let global = rest.iter().any(|arg| arg == "--global");
+                let action =
+                    match rest.iter().filter(|arg| *arg != "--global").map(String::as_str).collect::<Vec<_>>()[..] {
+                        ["save"] => "save_layout",
+                        ["forget"] => "forget_layout",
+                        _ => return Ok(Output::new(usage_line, 2)),
+                    };
+                let scope = if global { "global" } else { "workspace" };
+                let reply = request(boo_ipc::msg! {"cmd" => action, "scope" => scope}, true)?;
+                let text = match (action, reply.bool("forgot")) {
+                    ("save_layout", _) => format!("saved {}", reply.str("path").unwrap_or_default()),
+                    (_, Some(true)) => "forgot the layout".to_string(),
+                    _ => "no saved layout".to_string(),
+                };
+                Output::new(text, 0)
             }
             "recipe" => recipes::run(&rest, env),
             "help" | "-h" | "--help" => Output::new(usage(), 0),

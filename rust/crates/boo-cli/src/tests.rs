@@ -730,3 +730,20 @@ fn panel_opens_an_island_beside_the_pane() {
     assert_eq!(run(&["panel"]).0.status, 2);
     assert_eq!(run(&["panel", "git", "--bogus"]).0.status, 2);
 }
+
+#[test]
+fn layout_saves_and_forgets_per_scope() {
+    let (saved, sent) = run_reply(&["layout", "save"], json!({"ok": true, "path": "/h/.boo/layouts/~-app.json"}));
+    assert_eq!(saved, Output::new("saved /h/.boo/layouts/~-app.json", 0));
+    assert_eq!(first(&sent).str("cmd"), Some("save_layout"));
+    assert_eq!(first(&sent).str("scope"), Some("workspace"));
+    assert_eq!(first(&sent).str("pane_id"), Some(PANE));
+
+    let (forgot, sent) = run_reply(&["layout", "forget", "--global"], json!({"ok": true, "forgot": true}));
+    assert_eq!(forgot.text, "forgot the layout");
+    assert_eq!(first(&sent).str("cmd"), Some("forget_layout"));
+    assert_eq!(first(&sent).str("scope"), Some("global"));
+    assert_eq!(run_reply(&["layout", "forget"], json!({"ok": true, "forgot": false})).0.text, "no saved layout");
+    assert_eq!(run(&["layout"]).0.status, 2);
+    assert_eq!(run(&["layout", "load"]).0.status, 2);
+}
