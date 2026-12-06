@@ -256,6 +256,19 @@ fn core_tools() -> Vec<Value> {
             }), &[])
         }),
         json!({
+            "name": "open_panel",
+            "description": "Shows one of Boo's sidebar panels (Git, Agents, Files, Docker, Notes, …) as an island: a tab of its own in a split beside your pane, so the user sees it next to your work. If a tab already shows that panel, it is focused instead. An unknown name fails with the list of panels.",
+            "inputSchema": object(json!({
+                "panel": {"type": "string", "description": "Panel name or id, e.g. Git"},
+                "direction": {
+                    "type": "string", "enum": ["right", "down", "left", "up", "auto"],
+                    "description": "Side of the existing pane the island opens on (default right)"
+                },
+                "pane_id": pane,
+                "focus": {"type": "boolean", "description": "Move keyboard focus to the island (default false)"}
+            }), &["panel"])
+        }),
+        json!({
             "name": "read_pane",
             "description": "Reads the last lines of a terminal's output, scrollback included: a pane's active tab, or any tab by tab_id in any window.",
             "inputSchema": object(json!({

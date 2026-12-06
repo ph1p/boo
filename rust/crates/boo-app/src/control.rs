@@ -6,8 +6,10 @@ use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::{AppState, Window};
 use crate::themes;
-use boo_core::content::ContentType;
+use boo_core::content::{ContentState, ContentType, PluginViewContentState};
+use boo_core::pane::{Pane, Tab, TabState};
 use boo_core::path::expanding_tilde;
+use boo_core::recipe;
 use boo_core::settings::NewTabCwdMode;
 use boo_core::sync::lock;
 use boo_core::workspace::groups::group_for_member;
@@ -95,6 +97,9 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "select_tab",
     "review_changes",
     "split_pane",
+    "open_panel",
+    "save_layout",
+    "forget_layout",
     "close_pane",
     "focus_pane",
     "resize_pane",
@@ -233,6 +238,9 @@ impl Control<'_> {
             "select_tab" => self.select_tab(message),
             "review_changes" => self.review_changes(message),
             "split_pane" => self.split_pane(message),
+            "open_panel" => self.open_panel(message),
+            "save_layout" => self.save_layout(message),
+            "forget_layout" => self.forget_layout(message),
             "close_pane" => self.close_pane(message),
             "focus_pane" => self.focus_pane(message),
             "resize_pane" => self.resize_pane(message),
@@ -523,12 +531,60 @@ impl Control<'_> {
 
     fn new_workspace(&mut self, message: &Message) -> Reply {
         let path = message.str("path").map_or_else(|| self.home(), str::to_string);
-        let workspace = Workspace::new(path, SidebarWorkspaceState::default());
+        let home = self.home();
+        let plan = (message.bool("layout") != Some(false))
+            .then(|| recipe::saved_layout(&self.state.paths.layouts_dir(), &path, &home))
+            .flatten()
+            .and_then(|layout| layout.plan_at(&path, &home).ok());
+        let (workspace, launches) = match plan {
+            Some(plan) => {
+                let (mut workspace, launches) = plan.workspace();
+                workspace.folder_path = path;
+                (workspace, launches)
+            }
+            None => (Workspace::new(path, SidebarWorkspaceState::default()), Vec::new()),
+        };
+        let laid_out = workspace.panes().len() > 1 || !launches.is_empty();
         let window = self.window_mut();
         window.workspaces.push(workspace);
         let index = window.workspaces.len() - 1;
         self.activate_workspace(index);
-        Ok(ok_reply())
+        let syntax = self.frontend.shell_syntax();
+        for (tab, pane, planned) in launches {
+            if let Some(command) = crate::tasks::recipe_launch(&planned, syntax) {
+                self.frontend.open_terminal_in(tab, pane, &planned.cwd, Some(&command));
+            }
+        }
+        let mut reply = ok_reply();
+        reply.insert("layout".into(), json!(laid_out));
+        Ok(reply)
+    }
+
+    /// `save_layout`: new workspaces in this workspace's folder (or, with
+    /// `scope: "global"`, every folder without its own) open with its
+    /// layout from now on.
+    fn save_layout(&mut self, message: &Message) -> Reply {
+        let global = layout_scope(message)?;
+        let (index, _) = self.target_pane(message)?;
+        let home = self.home();
+        let directory = self.state.paths.layouts_dir();
+        let path = recipe::Recipe::save_layout(self.workspace(index), global, &directory, &home)
+            .map_err(|error| fail(format!("could not save the layout: {error}")))?;
+        let mut reply = ok_reply();
+        reply.insert("path".into(), json!(path));
+        Ok(reply)
+    }
+
+    /// `forget_layout`: new workspaces in this folder (or, with `scope:
+    /// "global"`, everywhere) open plain again.
+    fn forget_layout(&mut self, message: &Message) -> Reply {
+        let global = layout_scope(message)?;
+        let (index, _) = self.target_pane(message)?;
+        let folder = (!global).then(|| self.workspace(index).folder_path.clone());
+        let forgot = recipe::forget_layout(&self.state.paths.layouts_dir(), folder.as_deref(), &self.home());
+        let mut reply = ok_reply();
+        reply.insert("forgot".into(), json!(forgot));
+        Ok(reply)
     }
 
     fn new_window(&mut self) -> Reply {
@@ -735,6 +791,62 @@ impl Control<'_> {
     }
 
     // MARK: Layout commands (MainWindowController+IPCLayout)
+
+    /// Shows the sidebar panel `panel` as a tab of its own (an "island"):
+    /// in a new split beside the target pane, toward `direction` (default
+    /// right; `auto` picks the roomier side). A tab that already shows the
+    /// panel in that workspace is focused instead.
+    fn open_panel(&mut self, message: &Message) -> Reply {
+        let wanted = message.str("panel").filter(|p| !p.is_empty()).ok_or_else(|| fail("panel required"))?;
+        let known = resolve_panel(&self.state.panels, wanted);
+        if known.is_none() && !self.state.panels.is_empty() {
+            let names: Vec<&str> = self.state.panels.iter().map(|(_, name, _)| name.as_str()).collect();
+            return Err(fail(format!("unknown panel {wanted}; panels: {}", names.join(", "))));
+        }
+        let (panel, name, symbol) = known.unwrap_or((wanted, wanted, ""));
+        let (panel, name, symbol) = (panel.to_string(), name.to_string(), symbol.to_string());
+        let panel = panel.as_str();
+        let (index, target) = self.target_pane(message)?;
+        let shown = self.workspace(index).panes().iter().find_map(|(pane_id, pane)| {
+            pane.tabs().iter().position(|tab| shows_panel(&tab.state.content_state, panel)).map(|at| (*pane_id, at))
+        });
+        let focus = message.bool("focus").unwrap_or(true);
+        let (pane_id, created) = match shown {
+            Some((pane_id, at)) => {
+                if let Some(pane) = self.workspace_mut(index).pane_mut(pane_id) {
+                    pane.set_active_tab(at);
+                }
+                (pane_id, false)
+            }
+            None => {
+                let edge = match message.str("direction") {
+                    None => PaneDirection::Right,
+                    Some("auto") => self.best_fit(index, target),
+                    Some(_) => direction(message)?,
+                };
+                let title = message.str("title").filter(|t| !t.is_empty()).unwrap_or(&name);
+                let icon = message.str("icon").filter(|i| !i.is_empty()).unwrap_or(&symbol);
+                let icon = if icon.is_empty() { "puzzlepiece" } else { icon };
+                let ws = self.workspace_mut(index);
+                let folder = ws.folder_path.clone();
+                let new_id =
+                    ws.split_pane_toward(target, edge, false, None, false).ok_or_else(|| fail("pane not found"))?;
+                let content = ContentState::PluginView(PluginViewContentState::panel(panel, title, icon));
+                let tab = Tab::new(TabState::new(content, folder, title));
+                if let Some(pane) = ws.pane_mut(new_id) {
+                    *pane = Pane::with_tabs(new_id, vec![tab], 0);
+                }
+                (new_id, true)
+            }
+        };
+        if focus {
+            self.focus(index, pane_id);
+        }
+        let mut reply = ok_reply();
+        reply.insert("pane_id".into(), json!(pane_id.to_string()));
+        reply.insert("created".into(), json!(created));
+        Ok(reply)
+    }
 
     fn split_pane(&mut self, message: &Message) -> Reply {
         let (index, target) = self.target_pane(message)?;
@@ -1143,6 +1255,11 @@ fn pane_list(workspace: &Workspace, _with_frames: bool) -> Vec<Value> {
                 info.insert("title".into(), json!(tab.title()));
                 info.insert("type".into(), json!(tab.content_type().raw()));
                 info.insert("active".into(), json!(pane.active_tab_index() == Some(index)));
+                if let ContentState::PluginView(view) = &tab.state.content_state {
+                    if !view.panel.is_empty() {
+                        info.insert("panel".into(), json!(view.panel));
+                    }
+                }
                 if tab.content_type() == ContentType::Terminal {
                     info.insert("cwd".into(), json!(tab.working_directory()));
                     if !tab.state.foreground_process.is_empty() {
@@ -1192,6 +1309,29 @@ fn rect_value(rect: Rect) -> Value {
         "width": rect.width.round(),
         "height": rect.height.round(),
     })
+}
+
+/// The panel `wanted` names, by id or by name (any case), as (id, name, icon).
+fn resolve_panel<'a>(panels: &'a [(String, String, String)], wanted: &str) -> Option<(&'a str, &'a str, &'a str)> {
+    panels
+        .iter()
+        .find(|(id, name, _)| id == wanted || name.eq_ignore_ascii_case(wanted))
+        .map(|(id, name, icon)| (id.as_str(), name.as_str(), icon.as_str()))
+}
+
+/// `scope` of `save_layout`/`forget_layout`: true for "global", false
+/// for "workspace" (the default).
+fn layout_scope(message: &Message) -> Result<bool, Message> {
+    match message.str("scope") {
+        None | Some("workspace") => Ok(false),
+        Some("global") => Ok(true),
+        Some(other) => Err(fail(format!("scope must be workspace or global, not {other}"))),
+    }
+}
+
+/// Whether `state` is a panel tab showing `panel`.
+fn shows_panel(state: &ContentState, panel: &str) -> bool {
+    matches!(state, ContentState::PluginView(view) if view.panel == panel)
 }
 
 #[cfg(test)]

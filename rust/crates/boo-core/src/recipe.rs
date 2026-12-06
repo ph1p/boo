@@ -17,7 +17,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use crate::content::ContentType;
+use crate::content::{ContentState, ContentType, PluginViewContentState};
+use crate::pane::{Pane, Tab as PaneTab, TabState};
 use crate::path::{expanding_tilde, standardizing};
 use crate::workspace::Workspace;
 use crate::worktree::abbreviate;
@@ -54,6 +55,12 @@ pub struct Tab {
     pub env: Option<Vec<(String, String)>>,
     /// What the tab ran last when it was saved. Never run.
     pub last_command: Option<String>,
+    /// A sidebar panel shown as an island tab (its id, like `git-panel`);
+    /// such a tab runs no shell and ignores `command`, `cwd` and `env`.
+    pub panel: Option<String>,
+    /// The island tab's title and SF Symbol, kept from when it was saved.
+    pub title: Option<String>,
+    pub icon: Option<String>,
 }
 
 /// Why a recipe cannot be loaded, found or run.
@@ -216,7 +223,10 @@ impl Tab {
             }
         };
         let last_command = optional_string(map, "lastCommand", path)?;
-        Ok(Tab { command, cwd, env, last_command })
+        let panel = optional_string(map, "panel", path)?.filter(|panel| !panel.is_empty());
+        let title = optional_string(map, "title", path)?;
+        let icon = optional_string(map, "icon", path)?;
+        Ok(Tab { command, cwd, env, last_command, panel, title, icon })
     }
 }
 
@@ -229,12 +239,14 @@ pub struct PlanTab {
     /// Typed into the shell when it starts; nil when the tab has nothing to run.
     pub command: Option<String>,
     pub env: Vec<(String, String)>,
+    /// An island tab: panel id, title and icon. It has no launch.
+    pub panel: Option<(String, String, String)>,
 }
 
 impl PlanTab {
     /// Whether the tab starts with a launch (a command or environment).
     pub fn has_launch(&self) -> bool {
-        self.command.is_some() || !self.env.is_empty()
+        self.panel.is_none() && (self.command.is_some() || !self.env.is_empty())
     }
 }
 
@@ -253,7 +265,13 @@ impl Recipe {
     /// Resolves the folder and every tab's cwd. Fails when the folder is not
     /// a directory; nothing should open then.
     pub fn plan(&self, home: &str) -> Result<RecipePlan, RecipeError> {
-        let folder = expand(&self.folder, None, home);
+        self.plan_at(&self.folder, home)
+    }
+
+    /// `plan` in `folder` instead of the recipe's own: how a saved layout
+    /// shapes a new workspace.
+    pub fn plan_at(&self, folder: &str, home: &str) -> Result<RecipePlan, RecipeError> {
+        let folder = expand(folder, None, home);
         if !Path::new(&folder).is_dir() {
             return Err(RecipeError::MissingFolder(folder));
         }
@@ -283,6 +301,13 @@ fn build(
                     cwd: tab.cwd.as_deref().map(|cwd| expand(cwd, Some(folder), home)).unwrap_or_else(|| folder.into()),
                     command: tab.command.clone().filter(|command| !command.is_empty()),
                     env: tab.env.clone().unwrap_or_default(),
+                    panel: tab.panel.clone().map(|panel| {
+                        let title =
+                            tab.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| panel.clone());
+                        let icon =
+                            tab.icon.clone().filter(|icon| !icon.is_empty()).unwrap_or_else(|| "puzzlepiece".into());
+                        (panel, title, icon)
+                    }),
                 })
                 .collect();
             panes.insert(id, planned);
@@ -297,6 +322,37 @@ fn build(
             second: Box::new(build(b, folder, home, panes, first)),
             ratio: *ratio,
         },
+    }
+}
+
+impl RecipePlan {
+    /// The plan as a workspace, first pane focused. A terminal tab that
+    /// starts with a launch comes back with its tab and pane id, for the
+    /// caller to start.
+    pub fn workspace(&self) -> (Workspace, Vec<(Id, Id, PlanTab)>) {
+        let mut workspace = Workspace::restored(self.folder.clone(), Id::new(), self.tree.clone(), self.first_pane);
+        let mut launches = Vec::new();
+        for id in self.tree.leaf_ids() {
+            let mut pane = Pane::new(id);
+            for tab in self.panes.get(&id).map(Vec::as_slice).unwrap_or_default() {
+                match &tab.panel {
+                    Some((panel, title, icon)) => {
+                        let content = ContentState::PluginView(PluginViewContentState::panel(panel, title, icon));
+                        let at = pane.tabs().len() as isize;
+                        pane.insert_tab(PaneTab::new(TabState::new(content, tab.cwd.clone(), title.clone())), at);
+                    }
+                    None => {
+                        let index = pane.add_tab(&tab.cwd, None);
+                        if tab.has_launch() {
+                            launches.push((pane.tabs()[index].id, id, tab.clone()));
+                        }
+                    }
+                }
+            }
+            pane.set_active_tab(0);
+            workspace.restore_pane(pane);
+        }
+        (workspace, launches)
     }
 }
 
@@ -406,8 +462,8 @@ pub fn raw_folder(path: &str) -> Option<String> {
 // MARK: - Saving
 
 impl Recipe {
-    /// A recipe reproducing `ws`'s layout and terminal folders; other tab
-    /// kinds are skipped. Commands stay empty: `last_commands` (by tab id)
+    /// A recipe reproducing `ws`'s layout, terminal folders and island
+    /// tabs; other tab kinds are skipped. Commands stay empty: `last_commands` (by tab id)
     /// only fills `lastCommand`.
     pub fn from_workspace(
         ws: &Workspace,
@@ -422,11 +478,19 @@ impl Recipe {
                         .map(|pane| pane.tabs())
                         .unwrap_or_default()
                         .iter()
-                        .filter(|tab| tab.content_type() == ContentType::Terminal)
-                        .map(|tab| Tab {
-                            cwd: relative(tab.working_directory(), &ws.folder_path, home),
-                            last_command: last.get(&tab.id).filter(|command| !command.is_empty()).cloned(),
-                            ..Tab::default()
+                        .filter_map(|tab| match &tab.state.content_state {
+                            ContentState::PluginView(view) if !view.panel.is_empty() => Some(Tab {
+                                panel: Some(view.panel.clone()),
+                                title: Some(view.title.clone()).filter(|title| !title.is_empty()),
+                                icon: Some(view.icon_symbol.clone()).filter(|icon| !icon.is_empty()),
+                                ..Tab::default()
+                            }),
+                            _ if tab.content_type() == ContentType::Terminal => Some(Tab {
+                                cwd: relative(tab.working_directory(), &ws.folder_path, home),
+                                last_command: last.get(&tab.id).filter(|command| !command.is_empty()).cloned(),
+                                ..Tab::default()
+                            }),
+                            _ => None,
                         })
                         .collect(),
                 ),
@@ -472,7 +536,58 @@ impl Recipe {
     }
 }
 
+// MARK: - Saved layouts
+
+/// The stem of the default layout's file; a folder's file never has it,
+/// since folder stems start with `~` or `-`.
+const DEFAULT_LAYOUT: &str = "default";
+
+/// The layout file under `directory` (`~/.boo/layouts`) for `folder`, or
+/// the default layout's with None.
+pub fn layout_path(directory: &Path, folder: Option<&str>, home: &str) -> std::path::PathBuf {
+    let stem =
+        folder.map_or_else(|| DEFAULT_LAYOUT.to_string(), |folder| abbreviate(&expand(folder, None, home), Some(home)));
+    directory.join(file_name(&stem))
+}
+
+/// The layout a new workspace in `folder` opens with: the folder's own,
+/// else the default one. None when neither is saved and readable.
+pub fn saved_layout(directory: &Path, folder: &str, home: &str) -> Option<Recipe> {
+    [Some(folder), None].into_iter().find_map(|scope| load(&layout_path(directory, scope, home).to_string_lossy()).ok())
+}
+
+impl Recipe {
+    /// Saves `ws`'s layout for its folder, or as the default with
+    /// `global`. The default keeps no folders, so it fits any workspace.
+    pub fn save_layout(ws: &Workspace, global: bool, directory: &Path, home: &str) -> std::io::Result<String> {
+        let mut recipe = Recipe::from_workspace(ws, None, home, &HashMap::new());
+        if global {
+            recipe.folder = "~".into();
+            recipe.layout.clear_folders();
+        }
+        let path = layout_path(directory, (!global).then_some(ws.folder_path.as_str()), home);
+        let stem = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        recipe.save(&stem, directory)
+    }
+}
+
+/// Deletes the folder's saved layout, or the default one; true when there
+/// was one.
+pub fn forget_layout(directory: &Path, folder: Option<&str>, home: &str) -> bool {
+    std::fs::remove_file(layout_path(directory, folder, home)).is_ok()
+}
+
 impl Node {
+    fn clear_folders(&mut self) {
+        match self {
+            Node::Tabs(tabs) => tabs.iter_mut().for_each(|tab| tab.cwd = None),
+            Node::Split { a, b, .. } => {
+                a.clear_folders();
+                b.clear_folders();
+            }
+        }
+    }
+
     fn to_json(&self) -> Value {
         let mut map = Map::new();
         match self {
@@ -511,6 +626,11 @@ impl Tab {
         }
         if let Some(last) = &self.last_command {
             map.insert("lastCommand".into(), Value::String(last.clone()));
+        }
+        for (key, value) in [("panel", &self.panel), ("title", &self.title), ("icon", &self.icon)] {
+            if let Some(value) = value {
+                map.insert(key.into(), Value::String(value.clone()));
+            }
         }
         Value::Object(map)
     }
@@ -691,6 +811,47 @@ mod tests {
         assert_eq!(file_name(" "), "recipe.json");
         assert_eq!(relative("/h/x", "/h/x", "/h"), None);
         assert_eq!(relative("/h/y", "/h/x", "/h"), Some("~/y".into()));
+    }
+
+    #[test]
+    fn island_tabs_round_trip_into_a_workspace() {
+        use crate::workspace::SidebarWorkspaceState;
+        let dir = std::env::temp_dir().join(format!("boo-layout-{}", Id::new()));
+        let folder = dir.join("app");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.to_string_lossy().into_owned();
+        let mut ws = Workspace::new(folder.clone(), SidebarWorkspaceState::default());
+        let a = ws.active_pane_id();
+        let b = ws.split_pane(a, SplitDirection::Horizontal, None, false).unwrap();
+        let view = ContentState::PluginView(PluginViewContentState::panel("git-panel", "Git", "arrow.branch"));
+        let tab = PaneTab::new(TabState::new(view, folder.clone(), "Git"));
+        *ws.pane_mut(b).unwrap() = Pane::with_tabs(b, vec![tab], 0);
+
+        let layouts = dir.join("layouts");
+        assert!(saved_layout(&layouts, &folder, "/h").is_none(), "nothing saved yet");
+        Recipe::save_layout(&ws, true, &layouts, "/h").unwrap();
+        let default = saved_layout(&layouts, &folder, "/h").expect("the default applies");
+        Recipe::save_layout(&ws, false, &layouts, "/h").unwrap();
+        let own = saved_layout(&layouts, &folder, "/h").expect("the folder's own wins");
+        assert_eq!(own.layout, default.layout, "a folder-less default has no cwd to differ in");
+        assert!(layout_path(&layouts, Some(&folder), "/h").exists());
+
+        let (built, launches) = own.plan_at(&folder, "/h").unwrap().workspace();
+        assert!(launches.is_empty());
+        let panes: Vec<&Pane> = built.split_tree().leaf_ids().iter().filter_map(|id| built.pane(*id)).collect();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].tabs()[0].content_type(), ContentType::Terminal);
+        let ContentState::PluginView(island) = &panes[1].tabs()[0].state.content_state else { panic!("an island") };
+        assert_eq!(
+            (island.panel.as_str(), island.title.as_str(), island.icon_symbol.as_str()),
+            ("git-panel", "Git", "arrow.branch")
+        );
+
+        assert!(forget_layout(&layouts, Some(&folder), "/h"));
+        assert!(forget_layout(&layouts, None, "/h"));
+        assert!(!forget_layout(&layouts, None, "/h"), "already gone");
+        assert!(saved_layout(&layouts, &folder, "/h").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

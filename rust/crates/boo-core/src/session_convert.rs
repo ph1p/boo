@@ -41,8 +41,13 @@ pub fn to_tab_group(group: &SessionTabGroup) -> TabGroup {
 }
 
 /// Whether a content type's state is saved with the session.
-fn is_persistable(kind: ContentType) -> bool {
-    kind != ContentType::PluginView
+/// Plugin viewers live only for the session; a panel tab names its panel
+/// and so can come back.
+fn is_persistable(state: &ContentState) -> bool {
+    match state {
+        ContentState::PluginView(view) => !view.panel.is_empty(),
+        _ => true,
+    }
 }
 
 /// Needs a file to show anything: an empty player has nothing to play.
@@ -69,7 +74,7 @@ fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
             let state = &tab.state;
             let terminal = state.content_type == ContentType::Terminal;
             SessionTab {
-                content_state: is_persistable(state.content_type).then(|| state.content_state.to_value()),
+                content_state: is_persistable(&state.content_state).then(|| state.content_state.to_value()),
                 expanded_plugin_ids: Some(state.expanded_plugin_ids.iter().cloned().collect()),
                 user_collapsed_section_ids: Some(state.user_collapsed_section_ids.iter().cloned().collect()),
                 sidebar_section_heights: Some(state.sidebar_section_heights.clone()),
@@ -333,7 +338,7 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
             .content_state
             .as_ref()
             .and_then(|value| ContentState::from_value(value).ok())
-            .filter(|state| is_persistable(state.content_type()) && is_restorable(state, options.exists))
+            .filter(|state| is_persistable(state) && is_restorable(state, options.exists))
             .unwrap_or_else(|| {
                 ContentState::Terminal(TerminalContentState {
                     working_directory: folder.to_string(),

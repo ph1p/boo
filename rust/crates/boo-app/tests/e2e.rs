@@ -397,6 +397,29 @@ fn read_only_never_writes_and_save_round_trips() {
 // MARK: Agents
 
 /// The active tab of a fixture pane.
+#[test]
+fn open_panel_splits_once_then_focuses_the_island() {
+    let app = App::fixture();
+    let opened = app.control("open_panel", json!({"panel": "git", "title": "Git", "direction": "down"}));
+    assert_eq!(opened.bool("created"), Some(true));
+    let pane = opened.str("pane_id").unwrap().to_string();
+    let layout = app.control("get_layout", json!({}));
+    assert_eq!(layout.str("active_pane"), Some(pane.as_str()));
+    let entry = layout.objects("panes").unwrap().into_iter().find(|p| p.str("id") == Some(pane.as_str())).unwrap();
+    let tabs = entry.objects("tabs").unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].str("panel"), Some("git"));
+    assert_eq!(tabs[0].str("title"), Some("Git"));
+    assert_eq!(tabs[0].str("type"), Some("pluginView"));
+
+    app.control("focus_pane", json!({"pane_id": FIXTURE_PANE_A}));
+    let again = app.control("open_panel", json!({"panel": "git"}));
+    assert_eq!(again.bool("created"), Some(false));
+    assert_eq!(again.str("pane_id"), Some(pane.as_str()));
+    assert_eq!(app.control("get_layout", json!({})).str("active_pane"), Some(pane.as_str()));
+    assert!(!ok(&app.control("open_panel", json!({}))));
+}
+
 fn active_tab(app: &App, pane: &str) -> String {
     let layout = app.control("get_layout", json!({}));
     let panes = layout.objects("panes").unwrap();
@@ -939,4 +962,32 @@ fn layout_tabs_carry_their_agent() {
 
 fn entry_handle(tabs: &[Value], tab: &str) -> Value {
     tabs.iter().find(|entry| entry["id"] == tab).unwrap()["handle"].clone()
+}
+
+#[test]
+fn saved_layouts_shape_new_workspaces() {
+    let app = App::fixture();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(false));
+    assert_eq!(app.control("open_panel", json!({"panel": "git", "title": "Git"})).bool("created"), Some(true));
+    let saved = app.control("save_layout", json!({"scope": "global"}));
+    assert!(saved.str("path").is_some_and(|path| path.ends_with("layouts/default.json")), "{saved:?}");
+    assert!(!ok(&app.control("save_layout", json!({"scope": "everywhere"}))));
+
+    assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(true));
+    let panels: Vec<String> = app
+        .control("get_layout", json!({}))
+        .objects("panes")
+        .unwrap()
+        .into_iter()
+        .flat_map(|pane| pane.objects("tabs").unwrap_or_default())
+        .filter_map(|tab| tab.str("panel").map(str::to_string))
+        .collect();
+    assert_eq!(panels, ["git"], "the island comes back in the new workspace");
+    let skipped = app.control("new_workspace", json!({"path": folder, "layout": false}));
+    assert_eq!(skipped.bool("layout"), Some(false));
+
+    assert_eq!(app.control("forget_layout", json!({"scope": "global"})).bool("forgot"), Some(true));
+    assert_eq!(app.control("forget_layout", json!({"scope": "global"})).bool("forgot"), Some(false));
+    assert_eq!(app.control("new_workspace", json!({"path": folder})).bool("layout"), Some(false));
 }

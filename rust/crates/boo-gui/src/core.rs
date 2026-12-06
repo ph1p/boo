@@ -514,6 +514,12 @@ impl GuiCore {
         })
     }
 
+    /// Publishes the sidebar panels as (id, name, icon symbol), so
+    /// `open_panel` from an agent can name one.
+    pub fn set_panels(&self, panels: Vec<(String, String, String)>) {
+        self.handler.update(|state, _, _| state.panels = panels);
+    }
+
     /// Runs a control command as the socket would: same checks, same events.
     pub fn control(&self, cmd: &str, args: Value) -> Message {
         let message = match args {

@@ -95,6 +95,9 @@ pub struct AppState {
     /// The quick terminal and the detached panes: read from the session on
     /// load, kept current by the frontend that draws them, written on save.
     pub side_windows: SideWindows,
+    /// The sidebar panels a frontend offers as (id, name, icon symbol), for
+    /// `open_panel` to resolve a name; empty without one (any id goes).
+    pub panels: Vec<(String, String, String)>,
     /// Recently closed tabs, panes and workspaces: read from the session on
     /// load, without the expired ones, and written on save.
     pub closed: ClosedItems,
@@ -136,6 +139,7 @@ impl AppState {
             problems: Vec::new(),
             status: StatusRegistry::new(),
             side_windows: SideWindows::default(),
+            panels: Vec::new(),
             session_file,
             writable: false,
             commands: HashMap::new(),

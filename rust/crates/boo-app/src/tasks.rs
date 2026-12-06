@@ -18,7 +18,6 @@ use crate::state::AppState;
 use boo_core::agents::kind::{with_task_setup, ShellSyntax};
 use boo_core::agents::{AgentCrew, AgentKind};
 use boo_core::orchestrator_events::wait_arguments;
-use boo_core::pane::Pane;
 use boo_core::path::{expanding_tilde, last_path_component};
 use boo_core::recipe::{self, PlanTab};
 use boo_core::review;
@@ -459,20 +458,12 @@ impl Tasks<'_> {
         let fallback = Path::new(&path).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
         let loaded = recipe::load(&path).map_err(|error| fail(error.message(Some(&home))))?;
         let plan = loaded.plan(&home).map_err(|error| fail(error.message(Some(&home))))?;
-        let mut workspace = Workspace::restored(plan.folder.clone(), Id::new(), plan.tree.clone(), plan.first_pane);
-        let mut launches = Vec::new();
+        let (mut workspace, planned) = plan.workspace();
         let syntax = self.frontend.shell_syntax();
-        for id in plan.tree.leaf_ids() {
-            let mut pane = Pane::new(id);
-            for tab in plan.panes.get(&id).map(Vec::as_slice).unwrap_or_default() {
-                let index = pane.add_tab(&tab.cwd, None);
-                if let Some(command) = recipe_launch(tab, syntax) {
-                    launches.push((pane.tabs()[index].id, id, tab.cwd.clone(), command));
-                }
-            }
-            pane.set_active_tab(0);
-            workspace.restore_pane(pane);
-        }
+        let launches: Vec<_> = planned
+            .into_iter()
+            .filter_map(|(tab, pane, planned)| Some((tab, pane, planned.cwd.clone(), recipe_launch(&planned, syntax)?)))
+            .collect();
         workspace.custom_name = Some(loaded.name.filter(|name| !name.is_empty()).unwrap_or(fallback));
         let id = workspace.id;
         let name = workspace.display_name();
@@ -825,7 +816,7 @@ fn split_helper_pane(workspace: &mut Workspace, anchor: Id, cwd: &str) -> Option
 }
 
 /// What a recipe tab types into its shell: the environment, then the command.
-fn recipe_launch(tab: &PlanTab, syntax: ShellSyntax) -> Option<String> {
+pub(crate) fn recipe_launch(tab: &PlanTab, syntax: ShellSyntax) -> Option<String> {
     if !tab.has_launch() {
         return None;
     }
@@ -993,15 +984,19 @@ mod tests {
 
     #[test]
     fn recipe_launch_exports_env_before_the_command() {
-        let tab =
-            PlanTab { cwd: "/x".into(), command: Some("npm run dev".into()), env: vec![("A".into(), "it's".into())] };
+        let tab = PlanTab {
+            cwd: "/x".into(),
+            command: Some("npm run dev".into()),
+            env: vec![("A".into(), "it's".into())],
+            panel: None,
+        };
         let posix = ShellSyntax::Posix;
         assert_eq!(recipe_launch(&tab, posix).as_deref(), Some("export A='it'\\''s'; npm run dev"));
         assert_eq!(recipe_launch(&tab, ShellSyntax::PowerShell).as_deref(), Some("$env:A='it''s'; npm run dev"));
         assert_eq!(recipe_launch(&tab, ShellSyntax::Cmd).as_deref(), Some("set \"A=it's\" & npm run dev"));
-        let plain = PlanTab { cwd: "/x".into(), command: None, env: Vec::new() };
+        let plain = PlanTab { cwd: "/x".into(), command: None, env: Vec::new(), panel: None };
         assert_eq!(recipe_launch(&plain, posix), None);
-        let env_only = PlanTab { cwd: "/x".into(), command: None, env: vec![("B".into(), "1".into())] };
+        let env_only = PlanTab { cwd: "/x".into(), command: None, env: vec![("B".into(), "1".into())], panel: None };
         assert_eq!(recipe_launch(&env_only, posix).as_deref(), Some("export B='1'"));
     }
 

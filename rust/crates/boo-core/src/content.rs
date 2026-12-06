@@ -229,19 +229,31 @@ pub struct MarkdownPreviewContentState {
     pub shows_source: bool,
 }
 
-/// A plugin-owned view: only its icon is saved.
+/// A plugin-owned view. A plain viewer keeps only its icon; a panel tab
+/// (a sidebar panel shown in a pane, an "island") also keeps its panel id
+/// and title, so it comes back after a restart.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginViewContentState {
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     #[serde(default = "default_icon_symbol")]
     pub icon_symbol: String,
+    /// The sidebar panel this tab shows; empty for a plugin viewer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub panel: String,
+}
+
+impl PluginViewContentState {
+    /// A tab that shows the sidebar panel `panel`.
+    pub fn panel(panel: &str, title: &str, icon_symbol: &str) -> Self {
+        Self { title: title.to_string(), icon_symbol: icon_symbol.to_string(), panel: panel.to_string() }
+    }
 }
 
 impl Default for PluginViewContentState {
     fn default() -> Self {
-        Self { title: String::new(), icon_symbol: default_icon_symbol() }
+        Self { title: String::new(), icon_symbol: default_icon_symbol(), panel: String::new() }
     }
 }
 

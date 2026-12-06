@@ -712,3 +712,21 @@ fn shortcuts_rejects_unknown_options_and_reports_refusals() {
     assert_eq!(output.status, 1);
     assert!(output.text.contains("unknown control command"));
 }
+
+#[test]
+fn panel_opens_an_island_beside_the_pane() {
+    let (output, sent) =
+        run_reply(&["panel", "git", "--direction", "down"], json!({"ok": true, "pane_id": "p2", "created": true}));
+    assert_eq!(output, Output::new("opened git in pane p2", 0));
+    let message = first(&sent);
+    assert_eq!(message.str("cmd"), Some("open_panel"));
+    assert_eq!(message.str("panel"), Some("git"));
+    assert_eq!(message.str("direction"), Some("down"));
+    assert_eq!(message.bool("focus"), Some(false));
+    assert_eq!(message.str("pane_id"), Some(PANE));
+
+    let (again, _) = run_reply(&["panel", "git", "--focus"], json!({"ok": true, "pane_id": "p2", "created": false}));
+    assert_eq!(again.text, "focused git in pane p2");
+    assert_eq!(run(&["panel"]).0.status, 2);
+    assert_eq!(run(&["panel", "git", "--bogus"]).0.status, 2);
+}

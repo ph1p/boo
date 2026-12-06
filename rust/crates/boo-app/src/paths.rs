@@ -81,6 +81,12 @@ impl BooPaths {
         self.config_dir().join("recipes")
     }
 
+    /// `~/.boo/layouts/`: the layouts new workspaces open with, one per
+    /// folder plus `default.json` (`recipe::saved_layout`).
+    pub fn layouts_dir(&self) -> PathBuf {
+        self.config_dir().join("layouts")
+    }
+
     /// `~/.boo/recordings/`: session recordings (`*.cast`) unless the
     /// `recordingsFolder` setting names another folder.
     pub fn recordings_dir(&self) -> PathBuf {

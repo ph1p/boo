@@ -1,5 +1,5 @@
 //! The sidebar's panel strip: drag a panel icon to reorder the strip, and
-//! right-click one to hide its plugin.
+//! right-click one to open it as an island or hide its plugin.
 //!
 //! The order is the `sidebarPluginOrder` setting and hiding writes the same
 //! `disabledPluginIDs` the Settings plugins page does; turning a plugin back
@@ -11,6 +11,15 @@ use eframe::egui::{self, Color32, Rect, Stroke};
 
 use super::drag::{paint_ghost, DragController, Step};
 use crate::core::GuiCore;
+
+/// What the strip menu of one panel picked, by plugin id.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StripChoice {
+    /// Show the panel as a tab of its own in a new split (an "island").
+    Island(String),
+    /// Turn the panel's plugin off.
+    Hide(String),
+}
 
 /// The drag of one strip icon, by plugin id.
 pub fn drag() -> DragController<String> {
@@ -67,14 +76,21 @@ pub fn context_menu(ctx: &egui::Context, response: &egui::Response, id: &str, na
         return;
     }
     let mut menu = ActionMenu::new();
-    menu.add(MenuItem::new("", format!("Hide {name}")).icon(Icon::EyeOff), id.to_string());
+    menu.add(MenuItem::new("", "Open as Island").icon(Icon::Columns2), StripChoice::Island(id.to_string()));
+    menu.add(MenuItem::new("", format!("Hide {name}")).icon(Icon::EyeOff), StripChoice::Hide(id.to_string()));
     menu.show(ctx, menu_owner());
 }
 
 /// Hides the plugin chosen in the menu. Call every frame.
-pub fn take_hide(ctx: &egui::Context, core: &GuiCore) {
-    if let Some(id) = ActionMenu::<String>::take(ctx, menu_owner()) {
-        core.write_settings(|s| s.set_plugin_enabled(&id, false));
+/// Applies a hide picked in the strip menu; an island pick is returned for
+/// the host, which knows the panel's name and icon.
+pub fn take_choice(ctx: &egui::Context, core: &GuiCore) -> Option<String> {
+    match ActionMenu::<StripChoice>::take(ctx, menu_owner())? {
+        StripChoice::Hide(id) => {
+            core.write_settings(|s| s.set_plugin_enabled(&id, false));
+            None
+        }
+        StripChoice::Island(id) => Some(id),
     }
 }
 

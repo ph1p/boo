@@ -766,3 +766,16 @@ fn dock_falls_back_beside_the_focused_pane_when_the_sibling_is_gone() {
     assert!(restored.split_tree().contains(a));
     assert_eq!(restored.active_pane_id(), b);
 }
+
+#[test]
+fn panel_tabs_come_back() {
+    let mut ws = workspace("/tmp");
+    let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
+    let panel = pane.add_tab_of(ContentType::PluginView, "/tmp", Some("Git"));
+    let state = PluginViewContentState::panel("git", "Git", "branch");
+    pane.update_content_state(panel, ContentState::PluginView(state.clone()), |_| None);
+    let (_, restored) = round_trip(&mut [ws], Some(0));
+    let tab = &active_pane(&restored.workspaces[0]).tabs()[panel];
+    assert_eq!(tab.state.content_state, ContentState::PluginView(state));
+    assert_eq!(tab.title(), "Git");
+}

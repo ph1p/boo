@@ -281,6 +281,15 @@ pub enum Action {
     SelectTab(u8),
     /// Save the workspace layout as a recipe.
     SaveAsRecipe,
+    /// New workspaces in this folder (or, `global`, in any folder without
+    /// its own) open with this layout, islands included.
+    SaveLayout {
+        global: bool,
+    },
+    /// Drop the layout `SaveLayout` saved: new workspaces open plain.
+    ForgetLayout {
+        global: bool,
+    },
     /// Show or hide the agents' orchestrator window.
     ToggleOrchestrator,
     /// Bookmark the focused terminal's folder, or remove its bookmark.

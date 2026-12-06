@@ -120,6 +120,8 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::FocusHistory { .. }
         | Action::SelectTab(_)
         | Action::SaveAsRecipe
+        | Action::SaveLayout { .. }
+        | Action::ForgetLayout { .. }
         | Action::ToggleOrchestrator
         | Action::BookmarkFolder
         | Action::JumpToBookmark(_) => KeyRoute::Swallow,

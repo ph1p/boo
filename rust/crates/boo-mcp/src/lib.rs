@@ -164,6 +164,17 @@ impl Server {
                 }
                 Ok(pretty(&Value::Object(out)))
             }
+            "open_panel" => {
+                let mut message = cmd("open_panel");
+                message.insert("panel".into(), args.str("panel").unwrap_or("").into());
+                message.insert("direction".into(), args.str("direction").unwrap_or("right").into());
+                message.insert("focus".into(), args.bool("focus").unwrap_or(false).into());
+                let reply = self.boo(message, pane_or_own(), send)?;
+                let mut out = Message::new();
+                out.insert("pane_id".into(), reply.get("pane_id").cloned().unwrap_or(Value::Null));
+                out.insert("created".into(), reply.get("created").cloned().unwrap_or(Value::Null));
+                Ok(pretty(&Value::Object(out)))
+            }
             "read_pane" => {
                 let lines = args.int("lines").unwrap_or(100);
                 if let Some(tab) = args.str("tab_id").filter(|tab| !tab.is_empty()) {

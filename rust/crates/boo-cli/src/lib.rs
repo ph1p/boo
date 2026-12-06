@@ -69,6 +69,10 @@ pub fn usage() -> String {
   status <state> [message]     Report this tab's state: working, blocked, done, error
   tmux mode [always|ask|never] Print or set what a plain `tmux` in a Boo shell does
   shortcuts [--json]           Keyboard shortcuts of the running Boo (menu, command, keys)
+  panel <name> [--direction D] [--focus]
+                               Show a sidebar panel (Git, Agents, ...) as an island: a
+                               tab of its own in a split beside this pane. D: right
+                               (default), down, left, up or auto
   recipe list|path             Saved workspace layouts (recipes) and where they live
   recipe export <name> [file]  Print a recipe or write it to a file, to share it
   recipe import <file|url> [--name N] [--force]
@@ -388,6 +392,30 @@ pub fn run(
                 };
                 let reply = request(boo_ipc::msg! {"cmd" => "list_shortcuts"}, false)?;
                 Output::new(shortcuts_text(&reply, json), 0)
+            }
+            "panel" => {
+                let usage_line = "usage: boo panel <name> [--direction right|down|left|up|auto] [--focus]";
+                let mut message = boo_ipc::msg! {"cmd" => "open_panel", "focus" => false};
+                let mut name = None;
+                while !rest.is_empty() {
+                    let arg = rest.remove(0);
+                    match arg.as_str() {
+                        "--focus" => {
+                            message.insert("focus".into(), json!(true));
+                        }
+                        "--direction" if !rest.is_empty() => {
+                            message.insert("direction".into(), json!(rest.remove(0)));
+                        }
+                        flag if flag.starts_with("--") => return Ok(Output::new(usage_line, 2)),
+                        _ if name.is_none() => name = Some(arg),
+                        _ => return Ok(Output::new(usage_line, 2)),
+                    }
+                }
+                let Some(name) = name else { return Ok(Output::new(usage_line, 2)) };
+                message.insert("panel".into(), json!(name));
+                let reply = request(message, true)?;
+                let verb = if reply.bool("created") == Some(true) { "opened" } else { "focused" };
+                Output::new(format!("{verb} {name} in pane {}", reply.str("pane_id").unwrap_or_default()), 0)
             }
             "recipe" => recipes::run(&rest, env),
             "help" | "-h" | "--help" => Output::new(usage(), 0),

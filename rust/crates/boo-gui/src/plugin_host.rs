@@ -334,6 +334,8 @@ pub struct PluginHost {
     plugin_commands: usize,
     /// The app commands in `commands` follow `disabled`: out of date until set.
     app_commands_stale: bool,
+    /// The panels with an "Open … as Island" command in `commands`.
+    island_panels: Vec<(String, String, String)>,
     /// The theme `theme` was cloned from.
     applied: Option<std::sync::Arc<crate::visuals::Applied>>,
     /// The plugin status items drawn last frame, for the settings lists.
@@ -350,6 +352,9 @@ pub struct PluginHost {
 
 /// Runs `$body` with a [`Frame`] over the host's state; the registry stays
 /// borrowable beside it.
+/// The id prefix of the "Open … as Island" command of each panel.
+const ISLAND_COMMAND: &str = "boo.island.";
+
 macro_rules! with_frame {
     ($self:ident, $core:expr, $ctx:expr, |$registry:ident, $frame:ident| $body:expr) => {{
         let mut host = GuiHost {
@@ -386,6 +391,7 @@ impl PluginHost {
             commands: Vec::new(),
             plugin_commands: 0,
             app_commands_stale: true,
+            island_panels: Vec::new(),
             applied: None,
             status: Vec::new(),
             tabs: HashSet::new(),
@@ -481,7 +487,12 @@ impl PluginHost {
         // each frame; the app commands (the long part) only when `disabled`
         // changed, and the list is replaced only when something differs.
         let plugin_commands = self.registry.commands();
-        if self.app_commands_stale || self.commands[..self.plugin_commands] != plugin_commands[..] {
+        let panels: Vec<(String, String, String)> =
+            self.panels().into_iter().map(|m| (m.id.to_string(), m.name.to_string(), m.icon.to_string())).collect();
+        if self.app_commands_stale
+            || self.commands[..self.plugin_commands] != plugin_commands[..]
+            || panels != self.island_panels
+        {
             let disabled = &self.disabled;
             self.plugin_commands = plugin_commands.len();
             self.commands = plugin_commands;
@@ -489,6 +500,15 @@ impl PluginHost {
                 let off = crate::app_commands::action(&command.id).is_some_and(|action| disabled.contains(&action));
                 command.clone().enabled(!off)
             }));
+            self.commands.extend(
+                panels.iter().map(|(id, name, _)| {
+                    Command::new(format!("{ISLAND_COMMAND}{id}"), format!("Open {name} as Island"))
+                }),
+            );
+            if panels != self.island_panels {
+                core.set_panels(panels.clone());
+            }
+            self.island_panels = panels;
             self.app_commands_stale = false;
         }
 
@@ -559,6 +579,10 @@ impl PluginHost {
     pub fn run_command(&mut self, id: &str, core: &GuiCore, ctx: &egui::Context) -> (bool, bool) {
         if crate::rule_effects::run_command(id, core) {
             return (true, false);
+        }
+        if let Some(panel) = id.strip_prefix(ISLAND_COMMAND) {
+            self.open_island(core, panel);
+            return (true, std::mem::take(&mut self.requests.refresh));
         }
         if let Some(action) = crate::app_commands::action(id) {
             self.requests.app_actions.push(action);
@@ -690,7 +714,9 @@ impl PluginHost {
                 paint_icon(p, r.center(), *icon, IconSize::STANDARD, self.theme.foreground);
             }
         });
-        crate::chrome::sidebar_strip::take_hide(&ctx, core);
+        if let Some(id) = crate::chrome::sidebar_strip::take_choice(&ctx, core) {
+            self.open_island(core, &id);
+        }
         // The tabs without a cell, in a native menu behind "…".
         let more = egui::Id::unique("boo.sidebar.more");
         if layout.overflow {
@@ -719,25 +745,36 @@ impl PluginHost {
         if let Some((id, _, _)) = builtin.iter().find(|(id, _, _)| *id == selected) {
             return SidebarOutcome { builtin: Some((id, body)), refresh: false };
         }
+        let refresh = self.draw_panel(ui, body, core, &selected, "");
+        SidebarOutcome { builtin: None, refresh }
+    }
+
+    /// Draws the plugin panel `panel` in `body`: its pinned header, then its
+    /// body scrolling under it. The sidebar and panel tabs ("islands") share
+    /// it; `salt` keeps two copies of one panel apart (empty for the sidebar).
+    /// True when the panel asked for a refresh.
+    pub fn draw_panel(&mut self, ui: &mut egui::Ui, body: egui::Rect, core: &GuiCore, panel: &str, salt: &str) -> bool {
+        let ctx = ui.ctx().clone();
+        let panel = panel.to_string();
         // The header sits a small step below the card edge, so its title does
         // not crowd the top.
         let inner =
             egui::Rect::from_min_max(body.min + vec2(Space::MD, Space::SM), body.max - vec2(Space::MD, Space::SM));
         let clip = body.intersect(ui.clip_rect());
         // The pinned top (header, toolbars) stays; the body scrolls under it.
-        let mut head = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("panel-head", &selected)));
+        let mut head = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("panel-head", &panel, salt)));
         head.set_clip_rect(clip);
-        with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar_header(&selected, &mut head, &mut frame));
+        with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar_header(&panel, &mut head, &mut frame));
         let drawn = head.min_rect();
         let top = if drawn.is_positive() { drawn.bottom().min(inner.bottom()) } else { inner.top() };
         let scroll_rect = egui::Rect::from_min_max(pos2(inner.left(), top), inner.max);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect).id_salt(("panel", &selected)));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect).id_salt(("panel", &panel, salt)));
         child.set_clip_rect(egui::Rect::from_min_max(pos2(clip.left(), top), clip.max).intersect(clip));
         let scrolled = egui::ScrollArea::vertical()
-            .id_salt(("panel-scroll", &selected))
+            .id_salt(("panel-scroll", &panel, salt))
             .auto_shrink([false, false])
             .show(&mut child, |ui| {
-                with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar(&selected, ui, &mut frame));
+                with_frame!(self, core, &ctx, |registry, frame| registry.show_sidebar(&panel, ui, &mut frame));
             })
             .state
             .clamped_offset()
@@ -745,10 +782,26 @@ impl PluginHost {
             > 0.0;
         // A hairline under the pinned top once content slides under it.
         if scrolled && drawn.is_positive() {
-            painter.hline(body.x_range(), top - 0.5, Stroke::new(1.0, self.theme.border));
+            ui.painter().hline(body.x_range(), top - 0.5, Stroke::new(1.0, self.theme.border));
         }
         self.run_requests(core, &ctx);
-        SidebarOutcome { builtin: None, refresh: std::mem::take(&mut self.requests.refresh) }
+        std::mem::take(&mut self.requests.refresh)
+    }
+
+    /// Shows the panel `id` as a tab of its own in a new split beside the
+    /// focused pane (or focuses the one that already shows it).
+    pub fn open_island(&mut self, core: &GuiCore, id: &str) {
+        let (title, icon) = self.panel_info(id).unwrap_or_else(|| (id.to_string(), String::new()));
+        core.control(
+            "open_panel",
+            serde_json::json!({ "panel": id, "title": title, "icon": icon, "direction": "auto" }),
+        );
+        self.requests.refresh = true;
+    }
+
+    /// The panel `id` as (name, icon symbol), when a plugin provides it.
+    pub fn panel_info(&self, id: &str) -> Option<(String, String)> {
+        self.panels().into_iter().find(|m| m.id == id).map(|m| (m.name.to_string(), m.icon.to_string()))
     }
 
     /// Remembers the items on the bar, for [`Host::status_items`].

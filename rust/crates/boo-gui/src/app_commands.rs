@@ -305,6 +305,10 @@ const UNBOUND: &[(&str, &str, &str, Action)] = &[
     ("app.next_window", "Next Window", "Window", Action::CycleWindows { back: false }),
     ("app.previous_window", "Previous Window", "Window", Action::CycleWindows { back: true }),
     ("app.save_as_recipe", "Save Workspace as Recipe", "Workspace", Action::SaveAsRecipe),
+    ("app.save_layout", "Save Layout for This Folder", "Workspace", Action::SaveLayout { global: false }),
+    ("app.save_default_layout", "Save Layout as Default", "Workspace", Action::SaveLayout { global: true }),
+    ("app.forget_layout", "Forget Layout for This Folder", "Workspace", Action::ForgetLayout { global: false }),
+    ("app.forget_default_layout", "Forget Default Layout", "Workspace", Action::ForgetLayout { global: true }),
     ("app.secure_keyboard_entry", "Secure Keyboard Entry", "Boo", Action::ToggleSecureKeyboardEntry),
 ];
 

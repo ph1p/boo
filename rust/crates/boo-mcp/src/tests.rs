@@ -86,6 +86,7 @@ fn initialize_and_tool_list() {
         [
             "get_layout",
             "split_pane",
+            "open_panel",
             "read_pane",
             "send_text",
             "close_pane",
@@ -463,4 +464,20 @@ fn parse_error_and_blank_lines() {
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].object("error").unwrap().int("code"), Some(-32700));
     assert_eq!(all[0].get("id"), Some(&Value::Null));
+}
+
+#[test]
+fn open_panel_opens_beside_own_pane_unfocused() {
+    let mut h = Harness::new(|_| {
+        Ok(msg! {"ok" => true, "pane_id" => "44444444-4444-4444-4444-444444444444", "created" => true})
+    });
+    let result = h.call("open_panel", json!({"panel": "Git"}));
+    assert!(result.get("isError").is_none());
+    assert!(text(&result).contains("44444444-4444-4444-4444-444444444444"));
+    let message = &h.sent[0];
+    assert_eq!(message.str("cmd"), Some("open_panel"));
+    assert_eq!(message.str("panel"), Some("Git"));
+    assert_eq!(message.str("pane_id"), Some(OWN));
+    assert_eq!(message.str("direction"), Some("right"));
+    assert_eq!(message.bool("focus"), Some(false));
 }

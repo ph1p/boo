@@ -13,6 +13,7 @@ use boo_core::closed::{ClosedItem, ClosedKind};
 use boo_core::focus_history::FocusHistory;
 use boo_core::recipe::{self, Recipe};
 use boo_core::Id;
+use boo_ipc::MessageExt;
 use boo_plugin::style::{Radius, Size, Space, Type};
 use eframe::egui::{self, Align2, Event, Key, Painter, Stroke, StrokeKind};
 use serde_json::json;
@@ -297,6 +298,26 @@ impl Nav {
                 plugins.toast(&text);
                 return false;
             }
+            Action::SaveLayout { global } => {
+                let reply = core.control("save_layout", json!({ "scope": layout_scope(global) }));
+                let text = match reply.str("path") {
+                    Some(_) if global => "New workspaces open with this layout".to_string(),
+                    Some(_) => "New workspaces in this folder open with this layout".to_string(),
+                    None => format!("Could not save the layout: {}", reply.str("error").unwrap_or_default()),
+                };
+                plugins.toast(&text);
+                return false;
+            }
+            Action::ForgetLayout { global } => {
+                let reply = core.control("forget_layout", json!({ "scope": layout_scope(global) }));
+                let text = match (reply.bool("forgot"), global) {
+                    (Some(true), true) => "Forgot the default layout",
+                    (Some(true), false) => "Forgot this folder's layout",
+                    _ => "There was no saved layout to forget",
+                };
+                plugins.toast(text);
+                return false;
+            }
             Action::ToggleOrchestrator => {
                 if plugins.is_window_open(ORCHESTRATOR) {
                     plugins.close_window(ORCHESTRATOR);
@@ -365,6 +386,15 @@ impl Nav {
             top.rect_filled(tile, Radius::corners(Radius::ISLAND), fill);
             top.text(tile.center(), Align2::CENTER_CENTER, label, Type::Display.font(), tokens.on_accent);
         }
+    }
+}
+
+/// The `scope` `save_layout` and `forget_layout` take.
+fn layout_scope(global: bool) -> &'static str {
+    if global {
+        "global"
+    } else {
+        "workspace"
     }
 }
 
