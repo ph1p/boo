@@ -332,7 +332,7 @@ impl WorkspaceBar {
         let groups = cx.core.read_settings(|settings| settings.workspace_groups());
         let by_member = group_list::group_id_by_member(&groups);
         let index_of: HashMap<&str, usize> = groups.iter().enumerate().map(|(i, g)| (g.id.as_str(), i)).collect();
-        let chip_font = Type::Body.font();
+        let chip_font = Type::Control.font();
         let badge_font = Type::CaptionStrong.font();
         let mut names = Vec::new();
         let items: Vec<strip::Item> = model
@@ -498,7 +498,7 @@ impl WorkspaceBar {
                 }
                 text_right = badge.left() - m::CHIP_GAP;
             }
-            let font = Type::Body.font();
+            let font = Type::Control.font();
             let name = drawable(ui.ctx(), &font, &group.name).into_owned();
             frame
                 .painter

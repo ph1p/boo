@@ -122,11 +122,36 @@ pub enum HeadClick {
 
 /// A group head's `response` read as a toggle or a rename. A click toggles
 /// at once, so the group never waits out the double-click window; the
-/// second click of a double-click undoes that toggle and starts a rename.
+/// second click of a double-click undoes that toggle and starts a rename,
+/// but only when its first click toggled this same head. A quick click on a
+/// head that moved under the pointer, or a second click after a press that
+/// toggled nothing, stays a toggle.
 pub fn head_click(response: &egui::Response) -> HeadClick {
-    if response.double_clicked() {
+    let ctx = &response.ctx;
+    let key = egui::Id::unique("boo.inline_rename.head_click");
+    let now = ctx.input(|i| i.time);
+    let previous = ctx.data(|data| data.get_temp::<(egui::Id, f64)>(key));
+    let click = read_click(response.clicked(), response.double_clicked(), previous, response.id, now);
+    match click {
+        HeadClick::Toggle => {
+            ctx.data_mut(|data| {
+                data.insert_temp(key, (response.id, now));
+            });
+        }
+        HeadClick::Rename => ctx.data_mut(|data| data.remove::<(egui::Id, f64)>(key)),
+        HeadClick::None => {}
+    }
+    click
+}
+
+/// How long after a toggle a second click on the same head still renames.
+const SECOND_CLICK: f64 = 0.5;
+
+fn read_click(clicked: bool, double: bool, previous: Option<(egui::Id, f64)>, id: egui::Id, now: f64) -> HeadClick {
+    let paired = previous.is_some_and(|(at, time)| at == id && now - time <= SECOND_CLICK);
+    if double && paired {
         HeadClick::Rename
-    } else if response.clicked() {
+    } else if clicked || double {
         HeadClick::Toggle
     } else {
         HeadClick::None
@@ -163,5 +188,19 @@ mod tests {
         let target = Target::Group("g".into());
         assert!(matches!(outcome(false, true, &target, "Group", "   "), Outcome::Cancel));
         assert!(matches!(outcome(false, true, &target, "Group", "Group "), Outcome::Cancel));
+    }
+
+    #[test]
+    fn a_double_click_renames_only_after_a_toggle_of_the_same_head() {
+        let a = egui::Id::unique("a");
+        let b = egui::Id::unique("b");
+        assert_eq!(read_click(true, false, None, a, 1.0), HeadClick::Toggle);
+        assert_eq!(read_click(true, true, Some((a, 0.8)), a, 1.0), HeadClick::Rename);
+        // The head moved under the pointer: the second click toggles it.
+        assert_eq!(read_click(true, true, Some((b, 0.8)), a, 1.0), HeadClick::Toggle);
+        // No first click on record (it was a drag, or long ago).
+        assert_eq!(read_click(true, true, None, a, 1.0), HeadClick::Toggle);
+        assert_eq!(read_click(true, true, Some((a, 0.2)), a, 1.0), HeadClick::Toggle);
+        assert_eq!(read_click(false, false, Some((a, 0.9)), a, 1.0), HeadClick::None);
     }
 }

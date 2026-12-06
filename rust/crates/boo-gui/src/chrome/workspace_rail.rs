@@ -413,7 +413,7 @@ fn rename_field(
         .show(ui.ctx(), |ui| {
             egui::Frame::new().fill(fill).corner_radius(Radius::CONTROL).inner_margin(pad).show(ui, |ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(FIELD_WIDTH, height), Sense::hover());
-                inline_rename::show(&mut rail.renaming, ui, rect, Type::Body, actions);
+                inline_rename::show(&mut rail.renaming, ui, rect, Type::Control, actions);
             });
         });
 }
