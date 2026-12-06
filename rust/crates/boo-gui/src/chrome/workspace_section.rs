@@ -12,6 +12,7 @@ use boo_core::workspace::WorkspaceGroup;
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, epaint::TextShape, pos2, vec2, Align2, Color32, CursorIcon, Pos2, Rect, Sense, Stroke};
 
+use super::agent_status::{self, Status};
 use super::drag::{self, DragController, Step};
 use super::text::{cap_top, drawable};
 use super::workspace_drop::{self as rules, Drop};
@@ -377,7 +378,8 @@ impl WorkspaceSection {
                 actions.push(ChromeAction::AskClose(ws.id));
             }
         } else if let Some(state) = frame.states.get(index).copied().flatten() {
-            paint_state(painter, slot.center(), state, tokens.agent_state(state));
+            let id = egui::Id::unique(("boo.workspaces.status", ws.id));
+            agent_status::paint(ui.ctx(), painter, id, slot.center(), Status::from_state(state), None, tokens);
         }
         let right = slot.left() - Space::XS;
 
@@ -400,7 +402,7 @@ impl WorkspaceSection {
             return;
         }
 
-        // The name, then the branch in the secondary text colour.
+        // The name, then the branch in mono, faint.
         let (style, ink) = if active { (Type::ControlStrong, tokens.text) } else { (Type::Control, tokens.text) };
         let font = style.font();
         let name = painter.layout_no_wrap(drawable(ui.ctx(), &font, &ws.name).into_owned(), font.clone(), ink);
@@ -421,14 +423,14 @@ impl WorkspaceSection {
         if let Some(branch) = ws.branch.as_deref().filter(|_| !truncated) {
             let x = left + name_width + Space::SM;
             if x < right {
-                let font = Type::Caption.font();
+                let font = Type::MonoCaption.font();
                 let label =
-                    painter.layout_no_wrap(drawable(ui.ctx(), &font, branch).into_owned(), font, tokens.text_muted);
+                    painter.layout_no_wrap(drawable(ui.ctx(), &font, branch).into_owned(), font, tokens.text_faint);
                 let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom())).intersect(clip);
                 painter.with_clip_rect(clip).galley(
-                    pos2(x, cap_top(&label, Type::Caption.size(), mid)),
+                    pos2(x, cap_top(&label, Type::MonoCaption.size(), mid)),
                     label,
-                    tokens.text_muted,
+                    tokens.text_faint,
                 );
             }
         }
@@ -507,20 +509,6 @@ struct Folder {
     group: usize,
     count: usize,
     collapsed: bool,
-}
-
-/// An agent state as a [`Size::DOT`] glyph: a ring while working, a dot
-/// otherwise.
-pub(crate) fn paint_state(painter: &egui::Painter, center: Pos2, state: State, color: Color32) {
-    let radius = Size::DOT / 2.0;
-    match state {
-        State::Working => {
-            painter.circle_stroke(center, radius - 0.75, Stroke::new(1.5, color));
-        }
-        State::NeedsInput | State::Error | State::Done => {
-            painter.circle_filled(center, radius, color);
-        }
-    }
 }
 
 /// An icon turned by `angle` radians about its center.

@@ -16,6 +16,7 @@ use crate::core::GuiCore;
 use crate::keys::Action;
 use crate::plugin_host::PluginHost;
 
+pub mod agent_status;
 pub mod ask_agent;
 pub mod cheatsheet;
 pub mod dialogs;
@@ -229,6 +230,9 @@ pub struct Chrome {
     /// Where the parts go. `None` follows the settings (sidebar and
     /// workspace bar positions) through [`IslandLayout::standard`].
     pub islands: Option<IslandLayout>,
+    /// Where the sidebar's grip drag would dock it ([`dock::preview`]):
+    /// laid out there instead of at its saved dock, with no card of its own.
+    pub sidebar_preview: Option<dock::Dock>,
 }
 
 /// Where everything goes this frame: from [`Chrome::arrange_islands`].
@@ -278,6 +282,7 @@ impl Chrome {
             layout: Box::new(panes::SplitLayout::default()),
             modes: modes::standard(),
             islands: None,
+            sidebar_preview: None,
         }
     }
 
@@ -308,7 +313,11 @@ impl Chrome {
             IslandLayout::standard(islands::Arrangement {
                 workspaces: cx.model.workspace_bar,
                 slot: cx.model.workspaces_slot,
-                sidebar_left: cx.model.sidebar_left,
+                sidebar_left: match self.sidebar_preview {
+                    Some(dock::Dock::Left) => true,
+                    Some(dock::Dock::Right) => false,
+                    _ => cx.model.sidebar_left,
+                },
                 status_top: false,
             })
         });
@@ -362,6 +371,13 @@ impl Chrome {
             Arranged { slots, cards, panes: resolved.fill, pane_card: layout.fill().and_then(|r| r.card) };
         let hole = self.dock_between(&mut arranged, cx);
         self.layout.set_hole(hole);
+        // A moving sidebar draws its own card; its slot stays open for it.
+        if self.sidebar_preview.is_some() {
+            let sidebar = arranged.slots.iter().find(|&&(index, _)| self.parts[index].id() == islands::part::SIDEBAR);
+            if let Some(&(_, side)) = sidebar {
+                arranged.cards.retain(|(rect, _)| *rect != side);
+            }
+        }
         arranged
     }
 
@@ -369,7 +385,11 @@ impl Chrome {
     /// gives the panes its room back. `None` (the sidebar stays at its edge)
     /// when it docks at an edge, is hidden, or the panes have no such gap.
     fn dock_between(&self, arranged: &mut Arranged, cx: &Cx) -> Option<dock::Hole> {
-        let column = usize::try_from(cx.core.read_settings(|s| s.sidebar_dock_column())).ok().filter(|&c| c > 0)?;
+        let column = match self.sidebar_preview {
+            Some(dock::Dock::Between(k)) => k,
+            Some(_) => return None,
+            None => usize::try_from(cx.core.read_settings(|s| s.sidebar_dock_column())).ok().filter(|&c| c > 0)?,
+        };
         let at = arranged.slots.iter().position(|&(index, _)| self.parts[index].id() == islands::part::SIDEBAR)?;
         let (side, panes) = (arranged.slots[at].1, arranged.panes);
         let gap = islands::Metrics::default().gap;
@@ -394,6 +414,7 @@ impl Chrome {
 
     /// Runs every part's [`Part::prepare`]; call before arranging the frame.
     pub fn prepare(&mut self, ctx: &egui::Context, cx: &Cx) -> Vec<ChromeAction> {
+        self.sidebar_preview = dock::preview(ctx);
         self.parts.iter_mut().flat_map(|part| part.prepare(ctx, cx)).collect()
     }
 

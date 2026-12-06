@@ -11,12 +11,12 @@ use boo_core::settings::WorkspacesSlot;
 use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Rect, Sense, Stroke};
 
+use super::agent_status::{paint_badge, Status};
 use super::text::cap_top;
 use super::workspace_list::clamp_scroll;
 use super::workspace_menu::{group_of_each, rgb, workspace_menu};
 use super::{ChromeAction, Cx, Part, Slot};
 use crate::plugin_host::PluginHost;
-use crate::workspaces::attention_counts;
 
 /// The space between tiles, and above the first.
 const GAP: f32 = Space::SM;
@@ -54,6 +54,7 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, scroll: &mut f32, actions: &
     let tokens = cx.tokens;
     let tiles = model.workspaces.len() + 1;
     let content = content_height(tiles);
+    crate::digits::mark(ui, rect, crate::digits::Level::Workspaces);
     if ui.rect_contains_pointer(rect) {
         *scroll -= ui.input(|i| i.smooth_scroll_delta.y);
     }
@@ -64,7 +65,7 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, scroll: &mut f32, actions: &
     // sidebar. Tiles registered after it sit on top.
     let background = ui.interact(rect, egui::Id::unique("boo.workspace_rail.bg"), Sense::CLICK);
 
-    let badges = attention_counts(&model.workspaces, &model.agents);
+    let statuses = Status::each(&model.workspaces, &model.agents);
     let mut groups = None;
     let x = rect.center().x;
     for index in 0..tiles {
@@ -111,10 +112,12 @@ pub fn draw(ui: &mut egui::Ui, rect: Rect, cx: &Cx, scroll: &mut f32, actions: &
             let at = pos2(tile.center().x - galley.size().x / 2.0, cap_top(&galley, style.size(), tile.center().y));
             painter.galley(at, galley, ink);
         }
-        if badges.get(index).copied().unwrap_or(0) > 0 {
+        // Input, an error or done: a badge in the top-right corner, ringed
+        // in the window colour so it reads over a colour fill.
+        let status = statuses.get(index).copied().unwrap_or_default();
+        if status.badges() {
             let center = pos2(tile.right() - Space::XXS, tile.top() + Space::XXS);
-            painter.circle_filled(center, Size::DOT / 2.0 + Space::XXS / 2.0, tokens.floating);
-            painter.circle_filled(center, Size::DOT / 2.0, tokens.warning);
+            paint_badge(&painter, center, Size::DOT, status, tokens.window, tokens);
         }
         let tip = match ws.branch.as_deref() {
             Some(branch) => format!("{}  ({branch})", ws.name),

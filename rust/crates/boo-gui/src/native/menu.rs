@@ -127,11 +127,19 @@ fn holdable(spec: &str) -> bool {
 }
 
 /// An app action under its command title and its keymap shortcut for the
-/// platform: the first of its chords the menu can hold.
+/// platform: the first of its chords the menu can hold. With smart number
+/// keys a tab or workspace digit holds only its Alt chord (the HUD digits):
+/// a menu key equivalent comes before the app, and Cmd+1..9 must reach it to
+/// pick their level.
 fn action(mac: bool, action: Action) -> Entry {
     let title = crate::app_commands::title(action).unwrap_or("");
     let keymap = crate::keymap::keymap_for(mac);
-    let shortcut = keymap.specs_of(action).into_iter().find(|spec| holdable(spec)).map(str::to_string);
+    let smart = keymap.smart_digits() && matches!(action, Action::SwitchWorkspace(_) | Action::SelectTab(_));
+    let shortcut = keymap
+        .specs_of(action)
+        .into_iter()
+        .find(|spec| holdable(spec) && (!smart || spec.contains("Alt")))
+        .map(str::to_string);
     Entry::Item { title: title.to_string(), command: MenuCommand::Action(action), shortcut }
 }
 
@@ -255,6 +263,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         unbound(action(mac, Action::CycleWorkspaces { back: true })),
         action(mac, Action::StepWorkspace { back: false }),
         action(mac, Action::StepWorkspace { back: true }),
+        action(mac, Action::WorkspaceBack),
         Separator,
         action(mac, Action::MoveWorkspace { down: false }),
         action(mac, Action::MoveWorkspace { down: true }),

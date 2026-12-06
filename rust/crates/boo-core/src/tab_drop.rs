@@ -161,6 +161,14 @@ fn bar_zone(pane: &PaneGeometry, query: &DropQuery) -> DropZone {
         }
     }
     let before = pane.slots.iter().find(|slot| {
+        // A wrapped strip has rows: a tab on a row below the pointer comes
+        // after it, one on a row above comes before it.
+        if !pane.vertical && y < slot.rect.y {
+            return true;
+        }
+        if !pane.vertical && y >= slot.rect.y + slot.rect.height {
+            return false;
+        }
         let (at, start, size) = along(&slot.rect);
         at < start + size / 2.0
     });

@@ -66,6 +66,16 @@ const ALIASES: &[(&str, &str, &str)] = &[
     ("app.next_tab", "Primary+PageDown", ""),
     ("app.previous_tab", "Primary+Alt+ArrowLeft", "Ctrl+PageUp"),
     ("app.previous_tab", "Primary+PageUp", ""),
+    // The HUD digits always select tabs, whatever level Cmd+1..9 is on.
+    ("app.select_tab_1", "Primary+Alt+1", "Primary+Alt+1"),
+    ("app.select_tab_2", "Primary+Alt+2", "Primary+Alt+2"),
+    ("app.select_tab_3", "Primary+Alt+3", "Primary+Alt+3"),
+    ("app.select_tab_4", "Primary+Alt+4", "Primary+Alt+4"),
+    ("app.select_tab_5", "Primary+Alt+5", "Primary+Alt+5"),
+    ("app.select_tab_6", "Primary+Alt+6", "Primary+Alt+6"),
+    ("app.select_tab_7", "Primary+Alt+7", "Primary+Alt+7"),
+    ("app.select_tab_8", "Primary+Alt+8", "Primary+Alt+8"),
+    ("app.select_tab_9", "Primary+Alt+9", "Primary+Alt+9"),
 ];
 
 /// The extra default chords of command `id` on this platform.
@@ -164,7 +174,8 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
     ("app.toggle_full_screen", "Toggle Full Screen", "View", per("Primary+Ctrl+F", "F11"), Action::ToggleFullScreen),
     ("app.font_bigger", "Bigger", "View", same("Primary+Plus"), Action::FontBigger),
     ("app.font_smaller", "Smaller", "View", same("Primary+Minus"), Action::FontSmaller),
-    ("app.font_reset", "Actual Size", "View", same("Primary+0"), Action::FontReset),
+    // Cmd+0 is Workspace Back, so the reset takes Shift on macOS too.
+    ("app.font_reset", "Actual Size", "View", per("Primary+Shift+0", "Primary+0"), Action::FontReset),
     ("app.next_tab", "Next Tab", "Window", per("Primary+Shift+CloseBracket", "Primary+PageDown"), Action::NextTab),
     (
         "app.previous_tab",
@@ -214,7 +225,17 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
         same("Ctrl+Alt+PageUp"),
         Action::StepWorkspace { back: true },
     ),
-    // Cmd+1..9 on macOS, Ctrl+1..9 elsewhere (`digitKeysSelect` swaps them with the tabs).
+    // Cmd+0 (Ctrl+0 elsewhere) goes back to the workspace shown before; again toggles.
+    (
+        "app.workspace_back",
+        "Back to Previous Workspace",
+        "Workspace",
+        per("Primary+0", "Ctrl+0"),
+        Action::WorkspaceBack,
+    ),
+    // Cmd+1..9 on macOS, Ctrl+1..9 elsewhere; tabs on Cmd+Shift+1..9 (Ctrl+Shift
+    // elsewhere) and the HUD digits. `digitKeysSelect` swaps the two levels, or
+    // (Auto) the app does per context: see `digits`.
     ("app.workspace_1", "Workspace 1", "Workspace", per("Primary+1", "Ctrl+1"), Action::SwitchWorkspace(1)),
     ("app.workspace_2", "Workspace 2", "Workspace", per("Primary+2", "Ctrl+2"), Action::SwitchWorkspace(2)),
     ("app.workspace_3", "Workspace 3", "Workspace", per("Primary+3", "Ctrl+3"), Action::SwitchWorkspace(3)),
@@ -224,15 +245,15 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
     ("app.workspace_7", "Workspace 7", "Workspace", per("Primary+7", "Ctrl+7"), Action::SwitchWorkspace(7)),
     ("app.workspace_8", "Workspace 8", "Workspace", per("Primary+8", "Ctrl+8"), Action::SwitchWorkspace(8)),
     ("app.last_workspace", "Last Workspace", "Workspace", per("Primary+9", "Ctrl+9"), Action::SwitchWorkspace(9)),
-    ("app.select_tab_1", "Select Tab 1", "Window", hud!("1"), Action::SelectTab(1)),
-    ("app.select_tab_2", "Select Tab 2", "Window", hud!("2"), Action::SelectTab(2)),
-    ("app.select_tab_3", "Select Tab 3", "Window", hud!("3"), Action::SelectTab(3)),
-    ("app.select_tab_4", "Select Tab 4", "Window", hud!("4"), Action::SelectTab(4)),
-    ("app.select_tab_5", "Select Tab 5", "Window", hud!("5"), Action::SelectTab(5)),
-    ("app.select_tab_6", "Select Tab 6", "Window", hud!("6"), Action::SelectTab(6)),
-    ("app.select_tab_7", "Select Tab 7", "Window", hud!("7"), Action::SelectTab(7)),
-    ("app.select_tab_8", "Select Tab 8", "Window", hud!("8"), Action::SelectTab(8)),
-    ("app.select_tab_9", "Select Last Tab", "Window", hud!("9"), Action::SelectTab(9)),
+    ("app.select_tab_1", "Select Tab 1", "Window", per("Primary+Shift+1", "Primary+1"), Action::SelectTab(1)),
+    ("app.select_tab_2", "Select Tab 2", "Window", per("Primary+Shift+2", "Primary+2"), Action::SelectTab(2)),
+    ("app.select_tab_3", "Select Tab 3", "Window", per("Primary+Shift+3", "Primary+3"), Action::SelectTab(3)),
+    ("app.select_tab_4", "Select Tab 4", "Window", per("Primary+Shift+4", "Primary+4"), Action::SelectTab(4)),
+    ("app.select_tab_5", "Select Tab 5", "Window", per("Primary+Shift+5", "Primary+5"), Action::SelectTab(5)),
+    ("app.select_tab_6", "Select Tab 6", "Window", per("Primary+Shift+6", "Primary+6"), Action::SelectTab(6)),
+    ("app.select_tab_7", "Select Tab 7", "Window", per("Primary+Shift+7", "Primary+7"), Action::SelectTab(7)),
+    ("app.select_tab_8", "Select Tab 8", "Window", per("Primary+Shift+8", "Primary+8"), Action::SelectTab(8)),
+    ("app.select_tab_9", "Select Last Tab", "Window", per("Primary+Shift+9", "Primary+9"), Action::SelectTab(9)),
     // Swift: Cmd+Shift+B, which is Toggle Sidebar's key here.
     ("app.bookmark_folder", "Bookmark Current Folder", "Workspace", hud!("B"), Action::BookmarkFolder),
     ("app.jump_bookmark_1", "Jump to Bookmark 1", "Workspace", bookmark("Ctrl+1"), Action::JumpToBookmark(1)),

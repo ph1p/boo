@@ -186,6 +186,8 @@ pub enum Action {
     Find,
     /// Show the workspace for Ctrl/Cmd+digit `1..=9` (see `workspaces::workspace_for_digit`).
     SwitchWorkspace(u8),
+    /// Show the workspace shown before this one; again toggles back.
+    WorkspaceBack,
     /// Move a cursor over the output with vi keys, select and yank (Swift: Copy Mode).
     CopyMode,
     /// Label the URLs, paths, hashes, IPs and UUIDs in view to copy one (Swift: Quick Select).
@@ -318,7 +320,8 @@ pub fn workspace_shortcut(key: Key, physical: Option<Key>, mods: Modifiers, mac:
         .filter(|action| matches!(action, Action::SwitchWorkspace(_)))
 }
 
-/// Font size shortcuts: Ctrl+Shift+`=`/`-`/`0`, and on macOS Cmd+`+`/`-`/`0`.
+/// Font size shortcuts: Ctrl+Shift+`=`/`-`/`0`, and on macOS Cmd+`+`/`-` and
+/// Cmd+Shift+`0`.
 ///
 /// `key` is the layout's key (egui falls back to the physical key when the
 /// character has no `Key`), `physical` the key's US position. On QWERTZ `+` has
@@ -337,8 +340,9 @@ pub fn font_shortcut(key: Key, physical: Option<Key>, mods: Modifiers, mac: bool
     }
     // Ctrl needs Shift, except for the `+` key; Cmd takes either.
     let shifted = cmd || mods.shift;
+    // Reset needs Shift on both: Cmd+0 shows the previous workspace.
     if physical == Some(Key::Num0) || (key == Key::Num0 && physical.is_none()) {
-        return shifted.then_some(Action::FontReset);
+        return mods.shift.then_some(Action::FontReset);
     }
     match key {
         Key::Plus => Some(Action::FontBigger),
@@ -626,7 +630,9 @@ mod tests {
         assert_eq!(font(Key::Equals, Key::Equals, cmd, true), Some(Action::FontBigger));
         assert_eq!(font(Key::Plus, Key::CloseBracket, cmd, true), Some(Action::FontBigger));
         assert_eq!(font(Key::Minus, Key::Slash, cmd, true), Some(Action::FontSmaller));
-        assert_eq!(font(Key::Num0, Key::Num0, cmd, true), Some(Action::FontReset));
+        // Cmd+0 is Workspace Back: the reset takes Shift.
+        assert_eq!(font(Key::Num0, Key::Num0, cmd, true), None);
+        assert_eq!(font(Key::Num0, Key::Num0, cmd_shift, true), Some(Action::FontReset));
         assert_eq!(font(Key::Equals, Key::Num0, cmd_shift, true), Some(Action::FontReset));
         assert_eq!(font(Key::Equals, Key::Equals, cmd, false), None);
         assert_eq!(font_shortcut(Key::Num0, None, ctrl_shift, false), Some(Action::FontReset));

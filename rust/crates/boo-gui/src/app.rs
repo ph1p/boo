@@ -18,12 +18,12 @@ use crate::chrome::panes::{self, divider_cursor, to_core, to_egui, FloatEdit};
 use crate::chrome::{dialogs, islands, Chrome, ChromeAction, Cx, Keyboard, Model, PaneArea, TermMode, Tokens};
 use crate::content_view::{self, Block, Body, EditorView};
 use crate::core::GuiCore;
+use crate::digits;
 use crate::keys::{encode_key, Action};
 use crate::layout::{grid_size, CellMetrics};
 use crate::palette::Palette;
 use crate::plugin_host::PluginHost;
 use crate::term_view::{paint, paint_message, TabView, TermStyle};
-use crate::workspaces::workspace_for_digit;
 
 const FONT_SIZE: f32 = 14.0;
 /// How long the window size must stay put before terminals are resized to it.
@@ -647,8 +647,14 @@ impl BooApp {
             Action::FontReset => self.set_font_size(FONT_SIZE),
             Action::NewWorkspace => self.apply(ctx, ChromeAction::NewWorkspace),
             Action::ToggleSidebar => self.control("toggle_sidebar", json!({})),
+            Action::WorkspaceBack => {
+                let previous = crate::chrome::quick_switcher::previous_workspace(ctx);
+                if let Some(index) = previous.and_then(|id| self.model.workspaces.iter().position(|ws| ws.id == id)) {
+                    self.apply(ctx, ChromeAction::Switch(index));
+                }
+            }
             Action::SwitchWorkspace(digit) => {
-                if let Some(index) = workspace_for_digit(digit, self.model.workspaces.len()) {
+                if let Some(index) = crate::chrome::workspace_row::strip_target(ctx, &self.model.workspaces, digit) {
                     self.apply(ctx, ChromeAction::Switch(index));
                 }
             }
@@ -871,6 +877,13 @@ impl BooApp {
     fn key(&mut self, ctx: &egui::Context, key: Key, physical: Option<Key>, mods: Modifiers, to_terminal: bool) {
         let mac = self.model.mac;
         if let Some(action) = resolve_key(key, physical, mods, mac) {
+            // Smart number keys: Cmd+1..9 reach the live level, tabs or
+            // workspaces; Cmd+Shift the other one.
+            let action = if digits::routes(mods) && crate::keymap::keymap_for(mac).smart_digits() {
+                digits::route(action, digits::live())
+            } else {
+                action
+            };
             self.run(ctx, action, mods);
             return;
         }
@@ -1059,9 +1072,20 @@ impl BooApp {
 
         // Bars and side panels where the island layout puts them; the panes
         // get what is left. Island cards paint first, the parts over them.
+        let prepared = {
+            let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
+            self.chrome.prepare(&ctx, &cx)
+        };
+        // A sidebar edge drag re-ratios the split tree: apply that before the
+        // layout, so the panes move in the same frame as the sidebar.
+        for action in prepared {
+            match action {
+                ChromeAction::SetSplitTree(_) => self.apply(&ctx, action),
+                other => actions.push(other),
+            }
+        }
         let arranged = {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
-            actions.extend(self.chrome.prepare(&ctx, &cx));
             self.chrome.arrange_islands(full, &cx)
         };
         // A part changing size (a sidebar drag or animation) moves the panes
@@ -1179,7 +1203,7 @@ impl BooApp {
             let (bar, body);
             {
                 let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
-                (bar, body) = self.chrome.tab_bar.split_for(to_egui(frame), &cx);
+                (bar, body) = self.chrome.tab_bar.split_for(ui, to_egui(frame), pane, &cx);
                 actions.extend(self.chrome.tab_bar.show(ui, bar, pane, pane_focused, &cx));
             }
 
@@ -1313,6 +1337,12 @@ impl BooApp {
         for action in actions {
             self.apply(&ctx, action);
         }
+        if !self.secondary {
+            // Settings and the other native windows wear the window material too.
+            let wanted = self.core.read_settings(crate::native::vibrancy::Material::of);
+            let os = &self.main_windows.os;
+            self.plugins.sync_native_materials(&ctx, wanted, |viewport| os.get(viewport));
+        }
         if !self.secondary && self.plugins.show_windows(&ctx, &self.core) {
             self.refresh();
         }
@@ -1443,6 +1473,9 @@ impl eframe::App for BooApp {
             Some(state) => &state.model,
             None => &self.model,
         };
+        // Before the chrome draws: the hints name the live digit level.
+        let tabs = key_model.ws.pane(key_model.ws.active_pane_id()).map_or(0, |pane| pane.tabs().len());
+        digits::update(&ctx, crate::keymap::current().smart_digits(), tabs);
         let browser = {
             let ws = &key_model.ws;
             ws.pane(ws.active_pane_id())

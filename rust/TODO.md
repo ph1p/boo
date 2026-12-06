@@ -218,10 +218,10 @@ agent's branch for you; Rex has no worktrees at all. Lead with that.
       running-agent title and status item. Built-in list is now
       `agents.list` ("Workspace Agents"), always in the strip.
 - [x] Sidebar docked between columns: left edge drags the split divider
-      1:1 (`Hole::drag_x`), right edge scales the width so it follows the
-      pointer and caps it at the pane minimum (`dock::EdgeDrag`).
-- [ ] Docked sidebar: growing it shrinks the left column too (split ratios
-      are kept); anchor the left column if that feels wrong.
+      1:1 (`Hole::drag_x`); the right edge follows the pointer 1:1 and the
+      left column stays put: `dock::EdgeDrag` re-ratios the split tree
+      (`anchor_left`) each frame, applied before the layout, and caps the
+      width where a pane right of it hits the minimum.
 - [x] `--socket` is made absolute (gui, headless): a relative `BOO_SOCK`
       broke agent hooks run outside the launch folder, so the Agents list
       stayed empty.
@@ -233,13 +233,16 @@ agent's branch for you; Rex has no worktrees at all. Lead with that.
       the stack fades in/out and pulses as a card lands. Pills are
       capsules: name only, with a colour dot or pin when set; in flight
       they rise in an arc, grow 6 % and cast a shadow.
-- [x] Sidebar grip: the whole sidebar follows the pointer sideways only,
-      then glides into its slot (also on Escape). The grip bar slides in
-      from the top edge and takes no header room.
+- [x] Sidebar grip: the whole sidebar follows the pointer freely (2D,
+      past the window edges), the layout docks its slot at the nearest
+      target live (panes reflow, the open slot is outlined, no card left
+      behind), then it glides into its slot (also on Escape). The grip bar
+      slides in from the top edge and takes no header room.
 - [x] Panel header: title and context are one baseline-aligned line; the
       context truncates first.
-- [ ] Verify the moving sidebar live: the slot it left stays an empty card
-      and the panes do not reflow until the drop.
+- [ ] Verify the moving sidebar live: panes reflow as the nearest dock
+      changes, terminals resize once after the landing, and the drag keeps
+      tracking with the pointer outside the window.
 - [ ] Claude Code hook installer (Swift `BooPaths.installClaudeHook`):
       the Rust build ships no `boo-claude-hook` and writes no
       `~/.claude/settings.json` entry; works today only via the Swift app.

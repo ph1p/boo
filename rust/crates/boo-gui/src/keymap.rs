@@ -34,8 +34,11 @@ use crate::keys::{font_shortcut, Action};
 pub struct Config {
     /// Whether Primary is Cmd (macOS) rather than Ctrl+Shift.
     pub mac: bool,
-    /// `digitKeysSelect` is `tab`: Cmd+1..9 selects tabs, HUD+digit workspaces.
+    /// `digitKeysSelect` is `tab`: Cmd+1..9 selects tabs, Cmd+Shift+1..9 workspaces.
     pub digits_tab: bool,
+    /// `digitKeysSelect` is `auto`: the app picks the level per context
+    /// (`crate::digits`).
+    pub smart_digits: bool,
     /// `bookmarkDigitShortcuts`: Ctrl+1..9 jumps to bookmarks (macOS).
     pub bookmark_digits: bool,
     /// `shortcutOverrides`: command id to spec; an empty spec unbinds.
@@ -83,6 +86,7 @@ impl Config {
         Config {
             mac,
             digits_tab: false,
+            smart_digits: true,
             bookmark_digits: true,
             overrides: BTreeMap::new(),
             plugin_commands: Vec::new(),
@@ -94,6 +98,7 @@ impl Config {
         Config {
             mac: cfg!(target_os = "macos"),
             digits_tab: s.digit_keys_select() == boo_core::settings::DigitKeysSelect::Tab,
+            smart_digits: s.digit_keys_select() == boo_core::settings::DigitKeysSelect::Auto,
             bookmark_digits: s.bookmark_digit_shortcuts(),
             overrides: s.shortcut_overrides(),
             plugin_commands: Vec::new(),
@@ -290,7 +295,7 @@ impl Keymap {
                 font |= default_font;
                 add(spec, default_font.then_some(Via::Font));
             }
-            if overridden.is_none() && !(config.digits_tab && is_digit_row(row.action)) {
+            if overridden.is_none() {
                 for alias in app_commands::aliases(row.id, config.mac) {
                     add(alias, None);
                 }
@@ -322,6 +327,15 @@ impl Keymap {
     /// The config this keymap was built from.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Whether Cmd+1..9 pick their level per context: `digitKeysSelect` is
+    /// `auto` and no digit command has a key of the user's own.
+    pub fn smart_digits(&self) -> bool {
+        self.config.smart_digits
+            && !app_commands::rows()
+                .iter()
+                .any(|row| is_digit_row(row.action) && self.config.overrides.contains_key(row.id))
     }
 
     /// The action a key press runs. `physical` is the key's US position when
@@ -718,7 +732,7 @@ mod tests {
         assert_eq!(map.resolve(Key::OpenBracket, Some(Key::OpenBracket), cmd_shift), Some(Action::PreviousTab));
         assert_eq!(map.resolve(Key::CloseBracket, Some(Key::CloseBracket), cmd_shift), Some(Action::NextTab));
         // AltGr+8 types `[` on QWERTZ: the character is not a shortcut.
-        assert_eq!(map.resolve(Key::OpenBracket, Some(Key::Num8), cmd_shift), None);
+        assert_ne!(map.resolve(Key::OpenBracket, Some(Key::Num8), cmd_shift), Some(Action::PreviousTab));
         assert_eq!(map.resolve(Key::OpenBracket, None, cmd_shift), None);
         assert_eq!(map.resolve(Key::CloseBracket, None, cmd_shift), None);
         // Cmd+Opt+Arrow steps tabs too.
@@ -731,12 +745,26 @@ mod tests {
     fn digits_follow_the_setting_and_the_position() {
         let cmd = mac_mods(true, false, false, false);
         let hud = mac_mods(true, false, true, false);
+        let cmd_shift = mac_mods(true, false, false, true);
         let by_workspace = Keymap::defaults(true);
         assert_eq!(press(&by_workspace, Key::Num3, cmd), Some(Action::SwitchWorkspace(3)));
+        assert_eq!(press(&by_workspace, Key::Num3, cmd_shift), Some(Action::SelectTab(3)));
         assert_eq!(press(&by_workspace, Key::Num3, hud), Some(Action::SelectTab(3)));
-        let by_tab = with(true, |c| c.digits_tab = true);
+        assert!(by_workspace.smart_digits());
+        let by_tab = with(true, |c| {
+            c.digits_tab = true;
+            c.smart_digits = false;
+        });
+        assert!(!by_tab.smart_digits());
         assert_eq!(press(&by_tab, Key::Num3, cmd), Some(Action::SelectTab(3)));
-        assert_eq!(press(&by_tab, Key::Num3, hud), Some(Action::SwitchWorkspace(3)));
+        assert_eq!(press(&by_tab, Key::Num3, cmd_shift), Some(Action::SwitchWorkspace(3)));
+        // The HUD digits select tabs at either setting.
+        assert_eq!(press(&by_tab, Key::Num3, hud), Some(Action::SelectTab(3)));
+        // A digit key of the user's own turns the smart routing off.
+        let own = with(true, |c| {
+            c.overrides.insert("app.workspace_2".into(), "Primary+Alt+Y".into());
+        });
+        assert!(!own.smart_digits());
         assert_eq!(by_tab.spec_of_action(Action::SelectTab(9)), Some("Primary+9"));
         // The position holds where Shift is needed to type the digit.
         assert_eq!(by_workspace.resolve(Key::A, Some(Key::Num1), cmd), Some(Action::SwitchWorkspace(1)));
@@ -763,7 +791,12 @@ mod tests {
         assert_eq!(press(&map, Key::Plus, cmd), Some(Action::FontBigger));
         assert_eq!(press(&map, Key::Equals, cmd), Some(Action::FontBigger));
         assert_eq!(press(&map, Key::Minus, cmd), Some(Action::FontSmaller));
-        assert_eq!(map.resolve(Key::Equals, Some(Key::Num0), cmd), Some(Action::FontReset));
+        // Cmd+0 goes back a workspace; Cmd+Shift+0 (`=` on QWERTZ) resets.
+        assert_eq!(map.resolve(Key::Num0, Some(Key::Num0), cmd), Some(Action::WorkspaceBack));
+        assert_eq!(
+            map.resolve(Key::Equals, Some(Key::Num0), mac_mods(true, false, false, true)),
+            Some(Action::FontReset)
+        );
         // An override replaces the default keys.
         let map = with(true, |c| {
             c.overrides.insert("app.font_bigger".into(), "Primary+Alt+Y".into());

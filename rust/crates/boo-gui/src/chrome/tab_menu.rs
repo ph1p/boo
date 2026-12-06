@@ -55,6 +55,13 @@ fn tab_menu(menu: &mut ActionMenu<ChromeAction>, pane: &Pane, index: usize, cx: 
             MenuItem::new("", "Vertical Tabs").checked(vertical),
             ChromeAction::Tab(TabOp::SetVerticalTabs(!vertical)),
         );
+        if vertical {
+            let right = matches!(super::tab_bar::tab_layout(cx), super::tab_bar::TabLayout::Column { right: true });
+            menu.add(
+                MenuItem::new("", "Tabs on Right").checked(right),
+                ChromeAction::Tab(TabOp::SetVerticalTabsRight(!right)),
+            );
+        }
     }
 }
 

@@ -75,6 +75,9 @@ pub struct WorkspaceSettings {
     /// `TabOverflowMode` raw value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_overflow_mode: Option<i64>,
+    /// `VerticalTabSide` raw value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertical_tab_side: Option<i64>,
     /// Status bar segments hidden in this workspace. When set, it replaces
     /// the global visibility of every segment.
     #[serde(skip_serializing_if = "Option::is_none")]

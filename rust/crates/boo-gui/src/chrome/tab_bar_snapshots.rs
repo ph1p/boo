@@ -45,14 +45,17 @@ fn pane(titles: &[&str], active: usize) -> Pane {
 }
 
 /// Draws `pane` as an island the way the window does: fill, bar, border.
-fn island(ui: &mut egui::Ui, cx: &Cx, rect: egui::Rect, pane: &Pane, focused: bool, bar: &mut dyn TabBar) {
-    let tokens = cx.tokens;
+fn island_style(tokens: &super::Tokens, focused: bool) -> IslandStyle {
     let border = if focused { tokens.focus_border } else { tokens.border_pane };
-    let style = IslandStyle {
+    IslandStyle {
         fill: tokens.pane,
         border: Stroke::new(1.0, border),
         radius: boo_app::themes::chrome::metrics::INNER_RADIUS,
-    };
+    }
+}
+
+fn island(ui: &mut egui::Ui, cx: &Cx, rect: egui::Rect, pane: &Pane, focused: bool, bar: &mut dyn TabBar) {
+    let style = island_style(cx.tokens, focused);
     let painter = ui.painter().clone();
     paint_island(&painter, rect, &style.fill_only());
     let (strip, _body) = bar.split(rect);
@@ -270,5 +273,44 @@ fn vertical_tab_bar_favicon_snapshots() {
         });
         boo_plugin::favicon::set(tabs.tabs()[1].id, None);
         eprintln!("{}", path.display());
+    }
+}
+
+/// Tabs wrapped into rows (`tabOverflowMode` Wrap), and the vertical list on
+/// the pane's right (`verticalTabSide` Right).
+#[test]
+#[ignore = "renders with wgpu; run with --ignored"]
+fn wrapped_tab_bar_snapshots() {
+    let many: Vec<String> = (1..=12).map(|i| format!("server {i}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let wrapped = pane(&many, 6);
+    let model = snapshot::model();
+    for (theme, suffix) in THEMES {
+        let size = vec2(640.0 + 2.0 * MARGIN, 300.0 + 2.0 * MARGIN);
+        let shot = Shot { name: &format!("tabbar-wrap-{suffix}"), theme, size, pointer: None };
+        let mut bar = HorizontalTabBar::default();
+        let path = shot.render(&model, |ui, cx| {
+            let rect = egui::Rect::from_min_size(pos2(MARGIN, MARGIN), size - vec2(2.0 * MARGIN, 2.0 * MARGIN));
+            let tokens = cx.tokens;
+            paint_island(ui.painter(), rect, &island_style(tokens, true).fill_only());
+            let (strip, _body) = bar.split_wrapped(ui, rect, &wrapped, cx);
+            let _ = bar.show_wrapped(ui, strip, &wrapped, true, cx);
+        });
+        eprintln!("{}", path.display());
+    }
+    #[cfg(feature = "vertical-tabs")]
+    {
+        use super::vertical_tab_bar::VerticalTabBar;
+        let five = pane(&FIVE, 1);
+        for (theme, suffix) in THEMES {
+            let size = vec2(420.0 + 2.0 * MARGIN, 220.0 + 2.0 * MARGIN);
+            let shot = Shot { name: &format!("vertical-right-{suffix}"), theme, size, pointer: None };
+            let mut bar = VerticalTabBar { right: true, ..Default::default() };
+            let path = shot.render(&model, |ui, cx| {
+                let rect = egui::Rect::from_min_size(pos2(MARGIN, MARGIN), size - vec2(2.0 * MARGIN, 2.0 * MARGIN));
+                island(ui, cx, rect, &five, true, &mut bar);
+            });
+            eprintln!("{}", path.display());
+        }
     }
 }

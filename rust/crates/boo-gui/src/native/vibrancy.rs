@@ -179,10 +179,22 @@ fn window_key(window: &impl raw_window_handle::HasWindowHandle) -> usize {
 /// current viewport), with its native window.
 #[cfg(feature = "vibrancy")]
 pub fn sync(ctx: &egui::Context, window: &impl raw_window_handle::HasWindowHandle, wanted: Material) -> Material {
+    sync_viewport(ctx, ctx.viewport_id(), window, wanted)
+}
+
+/// [`sync`] for `viewport`'s window, from any viewport's pass: the host
+/// syncs its plugin windows (Settings) from the root's.
+#[cfg(feature = "vibrancy")]
+pub fn sync_viewport(
+    ctx: &egui::Context,
+    viewport: egui::ViewportId,
+    window: &impl raw_window_handle::HasWindowHandle,
+    wanted: Material,
+) -> Material {
     let dark = ctx.global_style().visuals.dark_mode;
     let key = window_key(window);
     let want = (wanted.blur, dark, key);
-    let id = state_id(ctx.viewport_id());
+    let id = state_id(viewport);
     let last: Option<Applied> = ctx.data(|d| d.get_temp(id));
     let applied = match last {
         Some(last) if (last.blur, last.dark, last.window) == want => last,
@@ -203,6 +215,11 @@ pub fn sync(ctx: &egui::Context, window: &impl raw_window_handle::HasWindowHandl
 /// Without the `vibrancy` feature the window stays opaque.
 #[cfg(not(feature = "vibrancy"))]
 pub fn sync<W>(_ctx: &egui::Context, _window: &W, _wanted: Material) -> Material {
+    Material::OPAQUE
+}
+
+#[cfg(not(feature = "vibrancy"))]
+pub fn sync_viewport<W>(_ctx: &egui::Context, _viewport: egui::ViewportId, _window: &W, _wanted: Material) -> Material {
     Material::OPAQUE
 }
 

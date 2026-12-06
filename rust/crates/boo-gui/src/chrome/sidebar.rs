@@ -12,7 +12,7 @@
 
 use boo_core::settings::{SidebarPosition, WorkspacesSlot};
 use boo_plugin::style::{Motion, Radius, Size, Space};
-use eframe::egui::{self, emath::easing, emath::TSTransform, pos2, CursorIcon, Rect, Sense};
+use eframe::egui::{self, emath::easing, emath::TSTransform, pos2, CursorIcon, Pos2, Rect, Sense, Vec2};
 
 use super::dock;
 use super::drag::{DragController, Step};
@@ -120,7 +120,7 @@ pub fn handle_rect(sidebar: Rect, left: bool, gap: f32) -> Rect {
 }
 
 /// A drag of the resize handle, from its press to its release.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Drag {
     /// The width when it began.
     from: f32,
@@ -128,8 +128,9 @@ struct Drag {
     press_x: f32,
     /// Where it leaves the sidebar so far.
     to: Width,
-    /// Docked between columns: how the width follows the pointer.
-    edge: Option<dock::EdgeDrag>,
+    /// Docked between columns: how the width follows the pointer, and
+    /// the width its split tree was last sent for.
+    edge: Option<(dock::EdgeDrag, f32)>,
 }
 
 /// The sidebar on the window's left or right edge, as the settings say.
@@ -156,10 +157,21 @@ pub struct Sidebar {
     animating: bool,
     /// Docked between pane columns: the resize handle is on the right.
     between: bool,
-    /// How far the grip drag moved it, as of the last frame.
-    moved: f32,
-    /// A drop let go at this left edge, at this time: it glides into its slot.
-    landing: Option<(f32, f64)>,
+    /// The grip drag under way.
+    moving: Option<Moving>,
+    /// A drop let go with its top left corner here, at this time: it glides
+    /// from there into its slot.
+    landing: Option<(Pos2, f64)>,
+}
+
+/// A grip drag: where it started and where the sidebar is now.
+struct Moving {
+    /// The pane frames and the dock at the start. The panes reflow around
+    /// the preview while it drags, so the targets come from these.
+    frames: Vec<Rect>,
+    from: dock::Dock,
+    /// The sidebar's top left corner as of the last frame.
+    at: Pos2,
 }
 
 impl Sidebar {
@@ -177,7 +189,7 @@ impl Sidebar {
             rail_scroll: 0.0,
             animating: false,
             between: false,
-            moved: 0.0,
+            moving: None,
             landing: None,
         }
     }
@@ -242,11 +254,23 @@ impl Part for Sidebar {
         if let Some(drag) = self.drag.as_mut() {
             let (down, x) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos().map(|p| p.x)));
             if let Some(x) = x {
-                let raw = match drag.edge {
-                    Some(edge) => edge.width(drag.from, x - drag.press_x),
+                let raw = match &drag.edge {
+                    Some((edge, _)) => edge.width(x - drag.press_x),
                     None => dragged_width(drag.from, drag.press_x, x, cx.model.sidebar_left || self.between),
                 };
                 drag.to = drag_width(raw);
+            }
+            // Docked between columns, the left column stays put: the split
+            // tree changes with the width, before this frame lays it out.
+            if let Some((edge, sent)) = drag.edge.as_mut() {
+                let width = match drag.to {
+                    Width::Open(width) => width,
+                    Width::Collapsed => drag.from,
+                };
+                if width != *sent {
+                    *sent = width;
+                    actions.push(ChromeAction::SetSplitTree(edge.tree(width)));
+                }
             }
             if down {
                 ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -273,7 +297,7 @@ impl Part for Sidebar {
         }
         let dragged_open = matches!(self.drag, Some(Drag { to: Width::Open(_), .. }));
         let open = ((cx.model.sidebar_visible && !self.hiding) || self.showing || dragged_open)
-            && self.drag.is_none_or(|d| d.to != Width::Collapsed);
+            && self.drag.as_ref().is_none_or(|d| d.to != Width::Collapsed);
         let open_width = match self.drag {
             Some(Drag { to: Width::Open(width), .. }) => width,
             _ => self.width,
@@ -288,7 +312,9 @@ impl Part for Sidebar {
     }
 
     fn resizing(&self) -> bool {
-        self.drag.is_some() || self.animating
+        // A grip move reflows the panes as the preview changes: they keep
+        // their grids until it has landed.
+        self.drag.is_some() || self.animating || self.moving.is_some() || self.landing.is_some()
     }
 
     fn keyboard(&self, _cx: &Cx) -> Keyboard {
@@ -315,12 +341,19 @@ impl Part for Sidebar {
         self.between = dock::between(rect, &frames);
         let grip = self.grip(ui, rect, cx, &frames, &mut actions);
         // While it moves, the whole sidebar draws on a layer of its own,
-        // shifted sideways over the panes; its slot stays an empty card.
+        // shifted by `offset` over the window. The layout already put its
+        // slot where it would dock, open (no card), so the panes make room
+        // live; a faint outline marks it while the grip drags.
         // The same id at rest and in motion keeps its scroll positions.
+        if grip.active {
+            let accent = cx.tokens.accent;
+            let stroke = egui::Stroke::new(Metrics::default().border_width, accent.gamma_multiply(0.5));
+            ui.painter().rect(rect, Radius::ISLAND, accent.gamma_multiply(0.06), stroke, egui::StrokeKind::Inside);
+        }
         let mut builder = egui::UiBuilder::new().id_salt("boo.sidebar.body").max_rect(rect);
-        if let Some(dx) = grip.offset {
+        if let Some(offset) = grip.offset {
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.sidebar.moving"));
-            ui.ctx().set_transform_layer(layer, TSTransform::from_translation(egui::vec2(dx, 0.0)));
+            ui.ctx().set_transform_layer(layer, TSTransform::from_translation(offset));
             builder = builder.layer_id(layer);
         }
         let mut body_ui = ui.new_child(builder);
@@ -334,6 +367,8 @@ impl Part for Sidebar {
         let mut body = rect;
         if cx.model.workspaces_slot == WorkspacesSlot::Sidebar {
             let used = self.section.show(ui, body, cx, &mut actions);
+            let section = egui::Rect::from_min_max(body.min, egui::pos2(body.right(), body.top() + used));
+            crate::digits::mark(ui, section, crate::digits::Level::Workspaces);
             body.min.y = (body.top() + used).min(rect.bottom());
         }
         // The island card behind the sidebar (see `islands`) is its background.
@@ -376,7 +411,8 @@ impl Sidebar {
                 let frames: Vec<Rect> =
                     cx.model.panes.iter().filter(|a| !cx.model.ws.is_floating(a.pane)).map(pane_frame).collect();
                 let min_pane = super::panes::SplitLayout::default().min_pane as f32;
-                dock::EdgeDrag::new(rect, &frames, Metrics::default().gap, min_pane)
+                let tree = cx.model.ws.split_tree();
+                dock::EdgeDrag::new(tree, rect, &frames, Metrics::default().gap, min_pane).map(|edge| (edge, from))
             } else {
                 None
             };
@@ -389,9 +425,10 @@ impl Sidebar {
         }
     }
     /// The grip along the top: drag it to dock the sidebar elsewhere. The
-    /// whole sidebar follows the pointer sideways (never up or down), a
-    /// line marks each place it can dock, and dropping saves the one under
-    /// the pointer. After the drop, or on Escape, it glides into its slot.
+    /// whole sidebar follows the pointer freely, past the window edges too,
+    /// and the layout docks its slot at the place nearest the pointer as it
+    /// goes, so the panes make room live. Dropping saves that dock; after
+    /// the drop, or on Escape, it glides into its slot.
     fn grip(
         &mut self,
         ui: &mut egui::Ui,
@@ -412,68 +449,78 @@ impl Sidebar {
         let shown =
             ctx.animate_bool_with_time(response.id, response.hovered() || active, Motion::secs(&ctx, Motion::HOVER));
 
-        // Where it sits now still catches the pointer (so it does not
-        // snap to a neighbour at once), but shows no line and drops nothing.
         let column = cx.core.read_settings(|s| s.sidebar_dock_column());
         let current = match usize::try_from(column) {
             Ok(k) if k > 0 && self.between => dock::Dock::Between(k),
             _ if cx.model.sidebar_left => dock::Dock::Left,
             _ => dock::Dock::Right,
         };
-        let all = dock::targets(frames);
-        let targets: Vec<dock::Target> = all.iter().copied().filter(|t| t.dock != current).collect();
-        let hot_at = |x: f32| dock::nearest(&all, x).filter(|t| t.dock != current);
-        let span = frames.iter().fold(egui::Rangef::NOTHING, |span, f| span.union(f.y_range()));
-        let slide = |left: f32| dock::slide_rect(left, rect.width(), rect.y_range(), frames).left() - rect.left();
+        // The dock nearest the pointer, among those at the drag's start.
+        let hot =
+            |moving: &Moving, x: f32| dock::nearest(&dock::targets(&moving.frames), x).map_or(moving.from, |t| t.dock);
         let offset = match drag.update(&ctx) {
             Step::Dragging { pointer, ghost, .. } => {
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
-                let hot = hot_at(pointer.x);
-                let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.sidebar.dock"));
-                dock::paint_targets(&ctx.layer_painter(layer), &targets, hot.map(|t| t.dock), span, cx.tokens.accent);
-                self.moved = slide(ghost.min.x);
-                Some(self.moved)
+                let moving =
+                    self.moving.get_or_insert_with(|| Moving { frames: frames.to_vec(), from: current, at: ghost.min });
+                moving.at = ghost.min;
+                dock::set_preview(&ctx, Some(hot(moving, pointer.x)));
+                Some(ghost.min - rect.min)
             }
-            Step::Returning { ghost, .. } => Some(slide(ghost.min.x)),
-            Step::Dropped { pointer, .. } => {
-                if let Some(target) = hot_at(pointer.x) {
+            Step::Returning { ghost, .. } => {
+                if let Some(moving) = &self.moving {
+                    dock::set_preview(&ctx, Some(moving.from));
+                }
+                Some(ghost.min - rect.min)
+            }
+            Step::Dropped { pointer, .. } => self.moving.take().map(|moving| {
+                let target = hot(&moving, pointer.x);
+                if target != moving.from {
                     let side = if cx.model.sidebar_left { SidebarPosition::Left } else { SidebarPosition::Right };
-                    let (side, column) = target.dock.settings(side);
+                    let (side, column) = target.settings(side);
                     cx.core.write_settings(|s| {
                         s.set_sidebar_position(side);
                         s.set_sidebar_dock_column(column);
                     });
                     actions.push(ChromeAction::Refresh);
                 }
-                self.landing = Some((rect.left() + self.moved, ctx.input(|i| i.time)));
-                Some(self.moved)
+                // The slot stays at the preview until the glide is over.
+                dock::set_preview(&ctx, Some(target));
+                self.landing = Some((moving.at, ctx.input(|i| i.time)));
+                moving.at - rect.min
+            }),
+            Step::Idle => {
+                if self.moving.take().is_some() {
+                    dock::set_preview(&ctx, None);
+                }
+                self.landing(&ctx, rect)
             }
-            Step::Idle => self.landing(&ctx, rect),
         };
         Grip { shown, active, offset }
     }
 
-    /// The glide from where a drop let go into the slot: the sideways
-    /// offset this frame, `None` once it is there.
-    fn landing(&mut self, ctx: &egui::Context, rect: Rect) -> Option<f32> {
+    /// The glide from where a drop let go into the slot: the offset this
+    /// frame, `None` once it is there (and the layout back at rest).
+    fn landing(&mut self, ctx: &egui::Context, rect: Rect) -> Option<Vec2> {
         let (from, since) = self.landing?;
         let secs = Motion::secs(ctx, Motion::SLIDE);
         let t = if secs > 0.0 { (ctx.input(|i| i.time) - since) as f32 / secs } else { 1.0 };
         if t >= 1.0 {
             self.landing = None;
+            dock::set_preview(ctx, None);
             return None;
         }
         ctx.request_repaint();
-        Some((from - rect.left()) * (1.0 - super::drag::ease_out(t)))
+        Some((from - rect.min) * (1.0 - super::drag::ease_out(t)))
     }
 }
 
 /// The grip this frame: how far its bar is in, and how far the sidebar is
-/// moved sideways (`None`: at rest in its slot).
+/// moved (`None`: at rest in its slot).
 struct Grip {
     shown: f32,
     active: bool,
-    offset: Option<f32>,
+    offset: Option<Vec2>,
 }
 
 impl Grip {

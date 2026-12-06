@@ -46,9 +46,10 @@ pub struct Face {
 pub trait TabBar {
     /// Splits a pane's rect into the tab strip and the body for its content.
     fn split(&self, pane: egui::Rect) -> (egui::Rect, egui::Rect);
-    /// [`TabBar::split`] for a bar whose shape follows the settings.
-    fn split_for(&self, pane: egui::Rect, _cx: &Cx) -> (egui::Rect, egui::Rect) {
-        self.split(pane)
+    /// [`TabBar::split`] for a bar whose shape follows the settings and
+    /// `pane`'s tabs (a wrapped strip grows a row at a time).
+    fn split_for(&self, _ui: &egui::Ui, rect: egui::Rect, _pane: &Pane, _cx: &Cx) -> (egui::Rect, egui::Rect) {
+        self.split(rect)
     }
     /// Draws `pane`'s tabs in `bar`; `focused`: the pane has focus.
     fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction>;
@@ -234,6 +235,7 @@ impl TabBar for HorizontalTabBar {
 
     fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction> {
         let ctx = ui.ctx().clone();
+        crate::digits::mark(ui, bar, crate::digits::Level::Tabs);
         // No fill and no hairline of its own: the bar is part of the pane
         // island, and the active pill alone marks it off.
         let mid = bar.center().y;
@@ -241,10 +243,9 @@ impl TabBar for HorizontalTabBar {
 
         // The pane's buttons, right to left: more, split down, split right.
         // They come first so the tabs know their room.
-        let more = egui::Rect::from_center_size(pos2(bar.right() - STRIP_PAD - BUTTON / 2.0, mid), Vec2::splat(BUTTON));
-        let down = more.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
-        let split = down.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
-        pane_buttons(ui, PaneButtons { right: split, down, more }, pane, focused, cx, &mut actions);
+        let buttons = pane_button_rects(bar.right(), mid);
+        let split = buttons.right;
+        pane_buttons(ui, buttons, pane, focused, cx, &mut actions);
 
         let items = strip_items(pane, GROUPS);
         let widths: Vec<(Id, f32)> = items
@@ -392,14 +393,7 @@ impl TabBar for HorizontalTabBar {
         // New tab: right after the last tab, or pinned past the strip.
         let after = (view.left() + layout.content - scroll.offset).min(view.right()) + PILL_GAP;
         let plus = egui::Rect::from_min_size(pos2(after, mid - BUTTON / 2.0), Vec2::splat(BUTTON));
-        let response = ui.put(plus, icon_button(Icon::Plus, "New Tab"));
-        if focused {
-            key_hints::register_action(&ctx, plus, Action::NewTab, cx.model.mac, Place::Bottom);
-        }
-        if response.clicked() {
-            actions.push(ChromeAction::FocusPane(pane.id));
-            actions.push(ChromeAction::Run(Action::NewTab));
-        }
+        new_tab_button(ui, plus, pane, focused, cx, &mut actions);
         if layout.overflow {
             let chevron = plus.translate(vec2(BUTTON + PILL_GAP, 0.0));
             overflow_menu(ui, chevron, pane, &mut actions);
@@ -409,6 +403,197 @@ impl TabBar for HorizontalTabBar {
         #[cfg(not(feature = "tab-drag"))]
         let _ = slots;
         actions
+    }
+}
+
+/// How a wrapped strip lays out its items in rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrapLayout {
+    /// Each item's row and start along it; `None`: cut off past the last row.
+    pub places: Vec<Option<(usize, f32)>>,
+    /// The new-tab button's row and start.
+    pub plus: (usize, f32),
+    /// Rows the strip takes.
+    pub rows: usize,
+    /// Items were cut off: the last row ends in the tab menu.
+    pub overflow: bool,
+}
+
+/// Flows items `widths` long into rows: `first` points on the first row
+/// (the pane's buttons take the rest), `rest` on each row after it. The
+/// new-tab button (`button` points) follows the last item. Past `max_rows`
+/// the items that do not fit are cut off, and the last row keeps room for
+/// the new-tab button and the tab menu after it.
+pub fn wrap_layout(widths: &[f32], first: f32, rest: f32, button: f32, max_rows: usize) -> WrapLayout {
+    let room = |row: usize| if row == 0 { first } else { rest };
+    let max_rows = max_rows.max(1);
+    let mut places = Vec::with_capacity(widths.len());
+    let (mut row, mut x) = (0, 0.0);
+    for &width in widths {
+        if x > 0.0 && x + width > room(row) + 0.5 {
+            row += 1;
+            x = 0.0;
+        }
+        places.push(Some((row, x)));
+        x += width;
+    }
+    let plus = if x > 0.0 && x + button > room(row) + 0.5 { (row + 1, 0.0) } else { (row, x) };
+    if plus.0 < max_rows {
+        return WrapLayout { places, plus, rows: plus.0 + 1, overflow: false };
+    }
+    let last = max_rows - 1;
+    let limit = room(last) - 2.0 * button;
+    let mut end = 0.0_f32;
+    for (place, &width) in places.iter_mut().zip(widths) {
+        match *place {
+            Some((row, _)) if row < last => {}
+            Some((row, x)) if row == last && x + width <= limit + 0.5 => end = x + width,
+            _ => *place = None,
+        }
+    }
+    WrapLayout { places, plus: (last, end), rows: max_rows, overflow: true }
+}
+
+/// The largest share of a pane's height a wrapped strip takes.
+const WRAP_MAX_FRACTION: f32 = 0.4;
+
+impl HorizontalTabBar {
+    /// How far apart a wrapped strip's rows are: a row's pills sit as far
+    /// below the row above as the bar's edge.
+    fn row_pitch(&self) -> f32 {
+        self.height - Space::XS
+    }
+
+    /// A wrapped strip's height with `rows` rows.
+    fn wrapped_height(&self, rows: usize) -> f32 {
+        self.height + rows.saturating_sub(1) as f32 * self.row_pitch()
+    }
+
+    /// The rows a wrapped strip may take in a pane `height` tall.
+    fn max_rows(&self, height: f32) -> usize {
+        ((height * WRAP_MAX_FRACTION - self.height) / self.row_pitch()).floor().max(0.0) as usize + 1
+    }
+
+    /// `pane`'s strip items, their lengths, and how they wrap in a bar
+    /// spanning `left..right`.
+    fn wrap_plan(
+        &self,
+        ui: &egui::Ui,
+        (left, right): (f32, f32),
+        max_rows: usize,
+        pane: &Pane,
+        cx: &Cx,
+    ) -> (Vec<StripItem>, Vec<f32>, WrapLayout) {
+        let items = strip_items(pane, GROUPS);
+        let widths: Vec<f32> = items
+            .iter()
+            .map(|item| match *item {
+                StripItem::Group(id) => pane.group(Some(id)).map_or(0.0, |group| chip_width(ui, pane, group)),
+                StripItem::Tab(index) => natural_width(ui, pane, index, cx).min(self.preferred),
+            })
+            .collect();
+        let start = left + STRIP_PAD;
+        let first = pane_button_rects(right, 0.0).right.left() - Space::SM - start;
+        let rest = right - STRIP_PAD - start;
+        let layout = wrap_layout(&widths, first.max(0.0), rest.max(0.0), BUTTON + PILL_GAP, max_rows);
+        (items, widths, layout)
+    }
+
+    /// [`TabBar::split`] for a wrapped strip: as many rows as `pane`'s tabs
+    /// need, up to [`WRAP_MAX_FRACTION`] of the pane.
+    pub fn split_wrapped(&self, ui: &egui::Ui, rect: egui::Rect, pane: &Pane, cx: &Cx) -> (egui::Rect, egui::Rect) {
+        let max_rows = self.max_rows(rect.height());
+        let (_, _, layout) = self.wrap_plan(ui, (rect.left(), rect.right()), max_rows, pane, cx);
+        let bottom = (rect.top() + self.wrapped_height(layout.rows)).min(rect.bottom());
+        let bar = egui::Rect::from_min_max(rect.min, pos2(rect.right(), bottom));
+        let body = egui::Rect::from_min_max(pos2(rect.left(), bottom), rect.max);
+        (bar, body)
+    }
+
+    /// Draws `pane`'s tabs in rows: every tab at its natural width (up to
+    /// `preferred`), wrapping onto a new row instead of shrinking or
+    /// scrolling. The pane's buttons stay on the first row.
+    pub fn show_wrapped(
+        &mut self,
+        ui: &mut egui::Ui,
+        bar: egui::Rect,
+        pane: &Pane,
+        focused: bool,
+        cx: &Cx,
+    ) -> Vec<ChromeAction> {
+        let ctx = ui.ctx().clone();
+        crate::digits::mark(ui, bar, crate::digits::Level::Tabs);
+        let mut actions = Vec::new();
+        let buttons = pane_button_rects(bar.right(), bar.top() + self.height / 2.0);
+        pane_buttons(ui, buttons, pane, focused, cx, &mut actions);
+
+        let rows = ((bar.height() - self.height) / self.row_pitch()).round().max(0.0) as usize + 1;
+        let (items, widths, layout) = self.wrap_plan(ui, (bar.left(), bar.right()), rows, pane, cx);
+        let left = bar.left() + STRIP_PAD;
+        let row_top = |row: usize| bar.top() + row as f32 * self.row_pitch();
+
+        let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        strip.set_clip_rect(bar.intersect(ui.clip_rect()));
+        let mut slots = Vec::new();
+        for ((item, place), width) in items.iter().zip(&layout.places).zip(&widths) {
+            let Some((row, x)) = *place else { continue };
+            let rect = egui::Rect::from_min_size(pos2(left + x, row_top(row)), vec2(*width, self.height));
+            match *item {
+                StripItem::Group(id) => {
+                    if let Some(group) = pane.group(Some(id)) {
+                        draw_chip(&mut strip, rect, pane, group, false, cx, &mut actions);
+                    }
+                }
+                StripItem::Tab(index) => {
+                    slots.push((index, rect));
+                    if focused {
+                        key_hints::register_tab(&ctx, rect, index, pane.tabs().len(), cx.model.mac);
+                    }
+                    draw_tab(&mut strip, TabCell { pane, index, rect, focused, vertical: false }, cx, &mut actions);
+                }
+            }
+        }
+
+        let (row, x) = layout.plus;
+        let mid = row_top(row) + self.height / 2.0;
+        let plus = egui::Rect::from_min_size(pos2(left + x + PILL_GAP, mid - BUTTON / 2.0), Vec2::splat(BUTTON));
+        new_tab_button(ui, plus, pane, focused, cx, &mut actions);
+        if layout.overflow {
+            overflow_menu(ui, plus.translate(vec2(BUTTON + PILL_GAP, 0.0)), pane, &mut actions);
+        }
+        #[cfg(feature = "tab-drag")]
+        super::tab_drag::record(&ctx, pane, bar, slots, false);
+        #[cfg(not(feature = "tab-drag"))]
+        let _ = slots;
+        actions
+    }
+}
+
+/// The pane's buttons at the end of a bar whose right edge is `right`,
+/// centred on `mid`: split right, split down, more.
+fn pane_button_rects(right: f32, mid: f32) -> PaneButtons {
+    let more = egui::Rect::from_center_size(pos2(right - STRIP_PAD - BUTTON / 2.0, mid), Vec2::splat(BUTTON));
+    let down = more.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
+    let split = down.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
+    PaneButtons { right: split, down, more }
+}
+
+/// The new-tab button at `rect`.
+fn new_tab_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    pane: &Pane,
+    focused: bool,
+    cx: &Cx,
+    actions: &mut Vec<ChromeAction>,
+) {
+    let response = ui.put(rect, icon_button(Icon::Plus, "New Tab"));
+    if focused {
+        key_hints::register_action(ui.ctx(), rect, Action::NewTab, cx.model.mac, Place::Bottom);
+    }
+    if response.clicked() {
+        actions.push(ChromeAction::FocusPane(pane.id));
+        actions.push(ChromeAction::Run(Action::NewTab));
     }
 }
 
@@ -505,8 +690,9 @@ fn overflow_menu(ui: &mut egui::Ui, rect: egui::Rect, pane: &Pane, actions: &mut
     }
 }
 
-/// The tab bar the standard chrome uses: horizontal, or the vertical list
-/// when the workspace's effective `tabOverflowMode` is Vertical.
+/// The tab bar the standard chrome uses: the horizontal strip, wrapped into
+/// rows, or the vertical list, as the workspace's effective
+/// `tabOverflowMode` says.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StandardTabBar {
     pub horizontal: HorizontalTabBar,
@@ -514,23 +700,31 @@ pub struct StandardTabBar {
     pub vertical: super::vertical_tab_bar::VerticalTabBar,
 }
 
-impl StandardTabBar {
-    fn bar(&self, cx: &Cx) -> &dyn TabBar {
-        #[cfg(feature = "vertical-tabs")]
-        if vertical_tabs(cx) {
-            return &self.vertical;
-        }
-        let _ = cx;
-        &self.horizontal
-    }
+/// The shape of a pane's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabLayout {
+    /// One row that scrolls (`tabOverflowMode` Scroll).
+    Strip,
+    /// Rows that wrap (Wrap).
+    Wrap,
+    /// A list beside the pane (Vertical), on its right when `right`.
+    Column { right: bool },
+}
 
-    fn bar_mut(&mut self, cx: &Cx) -> &mut dyn TabBar {
-        #[cfg(feature = "vertical-tabs")]
-        if vertical_tabs(cx) {
-            return &mut self.vertical;
+/// The shown workspace's tab layout: its own settings, else the global ones.
+pub fn tab_layout(cx: &Cx) -> TabLayout {
+    use boo_core::settings::{TabOverflowMode, VerticalTabSide};
+    let ws = Some(&cx.model.ws.settings);
+    let (mode, side) = cx.core.read_settings(|settings| {
+        (settings.effective_settings(ws).tab_overflow_mode, settings.effective_vertical_tab_side(ws))
+    });
+    match mode {
+        TabOverflowMode::Scroll => TabLayout::Strip,
+        TabOverflowMode::Wrap => TabLayout::Wrap,
+        TabOverflowMode::Vertical if cfg!(feature = "vertical-tabs") => {
+            TabLayout::Column { right: side == VerticalTabSide::Right }
         }
-        let _ = cx;
-        &mut self.horizontal
+        TabOverflowMode::Vertical => TabLayout::Strip,
     }
 }
 
@@ -539,12 +733,31 @@ impl TabBar for StandardTabBar {
         self.horizontal.split(pane)
     }
 
-    fn split_for(&self, pane: egui::Rect, cx: &Cx) -> (egui::Rect, egui::Rect) {
-        self.bar(cx).split(pane)
+    fn split_for(&self, ui: &egui::Ui, rect: egui::Rect, pane: &Pane, cx: &Cx) -> (egui::Rect, egui::Rect) {
+        match tab_layout(cx) {
+            TabLayout::Strip => self.horizontal.split(rect),
+            TabLayout::Wrap => self.horizontal.split_wrapped(ui, rect, pane, cx),
+            #[cfg(feature = "vertical-tabs")]
+            TabLayout::Column { right } => {
+                super::vertical_tab_bar::VerticalTabBar { right, ..self.vertical }.split(rect)
+            }
+            #[cfg(not(feature = "vertical-tabs"))]
+            TabLayout::Column { .. } => self.horizontal.split(rect),
+        }
     }
 
     fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction> {
-        self.bar_mut(cx).show(ui, bar, pane, focused, cx)
+        match tab_layout(cx) {
+            TabLayout::Strip => self.horizontal.show(ui, bar, pane, focused, cx),
+            TabLayout::Wrap => self.horizontal.show_wrapped(ui, bar, pane, focused, cx),
+            #[cfg(feature = "vertical-tabs")]
+            TabLayout::Column { right } => {
+                self.vertical.right = right;
+                self.vertical.show(ui, bar, pane, focused, cx)
+            }
+            #[cfg(not(feature = "vertical-tabs"))]
+            TabLayout::Column { .. } => self.horizontal.show(ui, bar, pane, focused, cx),
+        }
     }
 
     fn finish(&mut self, ui: &mut egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
@@ -1075,6 +1288,34 @@ mod tests {
         assert_eq!(reveal(0.0, 480.0, 600.0, 400.0), 200.0);
         // Wider than the view: its start wins.
         assert_eq!(reveal(0.0, 480.0, 1000.0, 400.0), 480.0);
+    }
+
+    #[test]
+    fn wrapped_tabs_fill_a_row_before_starting_the_next() {
+        // 250 on the first row (the buttons take the rest), 400 after it.
+        let layout = wrap_layout(&[100.0, 100.0, 100.0, 100.0], 250.0, 400.0, 30.0, 4);
+        assert_eq!(layout.places, vec![Some((0, 0.0)), Some((0, 100.0)), Some((1, 0.0)), Some((1, 100.0))]);
+        assert_eq!(layout.plus, (1, 200.0));
+        assert_eq!(layout.rows, 2);
+        assert!(!layout.overflow);
+    }
+
+    #[test]
+    fn the_new_tab_button_wraps_when_its_row_is_full() {
+        let layout = wrap_layout(&[100.0, 100.0], 210.0, 210.0, 30.0, 4);
+        assert_eq!(layout.plus, (1, 0.0));
+        assert_eq!(layout.rows, 2);
+    }
+
+    #[test]
+    fn past_its_last_row_a_wrapped_strip_cuts_tabs_off_and_keeps_its_buttons() {
+        let layout = wrap_layout(&[100.0; 6], 200.0, 200.0, 30.0, 2);
+        assert!(layout.overflow);
+        assert_eq!(layout.rows, 2);
+        // The last row keeps room for the new-tab button and the menu.
+        assert_eq!(&layout.places[..4], &[Some((0, 0.0)), Some((0, 100.0)), Some((1, 0.0)), None]);
+        assert_eq!(layout.plus, (1, 100.0));
+        assert_eq!(&layout.places[4..], &[None, None]);
     }
 
     #[test]

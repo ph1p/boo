@@ -25,7 +25,7 @@ impl NativeWindow {
 }
 
 /// What the host tells a native window's content about the OS frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeFrame {
     /// The title bar band at the top the content draws under (macOS: a
     /// transparent title bar with the window buttons); 0 when the OS draws
@@ -33,6 +33,26 @@ pub struct NativeFrame {
     pub title_bar: f32,
     /// Room the window buttons take on the left of that band.
     pub leading_inset: f32,
+    /// How opaque the window background may be: below 1 a system blur
+    /// (macOS vibrancy, Windows Mica) sits behind the window and shows
+    /// through the backdrop. 1 is opaque.
+    pub backdrop_alpha: f32,
+    /// How opaque a sidebar or bar fill may be over that backdrop.
+    pub island_alpha: f32,
+}
+
+impl Default for NativeFrame {
+    /// No title bar band, opaque.
+    fn default() -> Self {
+        Self { title_bar: 0.0, leading_inset: 0.0, backdrop_alpha: 1.0, island_alpha: 1.0 }
+    }
+}
+
+impl NativeFrame {
+    /// Whether the desktop shows through the backdrop.
+    pub fn translucent(&self) -> bool {
+        self.backdrop_alpha < 1.0
+    }
 }
 
 pub trait Window {
@@ -109,6 +129,7 @@ pub(crate) fn show_native(
     window: &mut dyn Window,
     spec: NativeWindow,
     chrome: NativeChrome,
+    frame: NativeFrame,
     raise: bool,
     cx: &mut PluginContext,
 ) -> bool {
@@ -129,7 +150,7 @@ pub(crate) fn show_native(
         open &= !ctx.input(|i| i.viewport().close_requested());
         // Embedded (a backend without multiple windows, or tests): egui's
         // own window frame, no title bar band.
-        let frame = if class == egui::ViewportClass::EmbeddedWindow { NativeFrame::default() } else { chrome.frame };
+        let frame = if class == egui::ViewportClass::EmbeddedWindow { NativeFrame::default() } else { frame };
         if frame.title_bar > 0.0 {
             let full = ui.max_rect();
             (chrome.drag)(ui, egui::Rect::from_min_size(full.min, egui::vec2(full.width(), frame.title_bar)));

@@ -85,6 +85,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::OpenFolder
         | Action::Find
         | Action::SwitchWorkspace(_)
+        | Action::WorkspaceBack
         | Action::CopyMode
         | Action::QuickSelect
         | Action::DetachPane

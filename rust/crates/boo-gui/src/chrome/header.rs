@@ -4,9 +4,9 @@
 //! sidebar or the rail); it paints no fill, so the window backdrop shows, as
 //! in Swift. When the workspace list lives in the sidebar or the rail, the
 //! header names the shown workspace and its branch. In the title bar slot,
-//! and for a hidden sidebar, it holds the workspace row instead
-//! ([`super::workspace_row`]): a pill per workspace, a stack for the ones
-//! that do not fit and a "+", then the shown workspace's branch.
+//! and for a hidden sidebar, it holds the workspace strip instead
+//! ([`super::workspace_row`]): pinned pills, recents, group trays, "N more",
+//! the jump button and "+". The active pill carries its own branch.
 
 use std::sync::Arc;
 
@@ -55,8 +55,11 @@ impl Part for Header {
             if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) {
                 show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
             } else {
+                workspace_row::clear_order(ui.ctx());
                 paint_title(ui, rect, cx);
             }
+        } else {
+            workspace_row::clear_order(ui.ctx());
         }
         // The title is not a control: a drag on it still moves the window.
         // The row's pills and buttons are.
@@ -81,11 +84,7 @@ fn leading(ctx: &egui::Context, rect: Rect) -> f32 {
     rect.left() + leading_inset(ctx) + Space::LG
 }
 
-/// The narrowest the row gets before the branch chip gives up its room.
-const ROW_MIN: f32 = 200.0;
-
-/// The workspace row, then the shown workspace's branch chip when there is
-/// room for both.
+/// The workspace strip, from clear of the traffic lights to the end.
 fn show_row(
     row: &mut Row,
     ui: &mut egui::Ui,
@@ -95,22 +94,8 @@ fn show_row(
     actions: &mut Vec<ChromeAction>,
 ) {
     let start = leading(ui.ctx(), rect);
-    let branch = cx
-        .model
-        .active
-        .and_then(|i| cx.model.workspaces.get(i))
-        .and_then(|ws| ws.branch.as_deref())
-        .map(|branch| branch_label(ui, branch, cx));
-    let trailing = branch
-        .as_ref()
-        .map(|label| workspace_row::branch_room(label.size().x))
-        .filter(|room| rect.right() - Space::LG - start - room >= ROW_MIN)
-        .unwrap_or(0.0);
-    let span = start..rect.right() - Space::LG - trailing;
-    let end = row.show(ui, rect, span, cx, occupied, actions);
-    if let Some(label) = branch.filter(|_| trailing > 0.0) {
-        paint_branch(&ui.painter().with_clip_rect(rect), rect, end + Space::MD, label, cx);
-    }
+    let span = start..rect.right() - Space::SM;
+    row.show(ui, rect, span, cx, occupied, actions);
 }
 
 /// The shown workspace's colour and name, from the leading edge clear of
@@ -203,7 +188,8 @@ mod snapshots {
 
     use super::super::snapshot::{self, Shot};
     use super::*;
-    use crate::workspaces::WorkspaceInfo;
+    use crate::workspaces::{AgentRow, WorkspaceInfo};
+    use boo_core::agents::State;
 
     fn workspace(name: &str, color: Option<[u8; 3]>, branch: Option<&str>) -> WorkspaceInfo {
         WorkspaceInfo {
@@ -213,7 +199,7 @@ mod snapshots {
             pinned: false,
             branch: branch.map(Into::into),
             panes: 1,
-            tabs: Vec::new(),
+            tabs: vec![Id::new()],
             folder: "/tmp".into(),
         }
     }
@@ -223,14 +209,15 @@ mod snapshots {
     fn snapshot_titlebar_switcher() {
         let height = metrics::COMPACT_TOOLBAR_HEIGHT;
         // (case, workspaces, active, width, pointer)
-        let cases: [(&str, usize, usize, f32, Option<egui::Pos2>); 7] = [
+        let cases: [(&str, usize, usize, f32, Option<egui::Pos2>); 8] = [
             ("one", 1, 0, 720.0, None),
             ("three", 3, 0, 720.0, None),
             ("three-hover-pill", 3, 0, 720.0, Some(pos2(190.0, 20.0))),
             ("many-narrow", 8, 7, 480.0, None),
             ("active-overflow", 8, 1, 480.0, None),
             ("hover-plus", 3, 1, 720.0, Some(pos2(290.0, 20.0))),
-            ("hover-stack", 8, 7, 480.0, Some(pos2(96.0, 20.0))),
+            ("wide", 8, 0, 1100.0, None),
+            ("hover-more", 8, 7, 480.0, Some(pos2(330.0, 20.0))),
         ];
         let roster = [
             ("boo", Some([0x4c, 0x8d, 0xf6]), Some("main")),
@@ -249,6 +236,21 @@ mod snapshots {
                 model.workspaces =
                     roster.iter().take(count).map(|&(name, color, branch)| workspace(name, color, branch)).collect();
                 model.active = Some(active);
+                // Agents: api runs, docs waits, infra failed, design-system is done.
+                let states = [(1, State::Working), (2, State::NeedsInput), (4, State::Error), (5, State::Done)];
+                model.agents = states
+                    .iter()
+                    .filter_map(|&(i, state)| model.workspaces.get(i).map(|ws| (ws.tabs[0], state)))
+                    .map(|(tab, state)| AgentRow {
+                        tab,
+                        handle: String::new(),
+                        name: String::new(),
+                        state,
+                        attention: false,
+                        detail: String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
                 let size = vec2(width, height);
                 let name = format!("header-row-{case}-{suffix}");
                 let shot = Shot { name: &name, theme, size, pointer };
@@ -265,6 +267,39 @@ mod snapshots {
                 });
                 eprintln!("{}", path.display());
             }
+        }
+    }
+
+    /// A filmstrip of the row switching to a workspace hidden in the stack:
+    /// pills fly into the stack, the active one deals out of it.
+    #[test]
+    #[ignore]
+    fn snapshot_titlebar_switcher_film() {
+        let height = metrics::COMPACT_TOOLBAR_HEIGHT;
+        let size = vec2(720.0, height);
+        let names = ["boo", "api", "docs", "web", "infra", "design-system", "notes", "release"];
+        let colors = [Some([0x4c, 0x8d, 0xf6]), None, Some([0xe0, 0x6c, 0x75]), Some([0x98, 0xc3, 0x79])];
+        let roster: Vec<WorkspaceInfo> =
+            names.iter().enumerate().map(|(i, n)| workspace(n, colors.get(i).copied().flatten(), None)).collect();
+        for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+            let mut before = snapshot::model();
+            before.workspaces_slot = WorkspacesSlot::Titlebar;
+            before.workspaces = roster.clone();
+            before.active = Some(7);
+            let mut after = snapshot::model();
+            after.workspaces_slot = WorkspacesSlot::Titlebar;
+            after.workspaces = roster.clone();
+            // A hidden one: it deals in, the oldest recent leaves.
+            after.active = Some(5);
+            let name = format!("film-{suffix}");
+            let shot = Shot { name: &name, theme, size, pointer: None };
+            let mut header = Header::default();
+            let paths = shot.film(&before, &after, 10, 46, 1.0 / 40.0, |ui, cx| {
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), size);
+                let (mut occupied, mut actions) = (Vec::new(), Vec::new());
+                show_row(&mut header.row, ui, rect, cx, &mut occupied, &mut actions);
+            });
+            eprintln!("{} frames, first {}", paths.len(), paths[0].display());
         }
     }
 }

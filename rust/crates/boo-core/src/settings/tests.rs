@@ -251,6 +251,18 @@ fn effective_settings_use_global_values() {
     assert_eq!(resolved, EffectiveSettings::resolve(None, SidebarPosition::Left, TabOverflowMode::Wrap));
 }
 
+#[test]
+fn vertical_tabs_take_the_workspace_side_over_the_global_one() {
+    let mut s = memory();
+    assert_eq!(s.effective_vertical_tab_side(None), VerticalTabSide::Left);
+    s.set_vertical_tab_side(VerticalTabSide::Right);
+    assert_eq!(s.effective_vertical_tab_side(None), VerticalTabSide::Right);
+    let left = WorkspaceSettings { vertical_tab_side: Some(0), ..Default::default() };
+    assert_eq!(s.effective_vertical_tab_side(Some(&left)), VerticalTabSide::Left);
+    let unknown = WorkspaceSettings { vertical_tab_side: Some(7), ..Default::default() };
+    assert_eq!(s.effective_vertical_tab_side(Some(&unknown)), VerticalTabSide::Right);
+}
+
 // MARK: Status bar
 
 #[test]

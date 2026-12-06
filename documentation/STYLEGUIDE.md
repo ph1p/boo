@@ -117,6 +117,81 @@ for example the `TextField` inside an `.alert`.
   changed. Group by a stable key, such as workspace-bar order, and mark the
   active group instead of moving it.
 
+## Workspace strip
+
+The title bar's workspace switcher in the Rust app
+(`rust/crates/boo-gui/src/chrome/workspace_row.rs`). The status glyphs live
+in `chrome/agent_status.rs` and are shared with the sidebar, the rail and
+the quick switcher.
+
+- **Anatomy**, left to right:
+  1. Pinned pills.
+  2. The four most recent loose workspaces (`RECENTS`), newest first.
+  3. One tray per group.
+  4. "N more", which opens the overflow popover.
+  5. On the right end: the jump button (search icon plus a `⌘P` chip) and "+".
+- **Pill**: 28 (`control`) high with a 6 left and 10 right pad. A 16 status
+  glyph sits 6 before the name. Names stop at 160 and pills sit 4 apart.
+  - The active pill has a `control`-radius fill and `BodyStrong` text. It
+    also carries its branch as a 20 high `MonoCaption` chip in `text_faint`,
+    capped at 140.
+  - Inactive pills show plain text and get the fill only on hover.
+- **Groups**: a 32 high tray with a 2 pad holds the group's members. Its
+  head has a 14 chevron, the name, and a 16 high count when collapsed. The
+  tray is tinted with the group colour. A 1×16 separator divides the loose
+  pills from the trays.
+- **Agent status**: five states, ordered by urgency. A group, or the hidden
+  set behind "N more", shows its most urgent member.
+
+  | State | Glyph | Colour | Light |
+  | --- | --- | --- | --- |
+  | Needs input | dot; its halo pulses twice when the state starts | `warning` | #a8640a |
+  | Error | cross | `error` | #b8382c |
+  | Running | spinning quarter ring on a 25% track | `info` | #2b5fb8 |
+  | Done | check | `success` | #1c7656 |
+  | Idle | small ring, in the workspace colour or muted at 50% | `text_muted` | — |
+
+  Only Needs input and Error ask for the user. Needs input, Error and Done
+  put a 10 badge on "N more" and on rail tiles; Running and Idle never
+  badge. Reduce Motion stops the spin and the halo.
+- **Overflow**: when space runs short, `fit` gives way in a fixed order:
+  1. Recents drop, oldest first. The active workspace never drops.
+  2. Groups collapse.
+  3. Collapsed groups without the active workspace move into "N more".
+  4. The jump button drops its shortcut chip.
+
+  Pinned pills always show.
+- **Overflow popover**: 320 wide on a `floating` card, with a search field
+  on top. The list is sectioned and caps at 440 high, with a 32 footer. It
+  drops in by 4 over 180 ms.
+- **Motion**: switching to a workspace that is not in the strip runs two
+  waves, both eased out:
+  1. The oldest recent collapses over 150 ms. It fades and drifts 12 to the
+     right, clipped so it never covers "N more".
+  2. The new workspace deals in from −8 over 180 ms. Recents that stay slide
+     from their old x at the same time.
+
+  Each newcomer starts `90 + 30·i` ms after the switch. The active fill fades
+  over 100 ms and a group chevron turns over 120 ms. With Reduce Motion,
+  every change jumps.
+- **Drag**: pills and trays reorder by drag. A ghost follows the pointer,
+  and a 20 high accent drop line marks the slot. Drop targets get a 15%
+  accent wash.
+- **Shortcuts**: ⌘1–⌘9 follow the strip's visible order (`strip_target`,
+  `strip_digit`), so the digit always matches what is on screen.
+- **Quick switcher** (⌘P), in search mode, puts workspaces into sections in
+  this order:
+  1. Needs Attention: everything that asks for the user, except the active
+     workspace.
+  2. Recent: up to five, in most-recently-used order.
+  3. One section per group.
+  4. Other Workspaces.
+
+  The order is kept in memory only. Cycle mode is a flat MRU list.
+- **Sidebar and rail**: the sidebar row draws the same status glyph, with
+  its branch in `MonoCaption` / `text_faint`. A rail tile shows a corner
+  badge dot ringed in `window` when its status badges.
+
 ## Settings patterns
 
 - Build a page as `SettingsPage`, then `Section(title:footer:)` cards, then a

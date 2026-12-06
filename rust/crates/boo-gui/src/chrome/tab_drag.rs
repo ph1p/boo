@@ -342,7 +342,18 @@ fn paint_landing(
                 .collect();
             let offsets = drag::slide_offsets(spans.len(), source, insert, gap);
             let start = insert.and_then(|insert| drag::landing_start(&spans, &offsets, source, insert, gap));
-            let line = if pane.vertical {
+            let wrapped = !pane.vertical
+                && pane.slots.first().is_some_and(|first| pane.slots.iter().any(|slot| slot.rect.y != first.rect.y));
+            let line = if wrapped {
+                // Rows do not slide apart: the line stands before the tab
+                // the drop lands ahead of, or after the last one.
+                let rects: Vec<egui::Rect> = pane.slots.iter().map(|slot| to_egui(slot.rect)).collect();
+                let (x, row) = match insert.and_then(|insert| rects.get(insert)) {
+                    Some(rect) => (rect.left(), *rect),
+                    None => rects.last().map_or((bar.left(), bar), |rect| (rect.right(), *rect)),
+                };
+                egui::Rect::from_center_size(pos2(x, row.center().y), vec2(Size::DROP_LINE, row.height() - Space::MD))
+            } else if pane.vertical {
                 let y = start.unwrap_or(bar.top());
                 egui::Rect::from_center_size(pos2(bar.center().x, y), vec2(bar.width() - Space::MD, Size::DROP_LINE))
             } else {

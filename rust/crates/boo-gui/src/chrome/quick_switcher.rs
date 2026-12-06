@@ -25,7 +25,8 @@ use boo_plugin::style::{Icon, Size};
 use boo_plugin::{files, Command, Shortcut};
 use eframe::egui::{self, Color32};
 
-use super::{ChromeAction, Cx, Keyboard, Part, Slot};
+use super::agent_status::Status;
+use super::{workspace_menu, workspace_row, ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::keys::Action;
 use crate::workspaces::{rows_for, AgentRow, WorkspaceInfo};
 
@@ -40,6 +41,11 @@ const RECENT_FILES: usize = 20;
 /// Lifts recently opened files over equal matches.
 const RECENT_BOOST: i32 = 4;
 const WORKSPACES: &str = "Workspaces";
+const ATTENTION: &str = "Needs Attention";
+const RECENT_WORKSPACES_SECTION: &str = "Recent";
+const OTHER_WORKSPACES: &str = "Other Workspaces";
+/// Workspaces the search list shows under Recent.
+const RECENT_WORKSPACES: usize = 5;
 const RECENT_SECTION: &str = "Recently Opened";
 const FILES: &str = "Files";
 const AGENTS: &str = "Agents";
@@ -78,6 +84,11 @@ impl Mru {
         true
     }
 
+    /// The workspace shown before the current one, if it is still there.
+    pub fn previous(&self) -> Option<Id> {
+        self.recent.get(1).copied()
+    }
+
     /// Forgets workspaces that are gone.
     pub fn retain(&mut self, ids: &[Id]) {
         self.recent.retain(|id| ids.contains(id));
@@ -105,14 +116,45 @@ pub fn move_target(active: Option<usize>, count: usize, down: bool) -> Option<(u
     }
 }
 
-/// The Cmd/Ctrl+digit that shows the workspace at `index` of `count`: 1..8
-/// by place, 9 for the last (see `workspaces::workspace_for_digit`).
-pub fn digit_for(index: usize, count: usize) -> Option<u8> {
-    if index < 8 {
-        u8::try_from(index + 1).ok()
-    } else {
-        (index + 1 == count).then_some(9)
+/// The workspaces of the search list in sections, each `(section, index)`,
+/// every one once: Needs attention (input or an error, not the active one),
+/// Recent (the first [`RECENT_WORKSPACES`] of `order`), one section per
+/// group, then the rest. Inside a section the order is `order` (most
+/// recently shown first). With nothing to sort, all go under Workspaces.
+pub fn workspace_sections(
+    order: &[usize],
+    statuses: &[Status],
+    active: Option<usize>,
+    group_of: &[Option<usize>],
+    groups: &[&str],
+) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::with_capacity(order.len());
+    let taken = |out: &Vec<(String, usize)>, index: usize| out.iter().any(|(_, i)| *i == index);
+    for &index in order {
+        let asks = statuses.get(index).is_some_and(|s| s.attention());
+        if asks && Some(index) != active {
+            out.push((ATTENTION.into(), index));
+        }
     }
+    for &index in order {
+        if out.iter().filter(|(s, _)| s == RECENT_WORKSPACES_SECTION).count() == RECENT_WORKSPACES {
+            break;
+        }
+        if !taken(&out, index) {
+            out.push((RECENT_WORKSPACES_SECTION.into(), index));
+        }
+    }
+    for (group, name) in groups.iter().enumerate() {
+        for &index in order {
+            if group_of.get(index).copied().flatten() == Some(group) && !taken(&out, index) {
+                out.push(((*name).to_string(), index));
+            }
+        }
+    }
+    let rest: Vec<usize> = order.iter().copied().filter(|&index| !taken(&out, index)).collect();
+    let title = if out.is_empty() { WORKSPACES } else { OTHER_WORKSPACES };
+    out.extend(rest.into_iter().map(|index| (title.to_string(), index)));
+    out
 }
 
 /// The agents of a workspace in one word: the state that most wants a look
@@ -394,6 +436,16 @@ fn open_file(cx: &Cx, path: &str, external: bool) {
     let _ = crate::content_view::open_externally(path);
 }
 
+fn previous_id() -> egui::Id {
+    egui::Id::unique("boo.quick_switcher.previous")
+}
+
+/// The workspace shown before the current one (Cmd+0 goes back to it), as
+/// the quick switcher saw it last frame.
+pub fn previous_workspace(ctx: &egui::Context) -> Option<Id> {
+    ctx.data(|d| d.get_temp::<Option<Id>>(previous_id())).flatten()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     /// Cmd+P: a search field over workspaces and files.
@@ -508,25 +560,39 @@ impl QuickSwitcher {
     }
 
     /// The items for the model as it is now.
-    fn rebuild(&mut self, cx: &Cx) {
+    fn rebuild(&mut self, ctx: &egui::Context, cx: &Cx) {
         let t = cx.tokens;
+        let workspaces = &cx.model.workspaces;
         let ids = Self::ids(cx);
-        let count = ids.len();
+        let order = self.mru.order(&ids);
+        let placed = if self.mode == Some(Mode::Search) {
+            let statuses = Status::each(workspaces, &cx.model.agents);
+            let groups = cx.core.read_settings(|settings| settings.workspace_groups());
+            let group_of = workspace_menu::group_of_each(workspaces, &groups);
+            let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+            workspace_sections(&order, &statuses, cx.model.active, &group_of, &names)
+        } else {
+            order.iter().map(|&index| (WORKSPACES.to_string(), index)).collect()
+        };
+        // The place to select, as an item: the workspace at that MRU place.
+        if let Some(start) = self.start.as_mut() {
+            let want = order.get(*start).copied();
+            *start = placed.iter().position(|(_, index)| Some(*index) == want).unwrap_or(0);
+        }
         let mut targets = Vec::new();
         let mut items = Vec::new();
-        for index in self.mru.order(&ids) {
-            let ws = &cx.model.workspaces[index];
+        for (section, index) in placed {
+            let ws = &workspaces[index];
             let color = ws.color.map_or(t.neutral, |[r, g, b]| Color32::from_rgb(r, g, b));
-            let mut item = Item::new(format!("w:{index}"), ws.name.clone()).dot(color).section(WORKSPACES);
+            let mut item = Item::new(format!("w:{index}"), ws.name.clone()).dot(color).section(section);
             if let Some(branch) = &ws.branch {
                 item = item.subtitle(branch.clone()).keywords(branch.clone());
             }
             if let Some((state, n)) = agent_summary(&rows_for(ws, &cx.model.agents)) {
                 item = item.detail(agent_label(state, n)).detail_tint(t.agent_state(state));
             }
-            let label = digit_for(index, count)
-                .and_then(|d| Shortcut::parse(&format!("{}+{d}", if cx.model.mac { "Primary" } else { "Ctrl" })))
-                .map(|s| s.label(cx.model.mac));
+            let label = workspace_row::strip_digit(ctx, workspaces, index)
+                .and_then(|d| super::key_hints::action_label(Action::SwitchWorkspace(d), cx.model.mac));
             if let Some(label) = label {
                 item = item.shortcut(&label);
             }
@@ -605,6 +671,8 @@ impl Part for QuickSwitcher {
                 self.mru.retain(&Self::ids(cx));
             }
         }
+        let previous = self.mru.previous();
+        ctx.data_mut(|d| d.insert_temp(previous_id(), previous));
         if std::mem::take(&mut self.release) {
             self.picker.closed(ctx);
         }
@@ -692,7 +760,7 @@ impl Part for QuickSwitcher {
         }
         if std::mem::take(&mut self.dirty) {
             self.commands = plugins.command_list().to_vec();
-            self.rebuild(cx);
+            self.rebuild(ui.ctx(), cx);
             if let Some(start) = self.start.take() {
                 self.picker.select(start);
             }
@@ -743,6 +811,9 @@ mod tests {
         assert_eq!(mru.order(&left), vec![0, 1]);
         mru.retain(&left);
         assert_eq!(mru.recent, vec![ws[0]]);
+        assert_eq!(mru.previous(), None);
+        mru.touch(ws[2]);
+        assert_eq!(mru.previous(), Some(ws[0]));
     }
 
     #[test]
@@ -756,16 +827,39 @@ mod tests {
     }
 
     #[test]
-    fn digits_match_the_workspace_shortcuts() {
-        for count in 1..=12 {
-            for index in 0..count {
-                if let Some(d) = digit_for(index, count) {
-                    assert_eq!(crate::workspaces::workspace_for_digit(d, count), Some(index), "{index} of {count}");
-                }
-            }
-        }
-        assert_eq!(digit_for(8, 12), None);
-        assert_eq!(digit_for(11, 12), Some(9));
+    fn search_sections_put_attention_then_recent_then_groups_then_the_rest() {
+        use Status::*;
+        // MRU: 3, 0, 6, 1, 2, 4, 5, 7, 8. 3 is active and waits (stays in
+        // Recent); 5 errs; 7 and 8 are in group "api".
+        let order = [3, 0, 6, 1, 2, 4, 5, 7, 8];
+        let statuses = [Idle, Running, Done, NeedsInput, Idle, Error, Idle, Idle, Idle];
+        let mut group_of = vec![None; 9];
+        group_of[7] = Some(0);
+        group_of[8] = Some(0);
+        group_of[0] = Some(0);
+        let got = workspace_sections(&order, &statuses, Some(3), &group_of, &["api"]);
+        let want: Vec<(String, usize)> = [
+            (ATTENTION, 5),
+            (RECENT_WORKSPACES_SECTION, 3),
+            (RECENT_WORKSPACES_SECTION, 0),
+            (RECENT_WORKSPACES_SECTION, 6),
+            (RECENT_WORKSPACES_SECTION, 1),
+            (RECENT_WORKSPACES_SECTION, 2),
+            ("api", 7),
+            ("api", 8),
+            (OTHER_WORKSPACES, 4),
+        ]
+        .into_iter()
+        .map(|(s, i)| (s.to_string(), i))
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn few_workspaces_are_all_recent() {
+        let got = workspace_sections(&[1, 0], &[Status::Idle; 2], Some(1), &[None, None], &[]);
+        let sections: Vec<&str> = got.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(sections, [RECENT_WORKSPACES_SECTION; 2]);
     }
 
     #[test]

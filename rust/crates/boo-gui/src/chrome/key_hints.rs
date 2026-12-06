@@ -91,7 +91,11 @@ pub fn register_action(ctx: &egui::Context, rect: Rect, action: Action, mac: boo
 }
 
 /// `action`'s shortcut as shown to the user (`⌘T`, `Ctrl+T`), if it has one.
+/// With smart number keys a tab or workspace digit shows the chord that
+/// reaches it at the live level.
 pub fn action_label(action: Action, mac: bool) -> Option<String> {
+    let action =
+        if crate::keymap::keymap_for(mac).smart_digits() { crate::digits::label_action(action) } else { action };
     let spec = crate::keymap::spec_for(action, mac)?;
     (!spec.is_empty()).then(|| shortcut_label(&spec, mac))
 }

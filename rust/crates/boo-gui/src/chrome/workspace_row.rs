@@ -1,661 +1,558 @@
-//! The title bar's workspace row: a pill per workspace after the traffic
-//! lights, a "+" that makes a new one, and, when the pills do not fit, a
-//! stack of cards on the left that holds the ones left out.
+//! The title bar's workspace strip: pinned pills, then the four most recent
+//! loose workspaces, then a tray per group, then "N more" for the rest. A
+//! jump button (search, ⌘P) and "+" sit at the right end.
 //!
-//! [`fit`] decides which pills show (a pure function of their widths); the
-//! shown workspace always gets a pill, never only a place in the stack.
-//! [`Row`] keeps the measured widths and names between frames, so a frame
-//! measures and lays out once without allocating.
+//! Every pill leads with its agent status glyph ([`agent_status`]); the
+//! active one carries its branch. Switching to a workspace that is not in
+//! the strip deals it in as the newest recent: the oldest recent collapses
+//! out, then the recents slide in from the left one after another.
+//!
+//! When the strip is too narrow, [`fit`] gives way in a fixed order: recents
+//! from the oldest (never the active one), then groups collapse, then
+//! collapsed groups without the active workspace move into "N more", then
+//! the jump button drops its shortcut. Pinned pills always show.
+//!
+//! ⌘1-⌘9 follow the strip's order, which the row publishes for the app and
+//! the quick switcher ([`strip_target`], [`strip_digit`]).
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
 use boo_core::workspace::WorkspaceGroup;
 use boo_core::Id;
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size, Space, Type};
-use eframe::egui::{self, pos2, vec2, Galley, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Color32, Galley, Key, Modifiers, Rect, Sense, Stroke, StrokeKind};
 
+use super::agent_status::{self, Status};
 use super::key_hints;
+use super::quick_switcher::Mru;
 use super::text::{cap_top, drawable};
-use super::workspace_menu::{self, group_menu, group_tint, rgb, Choice, Menu};
+use super::workspace_menu::{self, group_menu, group_tint, rgb, Menu};
 use super::workspace_ops::WorkspaceOp;
-use super::workspace_strip::metrics as strip_metrics;
-use super::{ChromeAction, Cx};
+use super::{ChromeAction, Cx, Tokens};
 use crate::keys::Action;
+use crate::workspaces::WorkspaceInfo;
 
-/// Height of a pill, the stack and the "+".
-const HEIGHT: f32 = Size::CONTROL;
-/// Between two pills, the stack and the "+".
-const GAP: f32 = Space::XS;
-/// Inside a pill, after the name.
-const PAD: f32 = Space::MD + Space::XS;
-/// A pill and its stack card are capsules: fully round ends.
-const CAPSULE: f32 = HEIGHT / 2.0;
-/// The slot a coloured or pinned workspace's marker (a dot, or a pin) takes
-/// before its name.
-const MARK: f32 = IconSize::INLINE;
-/// Between the marker and the name.
-const MARK_GAP: f32 = Space::SM;
-/// How far a card lifts at the top of its flight.
-const ARC: f32 = 5.0;
-/// How much a card grows at the top of its flight.
-const LIFT_SCALE: f32 = 0.06;
-/// The widest a pill's name gets before it ends in an ellipsis.
-const NAME_MAX: f32 = 140.0;
-/// The narrowest a lone pill gets in a very narrow window.
-const PILL_MIN: f32 = 48.0;
-/// How far each card behind the stack's front card peeks out.
-const STACK_STEP: f32 = 4.0;
-/// Cards behind the front one.
-const STACK_DEPTH: usize = 2;
-/// The widest the branch chip after the row gets.
-const BRANCH_MAX: f32 = 160.0;
+/// Height of a pill, a group head, "N more", the jump button and "+".
+pub const HEIGHT: f32 = Size::CONTROL;
+/// Between two parts of the strip.
+const GAP: f32 = 4.0;
+/// A pill's padding before its glyph and after its name.
+const PAD_LEFT: f32 = 6.0;
+const PAD_RIGHT: f32 = 10.0;
+/// The status glyph's box and the gap after it.
+const GLYPH: f32 = agent_status::BOX;
+const GLYPH_GAP: f32 = 6.0;
+/// A name longer than this is cut short.
+const NAME_MAX: f32 = 160.0;
+/// The active pill's branch chip.
+const BRANCH_MAX: f32 = 140.0;
+const BRANCH_HEIGHT: f32 = 20.0;
+const BRANCH_PAD: f32 = 6.0;
+const BRANCH_GAP: f32 = 8.0;
+/// How many loose workspaces the strip keeps as recents at the least; more
+/// when the room holds them (see `Row::fits`).
+pub const RECENTS: usize = 4;
+/// The pinned separator.
+const SEPARATOR: f32 = 1.0;
+const SEPARATOR_HEIGHT: f32 = 16.0;
+/// A group's tray: its height, padding and the gap between its pills.
+const TRAY_HEIGHT: f32 = 32.0;
+const TRAY_PAD: f32 = 2.0;
+const TRAY_GAP: f32 = 2.0;
+/// A group head's padding, its chevron and its count badge.
+const HEAD_PAD_LEFT: f32 = 4.0;
+const HEAD_PAD_RIGHT: f32 = 8.0;
+const CHEVRON: f32 = 14.0;
+const COUNT_HEIGHT: f32 = 16.0;
+/// "N more": padding, and its badge's size and inset.
+const MORE_PAD_LEFT: f32 = 10.0;
+const MORE_PAD_RIGHT: f32 = 6.0;
+const BADGE: f32 = 10.0;
+const BADGE_INSET: f32 = 2.0;
+/// The jump button's padding.
+const JUMP_PAD_LEFT: f32 = 6.0;
+const JUMP_PAD_RIGHT: f32 = 5.0;
+/// A shortcut chip.
+const KBD_HEIGHT: f32 = 18.0;
+const KBD_PAD: f32 = 4.0;
+/// The drop line's height.
+const DROP_HEIGHT: f32 = 20.0;
+/// The overflow popover.
+const POP_WIDTH: f32 = 320.0;
+const POP_LIST_MAX: f32 = 440.0;
+const POP_FOOTER: f32 = 32.0;
+const POP_SECTION: f32 = 23.0;
+const POP_DROP: f32 = 4.0;
+const POP_IN: f32 = 0.18;
+/// The switch motion: a recent deals in from `DEAL_FROM` over `DEAL`,
+/// `DEAL_DELAY + DEAL_STEP * i` after the switch; the dropped one collapses
+/// over `LEAVE`, drifting `LEAVE_TO` to the right.
+const DEAL: f32 = 0.18;
+const DEAL_DELAY: f32 = 0.09;
+const DEAL_STEP: f32 = 0.03;
+const DEAL_FROM: f32 = -8.0;
+const LEAVE: f32 = 0.15;
+const LEAVE_TO: f32 = 12.0;
+/// The active fill's fade.
+const ACTIVE_FADE: f32 = 0.10;
+/// The group chevron's turn.
+const CHEVRON_TURN: f32 = 0.12;
+/// The selected row's and a drop target's accent wash.
+const WASH: f32 = 0.15;
 
-/// The narrowest the stack's popup list gets.
-const LIST_MIN: f32 = 180.0;
-
-/// Inside a group tray, around its chip and members, on every side.
-const TRAY_PAD: f32 = strip_metrics::GROUP_PAD;
-/// A tray around this row's pills (shorter than the strip's), so its
-/// padding is even all round.
-const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * TRAY_PAD;
-/// The widest a group chip's name gets before it ends in an ellipsis.
-const CHIP_NAME_MAX: f32 = 96.0;
-/// A collapsed group chip's member count badge.
-const BADGE_HEIGHT: f32 = Space::XL;
-
-/// One slot of the row for [`fit`] and placement: a lone pill, a pill that
-/// carries its group's chip, or (a collapsed group) the chip alone or with
-/// the shown workspace's pill. The units cover every workspace, in order.
-#[derive(Clone, Debug, PartialEq)]
-struct Unit {
-    /// The workspaces this unit stands for (a collapsed group's hidden
-    /// members included).
-    members: Range<usize>,
-    group: Option<usize>,
-    /// The group whose chip leads this unit, and the chip's width.
-    chip: Option<(usize, f32)>,
-    /// The workspace whose pill this unit draws, if any.
-    pill: Option<usize>,
-    pill_w: f32,
-    /// Everything the unit needs when it is laid out first of its run:
-    /// chip, tray padding and pill.
-    fit_w: f32,
-    /// Whether this is the last unit of its group's run.
-    last: bool,
+/// Ease-out cubic of `t` clamped to 0..1: fast start, soft landing, no
+/// overshoot.
+fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
 }
 
-/// Fills `out` with the row's units. `group_of` is each workspace's group,
-/// `widths` its pill's width, `chips` each group's chip width, `collapsed`
-/// each group's state; the shown workspace `active` keeps its pill even in a
-/// collapsed group.
-#[allow(clippy::too_many_arguments)]
-fn build_units(
-    out: &mut Vec<Unit>,
-    group_of: &[Option<usize>],
-    widths: &[f32],
-    chips: &[f32],
-    collapsed: &[bool],
-    active: Option<usize>,
-    gap: f32,
-    pad: f32,
-) {
-    out.clear();
-    let count = group_of.len();
-    let mut i = 0;
-    while i < count {
-        let Some(g) = group_of[i] else {
-            out.push(Unit {
-                members: i..i + 1,
-                group: None,
-                chip: None,
-                pill: Some(i),
-                pill_w: widths[i],
-                fit_w: widths[i],
-                last: true,
-            });
-            i += 1;
-            continue;
-        };
-        let mut j = i + 1;
-        while j < count && group_of[j] == Some(g) {
-            j += 1;
+/// Keeps the strip's recents (newest first): drops ids no longer
+/// `eligible` and any past `cap`, puts a newly `active` eligible workspace
+/// first, and fills up to `cap` from `mru`, then `eligible`'s own order.
+/// Returns whether the active one was dealt in and the one it pushed out.
+fn update_recents(
+    recent: &mut Vec<Id>,
+    eligible: &[Id],
+    mru: &[Id],
+    active: Option<Id>,
+    cap: usize,
+) -> (bool, Option<Id>) {
+    recent.retain(|id| eligible.contains(id));
+    recent.truncate(cap);
+    let mut dealt = false;
+    let mut leaving = None;
+    if let Some(id) = active.filter(|id| eligible.contains(id) && !recent.contains(id)) {
+        recent.insert(0, id);
+        dealt = true;
+        if recent.len() > cap {
+            leaving = recent.pop();
         }
-        let chip = chips[g];
-        if collapsed[g] {
-            let pill = active.filter(|a| (i..j).contains(a));
-            let pill_w = pill.map_or(0.0, |p| widths[p]);
-            let between = if pill.is_some() { gap } else { 0.0 };
-            out.push(Unit {
-                members: i..j,
-                group: Some(g),
-                chip: Some((g, chip)),
-                pill,
-                pill_w,
-                fit_w: pad + chip + between + pill_w + pad,
-                last: true,
-            });
-        } else {
-            for (k, &width) in widths.iter().enumerate().take(j).skip(i) {
-                let first = k == i;
-                let last = k + 1 == j;
-                let lead = if first { pad + chip + gap } else { 0.0 };
-                let tail = if last { pad } else { 0.0 };
-                out.push(Unit {
-                    members: k..k + 1,
-                    group: Some(g),
-                    chip: first.then_some((g, chip)),
-                    pill: Some(k),
-                    pill_w: width,
-                    fit_w: lead + width + tail,
-                    last,
-                });
-            }
-        }
-        i = j;
     }
-}
-
-/// The workspaces the units in `range` stand for, as one range.
-fn members_of(units: &[Unit], range: &Range<usize>) -> Range<usize> {
-    match (units.get(range.start), range.end.checked_sub(1).and_then(|e| units.get(e))) {
-        (Some(first), Some(last)) if range.start < range.end => first.members.start..last.members.end,
-        _ => 0..0,
-    }
-}
-
-/// Where one unit's chip and pill start.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Placed {
-    unit: usize,
-    chip_x: Option<f32>,
-    pill_x: Option<f32>,
-}
-
-/// One tray behind a run of units: its group and horizontal extent.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct TraySpan {
-    group: usize,
-    min: f32,
-    max: f32,
-}
-
-/// The result of [`place`].
-#[derive(Debug, Default)]
-struct Placement {
-    items: Vec<Placed>,
-    trays: Vec<TraySpan>,
-    /// Where the next item would start: after the last one and a gap.
-    next: f32,
-}
-
-/// Lays the units in `range` out from `x0`: `gap` between neighbours, and a
-/// tray of `pad` around every run of a group's units.
-fn place(units: &[Unit], range: Range<usize>, x0: f32, gap: f32, pad: f32, out: &mut Placement) {
-    out.items.clear();
-    out.trays.clear();
-    let mut x = x0;
-    let mut prev: Option<(usize, bool)> = None;
-    for u in range {
-        let unit = &units[u];
-        let continues = unit.group.is_some_and(|g| prev == Some((g, false)));
-        let mut cursor = x;
-        if let (Some(group), false) = (unit.group, continues) {
-            out.trays.push(TraySpan { group, min: cursor, max: cursor });
-            cursor += pad;
-        }
-        let chip_x = unit.chip.map(|(_, width)| {
-            let at = cursor;
-            cursor += width;
-            at
-        });
-        if chip_x.is_some() && unit.pill.is_some() {
-            cursor += gap;
-        }
-        let pill_x = unit.pill.map(|_| {
-            let at = cursor;
-            cursor += unit.pill_w;
-            at
-        });
-        if let (Some(_), Some(tray)) = (unit.group, out.trays.last_mut()) {
-            tray.max = cursor + pad;
-        }
-        out.items.push(Placed { unit: u, chip_x, pill_x });
-        let end = if unit.last && unit.group.is_some() { cursor + pad } else { cursor };
-        x = end + gap;
-        prev = unit.group.map(|g| (g, unit.last));
-    }
-    out.next = x;
-}
-
-/// The pills that show, as a range of workspace indices; the rest go to the
-/// stack. `widths` are the pills' widths, `available` the room for pills,
-/// gaps and (on overflow) the stack of width `stack`, each followed by `gap`.
-///
-/// Everything shows when it fits. Otherwise the stack takes the first
-/// workspaces: the row keeps the last ones that fit, or, when the shown
-/// workspace `active` would fall in the stack, starts at it. At least one
-/// pill always shows.
-pub fn fit(widths: &[f32], gap: f32, available: f32, stack: f32, active: Option<usize>) -> Range<usize> {
-    let count = widths.len();
-    let total: f32 = widths.iter().sum::<f32>() + gap * count.saturating_sub(1) as f32;
-    if total <= available {
-        return 0..count;
-    }
-    let room = available - stack - gap;
-    let mut start = count;
-    let mut used = 0.0;
-    while start > 0 {
-        let next = used + widths[start - 1] + if start == count { 0.0 } else { gap };
-        if next > room && start < count {
+    for id in mru.iter().chain(eligible) {
+        if recent.len() >= cap {
             break;
         }
-        used = next;
-        start -= 1;
-    }
-    let Some(active) = active.filter(|&a| a < count && a < start) else { return start..count };
-    let mut end = active + 1;
-    let mut used = widths[active];
-    while end < count && used + gap + widths[end] <= room {
-        used += gap + widths[end];
-        end += 1;
-    }
-    active..end
-}
-
-/// How long a workspace takes to fly between its pill and the stack.
-const FLY: f32 = 0.32;
-/// Into the stack, a card stays opaque until this far into its flight,
-/// then fades as it lands.
-const FADE_OUT_FROM: f32 = 0.55;
-/// Out of the stack, a pill is fully opaque this far into its flight.
-const FADE_IN_UNTIL: f32 = 0.4;
-/// How long the stack's front card pulses when a card lands on it.
-const PULSE: f32 = 0.22;
-/// How far the front card grows at the peak of that pulse.
-const PULSE_GROW: f32 = 1.5;
-
-/// Where one workspace's pill is on its way between its place in the row
-/// and the stack's front card, and how opaque it is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Slot {
-    from: Rect,
-    to: Rect,
-    from_alpha: f32,
-    to_alpha: f32,
-    start: f64,
-    /// It has a pill in the row (`to` is that pill) rather than a place
-    /// in the stack.
-    shown: bool,
-}
-
-/// Slow in and out: a flight that lifts off and lands.
-fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (2.0 - 2.0 * t).powi(3) / 2.0
-    }
-}
-
-impl Slot {
-    /// How far along the flight is at `now`, linear, from 0 to 1.
-    fn progress(&self, now: f64, duration: f32) -> f32 {
-        if duration <= 0.0 {
-            return 1.0;
+        if eligible.contains(id) && !recent.contains(id) {
+            recent.push(*id);
         }
-        (((now - self.start) / f64::from(duration)) as f32).clamp(0.0, 1.0)
     }
-
-    fn moving(&self, now: f64, duration: f32) -> bool {
-        self.from != self.to && self.progress(now, duration) < 1.0
-    }
-
-    /// The rect and opacity at `now`. A card flying into the stack keeps
-    /// its pill's look most of the way and fades only as it lands; one
-    /// flying out shows up early in its flight.
-    fn at(&self, now: f64, duration: f32) -> (Rect, f32) {
-        let t = self.progress(now, duration);
-        let travel = ease_in_out(t);
-        let fade = if self.to_alpha < self.from_alpha {
-            ((t - FADE_OUT_FROM) / (1.0 - FADE_OUT_FROM)).clamp(0.0, 1.0)
-        } else {
-            (t / FADE_IN_UNTIL).clamp(0.0, 1.0)
-        };
-        let mix = |a: f32, b: f32| a + (b - a) * travel;
-        let rect = Rect::from_min_max(
-            pos2(mix(self.from.min.x, self.to.min.x), mix(self.from.min.y, self.to.min.y)),
-            pos2(mix(self.from.max.x, self.to.max.x), mix(self.from.max.y, self.to.max.y)),
-        );
-        // In flight it rises in an arc and grows a little, as if picked up.
-        let lift = self.lift(now, duration);
-        let rect = if lift > 0.0 {
-            Rect::from_center_size(rect.center() - vec2(0.0, ARC * lift), rect.size() * (1.0 + LIFT_SCALE * lift))
-        } else {
-            rect
-        };
-        (rect, self.from_alpha + (self.to_alpha - self.from_alpha) * fade)
-    }
-
-    /// How high it is in its flight: 0 on the ground, 1 at the top. Only a
-    /// flight into or out of the stack lifts; a pill that shifts slides.
-    fn lift(&self, now: f64, duration: f32) -> f32 {
-        if self.from_alpha == self.to_alpha {
-            return 0.0;
-        }
-        (std::f32::consts::PI * ease_in_out(self.progress(now, duration))).sin().max(0.0)
-    }
+    (dealt, leaving)
 }
 
-/// The slot after a frame that wants the workspace at `target`, `shown` in
-/// the row or in the stack. Moving into or out of the stack flies; a pill
-/// that only shifts glides when the row was `reshuffled` (pills joined or
-/// left it), and otherwise (the window resized) follows at once.
-fn settle(prev: Option<Slot>, target: Rect, shown: bool, reshuffled: bool, now: f64, duration: f32) -> Slot {
-    let alpha = if shown { 1.0 } else { 0.0 };
-    let rest = Slot { from: target, to: target, from_alpha: alpha, to_alpha: alpha, start: now, shown };
-    let Some(prev) = prev else { return rest };
-    if prev.to == target && prev.shown == shown {
-        return prev;
-    }
-    if prev.shown == shown && !reshuffled && !prev.moving(now, duration) {
-        return rest;
-    }
-    let (from, from_alpha) = prev.at(now, duration);
-    Slot { from, to: target, from_alpha, to_alpha: alpha, start: now, shown }
+/// A group tray's widths, expanded and collapsed, whether it holds the
+/// active workspace and whether the user collapsed it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct TrayWidth {
+    open: f32,
+    shut: f32,
+    active: bool,
+    collapsed: bool,
 }
 
-/// The stack's front card within its `body`.
-fn front_card(body: Rect) -> Rect {
-    Rect::from_min_max(pos2(body.left() + STACK_STEP * STACK_DEPTH as f32, body.top()), body.max)
-}
-
-/// How the stack draws this frame.
-#[derive(Clone, Copy, Debug)]
-struct StackLook {
-    /// The cards it shows: the left-out workspaces that have landed.
-    count: usize,
-    /// Every left-out workspace, landed or not (for the tooltip).
+/// What [`fit`] measures: everything left of "+".
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Widths {
+    /// Pinned pills and the separator, each with its gap.
+    fixed: f32,
+    recents: Vec<f32>,
+    /// Which recent is the active workspace.
+    active_recent: Option<usize>,
+    trays: Vec<TrayWidth>,
+    /// Loose workspaces that are not recents: "N more" shows for them.
     hidden: usize,
-    /// How far it has faded in, 0 to 1.
-    appear: f32,
-    /// A card just landed on it: 1 at the landing, down to 0.
-    pulse: f32,
+    more: f32,
+    jump: f32,
+    jump_compact: f32,
 }
 
-fn stack_id() -> egui::Id {
-    egui::Id::unique("boo.header.workspace_stack")
+/// What shows: per recent and per tray, and whether the jump button is
+/// only its icon.
+#[derive(Clone, Debug, PartialEq)]
+struct Fit {
+    recents: Vec<bool>,
+    collapsed: Vec<bool>,
+    dropped: Vec<bool>,
+    compact: bool,
 }
 
-/// Paints the stack in `body`: up to [`STACK_DEPTH`] capsules peeking out
-/// behind a front one that shows `count` in `ink`. `pulse` swells and
-/// tints the front card as a card lands on it.
-fn paint_stack(painter: &egui::Painter, body: Rect, count: usize, hover: f32, ink: egui::Color32, pulse: f32, cx: &Cx) {
-    let tokens = cx.tokens;
-    let depth = count.clamp(1, STACK_DEPTH + 1) - 1;
-    let front = front_card(body);
-    for d in (1..=depth).rev() {
-        let step = STACK_STEP * d as f32;
-        let card = front.translate(vec2(-step, 0.0)).shrink2(vec2(0.0, 2.5 * d as f32));
-        // Each card further back is a shade dimmer, so the pile reads as depth.
-        let fill = solid(cx, 0.10 - 0.025 * d as f32);
-        painter.rect_filled(card, card.height() / 2.0, fill);
-        painter.rect_stroke(card, card.height() / 2.0, hairline(cx, 0.08), StrokeKind::Inside);
+impl Fit {
+    /// Whether anything went to "N more", `base` loose ones aside.
+    fn hides(&self, base: usize) -> bool {
+        base > 0 || self.recents.iter().any(|shown| !shown) || self.dropped.iter().any(|d| *d)
     }
-    let front = front.expand(PULSE_GROW * pulse);
-    let radius = front.height() / 2.0;
-    soft_shadow(painter, front, radius, 0.5 + 0.5 * pulse, cx);
-    painter.rect_filled(front, radius, solid(cx, 0.12 + 0.05 * hover));
-    if pulse > 0.0 {
-        painter.rect_filled(front, radius, tokens.accent.gamma_multiply(0.22 * pulse));
+}
+
+/// How many of `pills` (widths, most recent first) fit in `room`, each with
+/// its gap; while some are left out, "N more" (`more`, with its gap) needs
+/// room too.
+fn loose_fit(pills: &[f32], room: f32, more: f32) -> usize {
+    let mut used = 0.0;
+    for (n, width) in pills.iter().enumerate() {
+        let rest = if n + 1 < pills.len() { more } else { 0.0 };
+        if used + width + GAP + rest > room {
+            return n;
+        }
+        used += width + GAP;
     }
-    sheen(painter, front, radius, cx);
-    painter.rect_stroke(front, radius, hairline(cx, 0.14 + 0.06 * hover), StrokeKind::Inside);
-    let label = painter.layout_no_wrap(count.to_string(), Type::CaptionStrong.font(), ink);
-    let at =
-        pos2(front.center().x - label.size().x / 2.0, cap_top(&label, Type::CaptionStrong.size(), front.center().y));
-    painter.galley(at, label, ink);
+    pills.len()
 }
 
-/// The chrome's text colour mixed into the raised surface by `amount`:
-/// an opaque fill that reads in light and dark themes alike.
-fn solid(cx: &Cx, amount: f32) -> egui::Color32 {
-    cx.tokens.raised.lerp_to_gamma(cx.tokens.text, amount.clamp(0.0, 1.0))
-}
-
-/// A 1 pt outline of the text colour at `strength`.
-fn hairline(cx: &Cx, strength: f32) -> Stroke {
-    Stroke::new(1.0, cx.tokens.text.gamma_multiply(strength))
-}
-
-/// A faint light along the top of a capsule, like glass catching light.
-fn sheen(painter: &egui::Painter, rect: Rect, radius: f32, cx: &Cx) {
-    let strength = if cx.tokens.theme.dark { 0.10 } else { 0.55 };
-    let y = rect.top() + 1.0;
-    let inset = radius.min(rect.width() / 2.0);
-    painter.line_segment(
-        [pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)],
-        Stroke::new(1.0, egui::Color32::WHITE.gamma_multiply(strength)),
-    );
-}
-
-/// A soft drop shadow under `rect`, `strength` 0 to 1.
-fn soft_shadow(painter: &egui::Painter, rect: Rect, radius: f32, strength: f32, cx: &Cx) {
-    if strength <= 0.0 {
-        return;
+/// Fits the strip into `room`: gives way recent by recent from the oldest
+/// (never the active one), then collapses trays from the last, then drops
+/// collapsed trays without the active workspace, then makes the jump
+/// button compact. Pinned pills always show, so it may still overflow.
+fn fit(widths: &Widths, room: f32) -> Fit {
+    let mut fit = Fit {
+        recents: vec![true; widths.recents.len()],
+        collapsed: widths.trays.iter().map(|tray| tray.collapsed).collect(),
+        dropped: vec![false; widths.trays.len()],
+        compact: false,
+    };
+    let total = |fit: &Fit| {
+        let mut sum = widths.fixed;
+        for (width, shown) in widths.recents.iter().zip(&fit.recents) {
+            if *shown {
+                sum += width + GAP;
+            }
+        }
+        for (i, tray) in widths.trays.iter().enumerate() {
+            if !fit.dropped[i] {
+                sum += if fit.collapsed[i] { tray.shut } else { tray.open } + GAP;
+            }
+        }
+        if fit.hides(widths.hidden) {
+            sum += widths.more + GAP;
+        }
+        sum + if fit.compact { widths.jump_compact } else { widths.jump }
+    };
+    while total(&fit) > room {
+        let recents = fit.recents.len();
+        if let Some(i) = (0..recents).rev().find(|&i| fit.recents[i] && Some(i) != widths.active_recent) {
+            fit.recents[i] = false;
+            continue;
+        }
+        let trays = widths.trays.len();
+        if let Some(i) = (0..trays).rev().find(|&i| !fit.collapsed[i] && !fit.dropped[i]) {
+            fit.collapsed[i] = true;
+            continue;
+        }
+        if let Some(i) = (0..trays).rev().find(|&i| !fit.dropped[i] && !widths.trays[i].active) {
+            fit.dropped[i] = true;
+            continue;
+        }
+        if !fit.compact {
+            fit.compact = true;
+            continue;
+        }
+        break;
     }
-    let base = if cx.tokens.theme.dark { 0.45 } else { 0.16 };
-    let color = egui::Color32::BLACK.gamma_multiply(base * strength.min(1.0));
-    let blur = (4.0 + 8.0 * strength).round() as u8;
-    let shadow = egui::epaint::Shadow { offset: [0, 1 + (2.0 * strength) as i8], blur, spread: 0, color };
-    painter.add(shadow.as_shape(rect, radius));
+    fit
 }
 
-/// A pill's width for a name `name` wide (capped at [`NAME_MAX`]): the
-/// padding, a marker slot when `marked`, the name.
-fn pill_width(name: f32, marked: bool) -> f32 {
-    let mark = if marked { MARK + MARK_GAP } else { 0.0 };
-    (PAD + mark + name.min(NAME_MAX) + PAD).ceil()
+/// Whether every character of `query` (spaces aside) appears in `text` in
+/// order, ignoring case.
+fn fuzzy(query: &str, text: &str) -> bool {
+    let mut chars = text.chars().flat_map(char::to_lowercase);
+    query.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).all(|q| chars.any(|c| c == q))
 }
 
-/// Whether a workspace shows a marker before its name: a colour or a pin.
-fn marked(ws: &crate::workspaces::WorkspaceInfo) -> bool {
-    ws.color.is_some() || ws.pinned
+/// A section of the overflow popover: its title and its workspaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Section {
+    title: String,
+    rows: Vec<usize>,
 }
 
-/// Paints a workspace's marker after the leading padding of `pill`: a pin
-/// when pinned, a dot in its colour when it has one, nothing otherwise.
-/// Returns where the name starts.
-fn paint_marker(painter: &egui::Painter, pill: Rect, ws: &crate::workspaces::WorkspaceInfo, cx: &Cx) -> f32 {
-    let scale = pill.height() / HEIGHT;
-    let start = pill.left() + PAD * scale;
-    if !marked(ws) {
-        return start;
+/// The overflow popover's sections for `query`: Needs attention (hidden
+/// ones that ask for the user, the most urgent first), Not in strip (the
+/// other hidden ones), In strip, then one per group. A workspace matches
+/// when its name, branch or group's name does; empty sections drop out.
+fn overflow_sections(
+    workspaces: &[WorkspaceInfo],
+    statuses: &[Status],
+    hidden: &[usize],
+    in_strip: &[usize],
+    groups: &[(&str, Vec<usize>)],
+    query: &str,
+) -> Vec<Section> {
+    let matches = |index: usize| {
+        let ws = &workspaces[index];
+        let group = groups.iter().find(|(_, members)| members.contains(&index)).map(|(name, _)| *name);
+        query.trim().is_empty()
+            || fuzzy(query, &ws.name)
+            || ws.branch.as_deref().is_some_and(|branch| fuzzy(query, branch))
+            || group.is_some_and(|name| fuzzy(query, name))
+    };
+    let status = |index: usize| statuses.get(index).copied().unwrap_or_default();
+    let mut attention: Vec<usize> = hidden.iter().copied().filter(|&i| status(i).attention() && matches(i)).collect();
+    attention.sort_by_key(|&i| std::cmp::Reverse(status(i).rank()));
+    let rest: Vec<usize> = hidden.iter().copied().filter(|&i| !status(i).attention() && matches(i)).collect();
+    let strip: Vec<usize> = in_strip.iter().copied().filter(|&i| matches(i)).collect();
+    let mut out = vec![
+        Section { title: "Needs attention".into(), rows: attention },
+        Section { title: "Not in strip".into(), rows: rest },
+        Section { title: "In strip".into(), rows: strip },
+    ];
+    for (name, members) in groups {
+        out.push(Section {
+            title: (*name).to_string(),
+            rows: members.iter().copied().filter(|&i| matches(i)).collect(),
+        });
     }
-    let center = pos2(start + MARK * scale / 2.0, pill.center().y);
-    let color = ws.color.map(rgb);
-    if ws.pinned {
-        paint_icon(painter, center, Icon::Pin, IconSize::INLINE * scale, color.unwrap_or(cx.tokens.text_muted));
-    } else if let Some(color) = color {
-        painter.circle_filled(center, Size::DOT / 2.0 * scale, color);
-    }
-    start + (MARK + MARK_GAP) * scale
+    out.retain(|section| !section.rows.is_empty());
+    out
 }
 
-/// What the row keeps between frames: per workspace, its pill width and its
-/// laid-out name.
+fn order_id() -> egui::Id {
+    egui::Id::unique("boo.header.workspace_strip.order")
+}
+
+/// Publishes the strip's order for ⌘1-⌘9.
+fn publish_order(ctx: &egui::Context, order: Vec<Id>) {
+    ctx.data_mut(|data| data.insert_temp(order_id(), Arc::new(order)));
+}
+
+/// Forgets the strip's order: ⌘1-⌘9 go back to the workspaces' own order.
+/// The header calls it when it draws no strip.
+pub fn clear_order(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<Arc<Vec<Id>>>(order_id()));
+}
+
+fn order(ctx: &egui::Context) -> Option<Arc<Vec<Id>>> {
+    ctx.data(|data| data.get_temp::<Arc<Vec<Id>>>(order_id()))
+}
+
+/// The workspace ⌘`digit` switches to: the strip's `digit`th when the strip
+/// shows, else the workspaces' own (9 is the last).
+pub fn strip_target(ctx: &egui::Context, workspaces: &[WorkspaceInfo], digit: u8) -> Option<usize> {
+    match order(ctx) {
+        Some(order) => {
+            let id = order.get(usize::from(digit).checked_sub(1)?)?;
+            workspaces.iter().position(|ws| ws.id == *id)
+        }
+        None => crate::workspaces::workspace_for_digit(digit, workspaces.len()),
+    }
+}
+
+/// The digit of workspace `index`'s ⌘ shortcut, as [`strip_target`] reads it.
+pub fn strip_digit(ctx: &egui::Context, workspaces: &[WorkspaceInfo], index: usize) -> Option<u8> {
+    match order(ctx) {
+        Some(order) => {
+            let id = workspaces.get(index)?.id;
+            order.iter().position(|o| *o == id).filter(|&p| p < 9).map(|p| p as u8 + 1)
+        }
+        None => key_hints::tab_digit(index, workspaces.len()),
+    }
+}
+
+/// Where a pill sits: drags reorder within one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zone {
+    Pinned,
+    Recent,
+    Tray(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    index: usize,
+    rect: Rect,
+    zone: Zone,
+}
+
+/// A recent on its way out.
+#[derive(Clone, Copy, Debug)]
+struct Leaving {
+    id: Id,
+    since: f64,
+    width: f32,
+}
+
+/// The overflow popover's state.
+#[derive(Debug, Default)]
+struct Popover {
+    query: String,
+    selected: usize,
+    opened: f64,
+    focus: bool,
+}
+
+/// A drag in progress: the pill, its zone, and whether it was let go this
+/// frame.
+#[derive(Clone, Copy, Debug)]
+struct Drag {
+    from: usize,
+    zone: Zone,
+    released: bool,
+}
+
+/// What the row keeps between frames.
 #[derive(Debug, Default)]
 pub struct Row {
-    widths: Vec<f32>,
+    mru: Mru,
+    /// The strip's recents, newest first.
+    recent: Vec<Id>,
+    started: bool,
+    deal_at: Option<f64>,
+    /// The recents the last switch brought in: only they deal; the others
+    /// slide to their new places.
+    dealing: Vec<Id>,
+    /// Where each recent was last drawn, and the place each one that stays
+    /// slides from after a switch.
+    xs: HashMap<Id, f32>,
+    slides: HashMap<Id, f32>,
+    leaving: Option<Leaving>,
+    /// Each workspace's last pill width, for the one that leaves.
+    widths: HashMap<Id, f32>,
+    popover: Option<Popover>,
+    pills: Vec<Placed>,
+    heads: Vec<(usize, Rect)>,
+    /// How many loose pills the room held last frame: the recents grow to
+    /// it, so "N more" only takes what does not fit.
+    fits: usize,
+}
+
+/// What every part of one frame reads.
+struct Frame<'a> {
+    ctx: egui::Context,
+    cx: &'a Cx<'a>,
+    painter: egui::Painter,
+    clip: Rect,
+    mid: f32,
+    active: Option<usize>,
+    statuses: Vec<Status>,
     names: Vec<Arc<Galley>>,
-    pills: Vec<(usize, Rect)>,
-    units: Vec<Unit>,
-    placement: Placement,
-    slots: HashMap<Id, Slot>,
-    /// Last frame's pills and stack count, hashed, and the row's room: a
-    /// change in the first with the same room means the row reshuffled.
-    layout_key: u64,
-    last_room: f32,
-    /// Cards flying into the stack last frame, and when one last landed.
-    inbound: usize,
-    landed: f64,
-    /// Where the stack last was, so it can fade out there once emptied.
-    stack_body: Option<Rect>,
+    branch: Option<Arc<Galley>>,
+    digits: Vec<Option<u8>>,
+    groups: Vec<WorkspaceGroup>,
+    group_of: Vec<Option<usize>>,
 }
 
-/// The insertion index a dragged pill drops at, from the pills' rects.
-fn drop_index(pills: &[(usize, Rect)], x: f32, end: usize) -> usize {
-    pills.iter().find(|(_, rect)| x < rect.center().x).map_or(end, |&(index, _)| index)
+/// What a group head shows.
+struct HeadLook<'a> {
+    name: &'a Arc<Galley>,
+    count: &'a Arc<Galley>,
+    members: &'a [usize],
+    aggregate: Status,
+    collapsed: bool,
 }
 
-/// Where a dragged workspace lands: in the stack of left-out ones, or at an
-/// insertion index in the row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DropTarget {
-    Stack,
-    Index(usize),
+/// `text` laid out in one line of `kind`, cut short at `max`.
+fn line(painter: &egui::Painter, ctx: &egui::Context, text: &str, kind: Type, color: Color32, max: f32) -> Arc<Galley> {
+    let font = kind.font();
+    let mut job = egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, text).into_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max.max(0.0));
+    painter.layout_job(job)
 }
 
-/// What the pointer targets: the stack when over it, else the row position.
-fn drop_target(pills: &[(usize, Rect)], stack: Option<Rect>, pointer: egui::Pos2, end: usize) -> DropTarget {
-    if stack.is_some_and(|rect| rect.contains(pointer)) {
-        return DropTarget::Stack;
-    }
-    DropTarget::Index(drop_index(pills, pointer.x, end))
+/// A shortcut chip's width for its label.
+fn kbd_width(label: &Galley) -> f32 {
+    (label.size().x + 2.0 * KBD_PAD).max(KBD_HEIGHT).ceil()
 }
 
-/// The insertion index `to` of the reorder that drops workspace `from` on
-/// `target`, or `None` when nothing moves. The stack holds the workspaces
-/// before `shown_start`, so a drop on it goes to the front; one already in it
-/// stays. `to` counts in the list before the move, so `from` and `from + 1`
-/// are the same place.
-fn reorder_to(from: usize, target: DropTarget, shown_start: usize) -> Option<usize> {
-    let to = match target {
-        DropTarget::Stack if from < shown_start => return None,
-        DropTarget::Stack => 0,
-        DropTarget::Index(to) => to,
-    };
-    (to != from && to != from + 1).then_some(to)
+/// Paints a shortcut chip with `label`, its left edge at `left`.
+fn paint_kbd(painter: &egui::Painter, left: f32, mid: f32, label: Arc<Galley>, tokens: &Tokens) {
+    let rect = Rect::from_min_size(pos2(left, mid - KBD_HEIGHT / 2.0), vec2(kbd_width(&label), KBD_HEIGHT));
+    painter.rect_stroke(rect, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+    let at = pos2(rect.center().x - label.size().x / 2.0, cap_top(&label, Type::Caption.size(), mid));
+    painter.galley(at, label, tokens.text_muted);
 }
 
-/// The insertion index a dragged list row drops at: before the first row
-/// whose middle is below `y`, else after the last. Never above `floor`
-/// (the pinned ones stay on top).
-fn list_drop(rows: &[(usize, Rect)], y: f32, floor: usize) -> usize {
-    let to = rows
-        .iter()
-        .find(|(_, rect)| y < rect.center().y)
-        .map_or_else(|| rows.last().map_or(0, |&(index, _)| index + 1), |&(index, _)| index);
-    to.max(floor)
-}
-
-/// The lowest insertion index a move may drop at: just past the last pinned
-/// workspace.
-fn list_floor(pinned: &[bool]) -> usize {
-    pinned.iter().rposition(|&p| p).map_or(0, |i| i + 1)
-}
-
-/// Where the drop line for insertion index `to` sits: the top of the first
-/// row at or past it, else the bottom of the last.
-fn list_line_y(rows: &[(usize, Rect)], to: usize) -> f32 {
-    rows.iter()
-        .find(|&&(index, _)| index >= to)
-        .map(|(_, rect)| rect.top())
-        .or_else(|| rows.last().map(|(_, rect)| rect.bottom()))
-        .unwrap_or_default()
-}
-
-/// The insertion index `to` of the reorder that moves stack workspace `index`
-/// one place up (`down` false) or down, or `None` at the stack's edge. The
-/// stack holds the workspaces before `hidden_end`; pinned ones stay put, so
-/// nothing moves onto or off one.
-fn stack_move(pinned: &[bool], hidden_end: usize, index: usize, down: bool) -> Option<usize> {
-    let free = |i: usize| i < hidden_end && pinned.get(i) == Some(&false);
-    if !free(index) {
-        return None;
-    }
-    if down {
-        free(index + 1).then_some(index + 2)
-    } else {
-        index.checked_sub(1).filter(|&up| free(up))
+/// `rect` moved by how far the pointer has travelled since the press.
+fn follow(ctx: &egui::Context, rect: Rect) -> Rect {
+    let press = ctx.input(|i| i.pointer.press_origin());
+    match (press, ctx.pointer_interact_pos()) {
+        (Some(press), Some(pointer)) => rect.translate(pointer - press),
+        _ => rect,
     }
 }
 
-/// Draws a group's chip in `rect`: chevron, name and, when collapsed, the
-/// count of hidden members. A click collapses or expands the group, a right
-/// click opens its menu.
-#[allow(clippy::too_many_arguments)]
-fn group_chip(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    rect: Rect,
-    group: &WorkspaceGroup,
-    name: &Arc<Galley>,
-    badge: Option<&Arc<Galley>>,
-    cx: &Cx,
-    occupied: &mut Vec<Rect>,
-    actions: &mut Vec<ChromeAction>,
-) {
-    let tokens = cx.tokens;
-    let ctx = ui.ctx().clone();
-    let tint = group_tint(group);
-    let base = tint.unwrap_or(tokens.text_muted);
-    let id = egui::Id::unique(("boo.header.workspace_group", &group.id));
-    let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
-    let fill = if tint.is_some() { 0.16 } else { 0.10 } + 0.10 * hover;
-    painter.rect_filled(rect, CAPSULE, base.gamma_multiply(fill));
-
-    let mid = rect.center().y;
-    let chevron = pos2(rect.left() + Space::SM + IconSize::INLINE / 2.0, mid);
-    let icon = if group.is_collapsed { Icon::ChevronRight } else { Icon::ChevronDown };
-    paint_icon(painter, chevron, icon, IconSize::INLINE, base);
-    let left = chevron.x + IconSize::INLINE / 2.0 + Space::ICON_GAP;
-    let ink = if response.hovered() { tokens.text } else { tokens.text_muted };
-    painter.galley(pos2(left, cap_top(name, Type::CaptionStrong.size(), mid)), name.clone(), ink);
-    if let Some(count) = badge {
-        let width = count.size().x.ceil() + Space::MD;
-        let pill = Rect::from_min_size(
-            pos2(rect.right() - Space::XS - width, mid - BADGE_HEIGHT / 2.0),
-            vec2(width, BADGE_HEIGHT),
-        );
-        painter.rect_filled(pill, BADGE_HEIGHT / 2.0, base.gamma_multiply(0.28));
-        let at = pos2(pill.center().x - count.size().x / 2.0, cap_top(count, Type::CaptionStrong.size(), mid));
-        painter.galley(at, count.clone(), tokens.text);
+impl Frame<'_> {
+    /// A pill's width: padding, glyph, name and, when `chip`, the active
+    /// one's branch.
+    fn pill_width(&self, index: usize, chip: bool) -> f32 {
+        let branch = match (&self.branch, chip && self.active == Some(index)) {
+            (Some(branch), true) => BRANCH_GAP + branch.size().x + 2.0 * BRANCH_PAD,
+            _ => 0.0,
+        };
+        (PAD_LEFT + GLYPH + GLYPH_GAP + self.names[index].size().x + branch + PAD_RIGHT).ceil()
     }
 
-    if response.clicked() {
-        actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+    /// Paints the glyph of workspace `index` centred at `center`: its
+    /// status, or a pin for an idle pinned one.
+    fn glyph(&self, painter: &egui::Painter, index: usize, center: egui::Pos2) {
+        let ws = &self.cx.model.workspaces[index];
+        let status = self.statuses[index];
+        let color = ws.color.map(rgb);
+        if ws.pinned && status == Status::Idle {
+            paint_icon(painter, center, Icon::Pin, IconSize::INLINE, color.unwrap_or(self.cx.tokens.text_muted));
+        } else {
+            let id = egui::Id::unique(("boo.workspace_status", ws.id));
+            agent_status::paint(&self.ctx, painter, id, center, status, color, self.cx.tokens);
+        }
     }
-    group_menu(&response, group);
-    occupied.push(rect);
-}
 
-/// A chip's width for a name `name` wide, with the count badge's text width
-/// `badge` when the group is collapsed.
-fn chip_width(name: f32, badge: Option<f32>) -> f32 {
-    let right = if badge.is_some() { Space::XS } else { Space::SM };
-    let badge = badge.map_or(0.0, |text| Space::ICON_GAP + text.ceil() + Space::MD);
-    (Space::SM + IconSize::INLINE + Space::ICON_GAP + name.ceil() + badge + right).ceil()
-}
+    /// Paints a pill's face in `rect`: fill, glyph, name, branch.
+    fn paint_pill(&self, painter: &egui::Painter, rect: Rect, index: usize, chip: bool, hover: f32, on: f32) {
+        let tokens = self.cx.tokens;
+        if on > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.tab_active.gamma_multiply(on));
+        }
+        if hover > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
+        }
+        let mid = rect.center().y;
+        self.glyph(painter, index, pos2(rect.left() + PAD_LEFT + GLYPH / 2.0, mid));
+        let is_active = self.active == Some(index);
+        let (kind, ink) = if is_active {
+            (Type::BodyStrong, tokens.tab_active_text)
+        } else {
+            (Type::Body, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
+        };
+        let name = &self.names[index];
+        let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
+        painter.galley(pos2(left, cap_top(name, kind.size(), mid)), name.clone(), ink);
+        if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
+            let x = left + name.size().x + BRANCH_GAP;
+            let width = branch.size().x + 2.0 * BRANCH_PAD;
+            let chip = Rect::from_min_size(pos2(x, mid - BRANCH_HEIGHT / 2.0), vec2(width, BRANCH_HEIGHT));
+            painter.rect_stroke(chip, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+            let at = pos2(x + BRANCH_PAD, cap_top(branch, Type::MonoCaption.size(), mid));
+            painter.galley(at, branch.clone(), tokens.text_faint);
+        }
+    }
 
-/// Paints a group's tray behind its chip and members.
-fn paint_tray(painter: &egui::Painter, rect: Rect, group: &WorkspaceGroup, cx: &Cx) {
-    let tint = group_tint(group);
-    let base = tint.unwrap_or(cx.tokens.text_muted);
-    let (fill, hairline) = if tint.is_some() { (0.07, 0.26) } else { (0.05, 0.16) };
-    painter.rect_filled(rect, TRAY_HEIGHT / 2.0, base.gamma_multiply(fill));
-    painter.rect_stroke(rect, TRAY_HEIGHT / 2.0, Stroke::new(1.0, base.gamma_multiply(hairline)), StrokeKind::Inside);
+    /// The pill's tooltip: name, status, branch and shortcut.
+    fn tooltip(&self, ui: &mut egui::Ui, index: usize) {
+        let tokens = self.cx.tokens;
+        let ws = &self.cx.model.workspaces[index];
+        let status = self.statuses[index];
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = Space::SM;
+            ui.label(Type::BodyStrong.rich(ws.name.as_str()).color(tokens.text));
+            if status != Status::Idle {
+                ui.label(Type::Caption.rich(status.word()).color(status.color(tokens)));
+            }
+            if let Some(branch) = &ws.branch {
+                ui.label(Type::MonoCaption.rich(branch.as_str()).color(tokens.text_muted));
+            }
+            let key = self.digits[index]
+                .and_then(|digit| key_hints::action_label(Action::SwitchWorkspace(digit), self.cx.model.mac));
+            if let Some(key) = key {
+                ui.label(Type::MonoCaption.rich(key).color(tokens.text_faint));
+            }
+        });
+    }
 }
 
 impl Row {
-    /// Draws the row in `rect`, laid out within `span` (from clear of the
-    /// traffic lights to the room kept after the row for the branch chip).
-    /// Adds what it occupies (for the window drag) and the actions of its
-    /// clicks; returns where the row ends.
+    /// Draws the strip in `rect`, laid out within `span` (from clear of the
+    /// traffic lights to the title bar's right end). Adds what it occupies
+    /// (for the window drag) and the actions of its clicks; returns where
+    /// it ends.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -668,302 +565,291 @@ impl Row {
         let model = cx.model;
         let tokens = cx.tokens;
         let ctx = ui.ctx().clone();
-        let painter = ui.painter().with_clip_rect(rect);
-        let mid = rect.center().y;
-        let active = model.active.filter(|&i| i < model.workspaces.len());
+        crate::digits::mark(ui, rect, crate::digits::Level::Workspaces);
+        let workspaces = &model.workspaces;
+        let count = workspaces.len();
+        let active = model.active.filter(|&i| i < count);
+        let ids: Vec<Id> = workspaces.iter().map(|ws| ws.id).collect();
+        let now = ctx.input(|i| i.time);
+        let reduced = Motion::reduced(&ctx);
 
-        // Measure: one galley per workspace (egui caches the layout).
-        self.widths.clear();
-        self.names.clear();
-        for (index, ws) in model.workspaces.iter().enumerate() {
-            let kind = if active == Some(index) { Type::BodyStrong } else { Type::Body };
-            let font = kind.font();
-            let name = painter.layout_no_wrap(drawable(&ctx, &font, &ws.name).into_owned(), font, tokens.text);
-            self.widths.push(pill_width(name.size().x, marked(ws)));
-            self.names.push(name);
-        }
-
-        // Groups: a chip per group, then the row's units (pills, with each
-        // group's chip leading its first member).
         let groups = cx.core.read_settings(|settings| settings.workspace_groups());
-        let group_of = workspace_menu::group_of_each(&model.workspaces, &groups);
-        let chip_names: Vec<Arc<Galley>> = groups
-            .iter()
-            .map(|group| {
-                let font = Type::CaptionStrong.font();
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    drawable(&ctx, &font, &group.name).into_owned(),
-                    font.clone(),
-                    tokens.text_muted,
-                );
-                job.wrap = egui::text::TextWrapping::truncate_at_width(CHIP_NAME_MAX);
-                painter.layout_job(job)
-            })
-            .collect();
-        let badges: Vec<Option<Arc<Galley>>> = groups
+        let group_of = workspace_menu::group_of_each(workspaces, &groups);
+        let members: Vec<Vec<usize>> =
+            (0..groups.len()).map(|g| (0..count).filter(|&i| group_of[i] == Some(g)).collect()).collect();
+
+        // Recents: the loose workspaces most recently shown.
+        if let Some(a) = active {
+            if self.mru.touch(ids[a]) {
+                self.mru.retain(&ids);
+            }
+        }
+        let loose: Vec<usize> = (0..count).filter(|&i| !workspaces[i].pinned && group_of[i].is_none()).collect();
+        let eligible: Vec<Id> = loose.iter().map(|&i| ids[i]).collect();
+        let mru: Vec<Id> = self.mru.order(&ids).into_iter().map(|i| ids[i]).collect();
+        let before = self.recent.clone();
+        let cap = self.fits.max(RECENTS);
+        let (dealt, left) = update_recents(&mut self.recent, &eligible, &mru, active.map(|a| ids[a]), cap);
+        if self.started && !reduced {
+            if dealt {
+                self.deal_at = Some(now);
+                self.dealing = self.recent.iter().copied().filter(|id| !before.contains(id)).collect();
+                self.slides = self
+                    .recent
+                    .iter()
+                    .filter_map(|id| self.xs.get(id).map(|&x| (*id, x)))
+                    .filter(|(id, _)| !self.dealing.contains(id))
+                    .collect();
+            }
+            if let Some(id) = left {
+                if let Some(&width) = self.widths.get(&id) {
+                    self.leaving = Some(Leaving { id, since: now, width });
+                }
+            }
+        }
+        self.started = true;
+        if self.leaving.is_some_and(|l| {
+            reduced || now - l.since >= f64::from(LEAVE) || !ids.contains(&l.id) || self.recent.contains(&l.id)
+        }) {
+            self.leaving = None;
+        }
+        self.xs.retain(|id, _| self.recent.contains(id));
+        let position = |id: &Id| ids.iter().position(|w| w == id);
+        let recents: Vec<usize> = self.recent.iter().filter_map(position).collect();
+        let pinned: Vec<usize> = (0..count).filter(|&i| workspaces[i].pinned).collect();
+        let trays: Vec<usize> = (0..groups.len()).filter(|&g| !members[g].is_empty()).collect();
+
+        // Measure.
+        let painter = ui.painter().with_clip_rect(rect);
+        let names: Vec<Arc<Galley>> = workspaces
             .iter()
             .enumerate()
-            .map(|(g, group)| {
-                group.is_collapsed.then(|| {
-                    let hidden = (0..group_of.len()).filter(|&i| group_of[i] == Some(g) && active != Some(i)).count();
-                    painter.layout_no_wrap(hidden.to_string(), Type::CaptionStrong.font(), tokens.text)
-                })
+            .map(|(i, ws)| {
+                let kind = if active == Some(i) { Type::BodyStrong } else { Type::Body };
+                line(&painter, &ctx, &ws.name, kind, tokens.text, NAME_MAX)
             })
             .collect();
-        let chip_widths: Vec<f32> = chip_names
+        let branch = active
+            .and_then(|a| workspaces[a].branch.as_deref())
+            .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX - 2.0 * BRANCH_PAD));
+        let statuses = Status::each(workspaces, &model.agents);
+        let mut frame = Frame {
+            ctx: ctx.clone(),
+            cx,
+            painter,
+            clip: rect,
+            mid: rect.center().y,
+            active,
+            statuses,
+            names,
+            branch,
+            digits: vec![None; count],
+            groups,
+            group_of,
+        };
+        let head_names: Vec<Arc<Galley>> = frame
+            .groups
             .iter()
-            .zip(&badges)
-            .map(|(name, badge)| chip_width(name.size().x, badge.as_ref().map(|b| b.size().x)))
+            .map(|group| line(&frame.painter, &ctx, &group.name, Type::BodyStrong, tokens.text_muted, NAME_MAX))
             .collect();
-        let collapsed: Vec<bool> = groups.iter().map(|group| group.is_collapsed).collect();
-        let mut units = std::mem::take(&mut self.units);
-        build_units(&mut units, &group_of, &self.widths, &chip_widths, &collapsed, active, GAP, TRAY_PAD);
-        let unit_widths: Vec<f32> = units.iter().map(|unit| unit.fit_w).collect();
-        let active_unit = active.and_then(|a| units.iter().position(|unit| unit.members.contains(&a)));
-
-        let plus = HEIGHT + GAP;
-        let start = span.start;
-        let available = (span.end - start - plus).max(0.0);
-        let stack_width = |hidden: usize| {
-            let label = painter.layout_no_wrap(hidden.to_string(), Type::CaptionStrong.font(), tokens.text_muted);
-            (label.size().x + 2.0 * Space::SM).max(HEIGHT) + STACK_STEP * STACK_DEPTH as f32
+        let counts: Vec<Arc<Galley>> = members
+            .iter()
+            .map(|m| frame.painter.layout_no_wrap(m.len().to_string(), Type::CaptionStrong.font(), tokens.text_muted))
+            .collect();
+        let aggregate: Vec<Status> =
+            members.iter().map(|m| Status::most_urgent(m.iter().map(|&i| frame.statuses[i]))).collect();
+        let head_width = |g: usize| {
+            let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
+            let badge = (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT);
+            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_names[g].size().x + GLYPH_GAP + badge + glyph + HEAD_PAD_RIGHT)
+                .ceil()
         };
-        // The stack's width depends on its count; two digits are the most
-        // that matter, so measure with the widest guess.
-        let stack_room = stack_width(model.workspaces.len());
-        let mut shown_units = fit(&unit_widths, GAP, available, stack_room, active_unit);
-        // A group cut by the stack still names itself: its first shown pill
-        // takes the chip, and pills give way on the left until it fits.
-        let lead = |unit: &Unit| match (unit.group, unit.chip) {
-            (Some(group), None) => Some((group, chip_widths[group], TRAY_PAD + chip_widths[group] + GAP)),
-            _ => None,
+        let tray_members = |g: usize, collapsed: bool| -> Vec<usize> {
+            members[g].iter().copied().filter(|&i| !collapsed || active == Some(i)).collect()
         };
-        let used = |range: &Range<usize>| {
-            range.clone().map(|u| unit_widths[u]).sum::<f32>() + GAP * range.len().saturating_sub(1) as f32
+        let tray_width = |frame: &Frame, g: usize, collapsed: bool| {
+            let pills: f32 = tray_members(g, collapsed).iter().map(|&i| TRAY_GAP + frame.pill_width(i, false)).sum();
+            TRAY_PAD + head_width(g) + pills + TRAY_PAD
         };
-        while shown_units.len() > 1
-            && Some(shown_units.start) != active_unit
-            && lead(&units[shown_units.start])
-                .is_some_and(|(_, _, extra)| used(&shown_units) + extra > available - stack_room - GAP)
-        {
-            shown_units.start += 1;
-        }
-        if let Some((group, chip, extra)) = units.get(shown_units.start).and_then(lead) {
-            let unit = &mut units[shown_units.start];
-            unit.chip = Some((group, chip));
-            unit.fit_w += extra;
-        }
-        let shown = members_of(&units, &shown_units);
-        let hidden = model.workspaces.len() - shown.len();
+        let more_label = |frame: &Frame, n: usize| {
+            frame.painter.layout_no_wrap(format!("{n} more"), Type::Body.font(), tokens.text_muted)
+        };
+        let more_width =
+            |label: &Galley| (MORE_PAD_LEFT + label.size().x + Space::XXS + CHEVRON + MORE_PAD_RIGHT).ceil();
+        let jump_key = key_hints::action_label(Action::QuickSwitcher, model.mac)
+            .map(|key| frame.painter.layout_no_wrap(key, Type::Caption.font(), tokens.text_muted));
+        let jump_width = (JUMP_PAD_LEFT
+            + IconSize::STANDARD
+            + jump_key.as_ref().map_or(0.0, |key| GLYPH_GAP + kbd_width(key))
+            + JUMP_PAD_RIGHT)
+            .ceil();
 
-        let now = ctx.input(|i| i.time);
-        let fly = Motion::secs(&ctx, FLY);
-        let pills = units[shown_units.clone()].iter().filter_map(|unit| unit.pill).map(|i| model.workspaces[i].id);
-        let reshuffled = self.reshuffled(pills, hidden, span.end - span.start);
-        let mut moving = false;
-        let mut drag_from = None;
-        let stack_rect = (hidden > 0)
-            .then(|| Rect::from_min_size(pos2(start, mid - HEIGHT / 2.0), vec2(stack_width(hidden), HEIGHT)));
-
-        // The stack's workspaces settle first, so its count takes in only
-        // the cards that have landed; they are painted over the pills below.
-        let mut inbound = 0;
-        if let Some(body) = stack_rect {
-            for (index, ws) in model.workspaces.iter().enumerate() {
-                if shown.contains(&index) {
-                    continue;
-                }
-                let slot = settle(self.slots.get(&ws.id).copied(), front_card(body), false, reshuffled, now, fly);
-                self.slots.insert(ws.id, slot);
-                if slot.moving(now, fly) {
-                    moving = true;
-                    inbound += usize::from(slot.from_alpha > 0.0);
-                }
-            }
-        }
-        if inbound < self.inbound {
-            self.landed = now;
-        }
-        self.inbound = inbound;
-        let pulse_secs = Motion::secs(&ctx, PULSE);
-        let pulse =
-            if pulse_secs > 0.0 { 1.0 - ((now - self.landed) as f32 / pulse_secs).clamp(0.0, 1.0) } else { 0.0 };
-        moving |= pulse > 0.0;
-        let appear = ctx.animate_bool_with_time(stack_id().with("appear"), hidden > 0, fly);
-
-        let mut x = start;
-        if let Some(body) = stack_rect {
-            // Its front card pulls out of the stack: the workspace just left of the first pill.
-            let front = shown.start.checked_sub(1).filter(|&i| model.workspaces.get(i).is_some_and(|ws| !ws.pinned));
-            let look = StackLook { count: hidden.saturating_sub(inbound).max(1), hidden, appear, pulse };
-            let drag = self.stack(ui, &painter, body, look, shown.clone(), cx, front.is_some(), actions);
-            if let (Some(from), Some(released)) = (front, drag) {
-                drag_from = Some((from, released));
-            }
-            self.stack_body = Some(body);
-            occupied.push(body);
-            x = body.right() + GAP;
-        } else if let Some(body) = self.stack_body.filter(|_| appear > 0.0) {
-            // The emptied stack fades where it was while its last card flies out.
-            let mut faded = painter.clone();
-            faded.set_opacity(appear);
-            paint_stack(&faded, body, 1, 0.0, tokens.text_muted, 0.0, cx);
-        }
-
-        // Pills; a lone pill shrinks to the room left.
-        let room = (available - (x - start)).max(PILL_MIN);
-        if let (1, Some(unit)) = (shown_units.len(), units.get_mut(shown_units.start)) {
-            let extras = unit.fit_w - unit.pill_w;
-            unit.pill_w = unit.pill_w.min((room - extras).max(PILL_MIN));
-        }
-        let mut placement = std::mem::take(&mut self.placement);
-        place(&units, shown_units.clone(), x, GAP, TRAY_PAD, &mut placement);
-        x = placement.next;
-        self.pills.clear();
-        let dragging = ui.ctx().dragged_id();
-
-        // Group trays go behind their chips and pills.
-        let tray_top = mid - TRAY_HEIGHT / 2.0;
-        for tray in &placement.trays {
-            let rect = Rect::from_min_max(pos2(tray.min, tray_top), pos2(tray.max, tray_top + TRAY_HEIGHT));
-            paint_tray(&painter, rect, &groups[tray.group], cx);
-            occupied.push(rect);
-        }
-
-        for placed in &placement.items {
-            let unit = &units[placed.unit];
-            if let (Some(chip_x), Some((g, width))) = (placed.chip_x, unit.chip) {
-                let chip = Rect::from_min_size(pos2(chip_x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
-                group_chip(ui, &painter, chip, &groups[g], &chip_names[g], badges[g].as_ref(), cx, occupied, actions);
-            }
-            let (Some(index), Some(pill_x)) = (unit.pill, placed.pill_x) else { continue };
-            let ws = &model.workspaces[index];
-            let pill = Rect::from_min_size(pos2(pill_x, mid - HEIGHT / 2.0), vec2(unit.pill_w, HEIGHT));
-            let id = egui::Id::unique(("boo.header.workspace", ws.id));
-            let response = ui
-                .interact(pill, id, if ws.pinned { Sense::click() } else { Sense::click_and_drag() })
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let is_active = active == Some(index);
-            let hover = ctx.animate_bool_with_time(
-                id.with("hover"),
-                response.hovered() && !is_active,
-                Motion::secs(&ctx, Motion::HOVER),
-            );
-            let slot = settle(self.slots.get(&ws.id).copied(), pill, true, reshuffled, now, fly);
-            self.slots.insert(ws.id, slot);
-            moving |= slot.moving(now, fly);
-            let (draw, alpha) = slot.at(now, fly);
-            let mut faded = painter.clone();
-            faded.set_opacity(alpha);
-            let truncated = paint_workspace(
-                &ctx,
-                &faded,
-                draw,
-                rect,
-                ws,
-                &self.names[index],
-                is_active,
-                hover,
-                slot.lift(now, fly),
-                cx,
-            );
-
-            if super::drag::any_active(&ctx) {
-                // A drag elsewhere owns the release.
-            } else if response.clicked() && !is_active {
-                actions.push(ChromeAction::Switch(index));
-            }
-            if response.secondary_clicked() {
-                let group = group_of.get(index).copied().flatten();
-                let mut menu = Menu::new();
-                workspace_menu::workspace_items(&mut menu, &model.workspaces, index, group, &groups);
-                workspace_menu::show(&ctx, menu);
-            }
-            if !ws.pinned && (dragging == Some(id) || response.drag_stopped()) {
-                drag_from = Some((index, response.drag_stopped()));
-            }
-            if response.hovered() && !response.dragged() && truncated {
-                response.on_hover_text(Type::Body.rich(ws.name.as_str()));
-            }
-            if let Some(digit) = key_hints::tab_digit(index, model.workspaces.len()) {
-                let action = Action::SwitchWorkspace(digit);
-                key_hints::register_action(&ctx, pill.intersect(rect), action, model.mac, key_hints::Place::Bottom);
-            }
-            self.pills.push((index, pill));
-            occupied.push(pill);
-        }
-        self.units = units;
-        self.placement = placement;
-
-        // Workspaces on their way into the stack fly over the row into its
-        // front card and fade as they land; the rest of the stack needs no pill.
-        for (index, ws) in model.workspaces.iter().enumerate() {
-            if self.pills.iter().any(|&(i, _)| i == index) {
-                continue;
-            }
-            let in_stack = stack_rect.is_some() && !shown.contains(&index);
-            let Some(slot) = self.slots.get(&ws.id).copied().filter(|_| in_stack) else {
-                self.slots.remove(&ws.id);
-                continue;
-            };
-            let (draw, alpha) = slot.at(now, fly);
-            if alpha > 0.0 {
-                let mut faded = painter.clone();
-                faded.set_opacity(alpha);
-                paint_workspace(&ctx, &faded, draw, rect, ws, &self.names[index], false, 0.0, slot.lift(now, fly), cx);
-            }
-        }
-        if self.slots.len() > model.workspaces.len() {
-            self.slots.retain(|id, _| model.workspaces.iter().any(|ws| ws.id == *id));
-        }
-        if moving {
+        let separator = !pinned.is_empty() && (!recents.is_empty() || !trays.is_empty());
+        let fixed = pinned.iter().map(|&i| frame.pill_width(i, true) + GAP).sum::<f32>()
+            + if separator { SEPARATOR + GAP } else { 0.0 };
+        let widths = Widths {
+            fixed,
+            recents: recents.iter().map(|&i| frame.pill_width(i, true)).collect(),
+            active_recent: active.and_then(|a| recents.iter().position(|&i| i == a)),
+            trays: trays
+                .iter()
+                .map(|&g| TrayWidth {
+                    open: tray_width(&frame, g, false),
+                    shut: tray_width(&frame, g, true),
+                    active: active.is_some_and(|a| members[g].contains(&a)),
+                    collapsed: frame.groups[g].is_collapsed,
+                })
+                .collect(),
+            hidden: loose.len() - recents.len(),
+            more: more_width(&more_label(&frame, count)),
+            jump: jump_width,
+            jump_compact: HEIGHT,
+        };
+        let room = span.end - span.start - HEIGHT - GAP;
+        let fitted = fit(&widths, room);
+        // How many loose pills the room holds beside the rest, most recent
+        // first; next frame's recents grow or shrink to it.
+        let trays_width: f32 =
+            widths.trays.iter().map(|tray| if tray.collapsed { tray.shut } else { tray.open } + GAP).sum();
+        let by_recency: Vec<usize> = mru.iter().filter_map(position).filter(|i| loose.contains(i)).collect();
+        let fits = loose_fit(
+            &by_recency.iter().map(|&i| frame.pill_width(i, true)).collect::<Vec<_>>(),
+            room - widths.fixed - trays_width - widths.jump,
+            widths.more + GAP,
+        );
+        if fits != self.fits {
+            self.fits = fits;
             ctx.request_repaint();
         }
 
-        // Drag to reorder, across the stack too: a line where the pill would
-        // land in the row, a highlight on the stack when it would go there.
-        if let Some((from, released)) = drag_from {
-            if let Some(pointer) = ctx.pointer_interact_pos() {
-                if !released {
-                    // The dragged workspace follows the pointer: its pill, or,
-                    // pulled out of the stack, a pill of its own.
-                    let at = match self.pills.iter().find(|&&(index, _)| index == from) {
-                        Some(&(_, pill)) => follow(&ctx, pill),
-                        None => {
-                            let width = self.widths.get(from).copied().unwrap_or(LIST_MIN).max(PILL_MIN);
-                            Rect::from_center_size(pointer, vec2(width, HEIGHT))
-                        }
-                    };
-                    if let Some(ws) = model.workspaces.get(from) {
-                        paint_ghost(&ctx, at, ws, cx);
-                    }
-                }
-                let target = drop_target(&self.pills, stack_rect, pointer, shown.end);
-                let to = reorder_to(from, target, shown.start);
-                if released {
-                    if let Some(to) = to {
-                        actions.push(ChromeAction::Workspace(WorkspaceOp::Reorder { from, to }));
-                    }
-                } else if let Some(to) = to {
-                    if let (DropTarget::Stack, Some(body)) = (target, stack_rect) {
-                        painter.rect_filled(body, CAPSULE, tokens.accent.gamma_multiply(0.2));
-                        painter.rect_stroke(body, CAPSULE, Stroke::new(1.5, tokens.accent), StrokeKind::Inside);
-                    } else {
-                        let line_x = self
-                            .pills
-                            .iter()
-                            .find(|&&(index, _)| index == to)
-                            .map_or(x - GAP / 2.0, |(_, rect)| rect.left() - GAP / 2.0);
-                        let line = Rect::from_center_size(pos2(line_x, mid), vec2(Size::DROP_LINE, HEIGHT));
-                        painter.rect_filled(line, Size::DROP_LINE / 2.0, tokens.accent);
-                    }
-                }
+        // Who shows where, and the strip's order for ⌘1-⌘9.
+        let shown_recents: Vec<usize> =
+            recents.iter().zip(&fitted.recents).filter(|(_, shown)| **shown).map(|(&i, _)| i).collect();
+        let shown_trays: Vec<(usize, bool)> = trays
+            .iter()
+            .enumerate()
+            .filter(|&(t, _)| !fitted.dropped[t])
+            .map(|(t, &g)| (g, fitted.collapsed[t]))
+            .collect();
+        let mut hidden: Vec<usize> = loose.iter().copied().filter(|i| !shown_recents.contains(i)).collect();
+        for (t, &g) in trays.iter().enumerate() {
+            if fitted.dropped[t] {
+                hidden.extend(&members[g]);
             }
         }
+        let mut strip: Vec<usize> = pinned.clone();
+        strip.extend(&shown_recents);
+        for &(g, _) in &shown_trays {
+            strip.extend(&members[g]);
+        }
+        publish_order(&ctx, strip.iter().map(|&i| ids[i]).collect());
+        for (p, &i) in strip.iter().enumerate().take(9) {
+            frame.digits[i] = Some(p as u8 + 1);
+        }
 
-        // The "+": a new workspace, at the row's right end.
-        let plus_x = (span.end - HEIGHT).max(x);
-        let plus = Rect::from_min_size(pos2(plus_x, mid - HEIGHT / 2.0), vec2(HEIGHT, HEIGHT));
+        // Draw, left to right.
+        self.pills.clear();
+        self.heads.clear();
+        let mid = frame.mid;
+        let mut x = span.start;
+        let mut drag = None;
+        for &i in &pinned {
+            let width = frame.pill_width(i, true);
+            let slot = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+            self.pill(ui, &frame, slot, i, Zone::Pinned, (0.0, 1.0), occupied, actions, &mut drag);
+            x += width + GAP;
+        }
+        if separator {
+            let bar = Rect::from_center_size(pos2(x + SEPARATOR / 2.0, mid), vec2(SEPARATOR, SEPARATOR_HEIGHT));
+            frame.painter.rect_filled(bar, 0.0, tokens.border);
+            x += SEPARATOR + GAP;
+        }
+        let since_deal = self.deal_at.map(|at| (now - at) as f32);
+        let mut moving = false;
+        for &i in &shown_recents {
+            let width = frame.pill_width(i, true);
+            let slot = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+            // Newcomers deal in, one after another; the others slide over
+            // to their new places while the leaving one collapses.
+            let shift = match self.dealing.iter().position(|id| *id == ids[i]) {
+                Some(k) => {
+                    let e = since_deal.map_or(1.0, |t| ease_out((t - DEAL_DELAY - DEAL_STEP * k as f32) / DEAL));
+                    moving |= e < 1.0;
+                    (DEAL_FROM * (1.0 - e), e)
+                }
+                None => match (self.slides.get(&ids[i]), since_deal) {
+                    (Some(&from), Some(t)) => {
+                        let e = ease_out(t / LEAVE);
+                        moving |= e < 1.0;
+                        ((from - x) * (1.0 - e), 1.0)
+                    }
+                    _ => (0.0, 1.0),
+                },
+            };
+            self.xs.insert(ids[i], x);
+            self.pill(ui, &frame, slot, i, Zone::Recent, shift, occupied, actions, &mut drag);
+            self.widths.insert(ids[i], width);
+            x += width + GAP;
+        }
+        if moving {
+            ctx.request_repaint();
+        } else {
+            self.deal_at = None;
+            self.dealing.clear();
+            self.slides.clear();
+        }
+        if let Some(leaving) = self.leaving {
+            let e = ease_out((now - leaving.since) as f32 / LEAVE);
+            if let Some(i) = position(&leaving.id) {
+                let slot = Rect::from_min_size(pos2(x + LEAVE_TO * e, mid - HEIGHT / 2.0), vec2(leaving.width, HEIGHT));
+                // Clipped to the room it still takes, so what follows never
+                // slides under it.
+                let room = Rect::from_min_size(pos2(x, rect.top()), vec2(leaving.width * (1.0 - e), rect.height()));
+                let mut faded = frame.painter.with_clip_rect(room.intersect(frame.clip));
+                faded.multiply_opacity(1.0 - e);
+                frame.paint_pill(&faded, slot, i, false, 0.0, 0.0);
+            }
+            x += (leaving.width + GAP) * (1.0 - e);
+            ctx.request_repaint();
+        }
+        for &(g, collapsed) in &shown_trays {
+            let width = tray_width(&frame, g, collapsed);
+            let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
+            frame.painter.rect_filled(tray, Radius::ISLAND, tokens.theme.subtle_fill);
+            occupied.push(tray);
+            let head = Rect::from_min_size(pos2(x + TRAY_PAD, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
+            let look = HeadLook {
+                name: &head_names[g],
+                count: &counts[g],
+                members: &members[g],
+                aggregate: aggregate[g],
+                collapsed,
+            };
+            self.head(ui, &frame, head, g, look, occupied, actions);
+            let mut px = head.right();
+            for i in tray_members(g, collapsed) {
+                px += TRAY_GAP;
+                let width = frame.pill_width(i, false);
+                let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
+                self.pill(ui, &frame, slot, i, Zone::Tray(g), (0.0, 1.0), occupied, actions, &mut drag);
+                px += width;
+            }
+            x += width + GAP;
+        }
+        let more = (!hidden.is_empty()).then(|| {
+            let label = more_label(&frame, hidden.len());
+            let button = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(more_width(&label), HEIGHT));
+            self.more(ui, &frame, button, label, &hidden, now, occupied);
+            button
+        });
+        let end = more.map_or(x, |button| button.right() + GAP);
+
+        // The right end: jump, then "+".
+        let jump_w = if fitted.compact { HEIGHT } else { widths.jump };
+        let plus_left = (span.end - HEIGHT).max(end + jump_w + GAP);
+        let plus = Rect::from_min_size(pos2(plus_left, mid - HEIGHT / 2.0), vec2(HEIGHT, HEIGHT));
+        let jump = Rect::from_min_size(pos2(plus.left() - GAP - jump_w, mid - HEIGHT / 2.0), vec2(jump_w, HEIGHT));
+        self.jump(ui, &frame, jump, if fitted.compact { None } else { jump_key }, occupied, actions);
         let tooltip = super::tab_bar::action_tooltip("New Workspace", Action::NewWorkspace);
         let button = Button::icon_only(Icon::Plus).square(HEIGHT, IconSize::INLINE).tooltip(tooltip);
         if ui.put(plus, button).clicked() {
@@ -972,573 +858,728 @@ impl Row {
         key_hints::register_action(&ctx, plus, Action::NewWorkspace, model.mac, key_hints::Place::Bottom);
         occupied.push(plus);
 
-        if let Some(Choice::Do(action)) = take_stack(&ctx) {
-            actions.push(action);
+        match more {
+            Some(button) => {
+                let groups: Vec<(&str, Vec<usize>)> =
+                    trays.iter().map(|&g| (frame.groups[g].name.as_str(), members[g].clone())).collect();
+                let in_strip: Vec<usize> = pinned.iter().chain(&shown_recents).copied().collect();
+                self.overflow(&frame, button, &hidden, &in_strip, &groups, now, actions);
+            }
+            None => self.popover = None,
+        }
+        if let Some(drag) = drag {
+            self.drop(&frame, drag, actions);
+        }
+        if self.widths.len() > count * 2 + 8 {
+            self.widths.retain(|id, _| ids.contains(id));
         }
         plus.right()
     }
 
-    /// The stack of left-out workspaces: cards peeking out to the left of
-    /// a front card with their count. A click lists them in a popup you can
-    /// drag rows in to reorder (see `list`); a drag
-    /// (when `draggable`) pulls its front card out: returns `Some(released)`
-    /// while it is dragged.
+    /// One workspace pill in `slot`, drawn `shift` (x offset, opacity) from
+    /// it. Notes a drag of it in `drag`.
     #[allow(clippy::too_many_arguments)]
-    fn stack(
-        &self,
+    fn pill(
+        &mut self,
         ui: &mut egui::Ui,
-        painter: &egui::Painter,
-        body: Rect,
-        look: StackLook,
-        shown: Range<usize>,
-        cx: &Cx,
-        draggable: bool,
+        frame: &Frame,
+        slot: Rect,
+        index: usize,
+        zone: Zone,
+        shift: (f32, f32),
+        occupied: &mut Vec<Rect>,
         actions: &mut Vec<ChromeAction>,
-    ) -> Option<bool> {
-        let tokens = cx.tokens;
-        let ctx = ui.ctx().clone();
-        let id = stack_id();
-        let sense = if draggable { Sense::click_and_drag() } else { Sense::click() };
-        let response = ui.interact(body, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
-        let ink = if response.hovered() { tokens.text } else { tokens.text_muted };
-        let mut faded = painter.clone();
-        faded.set_opacity(look.appear);
-        paint_stack(&faded, body, look.count, hover, ink, look.pulse, cx);
+        drag: &mut Option<Drag>,
+    ) {
+        let ctx = &frame.ctx;
+        let model = frame.cx.model;
+        let tokens = frame.cx.tokens;
+        let ws = &model.workspaces[index];
+        let id = egui::Id::unique(("boo.header.workspace", ws.id));
+        let sense = if zone == Zone::Pinned { Sense::click() } else { Sense::click_and_drag() };
+        let response = ui.interact(slot, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let is_active = frame.active == Some(index);
+        let hover_secs = Motion::secs(ctx, Motion::HOVER);
+        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered() && !is_active, hover_secs);
+        let on = ctx.animate_bool_with_time(id.with("active"), is_active, Motion::secs(ctx, ACTIVE_FADE));
+        let dragged = ctx.dragged_id() == Some(id);
+        let mut painter = frame.painter.clone();
+        painter.multiply_opacity(shift.1);
+        let draw = slot.translate(vec2(shift.0, 0.0));
+        let chip = !matches!(zone, Zone::Tray(_));
+        if dragged {
+            // The origin keeps a hollow slot while the ghost follows.
+            let hollow = tokens.text_faint.gamma_multiply(0.5);
+            painter.rect_stroke(draw, Radius::CONTROL, Stroke::new(1.0, hollow), StrokeKind::Inside);
+        } else {
+            if response.is_pointer_button_down_on() && !is_active {
+                painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
+            }
+            frame.paint_pill(&painter, draw, index, chip, hover, on);
+        }
 
-        let open_id = id.with("open");
-        let mut open = ctx.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        if super::drag::any_active(ctx) {
+            // A drag elsewhere owns the release.
+        } else if response.clicked() && !is_active {
+            actions.push(ChromeAction::Switch(index));
+        }
+        if response.secondary_clicked() {
+            let group = frame.group_of.get(index).copied().flatten();
+            let mut menu = Menu::new();
+            workspace_menu::workspace_items(&mut menu, &model.workspaces, index, group, &frame.groups);
+            workspace_menu::show(ctx, menu);
+        }
+        if zone != Zone::Pinned && (dragged || response.drag_stopped()) {
+            *drag = Some(Drag { from: index, zone, released: response.drag_stopped() });
+        }
+        if let Some(digit) = frame.digits[index] {
+            let action = Action::SwitchWorkspace(digit);
+            key_hints::register_action(ctx, slot.intersect(frame.clip), action, model.mac, key_hints::Place::Bottom);
+        }
+        if !dragged {
+            response.on_hover_ui(|ui| frame.tooltip(ui, index));
+        }
+        self.pills.push(Placed { index, rect: slot, zone });
+        occupied.push(slot);
+    }
+
+    /// A group's head in `rect`: chevron, name, count and, when a member
+    /// has one, the most urgent status. A click collapses or expands it; a
+    /// right click opens the group's menu.
+    #[allow(clippy::too_many_arguments)]
+    fn head(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &Frame,
+        rect: Rect,
+        g: usize,
+        look: HeadLook,
+        occupied: &mut Vec<Rect>,
+        actions: &mut Vec<ChromeAction>,
+    ) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let painter = &frame.painter;
+        let group = &frame.groups[g];
+        let id = egui::Id::unique(("boo.header.workspace_group", &group.id));
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
+        let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, CHEVRON_TURN));
+        if hover > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
+        }
+        let mid = rect.center().y;
+        let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
+        let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
+        agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
+        let mut left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
+        painter.galley(pos2(left, cap_top(look.name, Type::BodyStrong.size(), mid)), look.name.clone(), ink);
+        left += look.name.size().x + GLYPH_GAP;
+        let badge = Rect::from_min_size(
+            pos2(left, mid - COUNT_HEIGHT / 2.0),
+            vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
+        );
+        painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
+        let at =
+            pos2(badge.center().x - look.count.size().x / 2.0, cap_top(look.count, Type::CaptionStrong.size(), mid));
+        painter.galley(at, look.count.clone(), tokens.text_muted);
+        if look.aggregate != Status::Idle {
+            let center = pos2(badge.right() + GLYPH_GAP + GLYPH / 2.0, mid);
+            agent_status::paint(ctx, painter, id.with("status"), center, look.aggregate, None, tokens);
+        }
+
         if response.clicked() {
-            open = !open;
+            actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
         }
-        if open {
-            open = self.list(&ctx, body, shown, cx, actions);
-        }
-        ctx.data_mut(|d| d.insert_temp(open_id, open));
-        let drag =
-            (draggable && (ctx.dragged_id() == Some(id) || response.drag_stopped())).then(|| response.drag_stopped());
-        if response.hovered() && drag.is_none() {
-            let hidden = look.hidden;
-            let text = if hidden == 1 { "1 more workspace".to_string() } else { format!("{hidden} more workspaces") };
+        group_menu(&response, group);
+        if !super::drag::any_active(ctx) {
+            let asking = look.members.iter().filter(|&&i| frame.statuses[i].attention()).count();
+            let n = look.members.len();
+            let mut text = format!("{} · {n} workspace{}", group.name, if n == 1 { "" } else { "s" });
+            if asking > 0 {
+                text.push_str(&format!(" · {asking} need{} you", if asking == 1 { "s" } else { "" }));
+            }
             response.on_hover_text(Type::Body.rich(text));
         }
-        drag
+        self.heads.push((g, rect));
+        occupied.push(rect);
     }
 
-    /// Whether the row's pills or the stack's count changed since the last
-    /// frame while its room stayed the same: then pills that only shift
-    /// glide to their new places too. A resize keeps them under the pointer.
-    fn reshuffled(&mut self, pills: impl Iterator<Item = Id>, hidden: usize, room: f32) -> bool {
-        let mut hasher = DefaultHasher::new();
-        hidden.hash(&mut hasher);
-        for id in pills {
-            id.hash(&mut hasher);
+    /// "N more": the count of workspaces out of the strip, a badge in the
+    /// most urgent of their statuses. A click opens the popover.
+    #[allow(clippy::too_many_arguments)]
+    fn more(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &Frame,
+        rect: Rect,
+        label: Arc<Galley>,
+        hidden: &[usize],
+        now: f64,
+        occupied: &mut Vec<Rect>,
+    ) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let painter = &frame.painter;
+        let id = egui::Id::unique("boo.header.workspace_more");
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
+        let open = self.popover.is_some();
+        if open {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
+        } else if hover > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
-        let key = hasher.finish();
-        let reshuffled = key != self.layout_key && (room - self.last_room).abs() < 0.5;
-        self.layout_key = key;
-        self.last_room = room;
-        reshuffled
+        let mid = rect.center().y;
+        let ink = if open { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
+        let left = rect.left() + MORE_PAD_LEFT;
+        painter.galley(pos2(left, cap_top(&label, Type::Body.size(), mid)), label.clone(), ink);
+        let chevron = pos2(left + label.size().x + Space::XXS + CHEVRON / 2.0, mid);
+        paint_icon(painter, chevron, Icon::ChevronDown, IconSize::INLINE, ink);
+        let urgent = Status::most_urgent(hidden.iter().map(|&i| frame.statuses[i]).filter(|s| s.badges()));
+        if urgent.badges() {
+            let center = agent_status::corner(rect, BADGE, BADGE_INSET);
+            agent_status::paint_badge(painter, center, BADGE, urgent, tokens.window, tokens);
+        }
+        if response.clicked() {
+            self.popover = if open { None } else { Some(Popover { opened: now, focus: true, ..Popover::default() }) };
+        }
+        if !open {
+            let asking = hidden.iter().filter(|&&i| frame.statuses[i].attention()).count();
+            let text = match asking {
+                0 => "Show all workspaces".to_string(),
+                1 => "1 hidden workspace needs you".to_string(),
+                n => format!("{n} hidden workspaces need you"),
+            };
+            response.on_hover_text(Type::Body.rich(text));
+        }
+        occupied.push(rect);
     }
 
-    /// The popup under the stack: one row per left-out workspace. A click
-    /// switches to it; dragging a row (not a pinned one) reorders, with a
-    /// line where it would land. A right click offers Move Up and Down.
-    /// Returns whether the popup stays open.
-    fn list(
+    /// The jump button: a search icon and, unless `key` is `None`, the
+    /// quick switcher's shortcut. A click opens the quick switcher.
+    fn jump(
         &self,
-        ctx: &egui::Context,
-        body: Rect,
-        shown: Range<usize>,
-        cx: &Cx,
+        ui: &mut egui::Ui,
+        frame: &Frame,
+        rect: Rect,
+        key: Option<Arc<Galley>>,
+        occupied: &mut Vec<Rect>,
         actions: &mut Vec<ChromeAction>,
-    ) -> bool {
+    ) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let painter = &frame.painter;
+        let id = egui::Id::unique("boo.header.workspace_jump");
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
+        if hover > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
+        }
+        let mid = rect.center().y;
+        let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
+        let icon_x =
+            if key.is_some() { rect.left() + JUMP_PAD_LEFT + IconSize::STANDARD / 2.0 } else { rect.center().x };
+        paint_icon(painter, pos2(icon_x, mid), Icon::Search, IconSize::STANDARD, ink);
+        if let Some(key) = key {
+            paint_kbd(painter, icon_x + IconSize::STANDARD / 2.0 + GLYPH_GAP, mid, key, tokens);
+        }
+        if response.clicked() {
+            actions.push(ChromeAction::Run(Action::QuickSwitcher));
+        }
+        key_hints::register_action(ctx, rect, Action::QuickSwitcher, frame.cx.model.mac, key_hints::Place::Bottom);
+        response.on_hover_text(super::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher));
+        occupied.push(rect);
+    }
+
+    /// Finishes a drag: a ghost under the pointer, a line where the pill
+    /// would land among its zone's pills, or a highlight on the group head
+    /// it would join. On release, the move.
+    fn drop(&mut self, frame: &Frame, drag: Drag, actions: &mut Vec<ChromeAction>) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let Drag { from, zone, released } = drag;
+        let Some(pointer) = ctx.pointer_interact_pos() else { return };
+        let Some(origin) = self.pills.iter().find(|p| p.index == from).copied() else { return };
+        if !released {
+            let ghost = follow(ctx, origin.rect);
+            let chip = zone == Zone::Recent;
+            super::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
+                painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0);
+            });
+        }
+        if !frame.clip.expand(Space::MD).contains(pointer) {
+            return;
+        }
+        let own = frame.group_of.get(from).copied().flatten();
+        if let Some(&(g, head)) = self.heads.iter().find(|(g, head)| head.contains(pointer) && Some(*g) != own) {
+            if released {
+                let group = frame.groups[g].id.clone();
+                actions.push(ChromeAction::Workspace(WorkspaceOp::JoinGroup { from, group }));
+            } else {
+                let painter = &frame.painter;
+                painter.rect_filled(head, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
+                painter.rect_stroke(head, Radius::CONTROL, Stroke::new(1.0, tokens.focus_border), StrokeKind::Inside);
+            }
+            return;
+        }
+        let same: Vec<Placed> = self.pills.iter().copied().filter(|p| p.zone == zone).collect();
+        let Some(at) = same.iter().position(|p| p.index == from) else { return };
+        let to = same.iter().position(|p| pointer.x < p.rect.center().x).unwrap_or(same.len());
+        if to == at || to == at + 1 {
+            return;
+        }
+        if !released {
+            let line_x = same.get(to).map_or_else(
+                || same.last().map_or(origin.rect.right(), |p| p.rect.right()) + GAP / 2.0,
+                |p| p.rect.left() - GAP / 2.0,
+            );
+            let bar = Rect::from_center_size(pos2(line_x, frame.mid), vec2(Size::DROP_LINE, DROP_HEIGHT));
+            frame.painter.rect_filled(bar, Size::DROP_LINE / 2.0, tokens.accent);
+            return;
+        }
+        let workspaces = &frame.cx.model.workspaces;
+        match zone {
+            Zone::Recent => {
+                // Recents are the strip's own: reorder them here.
+                let moved = workspaces[from].id;
+                let before = same.get(to).map(|p| workspaces[p.index].id);
+                self.recent.retain(|r| *r != moved);
+                let slot = before.and_then(|b| self.recent.iter().position(|r| *r == b));
+                let last = same
+                    .last()
+                    .and_then(|p| self.recent.iter().position(|r| *r == workspaces[p.index].id))
+                    .map(|l| l + 1);
+                let slot = slot.or(last).unwrap_or(self.recent.len()).min(self.recent.len());
+                self.recent.insert(slot, moved);
+            }
+            Zone::Pinned | Zone::Tray(_) => {
+                let to = same.get(to).map_or_else(|| same.last().map_or(from, |p| p.index + 1), |p| p.index);
+                actions.push(ChromeAction::Workspace(WorkspaceOp::Reorder { from, to }));
+            }
+        }
+    }
+
+    /// The overflow popover under `button`, while open: a filter field, the
+    /// sections, and a footer. ↑↓ choose, ↵ opens, Esc or a click outside
+    /// closes.
+    #[allow(clippy::too_many_arguments)]
+    fn overflow(
+        &mut self,
+        frame: &Frame,
+        button: Rect,
+        hidden: &[usize],
+        in_strip: &[usize],
+        groups: &[(&str, Vec<usize>)],
+        now: f64,
+        actions: &mut Vec<ChromeAction>,
+    ) {
+        let Some(mut pop) = self.popover.take() else { return };
+        let ctx = &frame.ctx;
+        let cx = frame.cx;
         let tokens = cx.tokens;
         let workspaces = &cx.model.workspaces;
-        let rows: Vec<usize> = (0..workspaces.len()).filter(|i| !shown.contains(i)).collect();
-        let pinned: Vec<bool> = workspaces.iter().map(|ws| ws.pinned).collect();
-        let width = rows.iter().filter_map(|&i| self.widths.get(i)).fold(LIST_MIN, |a, &w| a.max(w));
-        let mut tops: Vec<(usize, Rect)> = Vec::new();
-        let mut drag: Option<(usize, bool)> = None;
-        let mut chosen = None;
-        let mut menu_for = None;
-        let area = egui::Area::new(egui::Id::unique("boo.header.workspace_stack.list"))
+        let sections = overflow_sections(workspaces, &frame.statuses, hidden, in_strip, groups, &pop.query);
+        let rows: Vec<usize> = sections.iter().flat_map(|s| s.rows.iter().copied()).collect();
+
+        let (up, down, enter, escape) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(Modifiers::NONE, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Escape),
+            )
+        });
+        if escape {
+            return;
+        }
+        if down {
+            pop.selected += 1;
+        }
+        if up {
+            pop.selected = pop.selected.saturating_sub(1);
+        }
+        pop.selected = pop.selected.min(rows.len().saturating_sub(1));
+        let mut chosen = if enter { rows.get(pop.selected).copied() } else { None };
+        let mut all = false;
+
+        let t = if Motion::reduced(ctx) { 1.0 } else { ease_out((now - pop.opened) as f32 / POP_IN) };
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        let top = button.bottom() + Space::SM - POP_DROP * (1.0 - t);
+        let left = (button.right() - POP_WIDTH).max(Space::SM);
+        let area = egui::Area::new(egui::Id::unique("boo.header.workspace_overflow"))
             .order(egui::Order::Foreground)
-            .fixed_pos(body.left_bottom() + vec2(0.0, Space::XXS))
+            .fixed_pos(pos2(left, top))
             .constrain(true)
             .show(ctx, |ui| {
+                ui.multiply_opacity(t);
                 egui::Frame::new()
                     .fill(tokens.floating)
                     .stroke(Stroke::new(1.0, tokens.border))
                     .corner_radius(Radius::corners(Radius::ISLAND))
                     .shadow(ctx.global_style().visuals.popup_shadow)
-                    .inner_margin(Space::margin(Space::XS))
                     .show(ui, |ui| {
+                        let width = POP_WIDTH - 2.0;
+                        ui.set_width(width);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        for &index in &rows {
-                            let ws = &workspaces[index];
-                            let (rect, _) = ui.allocate_exact_size(vec2(width, Size::ROW), Sense::hover());
-                            let sense = if ws.pinned { Sense::click() } else { Sense::click_and_drag() };
-                            let id = egui::Id::unique(("boo.header.workspace_stack.row", ws.id));
-                            let response = ui.interact(rect, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let dragged = response.dragged();
-                            if response.hovered() || dragged {
-                                ui.painter().rect_filled(rect, Radius::CONTROL, tokens.hover);
+                        filter_field(ui, &mut pop, width, tokens);
+
+                        egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            if rows.is_empty() {
+                                let (rect, _) = ui.allocate_exact_size(vec2(width, 2.0 * HEIGHT), Sense::hover());
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "No workspace matches.",
+                                    Type::Body.font(),
+                                    tokens.text_faint,
+                                );
+                                return;
                             }
-                            let ink = if dragged { tokens.text_muted } else { tokens.text };
-                            let left = paint_marker(ui.painter(), rect, ws, cx);
-                            let font = Type::Body.font();
-                            let mut job = egui::text::LayoutJob::simple_singleline(
-                                drawable(ctx, &font, &ws.name).into_owned(),
-                                font,
-                                ink,
-                            );
-                            job.wrap =
-                                egui::text::TextWrapping::truncate_at_width((rect.right() - PAD - left).max(0.0));
-                            let galley = ui.painter().layout_job(job);
-                            let at = pos2(left, cap_top(&galley, Type::Body.size(), rect.center().y));
-                            ui.painter().galley(at, galley, ink);
-                            tops.push((index, rect));
-                            if dragged || response.drag_stopped() {
-                                drag = Some((index, response.drag_stopped()));
-                            } else if response.clicked() && !super::drag::any_active(ctx) {
-                                chosen = Some(index);
+                            let mut n = 0;
+                            for section in &sections {
+                                section_title(ui, section, width, tokens);
+                                for &index in &section.rows {
+                                    let selected = n == pop.selected;
+                                    if Self::overflow_row(ui, frame, width, index, selected) {
+                                        chosen = Some(index);
+                                    }
+                                    n += 1;
+                                }
                             }
-                            if response.secondary_clicked() {
-                                menu_for = Some(index);
-                            }
-                        }
+                            ui.add_space(Space::SM);
+                        });
+
+                        all = footer(ui, width, cx.model.mac, tokens);
                     });
             });
 
-        if let Some((from, released)) = drag {
-            if let Some(pointer) = ctx.pointer_interact_pos() {
-                if let (false, Some(&(_, row)), Some(ws)) =
-                    (released, tops.iter().find(|&&(index, _)| index == from), workspaces.get(from))
-                {
-                    paint_ghost(ctx, follow(ctx, row), ws, cx);
-                }
-                let to =
-                    Some(list_drop(&tops, pointer.y, list_floor(&pinned))).filter(|&to| to != from && to != from + 1);
-                if released {
-                    if let Some(to) = to {
-                        actions.push(ChromeAction::Workspace(WorkspaceOp::Reorder { from, to }));
-                    }
-                } else if let Some(to) = to {
-                    let y = list_line_y(&tops, to);
-                    let line =
-                        Rect::from_center_size(pos2(area.response.rect.center().x, y), vec2(width, Size::DROP_LINE));
-                    ctx.layer_painter(area.response.layer_id).rect_filled(line, Size::DROP_LINE / 2.0, tokens.accent);
-                }
-            }
-        }
-        if let Some(index) = menu_for {
-            let end = shown.start;
-            let mut menu = Menu::new();
-            for (label, to) in [
-                ("Move Up", stack_move(&pinned, end, index, false)),
-                ("Move Down", stack_move(&pinned, end, index, true)),
-            ] {
-                let op = WorkspaceOp::Reorder { from: index, to: to.unwrap_or(index) };
-                menu.add(
-                    boo_plugin::menu::MenuItem::new("", label).enabled(to.is_some()),
-                    Choice::Do(ChromeAction::Workspace(op)),
-                );
-            }
-            menu.show(ctx, stack_owner());
+        if all {
+            actions.push(ChromeAction::Run(Action::QuickSwitcher));
+            return;
         }
         if let Some(index) = chosen {
-            actions.push(ChromeAction::Switch(index));
-            return false;
+            if frame.active != Some(index) {
+                actions.push(ChromeAction::Switch(index));
+            }
+            return;
         }
         let outside = ctx.input(|i| {
             i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !body.contains(p))
+                && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p))
         });
-        !(outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        if !outside {
+            self.popover = Some(pop);
+        }
+    }
+
+    /// One row of the popover: glyph, name, branch, and the status word
+    /// when it asks for the user, else the shortcut. Returns whether it was
+    /// clicked.
+    fn overflow_row(ui: &mut egui::Ui, frame: &Frame, width: f32, index: usize, selected: bool) -> bool {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let ws = &frame.cx.model.workspaces[index];
+        let (outer, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+        let rect = outer.shrink2(vec2(Space::SM, 0.0));
+        let id = egui::Id::unique(("boo.header.workspace_overflow.row", ws.id));
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let painter = ui.painter();
+        if selected {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
+        } else if response.hovered() {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
+        }
+        let mid = rect.center().y;
+        frame.glyph(painter, index, pos2(rect.left() + Space::SM + GLYPH / 2.0, mid));
+        let left = rect.left() + Space::SM + GLYPH + GLYPH_GAP;
+        let status = frame.statuses[index];
+        let key = frame.digits[index]
+            .and_then(|digit| key_hints::action_label(Action::SwitchWorkspace(digit), frame.cx.model.mac));
+        let trailing = if status.attention() {
+            let word = painter.layout_no_wrap(status.word().into(), Type::Caption.font(), status.color(tokens));
+            let w = word.size().x;
+            let at = pos2(rect.right() - Space::MD - w, cap_top(&word, Type::Caption.size(), mid));
+            painter.galley(at, word, status.color(tokens));
+            w
+        } else if let Some(key) = key {
+            let label = painter.layout_no_wrap(key, Type::Caption.font(), tokens.text_muted);
+            let w = kbd_width(&label);
+            paint_kbd(painter, rect.right() - Space::MD - w, mid, label, tokens);
+            w
+        } else {
+            0.0
+        };
+        let room = rect.right() - Space::MD - trailing - Space::MD - left;
+        let kind = if frame.active == Some(index) { Type::BodyStrong } else { Type::Body };
+        let name = line(painter, ctx, &ws.name, kind, tokens.text, room.min(NAME_MAX));
+        let name_w = name.size().x;
+        painter.galley(pos2(left, cap_top(&name, kind.size(), mid)), name, tokens.text);
+        if let Some(branch) = &ws.branch {
+            let room = room - name_w - Space::SM;
+            if room > 24.0 {
+                let galley = line(painter, ctx, branch, Type::MonoCaption, tokens.text_faint, room);
+                let at = pos2(left + name_w + Space::SM, cap_top(&galley, Type::MonoCaption.size(), mid));
+                painter.galley(at, galley, tokens.text_faint);
+            }
+        }
+        response.clicked()
     }
 }
 
-/// Paints a workspace's pill in `draw`, its name clipped to `rect`: a
-/// capsule (raised and outlined when active), its icon tile and its name.
-/// `lift` (0 to 1) is how high it is in a flight to or from the stack: it
-/// casts a shadow and turns opaque over what it flies across. Returns
-/// whether the name is cut short.
-#[allow(clippy::too_many_arguments)]
-fn paint_workspace(
-    ctx: &egui::Context,
-    painter: &egui::Painter,
-    draw: Rect,
-    rect: Rect,
-    ws: &crate::workspaces::WorkspaceInfo,
-    name: &Arc<Galley>,
-    is_active: bool,
-    hover: f32,
-    lift: f32,
-    cx: &Cx,
-) -> bool {
-    let tokens = cx.tokens;
-    let radius = draw.height() / 2.0;
-    if is_active || lift > 0.0 {
-        soft_shadow(painter, draw, radius, if is_active { lift.max(0.5) } else { lift }, cx);
-    }
-    if lift > 0.0 {
-        painter.rect_filled(draw, radius, solid(cx, 0.06).gamma_multiply((lift * 3.0).min(1.0)));
-    }
-    let (fill, edge) = if is_active { (0.14, 0.16) } else { (0.05 + 0.05 * hover, 0.07 + 0.05 * hover) };
-    painter.rect_filled(draw, radius, tokens.text.gamma_multiply(fill));
-    if is_active {
-        sheen(painter, draw, radius, cx);
-    }
-    painter.rect_stroke(draw, radius, hairline(cx, edge), StrokeKind::Inside);
-
-    let (text, kind) = if is_active {
-        (tokens.tab_active_text, Type::BodyStrong)
-    } else {
-        (tokens.tab_inactive_text.lerp_to_gamma(tokens.text, 0.4 * hover), Type::Body)
-    };
-    let left = paint_marker(painter, draw, ws, cx);
-    let right = draw.right() - PAD;
-    let truncated = name.size().x > right - left + 0.5;
-    let galley = if truncated {
-        let font = kind.font();
-        let mut job = egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, &ws.name).into_owned(), font, text);
-        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(0.0));
-        painter.layout_job(job)
-    } else {
-        name.clone()
-    };
-    let clip = draw.intersect(Rect::everything_left_of(right + 1.0));
-    painter.with_clip_rect(clip.intersect(rect)).galley(
-        pos2(left, cap_top(&galley, kind.size(), draw.center().y)),
-        galley,
-        text,
+/// The popover's filter field: a search icon and a frameless text edit on a
+/// subtle well. Takes focus the frame the popover opens.
+fn filter_field(ui: &mut egui::Ui, pop: &mut Popover, width: f32, tokens: &Tokens) {
+    let (outer, _) = ui.allocate_exact_size(vec2(width, HEIGHT + 2.0 * Space::SM), Sense::hover());
+    let field = outer.shrink(Space::SM);
+    let painter = ui.painter();
+    painter.rect_filled(field, Radius::CONTROL, tokens.theme.subtle_fill);
+    painter.rect_stroke(field, Radius::CONTROL, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+    let icon = pos2(field.left() + Space::MD + IconSize::INLINE / 2.0, field.center().y);
+    paint_icon(painter, icon, Icon::Search, IconSize::INLINE, tokens.text_muted);
+    let text = Rect::from_min_max(
+        pos2(icon.x + IconSize::INLINE / 2.0 + GLYPH_GAP, field.top()),
+        pos2(field.right() - Space::MD, field.bottom()),
     );
-    truncated
-}
-
-/// Who owns the stack menu's choice: the row itself, so a switch lands in
-/// the same frame's actions.
-/// `rect` moved by how far the pointer has travelled since the press.
-fn follow(ctx: &egui::Context, rect: Rect) -> Rect {
-    let press = ctx.input(|i| i.pointer.press_origin());
-    let pointer = ctx.pointer_interact_pos();
-    match (press, pointer) {
-        (Some(press), Some(pointer)) => rect.translate(pointer - press),
-        _ => rect,
+    let before = pop.query.len();
+    let edit = egui::TextEdit::singleline(&mut pop.query)
+        .frame(egui::Frame::NONE)
+        .hint_text(Type::Body.rich("Filter workspaces").color(tokens.text_faint))
+        .font(Type::Body.font())
+        .text_color(tokens.text)
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(text.width());
+    let response = ui.put(text, edit);
+    if std::mem::take(&mut pop.focus) {
+        response.request_focus();
+    }
+    if response.changed() || pop.query.len() != before {
+        pop.selected = 0;
     }
 }
 
-/// A copy of a workspace's pill at `rect`, lifted above all other chrome.
-fn paint_ghost(ctx: &egui::Context, rect: Rect, ws: &crate::workspaces::WorkspaceInfo, cx: &Cx) {
-    let tokens = cx.tokens;
-    super::drag::paint_ghost(ctx, "workspace_pill", rect, CAPSULE, |painter| {
-        painter.rect_filled(rect, CAPSULE, tokens.floating);
-        painter.rect_filled(rect, CAPSULE, tokens.text.gamma_multiply(0.08));
-        sheen(painter, rect, CAPSULE, cx);
-        painter.rect_stroke(rect, CAPSULE, hairline(cx, 0.16), StrokeKind::Inside);
-        let left = paint_marker(painter, rect, ws, cx);
-        let font = Type::BodyStrong.font();
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
-        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - PAD - left).max(0.0));
-        let galley = painter.layout_job(job);
-        let at = pos2(left, cap_top(&galley, Type::BodyStrong.size(), rect.center().y));
-        painter.galley(at, galley, tokens.text);
-    });
+/// A section's title and count.
+fn section_title(ui: &mut egui::Ui, section: &Section, width: f32, tokens: &Tokens) {
+    let (head, _) = ui.allocate_exact_size(vec2(width, POP_SECTION), Sense::hover());
+    let painter = ui.painter();
+    let title = painter.layout_no_wrap(section.title.clone(), Type::CaptionStrong.font(), tokens.text_muted);
+    let y = head.bottom() - Space::XS - Type::CaptionStrong.size() / 2.0;
+    let left = head.left() + Space::SM + Space::MD;
+    let title_w = title.size().x;
+    painter.galley(pos2(left, cap_top(&title, Type::CaptionStrong.size(), y)), title, tokens.text_muted);
+    let count = painter.layout_no_wrap(section.rows.len().to_string(), Type::Caption.font(), tokens.text_faint);
+    let at = pos2(left + title_w + Space::SM, cap_top(&count, Type::Caption.size(), y));
+    painter.galley(at, count, tokens.text_faint);
 }
 
-fn stack_owner() -> egui::Id {
-    egui::Id::unique("boo.header.workspace_stack.menu")
-}
-
-fn take_stack(ctx: &egui::Context) -> Option<Choice> {
-    Menu::take(ctx, stack_owner())
-}
-
-/// The room the branch chip after the row keeps: its natural width, at
-/// most [`BRANCH_MAX`], and the gap before it.
-pub fn branch_room(label_width: f32) -> f32 {
-    (IconSize::INLINE + Space::XS + label_width + 2.0 * Space::SM).min(BRANCH_MAX) + Space::MD
+/// The popover's footer: "↵ Open" on the left, "⌘P All" on the right.
+/// Returns whether "All" was clicked.
+fn footer(ui: &mut egui::Ui, width: f32, mac: bool, tokens: &Tokens) -> bool {
+    let (foot, _) = ui.allocate_exact_size(vec2(width, POP_FOOTER), Sense::hover());
+    let painter = ui.painter();
+    painter.hline(foot.x_range(), foot.top(), Stroke::new(1.0, tokens.border));
+    let mid = foot.center().y;
+    let open = painter.layout_no_wrap("↵ Open".into(), Type::Caption.font(), tokens.text_muted);
+    let at = pos2(foot.left() + Space::LG, cap_top(&open, Type::Caption.size(), mid));
+    painter.galley(at, open, tokens.text_muted);
+    let key = key_hints::action_label(Action::QuickSwitcher, mac).unwrap_or_default();
+    let label = format!("{key} All").trim().to_string();
+    let galley = painter.layout_no_wrap(label, Type::Caption.font(), tokens.text_muted);
+    let size = galley.size() + vec2(2.0 * Space::SM, 2.0 * Space::XS);
+    let rect = Rect::from_min_size(pos2(foot.right() - Space::SM - size.x, mid - size.y / 2.0), size);
+    let id = egui::Id::unique("boo.header.workspace_overflow.all");
+    let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ink = if response.hovered() { tokens.text } else { tokens.text_muted };
+    if response.hovered() {
+        ui.painter().rect_filled(rect, Radius::SM, tokens.hover);
+    }
+    let at = pos2(rect.left() + Space::SM, cap_top(&galley, Type::Caption.size(), mid));
+    ui.painter().galley(at, galley, ink);
+    response.clicked()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const W: [f32; 5] = [60.0, 70.0, 80.0, 50.0, 90.0];
+    fn id(n: u32) -> Id {
+        format!("00000000-0000-0000-0000-{n:012}").parse().expect("id")
+    }
+
+    #[test]
+    fn a_new_active_workspace_deals_in_first_and_pushes_out_the_oldest() {
+        let eligible: Vec<Id> = (1..=6).map(id).collect();
+        let mut recent = vec![id(1), id(2), id(3), id(4)];
+        let (dealt, leaving) = update_recents(&mut recent, &eligible, &[], Some(id(5)), RECENTS);
+        assert!(dealt);
+        assert_eq!(leaving, Some(id(4)));
+        assert_eq!(recent, vec![id(5), id(1), id(2), id(3)]);
+    }
+
+    #[test]
+    fn switching_among_recents_keeps_their_order() {
+        let eligible: Vec<Id> = (1..=6).map(id).collect();
+        let mut recent = vec![id(1), id(2), id(3), id(4)];
+        let (dealt, leaving) = update_recents(&mut recent, &eligible, &[], Some(id(3)), RECENTS);
+        assert!(!dealt);
+        assert_eq!(leaving, None);
+        assert_eq!(recent, vec![id(1), id(2), id(3), id(4)]);
+    }
+
+    #[test]
+    fn recents_fill_from_the_mru_then_model_order_and_drop_the_ineligible() {
+        let eligible = vec![id(1), id(2), id(3), id(5), id(6)];
+        let mut recent = vec![id(4), id(2)];
+        let (dealt, _) = update_recents(&mut recent, &eligible, &[id(6), id(4)], None, RECENTS);
+        assert!(!dealt);
+        assert_eq!(recent, vec![id(2), id(6), id(1), id(3)]);
+    }
+
+    #[test]
+    fn loose_pills_fill_the_room_and_leave_space_for_more() {
+        // Each pill takes 100 + GAP; "more" 50.
+        let pills = [100.0; 6];
+        assert_eq!(loose_fit(&pills, 10_000.0, 50.0), 6);
+        let step = 100.0 + GAP;
+        // Room for three pills and "more".
+        assert_eq!(loose_fit(&pills, 3.0 * step + 50.0, 50.0), 3);
+        assert_eq!(loose_fit(&pills, 3.0 * step + 49.0, 50.0), 2);
+        // The last one needs no "more" after it.
+        assert_eq!(loose_fit(&pills, 6.0 * step, 50.0), 6);
+        assert_eq!(loose_fit(&pills, 0.0, 50.0), 0);
+    }
+
+    #[test]
+    fn a_wider_cap_keeps_more_recents_and_a_narrower_one_drops_the_oldest() {
+        let eligible: Vec<Id> = (1..=6).map(id).collect();
+        let mut recent = vec![id(1), id(2), id(3), id(4)];
+        update_recents(&mut recent, &eligible, &[], None, 6);
+        assert_eq!(recent, vec![id(1), id(2), id(3), id(4), id(5), id(6)]);
+        update_recents(&mut recent, &eligible, &[], None, 4);
+        assert_eq!(recent, vec![id(1), id(2), id(3), id(4)]);
+    }
+
+    fn widths(recents: usize, trays: usize) -> Widths {
+        Widths {
+            fixed: 0.0,
+            recents: vec![100.0; recents],
+            active_recent: Some(0),
+            trays: vec![TrayWidth { open: 200.0, shut: 80.0, active: false, collapsed: false }; trays],
+            hidden: 0,
+            more: 60.0,
+            jump: 50.0,
+            jump_compact: 28.0,
+        }
+    }
 
     #[test]
     fn everything_shows_when_it_fits() {
-        // 350 of pills + 4 gaps of 4.
-        assert_eq!(fit(&W, 4.0, 366.0, 30.0, Some(0)), 0..5);
-        assert_eq!(fit(&[], 4.0, 0.0, 30.0, None), 0..0);
-        assert_eq!(fit(&W[..1], 4.0, 60.0, 30.0, Some(0)), 0..1);
+        let fit = fit(&widths(3, 1), 1000.0);
+        assert_eq!(fit.recents, vec![true; 3]);
+        assert_eq!(fit.collapsed, vec![false]);
+        assert!(!fit.compact);
     }
 
     #[test]
-    fn overflow_stacks_the_first_workspaces() {
-        // Room for pills: 300 - 30 - 4 = 266: 90 + 50 + 80 + 2 gaps = 228,
-        // with 70 + gap it is 302.
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, Some(4)), 2..5);
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, None), 2..5);
+    fn recents_give_way_from_the_oldest_but_never_the_active_one() {
+        let mut w = widths(4, 0);
+        w.active_recent = Some(3);
+        // 4 × 104 + 50 = 466; "N more" (64) joins once one goes.
+        let some = fit(&w, 400.0);
+        assert_eq!(some.recents, vec![true, false, false, true]);
+        let most = fit(&w, 10.0);
+        assert_eq!(most.recents, vec![false, false, false, true]);
+        assert!(most.compact);
     }
 
     #[test]
-    fn the_shown_workspace_never_hides_in_the_stack() {
-        // Workspace 0 would be stacked: the row starts at it instead.
-        // 60 + 70 + 80 + 2 gaps = 218 <= 266; + 50 + gap = 272 > 266.
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, Some(0)), 0..3);
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, Some(1)), 1..4);
-        // Already in the row: unchanged.
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, Some(3)), 2..5);
+    fn then_trays_collapse_then_drop_then_the_jump_turns_compact() {
+        let w = widths(1, 2);
+        // recent 104 + trays 2 × 204 + jump 50 = 562.
+        assert_eq!(fit(&w, 450.0).collapsed, vec![false, true]);
+        let both = fit(&w, 340.0);
+        assert_eq!(both.collapsed, vec![true, true]);
+        assert_eq!(both.dropped, vec![false, false]);
+        // collapsed: 104 + 2 × 84 + 50 = 322; dropping one adds "N more":
+        // 104 + 84 + 64 + 50 = 302.
+        let one = fit(&w, 310.0);
+        assert_eq!(one.dropped, vec![false, true]);
+        let all = fit(&w, 100.0);
+        assert_eq!(all.dropped, vec![true, true]);
+        assert!(all.compact);
     }
 
     #[test]
-    fn one_pill_always_shows() {
-        assert_eq!(fit(&W, 4.0, 10.0, 30.0, None), 4..5);
-        assert_eq!(fit(&W, 4.0, 10.0, 30.0, Some(1)), 1..2);
-        assert_eq!(fit(&W, 4.0, 0.0, 30.0, Some(4)), 4..5);
+    fn a_tray_with_the_active_workspace_never_drops() {
+        let mut w = widths(0, 2);
+        w.active_recent = None;
+        w.trays[1].active = true;
+        let fit = fit(&w, 10.0);
+        assert_eq!(fit.dropped, vec![true, false]);
     }
 
     #[test]
-    fn the_shown_workspace_out_of_range_is_ignored() {
-        assert_eq!(fit(&W, 4.0, 300.0, 30.0, Some(9)), 2..5);
+    fn fuzzy_matches_a_subsequence_ignoring_case() {
+        assert!(fuzzy("frp", "feat/rust-port"));
+        assert!(fuzzy("BOO", "boo"));
+        assert!(fuzzy("", "anything"));
+        assert!(!fuzzy("xyz", "boo"));
+        assert!(!fuzzy("oob", "boo"));
+    }
+
+    fn ws(name: &str, branch: Option<&str>) -> WorkspaceInfo {
+        WorkspaceInfo {
+            id: Id::new(),
+            name: name.into(),
+            color: None,
+            pinned: false,
+            branch: branch.map(Into::into),
+            panes: 1,
+            tabs: Vec::new(),
+            folder: String::new(),
+        }
     }
 
     #[test]
-    fn a_drop_lands_before_the_first_pill_past_the_pointer() {
-        let pills = [
-            (2, Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0, 10.0))),
-            (3, Rect::from_min_size(pos2(44.0, 0.0), vec2(40.0, 10.0))),
-        ];
-        assert_eq!(drop_index(&pills, 5.0, 4), 2);
-        assert_eq!(drop_index(&pills, 30.0, 4), 3);
-        assert_eq!(drop_index(&pills, 80.0, 4), 4);
+    fn overflow_sections_put_the_hidden_that_ask_first() {
+        let all = vec![ws("a", None), ws("b", None), ws("c", None), ws("d", None), ws("e", Some("main"))];
+        let statuses = vec![Status::Idle, Status::Error, Status::NeedsInput, Status::Idle, Status::Done];
+        let groups = vec![("innoq", vec![4])];
+        let sections = overflow_sections(&all, &statuses, &[0, 1, 2], &[3], &groups, "");
+        let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Needs attention", "Not in strip", "In strip", "innoq"]);
+        assert_eq!(sections[0].rows, vec![2, 1]);
+        assert_eq!(sections[1].rows, vec![0]);
     }
 
     #[test]
-    fn a_pointer_over_the_stack_targets_it() {
-        let pills = [(3, Rect::from_min_size(pos2(44.0, 0.0), vec2(40.0, 10.0)))];
-        let stack = Rect::from_min_size(pos2(0.0, 0.0), vec2(30.0, 10.0));
-        assert_eq!(drop_target(&pills, Some(stack), pos2(10.0, 5.0), 4), DropTarget::Stack);
-        assert_eq!(drop_target(&pills, Some(stack), pos2(80.0, 5.0), 4), DropTarget::Index(4));
-        assert_eq!(drop_target(&pills, Some(stack), pos2(50.0, 5.0), 4), DropTarget::Index(3));
-        assert_eq!(drop_target(&pills, None, pos2(10.0, 5.0), 4), DropTarget::Index(3));
+    fn the_filter_matches_name_branch_or_group_and_drops_empty_sections() {
+        let all = vec![ws("korro", None), ws("handbook", Some("fix/login")), ws("site", None)];
+        let statuses = vec![Status::Idle; 3];
+        let groups = vec![("innoq", vec![2])];
+        let by_branch = overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "login");
+        assert_eq!(by_branch, vec![Section { title: "Not in strip".into(), rows: vec![1] }]);
+        let by_group = overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "inq");
+        assert_eq!(by_group, vec![Section { title: "innoq".into(), rows: vec![2] }]);
+        assert!(overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "zzz").is_empty());
     }
 
     #[test]
-    fn a_pill_dropped_on_the_stack_goes_to_the_front() {
-        assert_eq!(reorder_to(4, DropTarget::Stack, 2), Some(0));
-        assert_eq!(reorder_to(2, DropTarget::Stack, 2), Some(0));
-        // Already in the stack: stays.
-        assert_eq!(reorder_to(1, DropTarget::Stack, 2), None);
-        assert_eq!(reorder_to(0, DropTarget::Stack, 2), None);
-    }
-
-    #[test]
-    fn the_front_card_dropped_in_the_row_moves_there() {
-        // Front card of a stack of 2 is workspace 1; the row starts at 2.
-        assert_eq!(reorder_to(1, DropTarget::Index(4), 2), Some(4));
-        assert_eq!(reorder_to(1, DropTarget::Index(3), 2), Some(3));
-        // Its own place: before the first pill, or on the stack.
-        assert_eq!(reorder_to(1, DropTarget::Index(2), 2), None);
-        assert_eq!(reorder_to(1, DropTarget::Stack, 2), None);
-    }
-
-    #[test]
-    fn a_stack_workspace_moves_one_place_within_the_stack() {
-        let pinned = [false, false, false, false];
-        assert_eq!(stack_move(&pinned, 3, 1, false), Some(0));
-        assert_eq!(stack_move(&pinned, 3, 1, true), Some(3));
-        assert_eq!(stack_move(&pinned, 3, 0, false), None);
-        assert_eq!(stack_move(&pinned, 3, 2, true), None);
-        assert_eq!(stack_move(&pinned, 3, 3, false), None);
-    }
-
-    #[test]
-    fn pinned_workspaces_stay_fixed_in_the_stack() {
-        let pinned = [true, false, false, true];
-        assert_eq!(stack_move(&pinned, 4, 0, true), None);
-        assert_eq!(stack_move(&pinned, 4, 1, false), None);
-        assert_eq!(stack_move(&pinned, 4, 1, true), Some(3));
-        assert_eq!(stack_move(&pinned, 4, 2, true), None);
-        assert_eq!(stack_move(&pinned, 4, 2, false), Some(1));
-    }
-
-    fn list_rows() -> Vec<(usize, Rect)> {
-        // Rows 1, 2 and 4 hide; each 20 tall from y = 0.
-        [1, 2, 4]
-            .iter()
-            .enumerate()
-            .map(|(n, &i)| (i, Rect::from_min_size(pos2(0.0, n as f32 * 20.0), vec2(100.0, 20.0))))
-            .collect()
-    }
-
-    #[test]
-    fn a_list_drop_lands_before_the_row_below_the_pointer() {
-        let rows = list_rows();
-        assert_eq!(list_drop(&rows, 5.0, 0), 1);
-        assert_eq!(list_drop(&rows, 15.0, 0), 2);
-        assert_eq!(list_drop(&rows, 35.0, 0), 4);
-        assert_eq!(list_drop(&rows, 100.0, 0), 5);
-    }
-
-    #[test]
-    fn a_list_drop_never_goes_above_the_pinned() {
-        assert_eq!(list_drop(&list_rows(), 0.0, 2), 2);
-        assert_eq!(list_floor(&[true, true, false, false]), 2);
-        assert_eq!(list_floor(&[false, false]), 0);
-    }
-
-    #[test]
-    fn the_list_line_sits_at_the_insertion_row() {
-        let rows = list_rows();
-        assert_eq!(list_line_y(&rows, 2), 20.0);
-        assert_eq!(list_line_y(&rows, 3), 40.0);
-        assert_eq!(list_line_y(&rows, 5), 60.0);
-    }
-
-    /// Five workspaces: 0 alone, 1-2 in group 0, 3-4 in group 1.
-    fn grouped(collapsed: [bool; 2], active: Option<usize>) -> Vec<Unit> {
-        let group_of = [None, Some(0), Some(0), Some(1), Some(1)];
-        let mut units = Vec::new();
-        build_units(&mut units, &group_of, &[50.0; 5], &[30.0, 30.0], &collapsed, active, 4.0, 2.0);
-        units
-    }
-
-    #[test]
-    fn expanded_groups_give_each_member_a_unit_and_the_first_a_chip() {
-        let units = grouped([false, false], None);
-        assert_eq!(units.len(), 5);
-        assert_eq!(units[1].chip, Some((0, 30.0)));
-        assert_eq!(units[2].chip, None);
-        // Chip, gap and pill, with the tray's padding on the left.
-        assert_eq!(units[1].fit_w, 2.0 + 30.0 + 4.0 + 50.0);
-        assert_eq!(units[2].fit_w, 50.0 + 2.0);
-        assert_eq!(members_of(&units, &(1..3)), 1..3);
-    }
-
-    #[test]
-    fn a_collapsed_group_is_a_chip_that_keeps_only_the_shown_pill() {
-        let units = grouped([true, false], None);
-        assert_eq!(units.len(), 4);
-        assert_eq!((units[1].members.clone(), units[1].pill), (1..3, None));
-        assert_eq!(units[1].fit_w, 2.0 + 30.0 + 2.0);
-        let units = grouped([true, false], Some(2));
-        assert_eq!(units[1].pill, Some(2));
-        assert_eq!(units[1].fit_w, 2.0 + 30.0 + 4.0 + 50.0 + 2.0);
-        assert_eq!(members_of(&units, &(0..2)), 0..3);
-        assert_eq!(members_of(&units, &(0..0)), 0..0);
-    }
-
-    #[test]
-    fn a_tray_wraps_its_run_and_neighbours_keep_the_gap() {
-        let units = grouped([false, false], None);
-        let mut out = Placement::default();
-        place(&units, 0..5, 0.0, 4.0, 2.0, &mut out);
-        // Pill 0 is 0..50; tray 0 starts at 54: pad, chip 30, gap, pill 50,
-        // gap, pill 50, pad.
-        assert_eq!(out.trays.len(), 2);
-        assert_eq!(
-            out.trays[0],
-            TraySpan { group: 0, min: 54.0, max: 54.0 + 2.0 + 30.0 + 4.0 + 50.0 + 4.0 + 50.0 + 2.0 }
-        );
-        assert_eq!(out.items[1].chip_x, Some(56.0));
-        assert_eq!(out.items[1].pill_x, Some(90.0));
-        assert_eq!(out.items[2].pill_x, Some(144.0));
-        assert_eq!(out.trays[1].min, out.trays[0].max + 4.0);
-        assert_eq!(out.next, out.trays[1].max + 4.0);
-    }
-
-    #[test]
-    fn a_collapsed_tray_holds_the_chip_alone() {
-        let units = grouped([true, false], None);
-        let mut out = Placement::default();
-        place(&units, 1..2, 10.0, 4.0, 2.0, &mut out);
-        assert_eq!(out.items[0], Placed { unit: 1, chip_x: Some(12.0), pill_x: None });
-        assert_eq!(out.trays, vec![TraySpan { group: 0, min: 10.0, max: 10.0 + 2.0 + 30.0 + 2.0 }]);
-    }
-
-    #[test]
-    fn the_branch_chip_keeps_at_most_its_cap() {
-        assert_eq!(branch_room(1000.0), BRANCH_MAX + Space::MD);
-        assert!(branch_room(20.0) < BRANCH_MAX);
-    }
-
-    fn at(x: f32) -> Rect {
-        Rect::from_min_size(pos2(x, 0.0), vec2(40.0, 20.0))
-    }
-
-    #[test]
-    fn a_new_workspace_appears_in_place() {
-        let slot = settle(None, at(50.0), true, true, 1.0, FLY);
-        assert_eq!(slot.at(1.0, FLY), (at(50.0), 1.0));
-        assert!(!slot.moving(1.0, FLY));
-    }
-
-    #[test]
-    fn a_pill_leaving_the_row_flies_into_the_stack_and_fades_as_it_lands() {
-        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
-        let leaving = settle(Some(shown), at(0.0), false, false, 1.0, FLY);
-        assert_eq!(leaving.at(1.0, FLY), (at(50.0), 1.0));
-        let (early, alpha) = leaving.at(1.0 + f64::from(FLY) * 0.4, FLY);
-        assert!(early.min.x > 0.0 && early.min.x < 50.0);
-        assert_eq!(alpha, 1.0, "still opaque in flight");
-        let (_, landing) = leaving.at(1.0 + f64::from(FLY) * 0.8, FLY);
-        assert!(landing > 0.0 && landing < 1.0);
-        assert_eq!(leaving.at(1.0 + f64::from(FLY), FLY), (at(0.0), 0.0));
-    }
-
-    #[test]
-    fn a_pill_entering_the_row_flies_out_of_the_stack() {
-        let hidden = settle(None, at(0.0), false, false, 0.0, FLY);
-        let entering = settle(Some(hidden), at(50.0), true, false, 1.0, FLY);
-        assert_eq!(entering.at(1.0, FLY), (at(0.0), 0.0));
-        let (_, alpha) = entering.at(1.0 + f64::from(FLY * FADE_IN_UNTIL), FLY);
-        assert_eq!(alpha, 1.0, "fully shown before it arrives");
-        assert_eq!(entering.at(2.0, FLY), (at(50.0), 1.0));
-    }
-
-    #[test]
-    fn a_settled_pill_that_only_shifts_snaps() {
-        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
-        let shifted = settle(Some(shown), at(70.0), true, false, 1.0, FLY);
-        assert_eq!(shifted.at(1.0, FLY), (at(70.0), 1.0));
-    }
-
-    #[test]
-    fn a_pill_shifted_by_a_reshuffle_glides() {
-        let shown = settle(None, at(50.0), true, false, 0.0, FLY);
-        let shifted = settle(Some(shown), at(70.0), true, true, 1.0, FLY);
-        assert_eq!(shifted.at(1.0, FLY), (at(50.0), 1.0));
-        let (mid, alpha) = shifted.at(1.0 + f64::from(FLY) / 2.0, FLY);
-        assert!(mid.min.x > 50.0 && mid.min.x < 70.0 && alpha == 1.0);
-    }
-
-    #[test]
-    fn a_pill_turned_around_mid_flight_continues_from_where_it_is() {
-        let hidden = settle(None, at(0.0), false, false, 0.0, FLY);
-        let entering = settle(Some(hidden), at(50.0), true, false, 1.0, FLY);
-        let (here, alpha) = entering.at(1.1, FLY);
-        let back = settle(Some(entering), at(0.0), false, false, 1.1, FLY);
-        assert_eq!(back.at(1.1, FLY), (here, alpha));
-    }
-
-    #[test]
-    fn reduced_motion_snaps_the_flight() {
-        let shown = settle(None, at(50.0), true, false, 0.0, 0.0);
-        let leaving = settle(Some(shown), at(0.0), false, false, 1.0, 0.0);
-        assert_eq!(leaving.at(1.0, 0.0), (at(0.0), 0.0));
-    }
-
-    #[test]
-    fn a_reshuffle_is_a_change_of_pills_at_the_same_room() {
-        let mut row = Row::default();
-        let ids: Vec<Id> = (0..3).map(|_| Id::new()).collect();
-        assert!(!row.reshuffled(ids.iter().copied(), 0, 300.0), "first frame");
-        assert!(!row.reshuffled(ids.iter().copied(), 0, 300.0), "unchanged");
-        assert!(row.reshuffled(ids[1..].iter().copied(), 1, 300.0), "one went to the stack");
-        assert!(!row.reshuffled(ids[2..].iter().copied(), 2, 250.0), "a resize");
+    fn digits_follow_the_published_strip_order() {
+        let ctx = egui::Context::default();
+        let all = vec![ws("a", None), ws("b", None), ws("c", None)];
+        assert_eq!(strip_target(&ctx, &all, 9), Some(2));
+        publish_order(&ctx, vec![all[2].id, all[0].id]);
+        assert_eq!(strip_target(&ctx, &all, 1), Some(2));
+        assert_eq!(strip_target(&ctx, &all, 2), Some(0));
+        assert_eq!(strip_target(&ctx, &all, 3), None);
+        assert_eq!(strip_digit(&ctx, &all, 2), Some(1));
+        assert_eq!(strip_digit(&ctx, &all, 1), None);
+        clear_order(&ctx);
+        assert_eq!(strip_target(&ctx, &all, 1), Some(0));
     }
 }

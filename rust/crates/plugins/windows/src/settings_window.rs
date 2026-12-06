@@ -203,14 +203,12 @@ impl SettingsWindow {
         let shown = path.to_string_lossy().into_owned();
         form::group(ui, theme, "Settings File", |g| {
             g.row("Open settings.json", &shown, |ui| {
-                reset_button(ui, false);
                 if ui.add(Button::secondary("Open").size(ButtonSize::Sm)).clicked() {
                     host.open_in_editor(&shown);
                 }
             });
             let label = if cfg!(target_os = "macos") { "Reveal in Finder" } else { "Show in File Manager" };
             g.row(label, "", |ui| {
-                reset_button(ui, false);
                 if ui.add(Button::secondary("Reveal").size(ButtonSize::Sm)).clicked() {
                     host.reveal(&shown);
                 }
@@ -303,10 +301,6 @@ impl SettingsWindow {
             problem: problem.as_deref(),
         };
         g.row_with(row, |ui| {
-            if reset_button(ui, modified) {
-                new = Some(field.default_value());
-                self.editing.remove(&id);
-            }
             let width = control_width(ui);
             match field.kind {
                 Kind::Bool(_) => {
@@ -421,6 +415,10 @@ impl SettingsWindow {
                 }
             }
         });
+        if g.take_reset() {
+            new = Some(field.default_value());
+            self.editing.remove(&id);
+        }
         if let Some(value) = new {
             field.write(host, value);
         }
@@ -565,10 +563,6 @@ impl SettingsWindow {
         let mut new: Option<Value> = None;
         let row = form::Row { label: field.label, help: field.help, modified, ..form::Row::default() };
         g.row_with(row, |ui| {
-            if reset_button(ui, modified) {
-                new = Some(default.clone());
-                self.editing.remove(&id);
-            }
             let width = control_width(ui);
             match &field.kind {
                 FieldKind::Bool { .. } => {
@@ -605,6 +599,10 @@ impl SettingsWindow {
                 }
             }
         });
+        if g.take_reset() {
+            new = Some(default.clone());
+            self.editing.remove(&id);
+        }
         if let Some(value) = new {
             host.set_plugin_setting(plugin, field.key, value);
         }
@@ -675,9 +673,6 @@ impl SettingsWindow {
                 };
                 g.row_with(row, |ui| {
                     let text = shortcuts::entry_label(entry, mac);
-                    if reset_button(ui, entry.modified) {
-                        next.remove(&entry.id);
-                    }
                     match shortcuts::record_cell(ui, theme, &key, &text, Rule::Command, mac) {
                         Some(Capture::Chord(spec)) => {
                             shortcuts::apply_override(&mut next, &entry.id, entry.default.as_deref(), Some(&spec), mac)
@@ -688,6 +683,9 @@ impl SettingsWindow {
                         _ => {}
                     }
                 });
+                if g.take_reset() {
+                    next.remove(&entry.id);
+                }
             }
             if !any {
                 g.note("No matching commands");
@@ -759,7 +757,9 @@ impl SettingsWindow {
     fn draw(&mut self, ui: &mut egui::Ui, frame: NativeFrame, theme: &Theme, host: &mut dyn Host) {
         form::apply_visuals(ui, theme);
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, theme.backdrop);
+        // Under the window material the desktop's blur shows through the
+        // backdrop and the sidebar; the page stays opaque to read.
+        ui.painter().rect_filled(full, 0.0, theme.backdrop.gamma_multiply(frame.backdrop_alpha));
         if frame.title_bar > 0.0 {
             let band = Rect::from_min_size(full.min, vec2(full.width(), frame.title_bar));
             let font = form::BODY.font();
@@ -770,7 +770,7 @@ impl SettingsWindow {
         let side = Rect::from_min_size(body.min, vec2(SIDEBAR_WIDTH, body.height()));
         let page = Rect::from_min_max(egui::pos2(side.right() + form::GAP, body.top()), body.max);
 
-        form::island(ui, side, theme.surface, theme);
+        form::island(ui, side, theme.surface.gamma_multiply(frame.island_alpha), theme);
         form::in_rect(ui, side.shrink(form::INSET), |ui| self.sidebar(ui, theme));
 
         form::island(ui, page, theme.surface, theme);
@@ -794,23 +794,7 @@ const BROWSE_WIDTH: f32 = 76.0;
 /// the window between 160 and 280 points. The reset button's slot is left
 /// out.
 fn control_width(ui: &egui::Ui) -> f32 {
-    (ui.available_width() - Size::CONTROL_SM - Space::XS).clamp(160.0, 280.0)
-}
-
-/// The reset button at the right end of a row. Its slot is always kept so
-/// controls stay aligned; the button shows while `modified`. True when
-/// clicked.
-fn reset_button(ui: &mut egui::Ui, modified: bool) -> bool {
-    let side = Size::CONTROL_SM;
-    let clicked = if modified {
-        let button = Button::icon_only(Icon::RotateCcw).size(ButtonSize::Sm).tooltip("Reset to default");
-        settings_pages::named(ui.add(button), "Reset to default").clicked()
-    } else {
-        ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
-        false
-    };
-    ui.add_space(Space::XS);
-    clicked
+    (ui.available_width() - Size::CONTROL_SM - Space::SM).clamp(160.0, 280.0)
 }
 
 /// A unit as it follows a number: " pt", or nothing.

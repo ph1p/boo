@@ -13,6 +13,7 @@ pub mod content_view;
 #[cfg(feature = "copy-mode")]
 pub mod copy_mode;
 pub mod core;
+pub mod digits;
 pub mod file_dialog;
 pub mod folder_picker;
 pub mod fonts;

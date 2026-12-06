@@ -1,4 +1,4 @@
-//! Tabs as a list down the left of each pane, Swift's vertical tab mode
+//! Tabs as a list down the left (or right) of each pane, Swift's vertical tab mode
 //! (`tabOverflowMode` = Vertical). It speaks the horizontal strip's
 //! language: rows are pills on the pane's own fill (the active one filled
 //! and outlined), a group gets a header pill, and a "New Tab" row follows
@@ -26,11 +26,19 @@ pub struct VerticalTabBar {
     pub row_height: f32,
     /// A tab group's header row.
     pub header_height: f32,
+    /// The list sits on the pane's right (`verticalTabSide` Right).
+    pub right: bool,
 }
 
 impl Default for VerticalTabBar {
     fn default() -> Self {
-        VerticalTabBar { width: 168.0, max_fraction: 0.4, row_height: Size::TAB, header_height: Size::ROW }
+        VerticalTabBar {
+            width: 168.0,
+            max_fraction: 0.4,
+            row_height: Size::TAB,
+            header_height: Size::ROW,
+            right: false,
+        }
     }
 }
 
@@ -43,7 +51,14 @@ impl VerticalTabBar {
 
 impl TabBar for VerticalTabBar {
     fn split(&self, pane: egui::Rect) -> (egui::Rect, egui::Rect) {
-        let right = pane.left() + self.column_width(pane.width());
+        let width = self.column_width(pane.width());
+        if self.right {
+            let left = pane.right() - width;
+            let bar = egui::Rect::from_min_max(pos2(left, pane.top()), pane.max);
+            let body = egui::Rect::from_min_max(pane.min, pos2(left, pane.bottom()));
+            return (bar, body);
+        }
+        let right = pane.left() + width;
         let bar = egui::Rect::from_min_max(pane.min, pos2(right, pane.bottom()));
         let body = egui::Rect::from_min_max(pos2(right, pane.top()), pane.max);
         (bar, body)
@@ -51,9 +66,11 @@ impl TabBar for VerticalTabBar {
 
     fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction> {
         let tokens = cx.tokens;
+        crate::digits::mark(ui, bar, crate::digits::Level::Tabs);
         // No fill of its own: the list is part of the pane island. A
         // hairline parts it from the content beside it.
-        ui.painter().vline(bar.right() - 0.5, bar.y_range().shrink(1.0), egui::Stroke::new(1.0, tokens.border));
+        let edge = if self.right { bar.left() + 0.5 } else { bar.right() - 0.5 };
+        ui.painter().vline(edge, bar.y_range().shrink(1.0), egui::Stroke::new(1.0, tokens.border));
         let items = strip_items(pane, GROUPS);
         let top = bar.top() + Space::XS;
         let length: f32 = items
@@ -66,7 +83,11 @@ impl TabBar for VerticalTabBar {
         // The "New Tab" row follows the list, or sits at the bottom once the
         // list fills the column (which then cuts the list off above it).
         let new_tab_top = (top + length).min(bar.bottom() - Space::XS - self.row_height).max(top);
-        let list_rect = egui::Rect::from_min_max(bar.min, pos2(bar.right() - 1.0, new_tab_top));
+        let list_rect = if self.right {
+            egui::Rect::from_min_max(pos2(bar.left() + 1.0, bar.top()), pos2(bar.right(), new_tab_top))
+        } else {
+            egui::Rect::from_min_max(bar.min, pos2(bar.right() - 1.0, new_tab_top))
+        };
         let mut actions = Vec::new();
         let mut slots = Vec::new();
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -200,5 +221,13 @@ mod tests {
         let (bar, body) = VerticalTabBar::default().split(pane);
         assert_eq!(bar, egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(168.0, 500.0)));
         assert_eq!(body, egui::Rect::from_min_max(pos2(178.0, 20.0), pane.max));
+    }
+
+    #[test]
+    fn split_on_the_right_puts_the_list_right_of_the_body() {
+        let pane = egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(1000.0, 500.0));
+        let (bar, body) = VerticalTabBar { right: true, ..Default::default() }.split(pane);
+        assert_eq!(bar, egui::Rect::from_min_max(pos2(842.0, 20.0), pane.max));
+        assert_eq!(body, egui::Rect::from_min_max(pane.min, pos2(842.0, 520.0)));
     }
 }

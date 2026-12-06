@@ -1,6 +1,6 @@
 //! Every contribution of every feature crate, and the dispatch over them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use boo_core::content::ContentType;
 
@@ -28,6 +28,8 @@ pub struct Registry {
     raise: HashSet<&'static str>,
     /// How native windows are framed on this OS.
     chrome: NativeChrome,
+    /// Per native window: the window material the host applied to it.
+    materials: HashMap<&'static str, (f32, f32)>,
 }
 
 /// The per-frame state every dispatch needs.
@@ -260,6 +262,21 @@ impl Registry {
         self.chrome = chrome;
     }
 
+    /// The open native windows, as their ids.
+    pub fn open_native_windows(&self) -> Vec<&'static str> {
+        self.open
+            .iter()
+            .copied()
+            .filter(|id| self.windows.iter().any(|w| w.id() == *id && w.native().is_some()))
+            .collect()
+    }
+
+    /// Sets the material the host gave native window `id`: the opacity of
+    /// its backdrop and of its islands (1 and 1: opaque).
+    pub fn set_native_material(&mut self, id: &'static str, backdrop_alpha: f32, island_alpha: f32) {
+        self.materials.insert(id, (backdrop_alpha, island_alpha));
+    }
+
     /// Draws every open window; closes the ones that set `open` to false.
     /// A native window draws in its own viewport.
     pub fn show_windows(&mut self, ctx: &egui::Context, frame: &mut Frame) {
@@ -269,8 +286,20 @@ impl Registry {
             let mut still_open = true;
             if let Some(spec) = window.native() {
                 let raise = self.raise.remove(id);
-                still_open =
-                    crate::window::show_native(ctx, window.as_mut(), spec, self.chrome, raise, &mut frame.cx(id));
+                let mut native = self.chrome.frame;
+                if let Some(&(backdrop, island)) = self.materials.get(id) {
+                    native.backdrop_alpha = backdrop;
+                    native.island_alpha = island;
+                }
+                still_open = crate::window::show_native(
+                    ctx,
+                    window.as_mut(),
+                    spec,
+                    self.chrome,
+                    native,
+                    raise,
+                    &mut frame.cx(id),
+                );
             } else {
                 window.show(ctx, &mut still_open, &mut frame.cx(id));
             }

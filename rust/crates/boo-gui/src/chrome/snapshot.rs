@@ -106,4 +106,65 @@ impl Shot<'_> {
         image.save(&path).expect("write png");
         path
     }
+
+    /// Draws `draw` for `frames` frames, `dt` seconds apart, with `before`
+    /// up to frame `switch` and `after` from then on, and writes
+    /// `<out_dir>/<name>-NN.png` for every frame from `switch` on: a
+    /// filmstrip of the animation the change sets off. Returns the paths.
+    pub fn film(
+        &self,
+        before: &Model,
+        after: &Model,
+        switch: usize,
+        frames: usize,
+        dt: f32,
+        mut draw: impl FnMut(&mut egui::Ui, &Cx),
+    ) -> Vec<PathBuf> {
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        core().write_settings(|s| {
+            s.set_auto_theme(false);
+            s.set_theme_name(self.theme);
+        });
+        let (applied, tokens) = theme(self.theme);
+        let setup = applied.clone();
+        let frame = std::cell::Cell::new(0usize);
+        let mut harness = Harness::builder()
+            .with_size(self.size)
+            .with_pixels_per_point(2.0)
+            .with_step_dt(dt)
+            .allow_missing_glyphs()
+            .with_context_setup(move |ctx| {
+                crate::fonts::install_fallbacks(ctx);
+                crate::visuals::apply_style(ctx, &setup.style);
+                setup.plugin.install(ctx);
+            })
+            .wgpu()
+            .build_ui(|ui| {
+                // The harness turns animations off; the film is of one.
+                let seconds = crate::visuals::native::ANIMATION_SECONDS;
+                boo_plugin::style::Motion::sync(ui.ctx(), false, seconds);
+                let model = if frame.get() < switch { before } else { after };
+                let cx = Cx { model, tokens: &tokens, core: core(), discard: None };
+                ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.window);
+                draw(ui, &cx);
+            });
+        if let Some(pointer) = self.pointer {
+            harness.hover_at(pointer);
+        }
+        let dir = out_dir();
+        std::fs::create_dir_all(&dir).expect("snapshot dir");
+        let mut paths = Vec::new();
+        for n in 0..frames {
+            frame.set(n);
+            harness.step();
+            if n >= switch {
+                let image = harness.render().expect("wgpu render");
+                let path = dir.join(format!("{}-{:02}.png", self.name, n - switch));
+                image.save(&path).expect("write png");
+                paths.push(path);
+            }
+        }
+        paths
+    }
 }

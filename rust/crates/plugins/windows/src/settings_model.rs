@@ -740,8 +740,12 @@ const LAYOUT: &[Group] = &[
     },
     Group {
         title: "Tab Overflow",
-        fields: &[int_choice("tabOverflowMode", "When tabs overflow", 0, &[(0, "Scroll"), (1, "Wrap"), (2, "Vertical")])
-            .help("How tabs behave when they exceed the available bar width.")],
+        fields: &[
+            int_choice("tabOverflowMode", "When tabs overflow", 0, &[(0, "Scroll"), (1, "Wrap"), (2, "Vertical")])
+                .help("Scroll keeps one row, Wrap adds rows (up to 40% of the pane), Vertical lists tabs in a column."),
+            int_choice("verticalTabSide", "Vertical tabs side", 0, &[(0, "Left"), (1, "Right")])
+                .help("Which side of the pane the vertical tab column sits on. A workspace can override it."),
+        ],
     },
 ];
 
@@ -894,8 +898,11 @@ const SHORTCUTS: &[Group] = &[
             str_choice(
                 "digitKeysSelect",
                 "\u{2318}1\u{2013}9 selects",
-                "workspace",
-                &[("workspace", "Workspaces"), ("tab", "Tabs")],
+                "auto",
+                &[("auto", "Automatic"), ("workspace", "Workspaces"), ("tab", "Tabs")],
+            )
+            .help(
+                "Automatic: tabs while the pane has several, or the pointer is on a tab bar; workspaces on the strip or sidebar. \u{21e7}\u{2318}1\u{2013}9 reaches the other one, \u{2325}\u{2318}1\u{2013}9 always selects tabs.",
             ),
             b("bookmarkDigitShortcuts", "\u{2303}1\u{2013}9 jumps to bookmarks", true),
         ],
@@ -1100,7 +1107,7 @@ mod tests {
         assert!(on(Section::Layout, "sidebarTabBarPosition"));
         assert!(on(Section::Layout, "sidebarDockColumn"));
         assert!(on(Section::Shortcuts, "digitKeysSelect"));
-        assert_eq!(field("digitKeysSelect").default_value(), json!("workspace"));
+        assert_eq!(field("digitKeysSelect").default_value(), json!("auto"));
         assert_eq!(field("bookmarkDigitShortcuts").default_value(), json!(true));
         for key in ["remoteControlPort", "persistentTerminals", "windowMaterial"] {
             assert!(field(key).restart, "{key}");

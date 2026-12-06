@@ -798,6 +798,28 @@ impl PluginHost {
         self.registry.viewer_for(kind).is_some_and(|v| v.is_dirty(tab))
     }
 
+    /// Gives every open native window (Settings) the window material: adds
+    /// or removes its system blur, and tells it how much of its backdrop and
+    /// islands to let through. `window` finds a viewport's OS window.
+    pub fn sync_native_materials<W>(
+        &mut self,
+        ctx: &egui::Context,
+        wanted: crate::native::vibrancy::Material,
+        window: impl Fn(egui::ViewportId) -> Option<W>,
+    ) where
+        W: raw_window_handle::HasWindowHandle,
+    {
+        use crate::native::vibrancy::{self, Material};
+        for id in self.registry.open_native_windows() {
+            let viewport = boo_plugin::window::viewport_id(id);
+            let material = match window(viewport) {
+                Some(os) => vibrancy::sync_viewport(ctx, viewport, &os, wanted),
+                None => Material::OPAQUE,
+            };
+            self.registry.set_native_material(id, material.backdrop_alpha(), material.island_alpha());
+        }
+    }
+
     /// Draws the open windows. Returns whether the model should be read again.
     pub fn show_windows(&mut self, ctx: &egui::Context, core: &GuiCore) -> bool {
         with_frame!(self, core, ctx, |registry, frame| registry.show_windows(ctx, &mut frame));
@@ -897,8 +919,18 @@ fn native_chrome() -> boo_plugin::window::NativeChrome {
         frame: boo_plugin::NativeFrame {
             title_bar: if custom { win::TITLE_BAR_HEIGHT } else { 0.0 },
             leading_inset: if custom { win::TRAFFIC_LIGHT_INSET } else { 0.0 },
+            ..Default::default()
         },
-        style: |builder| win::frame(builder, crate::native::fonts::Os::current()),
+        style: |builder| {
+            let builder = win::frame(builder, crate::native::fonts::Os::current());
+            // Created transparent, as the main window, so the window material
+            // (vibrancy) can show through the backdrop.
+            if crate::native::vibrancy::Backend::current().transparent_surface() {
+                builder.with_transparent(true)
+            } else {
+                builder
+            }
+        },
         drag: |ui, rect| DragArea::new(ui, rect, egui::Id::unique("boo.native.window.drag")).finish(ui, &[]),
     }
 }

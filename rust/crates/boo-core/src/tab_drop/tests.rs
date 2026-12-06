@@ -114,6 +114,25 @@ fn vertical_strip_uses_the_y_axis() {
 }
 
 #[test]
+fn a_wrapped_strip_inserts_by_row_then_along_it() {
+    // Tabs 0 and 1 on the first row, 2 and 3 on the second.
+    let (a, b) = (Id::new(), Id::new());
+    let mut pane = horizontal(a, rect(0.0, 0.0, 500.0, 400.0), 4);
+    pane.bar = rect(0.0, 0.0, 500.0, 52.0);
+    pane.body = rect(0.0, 52.0, 500.0, 348.0);
+    for slot in &mut pane.slots {
+        let (row, column) = (slot.index / 2, slot.index % 2);
+        slot.rect = rect(column as f64 * 100.0, row as f64 * 26.0, 100.0, 26.0);
+    }
+    let layout = Layout { a, b, panes: vec![pane, horizontal(b, rect(500.0, 0.0, 500.0, 400.0), 1)] };
+    // Past the first row's end: before the second row's first tab.
+    assert_eq!(zone(&layout, (400.0, 10.0), None), Some(DropZone::Insert(2)));
+    assert_eq!(zone(&layout, (20.0, 40.0), None), Some(DropZone::Insert(2)));
+    assert_eq!(zone(&layout, (180.0, 40.0), None), Some(DropZone::Insert(4)));
+    assert_eq!(zone(&layout, (20.0, 10.0), None), Some(DropZone::Insert(0)));
+}
+
+#[test]
 fn body_edges_split_and_the_middle_appends() {
     let layout = two_panes();
     let source = Some((layout.a, 0));

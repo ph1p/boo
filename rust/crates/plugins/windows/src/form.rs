@@ -6,7 +6,7 @@
 use boo_plugin::egui::{
     self, vec2, Align, Align2, Color32, Layout, Rect, Response, Sense, Stroke, TextStyle, Ui, UiBuilder,
 };
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Switch, Type};
+use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Switch, Type};
 use boo_plugin::Theme;
 
 /// System body text: form rows, inputs, sidebar rows.
@@ -239,7 +239,7 @@ pub fn group_with<R>(ui: &mut Ui, theme: &Theme, head: Head, add: impl FnOnce(&m
             .layout(Layout::top_down(Align::Min)),
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let mut group = Group { ui, theme, rows: 0 };
+            let mut group = Group { ui, theme, rows: 0, reset: false };
             let r = add(&mut group);
             if group.rows == 0 {
                 group.ui.add_space(ROW_MIN);
@@ -268,6 +268,7 @@ pub struct Group<'a> {
     pub ui: &'a mut Ui,
     theme: &'a Theme,
     rows: usize,
+    reset: bool,
 }
 
 impl Group<'_> {
@@ -302,6 +303,13 @@ impl Group<'_> {
 
     /// A [`row`](Self::row) with a modified mark, an "applies on restart"
     /// pill and an error line under the help.
+    ///
+    /// A row with only a label centres it on the control band, so the space
+    /// above and below is the same. A row with help or an error starts the
+    /// label at the top pad and centres the control on the label's first
+    /// line. A modified row gets a reset button left of the control, read
+    /// back with [`Group::take_reset`]; an unmodified row reserves no space
+    /// for it, so every control sits flush right.
     pub fn row_with<R>(&mut self, row: Row, control: impl FnOnce(&mut Ui) -> R) -> R {
         self.separator();
         let theme = self.theme;
@@ -309,44 +317,70 @@ impl Group<'_> {
         ui.add_space(ROW_PAD);
         let width = ui.available_width();
         let label_width = (width - control_width(width) - Space::MD).max(140.0).min(width);
-        let font = BODY.font();
-        // The control centers on the label's first line; help text runs below.
-        let line = ui.fonts_mut(|f| f.row_height(&font));
-        let band = ROW_MIN.max(line);
-        let out = ui
-            .horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(vec2(label_width, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_max_width(label_width);
-                    ui.add_space((band - line) / 2.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = Space::XS;
-                        ui.label(BODY.rich(row.label).color(theme.text));
-                        if row.modified {
-                            modified_dot(ui, theme);
-                        }
-                        if row.restart {
-                            restart_pill(ui, theme);
-                        }
-                    });
-                    if !row.help.is_empty() {
-                        ui.add_space(Space::XXS);
-                        ui.label(SECONDARY.rich(row.help).color(theme.text_secondary));
+        // The label's real first-line height, so text and control share a centre.
+        let line = ui.painter().layout_no_wrap(row.label.to_string(), BODY.font(), theme.text).size().y;
+        let band = Size::CONTROL.max(line);
+        let subtitled = !row.help.is_empty() || row.problem.is_some();
+        let top = ui.cursor().top();
+        let left = ui.cursor().left();
+        let lift = if subtitled { 0.0 } else { (band - line) / 2.0 };
+        let label = ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(Rect::from_min_size(egui::pos2(left, top + lift), vec2(label_width, f32::INFINITY)))
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                // A wrapped row is at least `interact_size.y` tall and centres
+                // its text in it; zero it so the label starts at the line top.
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = Space::XS;
+                    ui.label(BODY.rich(row.label).color(theme.text));
+                    if row.modified {
+                        modified_dot(ui, theme);
                     }
-                    if let Some(problem) = row.problem {
-                        ui.add_space(Space::XXS);
-                        ui.label(SECONDARY.rich(problem).color(theme.error));
+                    if row.restart {
+                        restart_pill(ui, theme);
                     }
                 });
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), band),
-                    Layout::right_to_left(Align::Center),
-                    control,
-                )
-                .inner
+                if !row.help.is_empty() {
+                    ui.add_space(Space::XXS);
+                    ui.label(SECONDARY.rich(row.help).color(theme.text_secondary));
+                }
+                if let Some(problem) = row.problem {
+                    ui.add_space(Space::XXS);
+                    ui.label(SECONDARY.rich(problem).color(theme.error));
+                }
+            },
+        );
+        let center = top + lift + line / 2.0;
+        let x = left + label_width + Space::MD;
+        let slot =
+            Rect::from_min_max(egui::pos2(x, center - band / 2.0), egui::pos2(left + width, center + band / 2.0));
+        let mut reset = false;
+        let out = ui
+            .scope_builder(UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)), |ui| {
+                let out = control(ui);
+                if row.modified {
+                    ui.add_space(Space::SM);
+                    let button = Button::icon_only(Icon::RotateCcw).size(ButtonSize::Sm).tooltip("Reset to default");
+                    let response = ui.add(button);
+                    response.ctx.accesskit_node_builder(response.id, |node| node.set_label("Reset to default"));
+                    reset = response.clicked();
+                }
+                out
             })
             .inner;
+        let bottom = label.response.rect.bottom().max(if subtitled { center + band / 2.0 } else { top + band });
+        ui.advance_cursor_after_rect(Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + width, bottom)));
+        self.reset = reset;
         self.ui.add_space(ROW_PAD);
         out
+    }
+
+    /// Whether the last [`row_with`](Self::row_with)'s reset button was
+    /// clicked; clears it.
+    pub fn take_reset(&mut self) -> bool {
+        std::mem::take(&mut self.reset)
     }
 
     /// A full-width clickable row (a list inside a group): `label`, a muted

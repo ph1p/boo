@@ -123,6 +123,7 @@ impl StatusBarClockFormat {
 
 int_enum!(StatusBarPathStyle { Abbreviated = 0, LastComponent = 1, Compact = 2 });
 int_enum!(TabOverflowMode { Scroll = 0, Wrap = 1, Vertical = 2 });
+int_enum!(VerticalTabSide { Left = 0, Right = 1 });
 int_enum!(PaneControlsVisibility { Hover = 0, Focused = 1, Never = 2 });
 int_enum!(RecordingStopAction { Toast = 0, Reveal = 1, Nothing = 2 });
 int_enum!(NewTabCwdMode { SamePath = 0, DefaultFolder = 1 });
@@ -225,8 +226,9 @@ str_enum!(EditorAutosave { Off = "off", AfterDelay = "afterDelay", OnFocusChange
 str_enum!(AgentRecoveryMode { Resume = "resume", Ask = "ask", Off = "off" });
 str_enum!(TmuxMode { Always = "always", Ask = "ask", Never = "never" });
 str_enum!(AppIconStyle { Dark = "dark", Light = "light", Orange = "orange", Yellow = "yellow", Blue = "blue" });
-// What Cmd+1..9 selects (Ctrl+1..9 off macOS); the other gets the HUD modifiers.
-str_enum!(DigitKeysSelect { Workspace = "workspace", Tab = "tab" });
+// What Cmd+1..9 selects (Ctrl+1..9 off macOS); Cmd+Shift+1..9 the other.
+// Auto picks by context: tabs while the focused pane has several.
+str_enum!(DigitKeysSelect { Auto = "auto", Workspace = "workspace", Tab = "tab" });
 str_enum!(ExplorerNavigationMode { Browse = "browse", Terminal = "terminal" });
 str_enum!(ExternalEditorPreset {
     Vscode = "vscode",
@@ -494,6 +496,7 @@ pub const SYNCED_KEYS: &[&str] = &[
     "sidebarDockColumn",
     "sidebarDefaultHidden",
     "tabOverflowMode",
+    "verticalTabSide",
     "undoCloseSeconds",
     "defaultTabType",
     "autoDetectContentType",
@@ -1056,6 +1059,7 @@ impl<S: SettingsStore> AppSettings<S> {
         sidebar_position / set_sidebar_position: SidebarPosition = "sidebarPosition", Right;
         workspace_bar_position / set_workspace_bar_position: WorkspaceBarPosition = "workspaceBarPosition", Top;
         tab_overflow_mode / set_tab_overflow_mode: TabOverflowMode = "tabOverflowMode", Scroll;
+        vertical_tab_side / set_vertical_tab_side: VerticalTabSide = "verticalTabSide", Left;
         new_tab_cwd_mode / set_new_tab_cwd_mode: NewTabCwdMode = "newTabCwdMode", SamePath;
         pane_controls_visibility / set_pane_controls_visibility: PaneControlsVisibility = "paneControlsVisibility", Hover;
     }
@@ -1098,6 +1102,14 @@ impl<S: SettingsStore> AppSettings<S> {
         workspace: Option<&WorkspaceSettings>,
     ) -> EffectiveSettings<SidebarPosition, TabOverflowMode> {
         EffectiveSettings::resolve(workspace, self.sidebar_position(), self.tab_overflow_mode())
+    }
+
+    /// The side vertical tabs sit on: the workspace's own, else the global one.
+    pub fn effective_vertical_tab_side(&self, workspace: Option<&WorkspaceSettings>) -> VerticalTabSide {
+        workspace
+            .and_then(|w| w.vertical_tab_side)
+            .and_then(|raw| VerticalTabSide::try_from(raw).ok())
+            .unwrap_or_else(|| self.vertical_tab_side())
     }
 
     /// Fraction of the screen height, 0.2 to 0.9; 0.4 when unset.
@@ -1287,7 +1299,7 @@ impl<S: SettingsStore> AppSettings<S> {
     str_choice_settings! {
         agent_recovery / set_agent_recovery: AgentRecoveryMode = "agentRecovery", Resume;
         app_icon / set_app_icon: AppIconStyle = "appIcon", Dark;
-        digit_keys_select / set_digit_keys_select: DigitKeysSelect = "digitKeysSelect", Workspace;
+        digit_keys_select / set_digit_keys_select: DigitKeysSelect = "digitKeysSelect", Auto;
     }
 
     /// The remote control port, 1024 to 65535; 8899 otherwise.
@@ -2050,6 +2062,7 @@ impl<S: SettingsStore> AppSettings<S> {
             ("sidebarWidth", json::num(self.sidebar_width())),
             ("sidebarDefaultHidden", b(self.sidebar_default_hidden())),
             ("tabOverflowMode", Value::from(self.tab_overflow_mode().raw())),
+            ("verticalTabSide", Value::from(self.vertical_tab_side().raw())),
             ("undoCloseSeconds", Value::from(self.undo_close_seconds())),
             ("defaultTabType", Value::from(self.default_tab_type().raw())),
             ("autoDetectContentType", b(self.auto_detect_content_type())),

@@ -80,6 +80,8 @@ pub enum TabOp {
     },
     /// List tabs vertically (`tabOverflowMode` Vertical) or along the top.
     SetVerticalTabs(bool),
+    /// Put the vertical tab column on the right (`verticalTabSide`) or left.
+    SetVerticalTabsRight(bool),
 }
 
 /// The name of the workspace a drop of its last tab into another workspace
@@ -108,6 +110,12 @@ pub fn apply(core: &GuiCore, op: TabOp) -> Vec<Id> {
         use boo_core::settings::TabOverflowMode;
         let mode = if vertical { TabOverflowMode::Vertical } else { TabOverflowMode::Scroll };
         core.write_settings(|settings| settings.set_tab_overflow_mode(mode));
+        return Vec::new();
+    }
+    if let TabOp::SetVerticalTabsRight(right) = op {
+        use boo_core::settings::VerticalTabSide;
+        let side = if right { VerticalTabSide::Right } else { VerticalTabSide::Left };
+        core.write_settings(|settings| settings.set_vertical_tab_side(side));
         return Vec::new();
     }
     core.handler().update(|state, _, events| {
@@ -177,7 +185,8 @@ fn op_pane(op: &TabOp) -> Option<Id> {
         | TabOp::SplitWithTab { .. }
         | TabOp::SwapPanes(..)
         | TabOp::MoveToWorkspace { .. }
-        | TabOp::SetVerticalTabs(_) => None,
+        | TabOp::SetVerticalTabs(_)
+        | TabOp::SetVerticalTabsRight(_) => None,
     }
 }
 
