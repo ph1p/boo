@@ -300,6 +300,14 @@ impl Window for TimelineWindow {
         Some(NativeWindow::new(SIZE, MIN_SIZE))
     }
 
+    fn island(&self) -> bool {
+        true
+    }
+
+    fn icon(&self) -> &'static str {
+        "clock"
+    }
+
     fn opened(&mut self, _cx: &mut PluginContext) {
         self.shared.borrow_mut().invalidate();
         self.timeline.refresh();

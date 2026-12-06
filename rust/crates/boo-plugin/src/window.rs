@@ -83,6 +83,20 @@ pub trait Window {
         None
     }
 
+    /// `true`: the window opens as a tab in the workspace (an "island"), in
+    /// a new split beside the focused pane, instead of an OS window.
+    /// [`Window::show_native`] draws it there with no title bar band and a
+    /// clear backdrop. Opening it again focuses its tab; closing the tab
+    /// closes it. Needs [`Window::native`].
+    fn island(&self) -> bool {
+        false
+    }
+
+    /// The icon of its island tab (an SF Symbol or Lucide name).
+    fn icon(&self) -> &'static str {
+        "macwindow"
+    }
+
     /// Called when the window is opened, before its first `show`.
     fn opened(&mut self, _cx: &mut PluginContext) {}
 

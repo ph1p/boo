@@ -442,6 +442,14 @@ impl Window for ReviewWindow {
         Some(NativeWindow::new(SIZE, MIN_SIZE))
     }
 
+    fn island(&self) -> bool {
+        true
+    }
+
+    fn icon(&self) -> &'static str {
+        "git-compare"
+    }
+
     fn opened(&mut self, _cx: &mut PluginContext) {
         self.shared.borrow_mut().invalidate();
         self.tasks.refresh();

@@ -156,7 +156,7 @@ impl Window for OrchestratorWindow {
     }
 
     fn title(&self) -> &'static str {
-        "Agents"
+        "All Agents"
     }
 
     fn command_title(&self) -> Option<&'static str> {
@@ -170,6 +170,14 @@ impl Window for OrchestratorWindow {
 
     fn native(&self) -> Option<NativeWindow> {
         Some(NativeWindow::new(SIZE, MIN_SIZE))
+    }
+
+    fn island(&self) -> bool {
+        true
+    }
+
+    fn icon(&self) -> &'static str {
+        "square.grid.2x2"
     }
 
     fn show_native(&mut self, ui: &mut Ui, frame: NativeFrame, _open: &mut bool, cx: &mut PluginContext) {

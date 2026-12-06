@@ -326,6 +326,8 @@ pub struct PluginHost {
     /// The sidebar panels as of this frame, each with an "Open … as Island"
     /// command in `commands`.
     panels: Vec<Manifest>,
+    /// The panels last given to the core, for `open_panel`.
+    published: Vec<PanelInfo>,
     /// The theme `theme` was cloned from.
     applied: Option<std::sync::Arc<crate::visuals::Applied>>,
     /// The plugin status items drawn last frame, for the settings lists.
@@ -382,6 +384,7 @@ impl PluginHost {
             plugin_commands: 0,
             app_commands_stale: true,
             panels: Vec::new(),
+            published: Vec::new(),
             applied: None,
             status: Vec::new(),
             tabs: HashSet::new(),
@@ -494,12 +497,17 @@ impl PluginHost {
                     .iter()
                     .map(|m| Command::new(format!("{ISLAND_COMMAND}{}", m.id), format!("Open {} as Island", m.name))),
             );
-            if panels != self.panels {
-                let info = |m: &Manifest| PanelInfo { id: m.id.into(), name: m.name.into(), icon: m.icon.into() };
-                core.set_panels(panels.iter().map(info).collect());
-            }
             self.panels = panels;
             self.app_commands_stale = false;
+        }
+        // What a tab can show: the sidebar panels and the island windows.
+        let info = |id: &str, name: &str, icon: &str| PanelInfo { id: id.into(), name: name.into(), icon: icon.into() };
+        let published: Vec<PanelInfo> = (self.panels.iter().map(|m| info(m.id, m.name, m.icon)))
+            .chain(self.registry.island_windows().into_iter().map(|(id, title, icon)| info(id, title, icon)))
+            .collect();
+        if published != self.published {
+            core.set_panels(published.clone());
+            self.published = published;
         }
 
         with_frame!(self, core, ctx, |registry, frame| {
@@ -612,14 +620,6 @@ impl PluginHost {
     /// Opens window `id`.
     pub fn open_window(&mut self, id: &str, core: &GuiCore, ctx: &egui::Context) {
         with_frame!(self, core, ctx, |registry, frame| registry.open_window(id, &mut frame));
-    }
-
-    pub fn is_window_open(&self, id: &str) -> bool {
-        self.registry.is_window_open(id)
-    }
-
-    pub fn close_window(&mut self, id: &str) {
-        self.registry.close_window(id);
     }
 
     /// Whether any window is open: keys go to it, not the terminal.
@@ -753,11 +753,24 @@ impl PluginHost {
         salt: Option<Id>,
     ) -> bool {
         let ctx = ui.ctx().clone();
+        let clip = body.intersect(ui.clip_rect());
+        // An island window fills the card; closing it closes its tab.
+        let mut window = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt(("island", &panel, salt)));
+        window.set_clip_rect(clip);
+        if let Some(open) =
+            with_frame!(self, core, &ctx, |registry, frame| registry.show_island(panel, &mut window, &mut frame))
+        {
+            if let (false, Some(tab)) = (open, salt) {
+                core.close_tab(tab);
+                self.requests.refresh = true;
+            }
+            self.run_requests(core, &ctx);
+            return std::mem::take(&mut self.requests.refresh);
+        }
         // The header sits a small step below the card edge, so its title does
         // not crowd the top.
         let inner =
             egui::Rect::from_min_max(body.min + vec2(Space::MD, Space::SM), body.max - vec2(Space::MD, Space::SM));
-        let clip = body.intersect(ui.clip_rect());
         // The pinned top (header, toolbars) stays; the body scrolls under it.
         let mut head = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("panel-head", &panel, salt)));
         head.set_clip_rect(clip);

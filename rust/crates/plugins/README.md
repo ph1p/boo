@@ -38,6 +38,10 @@ The smallest complete example is `debug/`. Start a new plugin by copying it.
    - Type into the shell with `exec`, `send_text` or `cd`.
    - Use the settings methods, `control(...)` for anything in the Boo
      control protocol, `open_window` and `run_command`.
+   - Show a panel as a tab of its own (an "island") with
+     `open_island(id, direction)`. A window whose `Window::island` returns
+     `true` opens that way too, in place of an OS window: its `show_native`
+     draws into the tab with no title band and a clear backdrop.
 4. **Settings are compatible with the Swift app.** Read the Swift plugin's
    manifest (`Boo/Plugins/<X>/`). Keep the same plugin id and setting keys.
    Declare each setting as a `SettingField` in the manifest; the Settings

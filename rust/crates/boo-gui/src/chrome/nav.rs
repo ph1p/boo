@@ -319,12 +319,9 @@ impl Nav {
                 return false;
             }
             Action::ToggleOrchestrator => {
-                if plugins.is_window_open(ORCHESTRATOR) {
-                    plugins.close_window(ORCHESTRATOR);
-                } else {
-                    plugins.open_window(ORCHESTRATOR, core, ctx);
-                }
-                return false;
+                // An island: opens its tab, or focuses the one showing it.
+                plugins.open_window(ORCHESTRATOR, core, ctx);
+                return true;
             }
             Action::BookmarkFolder => return plugins.run_command(BOOKMARK_TOGGLE, core, ctx).1,
             Action::JumpToBookmark(n) => return plugins.run_command(&format!("bookmarks.jump.{n}"), core, ctx).1,

@@ -10,7 +10,7 @@ use crate::event::PluginEvent;
 use crate::host::Host;
 use crate::plugin::{Command, Manifest, Plugin, StatusItem};
 use crate::theme::Theme;
-use crate::window::{NativeChrome, Window};
+use crate::window::{NativeChrome, NativeFrame, Window};
 
 /// The prefix of the palette commands that open a window.
 pub const WINDOW_COMMAND_PREFIX: &str = "window.";
@@ -30,6 +30,8 @@ pub struct Registry {
     chrome: NativeChrome,
     /// Per native window: the window material the host applied to it.
     materials: HashMap<&'static str, (f32, f32)>,
+    /// Island windows `opened` was called on since they last closed.
+    islands: HashSet<&'static str>,
 }
 
 /// The per-frame state every dispatch needs.
@@ -229,10 +231,17 @@ impl Registry {
         false
     }
 
-    /// Shows window `id` on top; `false` when none has that id.
+    /// Shows window `id` on top; `false` when none has that id. An island
+    /// window ([`Window::island`]) opens as a tab, or focuses its tab.
     pub fn open_window(&mut self, id: &str, frame: &mut Frame) -> bool {
         let Some(window) = self.windows.iter_mut().find(|w| w.id() == id) else { return false };
         let id = window.id();
+        if window.island() && window.native().is_some() {
+            window.opened(&mut frame.cx(id));
+            self.islands.insert(id);
+            frame.host.open_island(id, None);
+            return true;
+        }
         if !self.open.contains(&id) {
             window.opened(&mut frame.cx(id));
         } else if window.native().is_some() {
@@ -276,6 +285,36 @@ impl Registry {
     /// its backdrop and of its islands (1 and 1: opaque).
     pub fn set_native_material(&mut self, id: &'static str, backdrop_alpha: f32, island_alpha: f32) {
         self.materials.insert(id, (backdrop_alpha, island_alpha));
+    }
+
+    /// The island windows ([`Window::island`]) as (id, title, icon): panels
+    /// a tab can show, beside the plugins' sidebar panels.
+    pub fn island_windows(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        self.windows
+            .iter()
+            .filter(|w| w.island() && w.native().is_some())
+            .map(|w| (w.id(), w.title(), w.icon()))
+            .collect()
+    }
+
+    /// Draws island window `id` into `ui`, which its tab fills. `None`: no
+    /// island window has that id; `Some(false)`: it asked to close.
+    pub fn show_island(&mut self, id: &str, ui: &mut egui::Ui, frame: &mut Frame) -> Option<bool> {
+        let window = self.windows.iter_mut().find(|w| w.id() == id && w.island() && w.native().is_some())?;
+        let id = window.id();
+        let mut cx = frame.cx(id);
+        if self.islands.insert(id) {
+            // Shown without `open_window`: restored with the session.
+            window.opened(&mut cx);
+        }
+        // The pane card is the backdrop; no title band, the tab names it.
+        let native = NativeFrame { backdrop_alpha: 0.0, ..NativeFrame::default() };
+        let mut open = true;
+        window.show_native(ui, native, &mut open, &mut cx);
+        if !open {
+            self.islands.remove(id);
+        }
+        Some(open)
     }
 
     /// Draws every open window; closes the ones that set `open` to false.
@@ -471,6 +510,99 @@ mod tests {
         ctx.run_ui(egui::RawInput::default(), |ui| registry.show_windows(ui.ctx(), &mut frame)).textures_delta.clear();
         assert!(registry.raise.is_empty(), "raised once");
         assert!(registry.is_window_open("native"));
+    }
+
+    /// A native window that opens as a tab: counts `opened` and its frames.
+    #[derive(Default)]
+    struct Island {
+        counts: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
+        close: bool,
+    }
+
+    impl Window for Island {
+        fn id(&self) -> &'static str {
+            "island"
+        }
+        fn title(&self) -> &'static str {
+            "Island"
+        }
+        fn native(&self) -> Option<crate::NativeWindow> {
+            Some(crate::NativeWindow::new([400.0, 300.0], [200.0, 150.0]))
+        }
+        fn island(&self) -> bool {
+            true
+        }
+        fn opened(&mut self, _cx: &mut PluginContext) {
+            let (opened, frames) = self.counts.get();
+            self.counts.set((opened + 1, frames));
+        }
+        fn show_native(
+            &mut self,
+            _ui: &mut egui::Ui,
+            frame: crate::NativeFrame,
+            open: &mut bool,
+            _: &mut PluginContext,
+        ) {
+            assert_eq!((frame.title_bar, frame.backdrop_alpha), (0.0, 0.0), "the pane card is the backdrop");
+            let (opened, frames) = self.counts.get();
+            self.counts.set((opened, frames + 1));
+            *open = !self.close;
+        }
+    }
+
+    #[test]
+    fn island_windows_open_as_tabs() {
+        let mut registry = Registry::new();
+        let island = Island::default();
+        let counts = island.counts.clone();
+        registry.add_window(island);
+        registry.add_window(Native::default());
+        assert_eq!(registry.island_windows(), [("island", "Island", "macwindow")]);
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut frame = Frame { terminal: &terminal, theme: &theme, host: &mut host };
+        assert!(registry.open_window("island", &mut frame));
+        assert!(registry.open_windows().is_empty(), "no OS window");
+        let ctx = egui::Context::default();
+        let mut shown = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| shown = registry.show_island("island", ui, &mut frame))
+            .textures_delta
+            .clear();
+        assert_eq!(shown, Some(true));
+        assert_eq!(counts.get(), (1, 1), "opened once, by open_window");
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(registry.show_island("native", ui, &mut frame), None, "not an island");
+            assert_eq!(registry.show_island("nothing", ui, &mut frame), None);
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(
+            host.calls_to("control open_panel"),
+            ["control open_panel {\"panel\":\"island\",\"direction\":\"auto\"}"]
+        );
+    }
+
+    #[test]
+    fn restored_islands_open_on_first_show_and_close_their_tab() {
+        let mut registry = Registry::new();
+        let island = Island { close: true, ..Island::default() };
+        let counts = island.counts.clone();
+        registry.add_window(island);
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut frame = Frame { terminal: &terminal, theme: &theme, host: &mut host };
+        let ctx = egui::Context::default();
+        let mut shown = None;
+        ctx.run_ui(egui::RawInput::default(), |ui| shown = registry.show_island("island", ui, &mut frame))
+            .textures_delta
+            .clear();
+        assert_eq!(shown, Some(false), "it asked to close");
+        ctx.run_ui(egui::RawInput::default(), |ui| shown = registry.show_island("island", ui, &mut frame))
+            .textures_delta
+            .clear();
+        assert_eq!(counts.get(), (2, 2), "shown again after closing: opened again");
     }
 
     #[test]

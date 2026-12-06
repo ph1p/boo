@@ -59,6 +59,13 @@ pub trait Host {
 
     /// Shows the registered window `id` (`settings`, `palette`, ...).
     fn open_window(&mut self, id: &str);
+    /// Shows `panel` (a plugin's sidebar panel or an island window, by id)
+    /// as a tab of its own in a new split beside the focused pane, or focuses
+    /// the tab already showing it. `direction`: `left`, `right`, `up` or
+    /// `down`; `None` picks the roomier side.
+    fn open_island(&mut self, panel: &str, direction: Option<&str>) -> Message {
+        self.control("open_panel", json!({ "panel": panel, "direction": direction.unwrap_or("auto") }))
+    }
     /// Shows the sidebar with plugin `id`'s panel selected.
     fn show_sidebar_panel(&mut self, id: &str);
     /// Runs the command `id` of any plugin, as the palette does.
@@ -335,6 +342,20 @@ mod tests {
         assert_eq!(shell_quote("/tmp/a b"), "'/tmp/a b'");
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
         assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn open_island_asks_for_a_panel_tab() {
+        let mut host = RecordingHost::new();
+        host.open_island("git", None);
+        host.open_island("agents.review", Some("down"));
+        assert_eq!(
+            host.calls_to("control open_panel"),
+            [
+                "control open_panel {\"panel\":\"git\",\"direction\":\"auto\"}",
+                "control open_panel {\"panel\":\"agents.review\",\"direction\":\"down\"}",
+            ]
+        );
     }
 
     #[test]
