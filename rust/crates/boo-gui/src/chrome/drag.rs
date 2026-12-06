@@ -22,6 +22,8 @@ use std::marker::PhantomData;
 use boo_plugin::style::{Motion, Space};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
+use super::ChromeAction;
+
 /// How far the pointer travels before a press becomes a drag, in points.
 pub const THRESHOLD: f32 = 4.0;
 /// The ghost's opacity.
@@ -470,29 +472,31 @@ fn float_ghost(
     });
 }
 
-/// Where a workspace released at `pointer` (in this window's points) opens
-/// as a window of its own: the window's size with its top-left at the
-/// pointer, in screen points. None while the pointer is over a Boo window.
-pub fn detach_frame(ctx: &egui::Context, pointer: Pos2) -> Option<Rect> {
+/// What the workspace at `index`, released at `pointer` (in this window's
+/// points) outside this window, does: over another window it moves there,
+/// over none it opens as a window of its own, the window's size with its
+/// top-left at the pointer. None inside this window.
+pub fn drop_outside(ctx: &egui::Context, pointer: Pos2, index: usize) -> Option<ChromeAction> {
     if ctx.content_rect().contains(pointer) {
         return None;
     }
-    let (window, others) = ctx.input(|i| {
-        let others: Vec<Rect> = i
+    let own = ctx.viewport_id();
+    let (window, under) = ctx.input(|i| {
+        let window = i.viewport().inner_rect?;
+        let at = window.min + pointer.to_vec2();
+        let under = i
             .raw
             .viewports
             .iter()
-            .filter(|(id, _)| **id != ghost_viewport())
-            .filter_map(|(_, info)| info.outer_rect)
-            .collect();
-        (i.viewport().inner_rect, others)
-    });
-    let window = window?;
-    let at = window.min + pointer.to_vec2();
-    if others.iter().any(|rect| rect.contains(at)) {
-        return None;
-    }
-    Some(Rect::from_min_size(at, window.size()))
+            .filter(|(id, _)| **id != ghost_viewport() && **id != own)
+            .find(|(_, info)| info.outer_rect.is_some_and(|rect| rect.contains(at)))
+            .map(|(id, _)| *id);
+        Some((Rect::from_min_size(at, window.size()), under))
+    })?;
+    Some(match under {
+        Some(viewport) => ChromeAction::MoveWorkspaceToWindow { index, viewport },
+        None => ChromeAction::DetachWorkspace { index, frame: window },
+    })
 }
 
 #[cfg(test)]

@@ -1374,11 +1374,9 @@ impl Row {
             self.ghost(frame, drag.what);
         }
         if !frame.clip.expand(Space::MD).contains(pointer) {
-            // Out of every window: the workspace gets one of its own there.
+            // Out of this window: onto another, or into one of its own.
             if let (true, Dragged::Pill(index, _)) = (drag.released, drag.what) {
-                if let Some(frame) = super::drag::detach_frame(ctx, pointer) {
-                    actions.push(ChromeAction::DetachWorkspace { index, frame });
-                }
+                actions.extend(super::drag::drop_outside(ctx, pointer, index));
             }
             return;
         }

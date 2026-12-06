@@ -96,6 +96,12 @@ pub fn unsaved_in_windows(
     first.chain(rest).find_map(|(id, tabs)| unsaved_editor(tabs, &dirty).map(|tab| (*id, tab)))
 }
 
+/// The main window viewport `viewport` shows, among `windows`, the root
+/// showing `root`.
+pub fn window_for(viewport: ViewportId, windows: &[Id], root: Option<Id>) -> Option<Id> {
+    windows.iter().copied().find(|id| viewport_for(*id, root) == viewport)
+}
+
 /// The viewport showing `window`: the root when it shows `root`'s window.
 pub fn viewport_for(window: Id, root: Option<Id>) -> ViewportId {
     if Some(window) == root {
@@ -148,6 +154,8 @@ pub fn open_rect(info: &WindowInfo, key: Option<egui::Rect>, flip: Option<f64>) 
 #[derive(Default)]
 pub struct MainWindows {
     pub others: Vec<Other>,
+    /// The window the root viewport shows.
+    pub root: Option<Id>,
     /// Native handles of every non-root viewport (webview parents).
     pub os: ViewportWindows,
     /// Menu bar items and plugin actions that came while another window was
@@ -270,6 +278,15 @@ mod tests {
         assert_eq!(unsaved_in_windows(&windows, Some(w2), |tab| tab == a || tab == c), Some((w2, c)));
         assert_eq!(unsaved_in_windows(&windows, None, |tab| tab == c), Some((w2, c)));
         assert_eq!(unsaved_in_windows(&windows, Some(w1), |_| false), None);
+    }
+
+    #[test]
+    fn a_viewport_maps_back_to_its_window() {
+        let (root, other) = (Id::new(), Id::new());
+        let windows = [root, other];
+        assert_eq!(window_for(ViewportId::ROOT, &windows, Some(root)), Some(root));
+        assert_eq!(window_for(viewport_id(other), &windows, Some(root)), Some(other));
+        assert_eq!(window_for(ViewportId::from_hash_of("boo.settings"), &windows, Some(root)), None);
     }
 
     #[test]

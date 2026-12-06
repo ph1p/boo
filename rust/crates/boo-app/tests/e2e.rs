@@ -351,6 +351,13 @@ fn workspaces_windows_and_unknown_commands() {
     assert_eq!(moved.int("windows"), Some(2));
     let pinned = app.control("move_workspace_to_new_window", json!({}));
     assert_eq!(error(&pinned), "workspace cannot move (pinned, last, or out of range)");
+    // Dragged back: its window, left empty, closes.
+    let first = app.handler.with_state(|state| state.windows[0].id.to_string());
+    assert_eq!(error(&app.control("move_workspace_to_window", json!({"window": UNKNOWN_TAB}))), "window not found");
+    let back = app.control("move_workspace_to_window", json!({"index": 0, "window": first}));
+    assert_eq!(back.int("windows"), Some(1));
+    assert_eq!(app.handler.with_state(|state| (state.active_window, state.windows[0].active_workspace)), (0, Some(2)));
+    assert_eq!(app.control("move_workspace_to_new_window", json!({"index": 2})).int("windows"), Some(2));
     assert_eq!(app.control("merge_all_windows", json!({})).int("workspaces"), Some(3));
     assert_eq!(app.control("new_window", json!({})).int("windows"), Some(2));
 

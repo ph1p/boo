@@ -536,9 +536,9 @@ impl WorkspaceSection {
             Step::Idle => return,
             Step::Dropped { payload, pointer } => {
                 actions.extend(drop.map(|(op, _)| ChromeAction::Workspace(op)));
-                // Out of every window: the workspace gets one of its own there.
-                if let (Dragging::Workspace(index), Some(frame)) = (payload, super::drag::detach_frame(ctx, pointer)) {
-                    actions.push(ChromeAction::DetachWorkspace { index, frame });
+                // Out of this window: onto another, or into one of its own.
+                if let Dragging::Workspace(index) = payload {
+                    actions.extend(super::drag::drop_outside(ctx, pointer, index));
                 }
                 return;
             }

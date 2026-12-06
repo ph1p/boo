@@ -451,6 +451,7 @@ impl BooApp {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
             }
             self.window = plan.root;
+            self.main_windows.root = plan.root;
             self.refresh();
         }
         for id in &plan.close {
@@ -1092,6 +1093,16 @@ impl BooApp {
                 use crate::native::os_window::{primary_screen_height, to_session};
                 let frame = to_session(frame, primary_screen_height());
                 self.control("move_workspace_to_new_window", serde_json::json!({ "index": index, "frame": frame }));
+            }
+            ChromeAction::MoveWorkspaceToWindow { index, viewport } => {
+                let ids: Vec<Id> = self.core.windows().windows.iter().map(|window| window.id).collect();
+                let target = crate::main_windows::window_for(viewport, &ids, self.main_windows.root);
+                if let Some(target) = target.filter(|target| Some(*target) != self.window) {
+                    self.control(
+                        "move_workspace_to_window",
+                        serde_json::json!({ "index": index, "window": target.to_string() }),
+                    );
+                }
             }
             ChromeAction::Workspace(op) => {
                 if crate::chrome::workspace_ops::apply(&self.core, op) {

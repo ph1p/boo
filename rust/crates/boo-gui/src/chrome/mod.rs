@@ -99,6 +99,12 @@ pub enum ChromeAction {
     /// Open a folder as a new workspace.
     OpenWorkspace(PathBuf),
     Rename(Id, String),
+    /// Move the workspace at this index to the main window `viewport`
+    /// shows: it was dropped on that window.
+    MoveWorkspaceToWindow {
+        index: usize,
+        viewport: egui::ViewportId,
+    },
     /// Move the workspace at this index to a new window at `frame` (screen
     /// points): it was dragged out of every Boo window.
     DetachWorkspace {

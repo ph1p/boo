@@ -115,6 +115,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "get_layout",
     "whoami",
     "move_workspace_to_new_window",
+    "move_workspace_to_window",
     "merge_all_windows",
 ];
 
@@ -257,6 +258,7 @@ impl Control<'_> {
             "get_layout" => self.get_layout(message),
             "whoami" => self.whoami(message),
             "move_workspace_to_new_window" => self.move_workspace_to_new_window(message),
+            "move_workspace_to_window" => self.move_workspace_to_window(message),
             "merge_all_windows" => Ok(self.merge_all_windows()),
             _ => Err(fail(format!("unknown control command: {cmd}"))),
         }
@@ -1203,6 +1205,44 @@ impl Control<'_> {
         new_window.frame = message.get("frame").and_then(|frame| serde_json::from_value(frame.clone()).ok());
         self.state.windows.push(new_window);
         self.state.active_window = self.state.windows.len() - 1;
+        let mut reply = ok_reply();
+        reply.insert("windows".into(), json!(self.state.windows.len()));
+        Ok(reply)
+    }
+
+    /// Moves the workspace at `index` of the active window to the end of
+    /// window `window` (its id) and shows it there. A window left without
+    /// workspaces closes.
+    fn move_workspace_to_window(&mut self, message: &Message) -> Reply {
+        let target = message
+            .str("window")
+            .and_then(|raw| raw.parse::<Id>().ok())
+            .and_then(|id| self.state.window_index(id))
+            .filter(|target| *target != self.state.active_window)
+            .ok_or_else(|| fail("window not found"))?;
+        let source = self.state.active_window;
+        let index = message.int("index").or(self.window().active_workspace.map(|index| index as i64)).unwrap_or(-1);
+        let window = self.window();
+        let index = usize::try_from(index)
+            .ok()
+            .filter(|index| *index < window.workspaces.len() && !window.workspaces[*index].is_pinned)
+            .ok_or_else(|| fail("workspace cannot move (pinned or out of range)"))?;
+        let workspace = self.window_mut().workspaces.remove(index);
+        let into = &mut self.state.windows[target];
+        into.workspaces.push(workspace);
+        into.active_workspace = Some(into.workspaces.len() - 1);
+        self.state.active_window = target;
+        let window = &mut self.state.windows[source];
+        if window.workspaces.is_empty() {
+            let id = window.id;
+            self.state.close_window(id);
+        } else {
+            window.active_workspace = match window.active_workspace {
+                Some(active) if active > index => Some(active - 1),
+                Some(active) => Some(active.min(window.workspaces.len() - 1)),
+                None => Some(0),
+            };
+        }
         let mut reply = ok_reply();
         reply.insert("windows".into(), json!(self.state.windows.len()));
         Ok(reply)

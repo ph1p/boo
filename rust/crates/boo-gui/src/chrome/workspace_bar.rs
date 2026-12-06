@@ -236,11 +236,9 @@ impl Part for WorkspaceBar {
             }
             if ctx.input(|i| i.pointer.any_released()) {
                 actions.extend(drop.map(|op| ChromeAction::Workspace(op.op)));
-                // Out of every window: the workspace gets one of its own there.
+                // Out of this window: onto another, or into one of its own.
                 if let (Dragging::Pill(index), Some(pointer)) = (drag, pointer) {
-                    if let Some(frame) = super::drag::detach_frame(&ctx, pointer) {
-                        actions.push(ChromeAction::DetachWorkspace { index: *index, frame });
-                    }
+                    actions.extend(super::drag::drop_outside(&ctx, pointer, *index));
                 }
                 set_dragging(&ctx, None);
             }
