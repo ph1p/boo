@@ -13,7 +13,6 @@ chrome. Everything on screen around the terminals is a part in
 | `workspace_bar.rs` | `WorkspaceBar`: workspace pills, rename, `+` | header, or a side strip | `workspace-bar` |
 | `header.rs` | `Header`: a bare drag strip under the traffic lights when the workspaces are not in the header | header | always |
 | `sidebar.rs` | `Sidebar`: plugin panel strip plus built-in `SidebarPanel`s | left or right | always |
-| `agents_panel.rs` | `AgentsPanel`: the sidebar's agent list | in the sidebar | `sidebar-agents` |
 | `find_bar.rs` | `FindBar`: search the focused terminal | overlay | `find-bar` |
 | `dialogs.rs` | `ConfirmClose`, `ConfirmDiscard`, `ConfirmTabMove`, `FolderPickerPart`, `approval` | overlay | always |
 | `tab_bar.rs` | `StandardTabBar` (horizontal or vertical, from `tabOverflowMode`) and `HorizontalTabBar`, behind the `TabBar` trait | per pane | always |
@@ -147,7 +146,6 @@ The default build has everything (`default = ["all-plugins", "all-chrome"]`).
 | `quick-select` | quick select |
 | `find-bar` | the find bar |
 | `workspace-bar` | the workspace bar |
-| `sidebar-agents` | the sidebar's agent list |
 | `detached-panes` | move the focused pane into its own window (Primary+Shift+J) and back (Primary+Shift+M) |
 | `quick-terminal` | a borderless always-on-top terminal at the top of the screen (Primary+Shift+K, command `app.quick_terminal`) |
 | `tab-drag` | drag tabs: reorder, move to another pane, drop on an edge to split, Option/Alt over a pane to swap, hover a workspace pill to switch |

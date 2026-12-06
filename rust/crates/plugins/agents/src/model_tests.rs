@@ -299,3 +299,47 @@ fn paths_letters_and_review_text() {
         Some("Review of your changes:\n- src/a.rs:11: why?\n\nLooks good otherwise.".into())
     );
 }
+
+fn crew_row(state: AgentState, folder: Option<&str>, cwd: Option<&str>, workspace: Option<&str>) -> AgentRow {
+    let mut item = Inbox::parse(&inbox_reply()).unwrap().items[0].clone();
+    item.state = state;
+    item.cwd = cwd.map(str::to_string);
+    AgentRow {
+        item,
+        workspace: workspace.map(str::to_string),
+        folder: folder.map(str::to_string),
+        title: None,
+        window: None,
+        owned: false,
+    }
+}
+
+#[test]
+fn state_badges_name_every_state() {
+    let words: Vec<&str> = [AgentState::Working, AgentState::NeedsInput, AgentState::Done, AgentState::Error]
+        .into_iter()
+        .map(AgentState::badge)
+        .collect();
+    assert_eq!(words, ["Working", "Waiting", "Done", "Error"]);
+}
+
+#[test]
+fn project_is_the_last_folder_of_the_tab_then_the_cwd_then_the_workspace() {
+    let row = |folder, cwd, workspace| crew_row(AgentState::Working, folder, cwd, workspace).project();
+    assert_eq!(row(Some("/Users/me/dev/boo/"), Some("/tmp/x"), Some("ws")).as_deref(), Some("boo"));
+    assert_eq!(row(None, Some("/Users/me/dev/api"), Some("ws")).as_deref(), Some("api"));
+    assert_eq!(row(Some("/"), None, Some("ws")).as_deref(), Some("ws"), "a root folder names nothing");
+    assert_eq!(row(None, None, None), None);
+}
+
+#[test]
+fn crew_summary_counts_agents_and_who_waits() {
+    assert_eq!(crew_summary(&[]), "");
+    let working = crew_row(AgentState::Working, None, None, None);
+    let waiting = crew_row(AgentState::NeedsInput, None, None, None);
+    assert_eq!(crew_summary(std::slice::from_ref(&working)), "1 agent");
+    assert_eq!(waiting_count(std::slice::from_ref(&working)), 0);
+    let rows = [working.clone(), waiting.clone(), waiting];
+    assert_eq!(waiting_count(&rows), 2);
+    assert_eq!(crew_summary(&rows), "3 agents \u{b7} 2 waiting");
+}

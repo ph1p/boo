@@ -81,6 +81,16 @@ impl AgentState {
             AgentState::Error => "error",
         }
     }
+
+    /// The word on the state badge of an agent row.
+    pub fn badge(self) -> &'static str {
+        match self {
+            AgentState::Working => "Working",
+            AgentState::NeedsInput => "Waiting",
+            AgentState::Done => "Done",
+            AgentState::Error => "Error",
+        }
+    }
 }
 
 /// One `agent_inbox` row.
@@ -293,6 +303,39 @@ impl AgentRow {
             Some(workspace) => format!("{workspace} \u{2014} {}", self.item.summary(true)),
             None => self.item.summary(true),
         }
+    }
+
+    /// The project the agent works in: the last folder of its tab, else of
+    /// its working directory, else its workspace.
+    pub fn project(&self) -> Option<String> {
+        let folder = |path: &str| {
+            let trimmed = path.trim_end_matches('/');
+            trimmed.rsplit('/').next().filter(|name| !name.is_empty()).map(str::to_string)
+        };
+        self.folder
+            .as_deref()
+            .and_then(folder)
+            .or_else(|| self.item.cwd.as_deref().and_then(folder))
+            .or_else(|| self.workspace.clone())
+    }
+}
+
+/// How many agents wait for the user.
+pub fn waiting_count(rows: &[AgentRow]) -> usize {
+    rows.iter().filter(|row| row.item.state == AgentState::NeedsInput).count()
+}
+
+/// The one-line count over an agent list: "3 agents · 1 waiting"; empty
+/// with no agents.
+pub fn crew_summary(rows: &[AgentRow]) -> String {
+    let count = rows.len();
+    if count == 0 {
+        return String::new();
+    }
+    let agents = format!("{count} agent{}", if count == 1 { "" } else { "s" });
+    match waiting_count(rows) {
+        0 => agents,
+        waiting => format!("{agents} \u{b7} {waiting} waiting"),
     }
 }
 

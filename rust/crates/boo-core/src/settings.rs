@@ -578,6 +578,9 @@ pub const SYNCED_KEYS: &[&str] = &[
 /// one keeps it enabled.
 pub const DEFAULT_OFF_PLUGIN_IDS: [&str; 2] = ["kube", "1password"];
 pub const AGENTS_PLUGIN_ID: &str = "agents";
+/// The retired built-in agents list panel; saved layouts move to the Agents
+/// plugin panel ([`AGENTS_PLUGIN_ID`]).
+pub const RETIRED_AGENTS_PANEL_ID: &str = "agents.list";
 pub const DEFAULT_HISTORY_IGNORE_PATTERN: &str = r"^\s|(?i)(token|secret|password|passwd|api_key|apikey)=";
 pub const DEFAULT_RECORDING_TEMPLATE: &str = "{date}-{time}-{title}";
 /// How many command palette recents are kept (`PaletteRanker.recentLimit`).
@@ -705,6 +708,7 @@ impl<S: SettingsStore> AppSettings<S> {
         let mut settings = Self::new(store, settings_file, home);
         settings.load_from_file();
         settings.migrate_plugin_settings();
+        settings.retire_sidebar_panel(RETIRED_AGENTS_PANEL_ID, AGENTS_PLUGIN_ID);
         settings.apply_default_off_plugins();
         settings
     }
@@ -1877,6 +1881,56 @@ impl<S: SettingsStore> AppSettings<S> {
         if disabled.iter().any(|id| id == old_id) {
             disabled.retain(|id| id != old_id && id != new_id);
             disabled.push(new_id.into());
+            self.put_quietly(keys::DISABLED_PLUGIN_IDS, Value::from(disabled));
+            changed = true;
+        }
+        if changed {
+            let _ = self.save_to_file();
+        }
+    }
+
+    /// Moves a saved layout off a retired built-in sidebar panel onto `into`:
+    /// strip order, section order and the selected tab follow it, its hidden
+    /// mark and saved sizes go. Hiding a built-in panel never disabled a
+    /// plugin, so `into` stays enabled. Saves only when something changed.
+    pub fn retire_sidebar_panel(&mut self, old_id: &str, into: &str) {
+        if old_id == into {
+            return;
+        }
+        let mut changed = false;
+        let mut all = self.plugin_settings();
+        if all.remove(old_id).is_some() {
+            changed = true;
+        }
+        if let Some(Value::Object(sidebar)) = all.get_mut(SIDEBAR) {
+            if let Some(Value::Object(order)) = sidebar.get_mut("sectionOrder") {
+                if let Some(old) = order.remove(old_id) {
+                    order.entry(into.to_string()).or_insert(old);
+                    changed = true;
+                }
+            }
+            if sidebar.get("globalSelectedPluginTabID").and_then(Value::as_str) == Some(old_id) {
+                sidebar.insert("globalSelectedPluginTabID".into(), Value::from(into));
+                changed = true;
+            }
+        }
+        if changed {
+            self.set_plugin_settings(all);
+        }
+        let order = self.sidebar_tab_order();
+        if order.iter().any(|id| id == old_id) {
+            let mut seen = HashSet::new();
+            let migrated: Vec<String> = order
+                .into_iter()
+                .map(|id| if id == old_id { into.to_string() } else { id })
+                .filter(|id| seen.insert(id.clone()))
+                .collect();
+            self.put_quietly(keys::SIDEBAR_PLUGIN_ORDER, Value::from(migrated));
+            changed = true;
+        }
+        let mut disabled = self.disabled_plugin_ids();
+        if disabled.iter().any(|id| id == old_id) {
+            disabled.retain(|id| id != old_id);
             self.put_quietly(keys::DISABLED_PLUGIN_IDS, Value::from(disabled));
             changed = true;
         }

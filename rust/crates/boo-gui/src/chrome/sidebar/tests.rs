@@ -83,20 +83,15 @@ fn the_constants_order() {
 }
 
 #[test]
-fn agents_panel_is_always_in_the_strip_and_apart_from_the_plugin_tab() {
-    let ids: Vec<&str> = standard_panels().iter().map(|p| p.id()).collect();
-    #[cfg(feature = "sidebar-agents")]
-    assert!(ids.contains(&AGENTS_PANEL), "listed with no agent running: nothing else would ever reveal it");
-    #[cfg(not(feature = "sidebar-agents"))]
-    assert!(ids.is_empty());
-    // The Agents plugin's tab is `agents`; the strip tells tabs apart by id.
-    assert_ne!(AGENTS_PANEL, "agents");
-    let mut seen = std::collections::HashSet::new();
-    assert!(ids.iter().all(|id| seen.insert(*id)));
+fn agents_panel_is_the_plugin_panel_under_the_robot_icon() {
+    assert!(standard_panels().is_empty(), "the built-in agents list is retired");
     let mut registry = boo_plugin::Registry::new();
     crate::plugins::register(&mut registry);
-    let plugins = PluginHost::new(registry);
-    assert!(plugins.panels().iter().all(|m| m.id != AGENTS_PANEL), "no plugin panel shares the built-in id");
+    let panels: Vec<_> = registry.manifests().into_iter().filter(|m| m.sidebar).collect();
+    let agents: Vec<_> = panels.iter().filter(|m| m.id == AGENTS_PANEL).collect();
+    assert_eq!(agents.len(), 1, "one agents panel");
+    assert_eq!(agents[0].icon, "bot");
+    assert!(panels.iter().all(|m| m.icon != "cpu"), "the cpu agents panel is gone");
 }
 
 /// The sidebar of a first run: every plugin registered, no agent running,
@@ -133,70 +128,31 @@ fn first_run_sidebar_snapshots() {
     }
 }
 
-/// The built-in agents list, empty and with agents in every state.
+/// The Agents panel with no agent running: its empty state.
 /// `#[ignore]`d: needs a GPU.
 #[test]
 #[ignore]
-fn agents_list_snapshots() {
-    use boo_core::agents::State;
-
+fn agents_panel_snapshots() {
     use super::super::snapshot::{self, Shot};
-    use crate::workspaces::{AgentRow, WorkspaceInfo};
 
-    let empty = snapshot::model();
-    let mut full = snapshot::model();
-    let tabs: Vec<boo_core::Id> = (0..4).map(|_| boo_core::Id::new()).collect();
-    full.workspaces = vec![WorkspaceInfo {
-        id: boo_core::Id::new(),
-        name: "boo".into(),
-        color: None,
-        pinned: false,
-        branch: None,
-        panes: 1,
-        tabs: tabs.clone(),
-        folder: "/tmp".into(),
-    }];
-    full.active = Some(0);
-    let rows = [
-        ("t1", "claude", State::Working, false, "Edit · sidebar.rs"),
-        ("t2", "codex", State::NeedsInput, true, "Run cargo test?"),
-        ("t3", "review", State::Done, false, "Finished: 3 findings"),
-        ("t4", "claude", State::Error, false, ""),
-    ];
-    full.agents = std::sync::Arc::new(
-        tabs.iter()
-            .zip(rows)
-            .map(|(tab, (handle, name, state, attention, detail))| AgentRow {
-                tab: *tab,
-                handle: handle.into(),
-                name: name.into(),
-                state,
-                attention,
-                detail: detail.into(),
-            })
-            .collect(),
-    );
+    let model = snapshot::model();
     for (theme, tag) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
-        // The full list with the pointer on the grip: its bar is in.
-        let grip = Some(pos2(8.0 + Size::SIDEBAR_DEFAULT / 2.0, 12.0));
-        for (prefix, model, pointer) in [("agents-list-empty", &empty, None), ("agents-list", &full, grip)] {
-            let mut registry = boo_plugin::Registry::new();
-            crate::plugins::register(&mut registry);
-            let mut plugins = PluginHost::new(registry);
-            let mut sidebar = Sidebar::new(standard_panels());
-            let mut started = false;
-            let size = eframe::egui::vec2(Size::SIDEBAR_DEFAULT + 16.0, 420.0);
-            let shot = Shot { name: &format!("{prefix}-{tag}"), theme, size, pointer };
-            let path = shot.render(model, |ui, cx| {
-                if !std::mem::replace(&mut started, true) {
-                    plugins.begin_frame(cx.core, ui.ctx(), &cx.model.ws, &crate::palette::Palette::default());
-                    plugins.select_panel(AGENTS_PANEL);
-                }
-                let rect = Rect::from_min_size(pos2(8.0, 8.0), size - eframe::egui::vec2(16.0, 16.0));
-                ui.painter().rect_filled(rect, boo_plugin::style::Radius::ISLAND, cx.tokens.surface);
-                let _ = sidebar.show(ui, rect, cx, &mut plugins);
-            });
-            eprintln!("{}", path.display());
-        }
+        let mut registry = boo_plugin::Registry::new();
+        crate::plugins::register(&mut registry);
+        let mut plugins = PluginHost::new(registry);
+        let mut sidebar = Sidebar::new(standard_panels());
+        let mut started = false;
+        let size = eframe::egui::vec2(Size::SIDEBAR_DEFAULT + 16.0, 420.0);
+        let shot = Shot { name: &format!("agents-panel-empty-{tag}"), theme, size, pointer: None };
+        let path = shot.render(&model, |ui, cx| {
+            if !std::mem::replace(&mut started, true) {
+                plugins.begin_frame(cx.core, ui.ctx(), &cx.model.ws, &crate::palette::Palette::default());
+                plugins.select_panel(AGENTS_PANEL);
+            }
+            let rect = Rect::from_min_size(pos2(8.0, 8.0), size - eframe::egui::vec2(16.0, 16.0));
+            ui.painter().rect_filled(rect, boo_plugin::style::Radius::ISLAND, cx.tokens.surface);
+            let _ = sidebar.show(ui, rect, cx, &mut plugins);
+        });
+        eprintln!("{}", path.display());
     }
 }

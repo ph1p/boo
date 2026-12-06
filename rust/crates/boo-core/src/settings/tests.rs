@@ -364,6 +364,38 @@ fn migrate_plugin_identity_moves_everything() {
 }
 
 #[test]
+fn retire_sidebar_panel_moves_the_layout_to_the_plugin_panel() {
+    let mut s = memory();
+    s.put(
+        keys::PLUGIN_SETTINGS,
+        json!({
+            "agents.list": {"sectionSizes": [0.5]},
+            "__sidebar": {"sectionOrder": {"agents.list": ["x"]}, "globalSelectedPluginTabID": "agents.list"}
+        }),
+    );
+    s.set_sidebar_tab_order(&strings(&["git", "agents.list", "agents"]));
+    s.set_disabled_plugin_ids(&strings(&["agents.list", "kube"]));
+    s.retire_sidebar_panel(RETIRED_AGENTS_PANEL_ID, AGENTS_PLUGIN_ID);
+    assert!(!s.plugin_settings().contains_key("agents.list"), "saved sizes go");
+    assert_eq!(s.sidebar_section_order(), [("agents".to_string(), strings(&["x"]))].into());
+    assert_eq!(s.sidebar_global_selected_plugin_tab_id().as_deref(), Some("agents"));
+    assert_eq!(s.sidebar_tab_order(), ["git", "agents"], "the old slot wins, no duplicate");
+    assert_eq!(s.disabled_plugin_ids(), ["kube"], "the Agents plugin stays enabled");
+}
+
+#[test]
+fn retire_sidebar_panel_leaves_other_layouts_alone() {
+    let mut s = memory();
+    s.put(keys::PLUGIN_SETTINGS, json!({"__sidebar": {"globalSelectedPluginTabID": "git"}}));
+    s.set_sidebar_tab_order(&strings(&["git", "agents"]));
+    s.set_disabled_plugin_ids(&strings(&["kube"]));
+    let before = s.plugin_settings();
+    s.retire_sidebar_panel(RETIRED_AGENTS_PANEL_ID, AGENTS_PLUGIN_ID);
+    assert_eq!(s.plugin_settings(), before);
+    assert_eq!(s.sidebar_tab_order(), ["git", "agents"]);
+    assert_eq!(s.disabled_plugin_ids(), ["kube"]);
+}
+#[test]
 fn migrate_plugin_settings_runs_once() {
     let mut s = memory();
     s.put("statusBarShowGitBranch", json!(false));

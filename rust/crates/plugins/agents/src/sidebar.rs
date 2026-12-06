@@ -1,5 +1,6 @@
-//! The Agents sidebar tab (Swift's `AgentsPlugin+Sidebar`): the crew of
-//! agents in every window, a button to start one, the agent CLIs found on
+//! The Agents sidebar tab (Swift's `AgentsPlugin+Sidebar`), the one agents
+//! panel under the robot icon: every agent in every window with its state
+//! and project (or an empty state that starts one), the agent CLIs found on
 //! the machine, the linked worktrees of the terminal's project and the
 //! config files agents read there.
 //!
@@ -15,10 +16,10 @@ use boo_plugin::poll::{waker, Poller};
 use boo_plugin::style::{Icon, Space};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::AgentRow;
+use crate::model::{crew_summary, AgentRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
-use crate::widgets::state_color;
+use crate::widgets::{agent_row, empty_state};
 use crate::{show_review, show_timeline, NEW_TASK_WINDOW, ORCHESTRATOR_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
@@ -49,14 +50,17 @@ impl Sidebar {
         Sidebar { shared, scan: Poller::new(SCAN_EVERY) }
     }
 
-    /// The headline and its actions: a new task and the agent overview.
+    /// The headline with the crew count, and its actions: a new task (once
+    /// the empty state with its own button is gone) and the Agents window.
     pub fn header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         let mut intent = None;
-        ui::Header::new("Agents").show(ui, cx.theme, |actions| {
-            if actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
+        let rows = self.shared.borrow().rows();
+        let summary = crew_summary(&rows);
+        ui::Header::new("Agents").context(&summary, Some("Agents in every window")).show(ui, cx.theme, |actions| {
+            if !rows.is_empty() && actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
                 intent = Some(Intent::NewTask);
             }
-            if actions.button(Icon::Users, "Show all agents").clicked() {
+            if actions.button(Icon::Users, "Open the Agents window").clicked() {
                 intent = Some(Intent::Orchestrator);
             }
         });
@@ -83,24 +87,27 @@ impl Sidebar {
         let mut intent = None;
         let found = self.scan.value();
 
-        ui::section(ui, theme, "Crew");
         if rows.is_empty() {
-            ui::empty(ui, theme, "No agents running");
-        }
-        ui::rows(ui, |ui| {
-            for row in &rows {
-                if let Some(picked) = crew_row(ui, cx, row, workspaces.get(&row.item.tab_id).map(String::as_str)) {
-                    intent = Some(picked);
-                }
-            }
-        });
-
-        ui::section(ui, theme, "Start");
-        ui::rows(ui, |ui| {
-            if ui::row(ui, theme, Icon::Plus, "New agent task\u{2026}", "worktree", false).clicked() {
+            if empty_state(ui, theme, "No agents are running") {
                 intent = Some(Intent::NewTask);
             }
-            for kind in found.map(|scan| scan.installed.as_slice()).unwrap_or_default() {
+        } else {
+            ui.add_space(Space::XS);
+            ui::rows(ui, |ui| {
+                for row in &rows {
+                    if let Some(picked) = crew_row(ui, cx, row, workspaces.get(&row.item.tab_id).map(String::as_str)) {
+                        intent = Some(picked);
+                    }
+                }
+            });
+        }
+
+        let installed = found.map(|scan| scan.installed.as_slice()).unwrap_or_default();
+        if installed.iter().any(|kind| kind.binary().is_some()) {
+            ui::section(ui, theme, "Start");
+        }
+        ui::rows(ui, |ui| {
+            for kind in installed {
                 let Some(binary) = kind.binary() else { continue };
                 let label = format!("Start {}", kind.short_name());
                 if ui::row(ui, theme, Icon::Play, &label, "here", false).clicked() {
@@ -194,13 +201,10 @@ impl Sidebar {
     }
 }
 
-/// One agent: a state dot, its summary and handle; a click jumps to it.
+/// One agent: name, handle, state badge, project; a click jumps to it.
 fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&str>) -> Option<Intent> {
-    let theme = cx.theme;
     let item = &row.item;
-    let handle = item.handle.as_deref().unwrap_or_default();
-    let response = ui::row_colored(ui, theme, Icon::Bot, state_color(theme, item.state), &row.label(), handle, false)
-        .on_hover_text(item.summary(false));
+    let response = agent_row(ui, cx.theme, row).on_hover_text(item.summary(false));
     let mut intent = response.clicked().then(|| Intent::Jump(item.tab_id.clone()));
     response.context_menu(|ui| {
         if ui.button("Jump to Tab").clicked() {
