@@ -40,7 +40,10 @@ mod dialog;
 mod header;
 mod split_stack;
 pub use cards::{card, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
-pub use dialog::{label as field_label, swatch, swatches, text_field, Dialog, Outcome, DIALOG_WIDTH, SWATCH};
+pub use dialog::{
+    decide, enter_pressed, label as field_label, scrim, swatch, swatches, text_area, text_field, Dialog,
+    Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
+};
 pub use header::{action, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
 

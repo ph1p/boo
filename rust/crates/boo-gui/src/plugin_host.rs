@@ -11,7 +11,8 @@ use boo_core::Id;
 use boo_ipc::Message;
 use boo_plugin::icons;
 use boo_plugin::registry::Frame;
-use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Space, Type};
+use boo_plugin::ui::{text_field, Dialog, Outcome as DialogOutcome};
 use boo_plugin::{Command, Host, Manifest, PluginEvent, Registry, StatusItem, TerminalContext, Theme};
 use eframe::egui::{self, pos2, vec2, Sense, Stroke};
 use serde_json::Value;
@@ -835,53 +836,31 @@ impl PluginHost {
     /// Draws the open confirm dialog; returns the command to run on yes.
     fn show_confirm(&mut self, ctx: &egui::Context) -> Option<String> {
         let confirm = self.requests.confirm.as_mut()?;
-        let theme = &self.theme;
-        let mut answer = None;
-        let frame = egui::Frame::new()
-            .fill(theme.surface)
-            .stroke(Stroke::new(1.0, theme.border))
-            .corner_radius(Radius::INNER)
-            .inner_margin(Space::margin(Space::XL));
-        let modal = egui::Modal::new(egui::Id::unique("plugin-confirm")).frame(frame).show(ctx, |ui| {
-            ui.set_max_width(360.0);
-            ui.label(Type::Title.rich(&confirm.title).color(theme.foreground));
-            if !confirm.message.is_empty() {
-                ui.add_space(Space::SM);
-                ui.label(Type::Control.rich(&confirm.message).color(theme.text_secondary));
+        let (title, message, action) = (confirm.title.clone(), confirm.message.clone(), confirm.action.clone());
+        let icon = if confirm.destructive { Icon::TriangleAlert } else { Icon::CircleHelp };
+        let dialog = Dialog::alert("plugin-confirm", &title)
+            .icon(icon)
+            .message(&message)
+            .primary(&action)
+            .destructive(confirm.destructive)
+            .enabled(confirm.can_confirm());
+        let outcome = match &mut confirm.input {
+            Some(input) => dialog.show(ctx, |ui, _theme| {
+                let field = text_field(ui, &mut input.value, &input.hint);
+                if !field.has_focus() && !field.lost_focus() {
+                    field.request_focus();
+                }
+            }),
+            None => dialog.ask(ctx),
+        };
+        match outcome {
+            DialogOutcome::Open => None,
+            DialogOutcome::Confirm => self.requests.confirm.take().map(|confirm| confirm.answer()),
+            DialogOutcome::Alternate | DialogOutcome::Cancel => {
+                self.requests.confirm = None;
+                None
             }
-            if let Some(input) = &mut confirm.input {
-                ui.add_space(Space::LG);
-                let field = egui::TextEdit::singleline(&mut input.value)
-                    .hint_text(input.hint.as_str())
-                    .desired_width(f32::INFINITY);
-                let response = ui.add(field);
-                if !response.has_focus() && !response.lost_focus() {
-                    response.request_focus();
-                }
-            }
-            let enabled = confirm.can_confirm();
-            ui.add_space(Space::XL);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let yes = if confirm.destructive {
-                    Button::destructive(confirm.action.as_str()).confirming(true)
-                } else {
-                    Button::primary(confirm.action.as_str())
-                };
-                let clicked = ui.add(yes.size(ButtonSize::Lg).enabled(enabled)).clicked();
-                if clicked || (enabled && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-                    answer = Some(true);
-                }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
-        if modal.should_close() && answer.is_none() {
-            answer = Some(false);
         }
-        let yes = answer?;
-        let confirm = self.requests.confirm.take()?;
-        yes.then(|| confirm.answer())
     }
 
     fn show_toasts(&mut self, ctx: &egui::Context) {

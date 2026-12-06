@@ -25,7 +25,6 @@ pub mod layout;
 pub mod main_windows;
 pub mod mouse;
 pub mod native;
-pub mod native_dialog;
 pub mod notifications;
 pub mod palette;
 pub mod plugin_host;
