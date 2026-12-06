@@ -1,13 +1,24 @@
-//! A small modal dialog: a title, a few labelled fields and a footer of
-//! buttons ([`Dialog`]).
+//! The modal sheet every dialog shares ([`Dialog`]): a symbol, a bold
+//! title, a line of secondary text, optional fields and a footer of buttons.
+//! Confirmations ("Close workspace?") and small forms ("Save Workspace as
+//! Recipe", "New Agent Task") are the same component.
 
-use egui::{vec2, Align, Color32, Key, Layout, Response, Sense, Stroke, Ui};
+use egui::{vec2, Align, Color32, Key, Layout, Margin, Response, Sense, Stroke, Ui};
 
-use crate::style::{Button, ButtonSize, Radius, Size, Space, Type};
+use crate::style::{paint_icon, Button, ButtonSize, Icon, Radius, Size, Space, Type};
 use crate::theme::Theme;
 
 /// The width of a dialog's content.
 pub const DIALOG_WIDTH: f32 = 300.0;
+
+/// The width of a confirmation's content: room for the symbol beside the text.
+pub const ALERT_WIDTH: f32 = 340.0;
+
+/// The side of the symbol badge left of the title.
+pub const BADGE: f32 = 40.0;
+
+/// The narrowest footer button, so "OK" is not a sliver.
+pub const BUTTON_MIN_WIDTH: f32 = 80.0;
 
 /// The side of a colour [`swatch`].
 pub const SWATCH: f32 = Size::CONTROL_SM;
@@ -17,48 +28,122 @@ pub const SWATCH: f32 = Size::CONTROL_SM;
 pub enum Outcome {
     /// Still open.
     Open,
-    /// The primary button or Enter.
+    /// The primary button or Return.
     Confirm,
+    /// The alternate button on the footer's left ("Don't Save").
+    Alternate,
     /// Cancel, Escape or a click outside.
     Cancel,
 }
 
-/// A modal dialog.
+/// What the user did this frame, for [`decide`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Input {
+    pub primary: bool,
+    pub alternate: bool,
+    pub cancel: bool,
+    /// Return without Shift or Option (Shift+Return is a newline in a
+    /// multi-line field).
+    pub enter: bool,
+    /// Escape or a click on the backdrop.
+    pub dismissed: bool,
+}
+
+/// The outcome of one frame. A clicked button wins over Return, so Return
+/// on a focused Cancel cancels; Return runs the primary only while enabled.
+pub fn decide(enabled: bool, input: Input) -> Outcome {
+    if enabled && input.primary {
+        Outcome::Confirm
+    } else if input.alternate {
+        Outcome::Alternate
+    } else if input.cancel {
+        Outcome::Cancel
+    } else if enabled && input.enter {
+        Outcome::Confirm
+    } else if input.dismissed {
+        Outcome::Cancel
+    } else {
+        Outcome::Open
+    }
+}
+
+/// Whether this frame's keys confirm: Return, but not Shift+Return or
+/// Option+Return (those type a newline).
+pub fn enter_pressed(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift && !i.modifiers.alt)
+}
+
+/// The soft dim behind a dialog: lighter on light themes.
+pub fn scrim(theme: &Theme) -> Color32 {
+    Color32::from_black_alpha(if theme.dark { 80 } else { 40 })
+}
+
+/// A modal sheet.
 ///
 /// # Rules
 ///
-/// - **Card.** [`Theme::raised`] on a dimmed backdrop, [`Radius::ISLAND`]
-///   corners, a [`Theme::separator`] hairline and a soft shadow; content
-///   inset [`Space::XL`] on every side, [`DIALOG_WIDTH`] wide.
-/// - **Title.** [`Type::Title`], sentence case, a verb or the thing edited
-///   ("Edit Workspace"). An optional subtitle in [`Type::Caption`] and
-///   [`Theme::text_secondary`] says what it applies to.
-/// - **Fields.** Each starts with a [`label`] ([`Type::Caption`],
-///   [`Theme::text_secondary`]) [`Space::XS`] above it; fields are
-///   [`Space::LG`] apart. Text input is a [`text_field`] at [`Size::CONTROL`];
-///   colours are a row of [`swatch`]es.
-/// - **Footer.** [`Space::XL`] below the last field, right-aligned:
-///   Cancel ([`Button::secondary`]) then the primary action
-///   ([`Button::primary`]) rightmost, both [`ButtonSize::Lg`]. The primary
-///   label is a verb ("Save", "Create"); it is disabled while the input is
-///   invalid. Enter confirms, Escape and a click outside cancel.
-#[must_use = "call `show` to draw the dialog"]
+/// - **Card.** [`Theme::raised`] on a softly dimmed backdrop ([`scrim`]),
+///   [`Radius::ISLAND`] corners, a [`Theme::separator`] hairline and a soft
+///   shadow; content inset [`Space::XXL`] (bottom [`Space::XL`]).
+/// - **Head.** A [`BADGE`] symbol on a tinted square (accent, or error for
+///   destructive actions), then the title in [`Type::Headline`] and an
+///   optional message in [`Type::Body`] and [`Theme::text_secondary`].
+///   Titles are sentence case questions or verbs ("Close workspace?").
+/// - **Fields.** Under the head, [`Space::XL`] apart from it. Each starts
+///   with a [`label`] [`Space::XS`] above it; fields are [`Space::LG`]
+///   apart. Text input is a [`text_field`] or a [`text_area`].
+/// - **Footer.** [`Space::XXL`] below, right-aligned: Cancel
+///   ([`Button::secondary`]) then the default action rightmost, accented
+///   ([`Button::primary`]) or red when destructive. An alternate action
+///   ("Don't Save") sits on the left. All [`ButtonSize::Lg`], at least
+///   [`BUTTON_MIN_WIDTH`]. The default label is a verb ("Close", "Start").
+/// - **Keys.** Return runs the default action while it is enabled; Escape
+///   and a click outside cancel.
+#[must_use = "call `show` or `ask` to draw the dialog"]
 pub struct Dialog<'a> {
     id: egui::Id,
     title: &'a str,
-    subtitle: Option<&'a str>,
+    message: Option<&'a str>,
+    icon: Option<Icon>,
     primary: &'a str,
+    destructive: bool,
     enabled: bool,
+    alternate: Option<&'a str>,
+    cancel: Option<&'a str>,
+    width: f32,
 }
 
 impl<'a> Dialog<'a> {
     pub fn new(id: &'static str, title: &'a str) -> Self {
-        Self { id: egui::Id::unique(id), title, subtitle: None, primary: "Save", enabled: true }
+        Self {
+            id: egui::Id::unique(id),
+            title,
+            message: None,
+            icon: None,
+            primary: "Save",
+            destructive: false,
+            enabled: true,
+            alternate: None,
+            cancel: Some("Cancel"),
+            width: DIALOG_WIDTH,
+        }
     }
 
-    /// A line under the title: what the dialog applies to.
-    pub fn subtitle(mut self, subtitle: &'a str) -> Self {
-        self.subtitle = Some(subtitle);
+    /// A confirmation: [`ALERT_WIDTH`] wide, with a symbol.
+    pub fn alert(id: &'static str, title: &'a str) -> Self {
+        Self::new(id, title).width(ALERT_WIDTH).icon(Icon::CircleHelp)
+    }
+
+    /// The secondary text under the title: what happens, or what the dialog
+    /// applies to.
+    pub fn message(mut self, message: &'a str) -> Self {
+        self.message = (!message.is_empty()).then_some(message);
+        self
+    }
+
+    /// The symbol left of the title.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -68,50 +153,122 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// Draws the primary button and the badge red: the action loses data.
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+
     /// Whether the primary action may run now.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
 
-    /// Draws the dialog with `body` between the title and the footer.
+    /// A third button, on the footer's left ([`Outcome::Alternate`]).
+    pub fn alternate(mut self, label: &'a str) -> Self {
+        self.alternate = Some(label);
+        self
+    }
+
+    /// The cancel button's label (default "Cancel"); `None` drops it, for a
+    /// dialog that only informs (an "OK").
+    pub fn cancel(mut self, label: Option<&'a str>) -> Self {
+        self.cancel = label;
+        self
+    }
+
+    /// The content width (default [`DIALOG_WIDTH`]).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Draws a dialog without fields.
+    pub fn ask(self, ctx: &egui::Context) -> Outcome {
+        self.draw(ctx, None)
+    }
+
+    /// Draws the dialog with `body` between the head and the footer.
     pub fn show(self, ctx: &egui::Context, body: impl FnOnce(&mut Ui, &Theme)) -> Outcome {
+        self.draw(ctx, Some(Box::new(body)))
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn draw(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
         let theme = Theme::of(ctx);
-        let mut outcome = Outcome::Open;
-        let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(90) };
+        let mut input = Input { enter: enter_pressed(ctx), ..Input::default() };
+        let shadow = egui::epaint::Shadow {
+            offset: [0, Space::MD as i8],
+            blur: (Space::XXL + Space::LG) as u8,
+            spread: 0,
+            color: Color32::from_black_alpha(if theme.dark { 110 } else { 45 }),
+        };
+        let inset =
+            Margin { left: Space::XXL as i8, right: Space::XXL as i8, top: Space::XXL as i8, bottom: Space::XL as i8 };
         let frame = egui::Frame::new()
             .fill(theme.raised)
             .stroke(Stroke::new(1.0, theme.separator))
             .corner_radius(Radius::corners(Radius::ISLAND))
-            .inner_margin(Space::margin(Space::XL))
+            .inner_margin(inset)
             .shadow(shadow);
-        let modal = egui::Modal::new(self.id).frame(frame).show(ctx, |ui| {
-            ui.set_width(DIALOG_WIDTH);
+        let tint = if self.destructive { theme.error } else { theme.accent };
+        let modal = egui::Modal::new(self.id).frame(frame).backdrop_color(scrim(&theme)).show(ctx, |ui| {
+            ui.set_width(self.width);
             ui.spacing_mut().item_spacing = vec2(Space::SM, 0.0);
-            ui.label(Type::Title.rich(self.title).color(theme.text));
-            if let Some(subtitle) = self.subtitle {
-                ui.add_space(Space::XXS);
-                ui.label(Type::Caption.rich(subtitle).color(theme.text_secondary));
-            }
-            ui.add_space(Space::LG);
-            body(ui, &theme);
-            ui.add_space(Space::XL);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let primary = ui.add_enabled(self.enabled, Button::primary(self.primary).size(ButtonSize::Lg));
-                let cancel = ui.add(Button::secondary("Cancel").size(ButtonSize::Lg));
-                let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                if self.enabled && (primary.clicked() || enter) {
-                    outcome = Outcome::Confirm;
-                } else if cancel.clicked() {
-                    outcome = Outcome::Cancel;
+            ui.horizontal_top(|ui| {
+                if let Some(icon) = self.icon {
+                    badge(ui, icon, tint);
+                    ui.add_space(Space::LG - Space::SM);
                 }
+                ui.vertical(|ui| {
+                    // Centres a one-line title on the badge.
+                    let lone = self.message.is_none() && self.icon.is_some();
+                    if lone {
+                        ui.add_space((BADGE - Type::Headline.size() * 1.3) / 2.0);
+                    }
+                    ui.add(egui::Label::new(Type::Headline.rich(self.title).color(theme.text)).wrap());
+                    if let Some(message) = self.message {
+                        ui.add_space(Space::XS);
+                        ui.add(egui::Label::new(Type::Body.rich(message).color(theme.text_secondary)).wrap());
+                    }
+                });
+            });
+            if let Some(body) = body {
+                ui.add_space(Space::XL);
+                body(ui, &theme);
+            }
+            ui.add_space(Space::XXL);
+            ui.horizontal(|ui| {
+                let button = |label: &str| Button::secondary(label).size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH);
+                if let Some(label) = self.alternate {
+                    input.alternate = ui.add(button(label)).clicked();
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let primary = if self.destructive {
+                        Button::destructive(self.primary).confirming(true)
+                    } else {
+                        Button::primary(self.primary)
+                    };
+                    let primary = primary.size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH).enabled(self.enabled);
+                    input.primary = ui.add(primary).clicked();
+                    if let Some(label) = self.cancel {
+                        input.cancel = ui.add(button(label)).clicked();
+                    }
+                });
             });
         });
-        if outcome == Outcome::Open && (modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape))) {
-            outcome = Outcome::Cancel;
-        }
-        outcome
+        input.dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape));
+        decide(self.enabled, input)
     }
+}
+
+/// The symbol on a rounded, `tint`-washed square, like an app icon.
+fn badge(ui: &mut Ui, icon: Icon, tint: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(BADGE, BADGE), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, Radius::ISLAND, tint.gamma_multiply(0.16));
+    paint_icon(painter, rect.center(), icon, BADGE * 0.5, tint);
 }
 
 /// A field label, [`Space::XS`] above its field.
@@ -130,6 +287,20 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
             .margin(Space::margin_xy(Space::MD, Space::SM))
             .min_size(vec2(0.0, Size::CONTROL))
             .desired_width(f32::INFINITY),
+    )
+}
+
+/// A multi-line text input, full width, `rows` lines tall. Return stays the
+/// dialog's (it confirms); Shift+Return types a newline.
+pub fn text_area(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> Response {
+    ui.add(
+        egui::TextEdit::multiline(text)
+            .hint_text(Type::Control.rich(hint))
+            .font(Type::Control.font())
+            .margin(Space::margin_xy(Space::MD, Space::SM))
+            .desired_rows(rows)
+            .desired_width(f32::INFINITY)
+            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)),
     )
 }
 
@@ -184,4 +355,38 @@ pub fn swatches(
         }
     });
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decide, scrim, Input, Outcome};
+    use crate::theme::Theme;
+
+    #[test]
+    fn return_confirms_only_while_enabled() {
+        let enter = Input { enter: true, ..Input::default() };
+        assert_eq!(decide(true, enter), Outcome::Confirm);
+        assert_eq!(decide(false, enter), Outcome::Open);
+        assert_eq!(decide(true, Input::default()), Outcome::Open);
+    }
+
+    #[test]
+    fn clicks_win_over_return_and_dismissal_cancels() {
+        let cancel = Input { cancel: true, enter: true, ..Input::default() };
+        assert_eq!(decide(true, cancel), Outcome::Cancel);
+        let alternate = Input { alternate: true, enter: true, ..Input::default() };
+        assert_eq!(decide(true, alternate), Outcome::Alternate);
+        let dismissed = Input { dismissed: true, ..Input::default() };
+        assert_eq!(decide(true, dismissed), Outcome::Cancel);
+        assert_eq!(decide(false, dismissed), Outcome::Cancel);
+        let primary = Input { primary: true, dismissed: true, ..Input::default() };
+        assert_eq!(decide(true, primary), Outcome::Confirm);
+    }
+
+    #[test]
+    fn the_scrim_is_soft() {
+        let dark = scrim(&Theme { dark: true, ..Theme::default() }).a();
+        let light = scrim(&Theme { dark: false, ..Theme::default() }).a();
+        assert!(light < dark && dark <= 100, "light {light}, dark {dark}");
+    }
 }

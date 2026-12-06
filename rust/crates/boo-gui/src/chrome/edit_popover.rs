@@ -209,7 +209,7 @@ impl Part for EditPopover {
                 out.extend(commit(&editing.target, &editing.name, editing.color));
                 self.editing = None;
             }
-            Outcome::Cancel => self.editing = None,
+            Outcome::Alternate | Outcome::Cancel => self.editing = None,
         }
         out
     }

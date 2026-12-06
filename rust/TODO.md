@@ -139,9 +139,9 @@ agent's branch for you; Rex has no worktrees at all. Lead with that.
 - [x] Cycling and agent focus raise a floating pane; directional focus picks
       the nearest tiled or floating pane by geometry.
 - [x] Confirm dialogs (close workspace, move last tab, unsaved editor, agent
-      approval) are native alerts on macOS and on Linux with `zenity`; Windows
-      keeps egui modals (custom labels need a common-controls v6 manifest).
-- [ ] Click through: native alerts, floating-pane focus, remote presence.
+      approval, plugin confirms) are the shared `ui::Dialog` sheet on every
+      platform: symbol, bold title, right-aligned footer, Return and Escape.
+- [ ] Click through: dialog sheets, floating-pane focus, remote presence.
 
 ## Design polish
 

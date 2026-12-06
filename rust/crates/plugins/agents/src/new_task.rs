@@ -3,9 +3,10 @@
 //! worktree and the workspace the agent starts in.
 
 use boo_core::agents::AgentKind;
-use boo_plugin::egui::{self, Key};
+use boo_plugin::egui;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::{Button, ButtonSize, Select, Size, Space, Type};
+use boo_plugin::style::{Icon, Select, Space, Type};
+use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{PluginContext, Window};
 
 use crate::model::reply_error;
@@ -13,7 +14,12 @@ use crate::model::reply_error;
 pub const TITLE: &str = "New Agent Task";
 /// The title of the alert a failed start shows.
 pub const ERROR_TITLE: &str = "Can't Start Agent Task";
-const WIDTH: f32 = 320.0;
+/// The content width: room for the message on two lines.
+const WIDTH: f32 = 380.0;
+/// The first message field's height, in lines.
+const PROMPT_ROWS: usize = 3;
+/// Shown under the fields when Start is pressed with nothing to start.
+const NUDGE: &str = "Name the task or write a first message.";
 
 /// What the dialog holds while open.
 #[derive(Default)]
@@ -28,6 +34,20 @@ struct Form {
     /// The start failed: shown instead of the form.
     error: Option<String>,
     focus: bool,
+    /// Start was pressed with neither a name nor a message.
+    nudge: bool,
+}
+
+impl Form {
+    /// Start (or Return) was pressed: whether the task may start. With
+    /// nothing to start it focuses the name and says what is missing, so
+    /// Start stays the accented default instead of a greyed-out button.
+    fn start_pressed(&mut self) -> bool {
+        let ready = can_start(&self.name, &self.prompt);
+        self.nudge = !ready;
+        self.focus = !ready;
+        ready
+    }
 }
 
 pub struct NewTaskWindow {
@@ -100,78 +120,68 @@ impl Window for NewTaskWindow {
 
     fn show(&mut self, ctx: &egui::Context, open: &mut bool, cx: &mut PluginContext) {
         let form = &mut self.form;
-        let mut start = false;
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("agents.new_task")).show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            let failure = match (&form.repo, &form.error) {
-                (_, Some(error)) => Some(error.clone()),
-                (None, None) => Some(not_a_repo(&form.folder, std::env::var("HOME").ok().as_deref())),
-                _ => None,
-            };
-            if let Some(error) = failure {
-                ui.label(Type::Title.rich(ERROR_TITLE));
-                ui.add_space(Space::SM);
-                ui.label(Type::Body.rich(error));
-                ui.add_space(Space::LG);
-                let ok = ui.add(Button::primary("OK").size(ButtonSize::Lg));
-                if ok.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    close = true;
-                }
-                return;
+        let failure = match (&form.repo, &form.error) {
+            (_, Some(error)) => Some(error.clone()),
+            (None, None) => Some(not_a_repo(&form.folder, std::env::var("HOME").ok().as_deref())),
+            _ => None,
+        };
+        if let Some(error) = failure {
+            let outcome = Dialog::alert("agents.new_task.error", ERROR_TITLE)
+                .icon(Icon::TriangleAlert)
+                .message(&error)
+                .primary("OK")
+                .cancel(None)
+                .ask(ctx);
+            if outcome != Outcome::Open {
+                *open = false;
             }
-            let repo = form.repo.clone().unwrap_or_default();
-            ui.label(Type::Title.rich(TITLE));
-            ui.add_space(Space::SM);
-            ui.label(Type::Body.rich(message(&repo)));
-            ui.add_space(Space::MD);
-            let name = ui.add(
-                egui::TextEdit::singleline(&mut form.name)
-                    .hint_text("Task name, e.g. fix login redirect")
-                    .desired_width(f32::INFINITY)
-                    .min_size(egui::vec2(0.0, Size::CONTROL)),
-            );
-            if form.focus {
-                name.request_focus();
-                form.focus = false;
-            }
-            ui.add_space(Space::SM);
-            ui.add(
-                egui::TextEdit::singleline(&mut form.prompt)
-                    .hint_text("First message to the agent (optional)")
-                    .desired_width(f32::INFINITY)
-                    .min_size(egui::vec2(0.0, Size::CONTROL)),
-            );
-            ui.add_space(Space::SM);
-            ui.add(
-                Select::new("agents.new_task.kind", &mut form.kind)
-                    .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
-                    .width(WIDTH),
-            );
-            ui.add_space(Space::LG);
-            ui.horizontal(|ui| {
-                let ready = can_start(&form.name, &form.prompt);
-                let go = ui.add(Button::primary("Start").size(ButtonSize::Lg).enabled(ready));
-                if go.clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter))) {
-                    start = true;
-                }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    close = true;
-                }
-            });
-        });
-        if modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            close = true;
+            return;
         }
-        if start {
-            let repo = form.repo.clone().unwrap_or_default();
-            let kind = form.kind.unwrap_or(AgentKind::TASK_KINDS[0]);
-            let reply = cx.host.control("new_agent_task", task_args(&repo, &form.name, &form.prompt, kind));
-            match reply_error(&reply) {
-                Some(error) => form.error = Some(error),
-                None => close = true,
+        let repo = form.repo.clone().unwrap_or_default();
+        let message = message(&repo);
+        let outcome =
+            Dialog::new("agents.new_task", TITLE).icon(Icon::Bot).width(WIDTH).message(&message).primary("Start").show(
+                ctx,
+                |ui, theme| {
+                    field_label(ui, theme, "Task name");
+                    let name = text_field(ui, &mut form.name, "e.g. fix login redirect");
+                    if form.focus {
+                        name.request_focus();
+                        form.focus = false;
+                    }
+                    ui.add_space(Space::LG);
+                    field_label(ui, theme, "First message (optional)");
+                    text_area(ui, &mut form.prompt, "What the agent should do first", PROMPT_ROWS);
+                    ui.add_space(Space::LG);
+                    field_label(ui, theme, "Agent");
+                    let width = ui.available_width();
+                    ui.add(
+                        Select::new("agents.new_task.kind", &mut form.kind)
+                            .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
+                            .width(width),
+                    );
+                    if form.nudge && !can_start(&form.name, &form.prompt) {
+                        ui.add_space(Space::SM);
+                        ui.label(Type::Caption.rich(NUDGE).color(theme.warning));
+                    }
+                },
+            );
+        let close = match outcome {
+            Outcome::Open => false,
+            Outcome::Alternate | Outcome::Cancel => true,
+            Outcome::Confirm if !form.start_pressed() => false,
+            Outcome::Confirm => {
+                let kind = form.kind.unwrap_or(AgentKind::TASK_KINDS[0]);
+                let reply = cx.host.control("new_agent_task", task_args(&repo, &form.name, &form.prompt, kind));
+                match reply_error(&reply) {
+                    Some(error) => {
+                        form.error = Some(error);
+                        false
+                    }
+                    None => true,
+                }
             }
-        }
+        };
         if close {
             *open = false;
         }
@@ -199,6 +209,16 @@ mod tests {
         assert!(can_start("", "do it"));
         assert!(can_start("x", ""));
         assert!(!can_start(" ", "\n"));
+    }
+
+    #[test]
+    fn start_with_nothing_nudges_instead_of_starting() {
+        let mut form = Form::default();
+        assert!(!form.start_pressed());
+        assert!(form.nudge && form.focus);
+        form.prompt = "fix the login redirect".into();
+        assert!(form.start_pressed());
+        assert!(!form.nudge);
     }
 
     #[test]

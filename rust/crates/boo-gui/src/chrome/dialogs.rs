@@ -1,11 +1,12 @@
 //! Modal dialogs: close a workspace, discard an editor's changes, move a
 //! workspace's last tab out, pick a folder, and the agent approval the app asks before anything else.
+//! Every one is the shared sheet ([`Dialog`]), so they read alike.
 
 use std::path::PathBuf;
 
-use boo_plugin::style::{Button, ButtonSize, Space, Type};
+use boo_plugin::style::{Icon, Space, Type};
 use boo_plugin::ui::{field_label, text_field, Dialog, Outcome as DialogOutcome};
-use eframe::egui::{self, Key};
+use eframe::egui;
 
 use super::{ChromeAction, Cx, Part, Slot};
 use crate::folder_picker::{FolderPicker, Outcome};
@@ -34,37 +35,25 @@ impl Part for ConfirmClose {
         let Some(ws) = cx.model.workspaces.iter().find(|ws| ws.id == id) else {
             return vec![ChromeAction::CancelClose];
         };
-        if crate::native_dialog::available() {
-            let detail = format!("{} and {} close with it.", plural(ws.panes, "pane"), plural(ws.tabs.len(), "tab"));
-            let title = format!("Close workspace \u{201c}{}\u{201d}?", ws.name);
-            return match crate::native_dialog::ask(&title, &detail, &["Close", "Cancel"], true) {
-                Some(0) => vec![ChromeAction::Close(id)],
-                _ => vec![ChromeAction::CancelClose],
-            };
-        }
-        let mut choice = None;
-        let modal = egui::Modal::new(egui::Id::unique("close-workspace")).show(ui.ctx(), |ui| {
-            ui.set_max_width(320.0);
-            ui.label(Type::Title.rich(format!("Close workspace \u{201c}{}\u{201d}?", ws.name)));
-            ui.label(format!("{} and {} close with it.", plural(ws.panes, "pane"), plural(ws.tabs.len(), "tab")));
-            ui.add_space(Space::MD);
-            ui.horizontal(|ui| {
-                let close = ui.add(Button::destructive("Close").confirming(true).size(ButtonSize::Lg));
-                if close.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    choice = Some(true);
-                }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    choice = Some(false);
-                }
-            });
-        });
-        match choice {
-            Some(true) => vec![ChromeAction::Close(id)],
-            Some(false) => vec![ChromeAction::CancelClose],
-            None if modal.should_close() => vec![ChromeAction::CancelClose],
-            None => Vec::new(),
+        let title = format!("Close workspace \u{201c}{}\u{201d}?", ws.name);
+        let detail = close_detail(ws.panes, ws.tabs.len());
+        let outcome = Dialog::alert("close-workspace", &title)
+            .icon(Icon::LayoutGrid)
+            .message(&detail)
+            .primary("Close")
+            .destructive(true)
+            .ask(ui.ctx());
+        match outcome {
+            DialogOutcome::Open => Vec::new(),
+            DialogOutcome::Confirm => vec![ChromeAction::Close(id)],
+            DialogOutcome::Alternate | DialogOutcome::Cancel => vec![ChromeAction::CancelClose],
         }
     }
+}
+
+/// The close confirmation's message: what closes with the workspace.
+fn close_detail(panes: usize, tabs: usize) -> String {
+    format!("{} and {} close with it.", plural(panes, "pane"), plural(tabs, "tab"))
 }
 
 /// Asks before a drop moves a workspace's last tab into another one,
@@ -90,35 +79,16 @@ impl Part for ConfirmTabMove {
         let Some(name) = super::tab_ops::closes_workspace(cx.core, &op) else {
             return vec![ChromeAction::CancelTabMove];
         };
-        if crate::native_dialog::available() {
-            let title = format!("Move last tab out of \u{201c}{name}\u{201d}?");
-            let detail = "This is the only tab in that workspace. Moving it will close the workspace.";
-            return match crate::native_dialog::ask(&title, detail, &["Move & Close Workspace", "Cancel"], true) {
-                Some(0) => vec![ChromeAction::Tab(op)],
-                _ => vec![ChromeAction::CancelTabMove],
-            };
-        }
-        let mut choice = None;
-        let modal = egui::Modal::new(egui::Id::unique("move-last-tab")).show(ui.ctx(), |ui| {
-            ui.set_max_width(320.0);
-            ui.label(Type::Title.rich(format!("Move last tab out of \u{201c}{name}\u{201d}?")));
-            ui.label("This is the only tab in that workspace. Moving it will close the workspace.");
-            ui.add_space(Space::MD);
-            ui.horizontal(|ui| {
-                let confirm = ui.add(Button::primary("Move & Close Workspace").size(ButtonSize::Lg));
-                if confirm.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    choice = Some(true);
-                }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    choice = Some(false);
-                }
-            });
-        });
-        match choice {
-            Some(true) => vec![ChromeAction::Tab(op)],
-            Some(false) => vec![ChromeAction::CancelTabMove],
-            None if modal.should_close() => vec![ChromeAction::CancelTabMove],
-            None => Vec::new(),
+        let title = format!("Move last tab out of \u{201c}{name}\u{201d}?");
+        let outcome = Dialog::alert("move-last-tab", &title)
+            .icon(Icon::ArrowUpRight)
+            .message("This is the only tab in that workspace. Moving it will close the workspace.")
+            .primary("Move & Close Workspace")
+            .ask(ui.ctx());
+        match outcome {
+            DialogOutcome::Open => Vec::new(),
+            DialogOutcome::Confirm => vec![ChromeAction::Tab(op)],
+            DialogOutcome::Alternate | DialogOutcome::Cancel => vec![ChromeAction::CancelTabMove],
         }
     }
 }
@@ -145,43 +115,18 @@ impl Part for ConfirmDiscard {
             return Vec::new();
         }
         let Some((tab, name)) = cx.discard.clone() else { return vec![ChromeAction::CancelDiscard] };
-        if crate::native_dialog::available() {
-            let title = format!("Save changes to \u{201c}{name}\u{201d}?");
-            let detail = "Your changes are lost if you do not save them.";
-            let buttons = ["Save", "Don\u{2019}t Save", "Cancel"];
-            return match crate::native_dialog::ask(&title, detail, &buttons, false) {
-                Some(0) => vec![ChromeAction::SaveAndClose(tab)],
-                Some(1) => vec![ChromeAction::DiscardAndClose(tab)],
-                _ => vec![ChromeAction::CancelDiscard],
-            };
-        }
-        // Some(true): save, then close; Some(false): close without saving.
-        let mut choice = None;
-        let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::unique("discard-edits")).show(ui.ctx(), |ui| {
-            ui.set_max_width(320.0);
-            ui.label(Type::Title.rich(format!("Save changes to \u{201c}{name}\u{201d}?")));
-            ui.label("Your changes are lost if you do not save them.");
-            ui.add_space(Space::MD);
-            ui.horizontal(|ui| {
-                if ui.add(Button::primary("Save").size(ButtonSize::Lg)).clicked()
-                    || ui.input(|i| i.key_pressed(Key::Enter))
-                {
-                    choice = Some(true);
-                }
-                if ui.add(Button::destructive("Don\u{2019}t Save").size(ButtonSize::Lg)).clicked() {
-                    choice = Some(false);
-                }
-                cancel = ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked();
-            });
-        });
-        if cancel || (choice.is_none() && modal.should_close()) {
-            return vec![ChromeAction::CancelDiscard];
-        }
-        match choice {
-            Some(true) => vec![ChromeAction::SaveAndClose(tab)],
-            Some(false) => vec![ChromeAction::DiscardAndClose(tab)],
-            None => Vec::new(),
+        let title = format!("Save changes to \u{201c}{name}\u{201d}?");
+        let outcome = Dialog::alert("discard-edits", &title)
+            .icon(Icon::FileText)
+            .message("Your changes are lost if you do not save them.")
+            .primary("Save")
+            .alternate("Don\u{2019}t Save")
+            .ask(ui.ctx());
+        match outcome {
+            DialogOutcome::Open => Vec::new(),
+            DialogOutcome::Confirm => vec![ChromeAction::SaveAndClose(tab)],
+            DialogOutcome::Alternate => vec![ChromeAction::DiscardAndClose(tab)],
+            DialogOutcome::Cancel => vec![ChromeAction::CancelDiscard],
         }
     }
 }
@@ -253,23 +198,26 @@ impl SaveRecipePrompt {
     /// exists (saving replaces it).
     pub fn draw(ctx: &egui::Context, name: &mut String, focus: bool, taken: bool) -> Prompted {
         let blank = name.trim().is_empty();
-        let outcome = Dialog::new("save-recipe", "Save Workspace as Recipe").enabled(!blank).show(ctx, |ui, theme| {
-            field_label(ui, theme, "Name");
-            let field = text_field(ui, name, "Recipe name");
-            if focus {
-                field.request_focus();
-            }
-            if taken {
-                ui.add_space(Space::XS);
-                ui.label(
-                    Type::Caption.rich("A recipe with this name exists; saving replaces it.").color(theme.warning),
-                );
-            }
-        });
+        let outcome = Dialog::new("save-recipe", "Save Workspace as Recipe")
+            .icon(Icon::ScrollText)
+            .enabled(!blank)
+            .show(ctx, |ui, theme| {
+                field_label(ui, theme, "Name");
+                let field = text_field(ui, name, "Recipe name");
+                if focus {
+                    field.request_focus();
+                }
+                if taken {
+                    ui.add_space(Space::XS);
+                    ui.label(
+                        Type::Caption.rich("A recipe with this name exists; saving replaces it.").color(theme.warning),
+                    );
+                }
+            });
         match outcome {
             DialogOutcome::Open => Prompted::Stay,
             DialogOutcome::Confirm => Prompted::Save(name.trim().to_string()),
-            DialogOutcome::Cancel => Prompted::Cancel,
+            DialogOutcome::Alternate | DialogOutcome::Cancel => Prompted::Cancel,
         }
     }
 }
@@ -319,33 +267,25 @@ impl Part for SaveRecipePrompt {
 /// Asks the user to allow an agent's merge or discard (`Frontend::confirm`):
 /// `Some(answer)` once given.
 pub fn approval(ctx: &egui::Context, prompt: &str) -> Option<bool> {
-    if crate::native_dialog::available() {
-        let answer = crate::native_dialog::ask("An agent asks for approval", prompt, &["Allow", "Deny"], false);
-        return Some(answer == Some(0));
-    }
-    let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("task-approval")).show(ctx, |ui| {
-        ui.set_max_width(440.0);
-        ui.label(Type::Title.rich("An agent asks for approval"));
-        ui.add_space(Space::XS);
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            ui.label(prompt);
+    let outcome = Dialog::alert("task-approval", "An agent asks for approval")
+        .icon(Icon::Bot)
+        .width(APPROVAL_WIDTH)
+        .primary("Allow")
+        .cancel(Some("Deny"))
+        .show(ctx, |ui, theme| {
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                ui.add(egui::Label::new(Type::Body.rich(prompt).color(theme.text_secondary)).wrap());
+            });
         });
-        ui.add_space(Space::MD);
-        ui.horizontal(|ui| {
-            if ui.add(Button::primary("Allow").size(ButtonSize::Lg)).clicked() {
-                answer = Some(true);
-            }
-            if ui.add(Button::secondary("Deny").size(ButtonSize::Lg)).clicked() {
-                answer = Some(false);
-            }
-        });
-    });
-    if answer.is_none() && modal.should_close() {
-        answer = Some(false);
+    match outcome {
+        DialogOutcome::Open => None,
+        DialogOutcome::Confirm => Some(true),
+        DialogOutcome::Alternate | DialogOutcome::Cancel => Some(false),
     }
-    answer
 }
+
+/// The approval's content width: its prompt can run long.
+const APPROVAL_WIDTH: f32 = 420.0;
 
 fn plural(count: usize, noun: &str) -> String {
     if count == 1 {
@@ -357,7 +297,8 @@ fn plural(count: usize, noun: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{plural, Prompted, SaveRecipePrompt};
+    use super::{close_detail, plural, Prompted, SaveRecipePrompt};
+    use boo_plugin::ui::{Dialog, Outcome as DialogOutcome};
     use eframe::egui;
     use egui_kittest::Harness;
 
@@ -383,6 +324,46 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.run();
         harness.state().1.clone()
+    }
+
+    /// Runs a destructive alert, presses `key` with `modifiers`, and returns
+    /// every outcome it gave.
+    fn alert_after(key: egui::Key, modifiers: egui::Modifiers) -> Vec<DialogOutcome> {
+        let mut harness = Harness::builder()
+            .allow_missing_glyphs()
+            .with_context_setup(|ctx| {
+                crate::fonts::install_fallbacks(ctx);
+            })
+            .build_ui_state(
+                |ui, answers: &mut Vec<DialogOutcome>| {
+                    let outcome = Dialog::alert("test-alert", "Close workspace?")
+                        .message("2 panes and 3 tabs close with it.")
+                        .primary("Close")
+                        .destructive(true)
+                        .ask(ui.ctx());
+                    if outcome != DialogOutcome::Open {
+                        answers.push(outcome);
+                    }
+                },
+                Vec::new(),
+            );
+        harness.run();
+        harness.key_press_modifiers(modifiers, key);
+        harness.run();
+        harness.state().clone()
+    }
+
+    #[test]
+    fn alerts_confirm_on_return_and_cancel_on_escape() {
+        let none = egui::Modifiers::NONE;
+        assert_eq!(alert_after(egui::Key::Enter, none), vec![DialogOutcome::Confirm]);
+        assert_eq!(alert_after(egui::Key::Escape, none), vec![DialogOutcome::Cancel]);
+        assert_eq!(alert_after(egui::Key::Enter, egui::Modifiers::SHIFT), Vec::new());
+    }
+
+    #[test]
+    fn close_detail_counts_what_closes() {
+        assert_eq!(close_detail(1, 3), "1 pane and 3 tabs close with it.");
     }
 
     #[test]
