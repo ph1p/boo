@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use boo_plugin::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, Stroke, StrokeKind, Ui, UiBuilder};
+use boo_plugin::egui::{self, vec2, Align, Layout, Ui, UiBuilder};
 use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Size, Space, Type};
 use boo_plugin::{ui, NativeFrame, NativeWindow, PluginContext, Window};
 
@@ -187,24 +187,10 @@ impl Window for OrchestratorWindow {
         };
         let waiting = waiting_count(&rows);
         let theme = cx.theme;
-        let full = ui.max_rect();
         // Under the window material the desktop's blur shows through the
         // backdrop; the island with the list stays opaque to read.
-        ui.painter().rect_filled(full, 0.0, theme.backdrop.gamma_multiply(frame.backdrop_alpha));
-        if frame.title_bar > 0.0 {
-            let band = Rect::from_min_size(full.min, vec2(full.width(), frame.title_bar));
-            ui.painter().text(
-                band.center(),
-                Align2::CENTER_CENTER,
-                self.title(),
-                Type::ControlStrong.font(),
-                theme.text,
-            );
-        }
-        let top = full.top() + if frame.title_bar > 0.0 { frame.title_bar } else { Space::MD };
-        let island = Rect::from_min_max(pos2(full.left() + Space::MD, top), full.max - vec2(Space::MD, Space::MD));
-        ui.painter().rect_filled(island, Radius::ISLAND, theme.surface);
-        ui.painter().rect_stroke(island, Radius::ISLAND, Stroke::new(1.0, theme.border), StrokeKind::Inside);
+        let island = ui::native_backdrop(ui, frame, theme, self.title());
+        ui::island(ui, island, theme.surface, theme);
 
         let mut action = None;
         let inner = island.shrink2(vec2(Space::LG, Space::MD));

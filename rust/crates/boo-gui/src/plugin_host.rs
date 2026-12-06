@@ -843,7 +843,14 @@ impl PluginHost {
         for id in self.registry.open_native_windows() {
             let viewport = boo_plugin::window::viewport_id(id);
             let material = match window(viewport) {
-                Some(os) => vibrancy::sync_viewport(ctx, viewport, &os, wanted),
+                Some(os) => {
+                    // The traffic lights center in the taller title band.
+                    let band = crate::native::window::NATIVE_TITLE_BAR_HEIGHT;
+                    let header = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(band, band));
+                    crate::native::window::set_header(ctx, viewport, header);
+                    crate::native::window::hold_still(ctx, viewport, &os);
+                    vibrancy::sync_viewport(ctx, viewport, &os, wanted)
+                }
                 None => Material::OPAQUE,
             };
             self.registry.set_native_material(id, material.backdrop_alpha(), material.island_alpha());
@@ -950,7 +957,7 @@ fn native_chrome() -> boo_plugin::window::NativeChrome {
     let custom = win::custom_title_bar();
     boo_plugin::window::NativeChrome {
         frame: boo_plugin::NativeFrame {
-            title_bar: if custom { win::TITLE_BAR_HEIGHT } else { 0.0 },
+            title_bar: if custom { win::NATIVE_TITLE_BAR_HEIGHT } else { 0.0 },
             leading_inset: if custom { win::TRAFFIC_LIGHT_INSET } else { 0.0 },
             ..Default::default()
         },

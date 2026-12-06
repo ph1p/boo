@@ -109,6 +109,24 @@ pub struct NativeChrome {
     pub drag: fn(&mut egui::Ui, egui::Rect),
 }
 
+/// The chrome the host set last, for windows the registry does not own
+/// (dialogs, see [`crate::ui::Dialog`]).
+static CHROME: std::sync::RwLock<Option<NativeChrome>> = std::sync::RwLock::new(None);
+
+impl NativeChrome {
+    /// The chrome the host set with [`crate::Registry::set_native_chrome`],
+    /// or the default.
+    pub fn current() -> Self {
+        CHROME.read().ok().and_then(|chrome| *chrome).unwrap_or_default()
+    }
+
+    pub(crate) fn install(self) {
+        if let Ok(mut chrome) = CHROME.write() {
+            *chrome = Some(self);
+        }
+    }
+}
+
 impl Default for NativeChrome {
     /// The OS draws the title bar; nothing to add.
     fn default() -> Self {

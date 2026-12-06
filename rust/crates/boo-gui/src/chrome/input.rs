@@ -338,6 +338,28 @@ impl InputRouter {
 
     /// The direction of the split border dragged or under the pointer, for
     /// the resize cursor.
+    /// The divider being dragged (`true`) or under the pointer (`false`),
+    /// as laid out this frame.
+    pub fn active_divider(
+        &self,
+        ctx: &egui::Context,
+        model: &Model,
+        layout: &dyn PaneLayout,
+    ) -> Option<(Divider, bool)> {
+        match &self.drag {
+            Some(Drag::Divider(divider)) => {
+                let now = model.dividers.iter().find(|d| d.path == divider.path).unwrap_or(divider);
+                Some((now.clone(), true))
+            }
+            Some(_) => None,
+            None => ctx
+                .input(|i| i.pointer.hover_pos().filter(|_| !i.pointer.any_down()))
+                .filter(|pos| !over_floating(model, *pos))
+                .and_then(|pos| layout.divider_at(&model.dividers, pos))
+                .map(|d| (d.clone(), false)),
+        }
+    }
+
     pub fn divider_direction(
         &self,
         ctx: &egui::Context,

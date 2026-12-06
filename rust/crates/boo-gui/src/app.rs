@@ -517,6 +517,7 @@ impl BooApp {
     fn window_pass(&mut self, ui: &mut egui::Ui, style: &TermStyle, queued: &mut Vec<crate::main_windows::Queued>) {
         use crate::main_windows::Queued;
         let ctx = ui.ctx().clone();
+        keep_tab_for_terminal(&ctx);
         let Some(id) = self.window else { return };
         if ctx.input(|i| i.viewport().close_requested()) {
             // Closing a window closes its terminals; the last window quits.
@@ -556,7 +557,7 @@ impl BooApp {
         // The root shows the menu natively; without a native one, this
         // window draws it.
         boo_plugin::menu::popup::draw(&ctx);
-        divider_cursor(&ctx, self.input.divider_direction(&ctx, &self.model, self.chrome.layout.as_ref()));
+        self.divider_feedback(&ctx);
         let title = actions::window_title(&self.model.ws);
         if title != self.title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
@@ -826,6 +827,15 @@ impl BooApp {
             ModeStep::Copy(text) => ctx.copy_text(text),
             ModeStep::Type(text) => view.write_input(text.as_bytes()),
             ModeStep::Stay | ModeStep::Leave => {}
+        }
+    }
+
+    /// The resize cursor and grip of the divider under the pointer or dragged.
+    fn divider_feedback(&self, ctx: &egui::Context) {
+        let layout = self.chrome.layout.as_ref();
+        divider_cursor(ctx, self.input.divider_direction(ctx, &self.model, layout));
+        if let Some((divider, dragging)) = self.input.active_divider(ctx, &self.model, layout) {
+            panes::paint_divider_grip(ctx, &divider, dragging, self.tokens.accent_emphasis);
         }
     }
 
@@ -1368,6 +1378,18 @@ impl BooApp {
     }
 }
 
+/// Tab and Shift+Tab belong to the terminal. egui hands keyboard focus to the
+/// first (or last) focusable widget when Tab is pressed and nothing has focus,
+/// which would move the keyboard to a sidebar button. Undo that move before
+/// any widget asks for focus; a focused field or a dialog keeps Tab navigation.
+fn keep_tab_for_terminal(ctx: &egui::Context) {
+    ctx.memory_mut(|m| {
+        if m.focused().is_none() && m.top_modal_layer().is_none() {
+            m.move_focus(egui::FocusDirection::None);
+        }
+    });
+}
+
 /// Draws a non-terminal tab: an editor, a Markdown preview, or a panel that
 /// opens the content in the system's default app.
 fn draw_content(
@@ -1416,6 +1438,7 @@ fn set_user_fonts(ctx: &egui::Context, cfg: &FrameSettings) {
 impl eframe::App for BooApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        keep_tab_for_terminal(&ctx);
         self.frame_hud.begin(&ctx, frame);
         crate::visuals::sync(&ctx, &self.core, &mut self.palette);
         let cfg = self.frame_settings();
@@ -1557,7 +1580,7 @@ impl eframe::App for BooApp {
         self.recordings.sync(&self.core);
         self.recordings.show(&ctx, &self.core, self.plugins.theme());
         self.frame_hud.show(&ctx);
-        divider_cursor(&ctx, self.input.divider_direction(&ctx, &self.model, self.chrome.layout.as_ref()));
+        self.divider_feedback(&ctx);
 
         let title = actions::window_title(&self.model.ws);
         if title != self.title {

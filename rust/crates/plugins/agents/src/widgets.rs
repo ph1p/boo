@@ -34,14 +34,15 @@ pub fn state_color(theme: &Theme, state: AgentState) -> Color32 {
 }
 
 /// A small rounded label in `color`.
-pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
+pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> egui::Response {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.15))
         .corner_radius(Radius::SM)
         .inner_margin(Space::margin_xy(Space::SM, 1.0))
         .show(ui, |ui| {
             ui.label(Type::Caption.rich(text).color(color));
-        });
+        })
+        .response
 }
 
 /// A gray single-line label.
@@ -58,12 +59,6 @@ pub fn feedback(ui: &mut Ui, theme: &Theme, result: &Option<Result<String, Strin
         Some(Err(text)) => boo_plugin::ui::error(ui, theme, text),
         None => {}
     }
-}
-
-/// A filled status dot in `color`, in an [`IconSize::INLINE`] box.
-pub fn dot(ui: &mut Ui, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(IconSize::INLINE), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), Space::XS, color);
 }
 
 /// Paints the state badge of an agent ("Working", "Waiting", …) with its

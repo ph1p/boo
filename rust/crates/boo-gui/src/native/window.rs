@@ -26,6 +26,9 @@ use crate::plugin_host::PluginHost;
 pub const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 /// A standard macOS title bar's height; the traffic lights center in it.
 pub const TITLE_BAR_HEIGHT: f32 = 28.0;
+/// Height of the title band of a plugin window (Settings, Agents, Review):
+/// taller than the main window's bar, with the traffic lights centered in it.
+pub const NATIVE_TITLE_BAR_HEIGHT: f32 = 40.0;
 /// Swift's main window: 1000 x 700 at first, no smaller than 600 x 400.
 pub const START_SIZE: [f32; 2] = [1000.0, 700.0];
 pub const MIN_SIZE: [f32; 2] = [600.0, 400.0];

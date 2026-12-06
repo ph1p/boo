@@ -5,7 +5,7 @@
 use boo_plugin::egui::{self, Color32, Sense, Stroke};
 use boo_plugin::serde_json::Value;
 use boo_plugin::style::{Button, ButtonSize, Radius, Space, Type};
-use boo_plugin::{Command, Host, PluginContext, Window};
+use boo_plugin::{Command, Host, NativeFrame, NativeWindow, PluginContext, Window};
 
 use crate::settings_model::Section;
 use crate::settings_window;
@@ -15,6 +15,9 @@ use crate::themes::{self, ThemeName};
 pub const ID: &str = "welcome";
 pub const SHOWN_KEY: &str = "welcomeShown";
 pub const DOCS_URL: &str = "https://ph1p.github.io/boo/";
+/// The size the window opens at, and the smallest it gets.
+const SIZE: [f32; 2] = [600.0, 680.0];
+const MIN_SIZE: [f32; 2] = [560.0, 460.0];
 
 /// The tips: a command as `Menu/Title` and what it does.
 pub const TIPS: &[(&str, &str)] = &[
@@ -105,79 +108,67 @@ impl Window for Welcome {
         self.commands = cx.host.commands();
     }
 
-    fn show(&mut self, ctx: &egui::Context, open: &mut bool, cx: &mut PluginContext) {
+    fn native(&self) -> Option<NativeWindow> {
+        Some(NativeWindow::new(SIZE, MIN_SIZE))
+    }
+
+    fn show_native(&mut self, ui: &mut egui::Ui, frame: NativeFrame, open: &mut bool, cx: &mut PluginContext) {
         let theme = cx.theme;
         let mut apply: Option<String> = None;
         let mut more_themes = false;
         let mut docs = false;
-        let mut close = false;
-        egui::Window::new("Welcome to Boo")
-            .id(egui::Id::unique("boo.windows.welcome"))
-            .title_bar(false)
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size([536.0, 0.0])
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .frame(style::frame(theme))
-            .show(ctx, |ui| {
-                style::apply_visuals(ui, theme);
-                close |= style::escape(ui);
-                // Scrolls on screens shorter than the window.
-                let max_height = (ctx.content_rect().height() - 80.0).max(200.0);
-                egui::ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(Space::SM);
-                        style::title(ui, theme, "Welcome to Boo");
-                        style::muted(
-                            ui,
-                            theme,
-                            "Pick a theme and learn a few shortcuts. You can change everything later in Settings.",
-                        );
-                    });
-                    ui.add_space(Space::LG);
-                    boo_plugin::ui::section(ui, theme, "Theme");
-                    egui::Grid::new("boo.windows.welcome.themes").spacing([Space::MD, Space::MD]).show(ui, |ui| {
-                        for (i, t) in self.themes.iter().enumerate() {
-                            if theme_tile(ui, theme, t, t.name == self.current).clicked() {
-                                apply = Some(t.name.clone());
-                            }
-                            if i % 4 == 3 {
-                                ui.end_row();
-                            }
+        style::apply_visuals(ui, theme);
+        let mut close = style::escape(ui);
+        let body = boo_plugin::ui::native_backdrop(ui, frame, theme, "Welcome to Boo");
+        let (content, ()) = boo_plugin::ui::footer(ui, body, |ui| {
+            close |= ui.add(Button::primary("Get Started").size(ButtonSize::Lg).min_width(96.0)).clicked();
+            docs = ui.add(Button::secondary("Documentation").size(ButtonSize::Lg)).clicked();
+        });
+        boo_plugin::ui::island(ui, content, theme.surface, theme);
+        boo_plugin::ui::in_rect(ui, content.shrink(Space::XL), |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.label(Type::Title.rich("Pick a theme, learn a few shortcuts").color(theme.text));
+                ui.add_space(Space::XXS);
+                ui.label(Type::Body.rich("You can change everything later in Settings.").color(theme.text_secondary));
+                ui.add_space(Space::XL);
+                boo_plugin::ui::section(ui, theme, "Theme");
+                egui::Grid::new("boo.windows.welcome.themes").spacing([Space::MD, Space::MD]).show(ui, |ui| {
+                    for (i, t) in self.themes.iter().enumerate() {
+                        if theme_tile(ui, theme, t, t.name == self.current).clicked() {
+                            apply = Some(t.name.clone());
                         }
-                    });
-                    if ui.link("More themes, or import one from iTerm2 or Ghostty\u{2026}").clicked() {
-                        more_themes = true;
+                        if i % 4 == 3 {
+                            ui.end_row();
+                        }
                     }
-                    ui.add_space(Space::LG);
-                    boo_plugin::ui::section(ui, theme, "Shortcuts");
-                    for (tip, detail) in TIPS {
-                        // A tip whose command this build lacks is left out.
-                        let Some(label) = tip_shortcut(&self.commands, tip).and_then(style::shortcut_label) else {
-                            continue;
-                        };
-                        ui.horizontal(|ui| {
-                            let text_width = (ui.available_width() - 96.0).max(120.0);
-                            ui.vertical(|ui| {
-                                ui.set_width(text_width);
-                                ui.label(Type::BodyStrong.rich(tip_title(tip)).color(theme.foreground));
-                                ui.label(Type::Body.rich(*detail).color(theme.text_secondary));
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                style::key_cap(ui, theme, &label);
-                            });
-                        });
-                        ui.add_space(Space::XS);
-                    }
-                    ui.add_space(Space::LG);
-                    ui.horizontal(|ui| {
-                        docs = ui.add(Button::secondary("Documentation").size(ButtonSize::Lg)).clicked();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close |= ui.add(Button::primary("Get Started").size(ButtonSize::Lg)).clicked();
-                        });
-                    });
                 });
+                ui.add_space(Space::SM);
+                let more = Button::plain("More themes, or import one from iTerm2 or Ghostty\u{2026}");
+                if ui.add(more).clicked() {
+                    more_themes = true;
+                }
+                ui.add_space(Space::XL);
+                boo_plugin::ui::section(ui, theme, "Shortcuts");
+                for (tip, detail) in TIPS {
+                    // A tip whose command this build lacks is left out.
+                    let Some(label) = tip_shortcut(&self.commands, tip).and_then(style::shortcut_label) else {
+                        continue;
+                    };
+                    ui.horizontal(|ui| {
+                        let text_width = (ui.available_width() - 96.0).max(120.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(text_width);
+                            ui.label(Type::BodyStrong.rich(tip_title(tip)).color(theme.text));
+                            ui.label(Type::Body.rich(*detail).color(theme.text_secondary));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            style::key_cap(ui, theme, &label);
+                        });
+                    });
+                    ui.add_space(Space::SM);
+                }
             });
+        });
         if let Some(name) = apply {
             themes::apply(cx.host, &name);
             self.current = name;
@@ -283,7 +274,9 @@ mod tests {
         let ctx = boo_plugin::style::context();
         let mut open = true;
         let mut cx = PluginContext::new("windows", &terminal, &theme, &mut host);
-        crate::style::test_pass(&ctx, egui::RawInput::default(), |ctx| welcome.show(ctx, &mut open, &mut cx));
+        ctx.run_ui(egui::RawInput::default(), |ui| welcome.show_native(ui, NativeFrame::default(), &mut open, &mut cx))
+            .textures_delta
+            .clear();
         assert!(open);
     }
 }

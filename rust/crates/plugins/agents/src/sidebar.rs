@@ -1,8 +1,8 @@
 //! The Agents sidebar tab (Swift's `AgentsPlugin+Sidebar`), the one agents
 //! panel under the robot icon: every agent in every window with its state
-//! and project (or an empty state that starts one), the agent CLIs found on
-//! the machine, the linked worktrees of the terminal's project and the
-//! config files agents read there.
+//! and project (or an empty state that starts one), then two sections that
+//! fold: the linked worktrees of the terminal's project and the config files
+//! agents read there. New agents start from the header's New Task button.
 //!
 //! The crew comes from the shared state the other windows use. Config and
 //! worktrees come from a background [`scan`](crate::scan::scan), keyed by
@@ -32,7 +32,6 @@ enum Intent {
     Review(String),
     NewTask,
     Orchestrator,
-    Start(&'static str),
     OpenWorktree(String),
     OpenFile(String),
     Reveal(String),
@@ -50,14 +49,14 @@ impl Sidebar {
         Sidebar { shared, scan: Poller::new(SCAN_EVERY) }
     }
 
-    /// The headline with the crew count, and its actions: a new task (once
-    /// the empty state with its own button is gone) and the Agents window.
+    /// The headline with the crew count, and its actions: a new task and the
+    /// Agents window.
     pub fn header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
         let mut intent = None;
         let rows = self.shared.borrow().rows();
         let summary = crew_summary(&rows);
         ui::Header::new("Agents").context(&summary, Some("Agents in every window")).show(ui, cx.theme, |actions| {
-            if !rows.is_empty() && actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
+            if actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
                 intent = Some(Intent::NewTask);
             }
             if actions.button(Icon::Users, "Open the Agents window").clicked() {
@@ -102,26 +101,13 @@ impl Sidebar {
             });
         }
 
-        let installed = found.map(|scan| scan.installed.as_slice()).unwrap_or_default();
-        if installed.iter().any(|kind| kind.binary().is_some()) {
-            ui::section(ui, theme, "Start");
-        }
-        ui::rows(ui, |ui| {
-            for kind in installed {
-                let Some(binary) = kind.binary() else { continue };
-                let label = format!("Start {}", kind.short_name());
-                if ui::row(ui, theme, Icon::Play, &label, "here", false).clicked() {
-                    intent = Some(Intent::Start(binary));
-                }
-            }
-        });
-
+        ui.add_space(Space::SM);
         match found {
             None if self.scan.loading() => ui::loading(ui, theme, "Scanning\u{2026}"),
             None => {}
             Some(scan) => {
-                if !scan.worktrees.is_empty() {
-                    ui::section(ui, theme, "Worktrees");
+                let count = Some(scan.worktrees.len());
+                if !scan.worktrees.is_empty() && ui::collapsible(ui, theme, "agents.worktrees", "Worktrees", count) {
                     ui::rows(ui, |ui| {
                         for tree in &scan.worktrees {
                             let response = ui::row(ui, theme, Icon::GitBranch, tree.name(), &tree.branch, false)
@@ -146,12 +132,13 @@ impl Sidebar {
                         }
                     });
                 }
-                ui::section(ui, theme, "Config");
-                if scan.config.is_empty() {
+                let open = ui::collapsible(ui, theme, "agents.config", "Config", Some(scan.config.len()));
+                if open && scan.config.is_empty() {
                     ui::empty(ui, theme, "No agent config in this project");
                 }
+                let shown: &[_] = if open { &scan.config } else { &[] };
                 ui::rows(ui, |ui| {
-                    for file in &scan.config {
+                    for file in shown {
                         let response = ui::row(ui, theme, file.icon, &file.name, file.scope.label(), false)
                             .on_hover_text(tilde(&file.path, home.as_deref()));
                         if response.clicked() {
@@ -189,10 +176,6 @@ impl Sidebar {
             Intent::Review(workspace) => show_review(&self.shared, cx, &workspace),
             Intent::NewTask => cx.host.open_window(NEW_TASK_WINDOW),
             Intent::Orchestrator => cx.host.open_window(ORCHESTRATOR_WINDOW),
-            Intent::Start(binary) => {
-                let cwd = cx.terminal.local_cwd.clone();
-                cx.host.new_tab(Some(&cwd), Some(binary));
-            }
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
             Intent::Reveal(path) => cx.host.reveal(&path),

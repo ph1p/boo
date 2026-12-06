@@ -80,19 +80,12 @@ pub fn apply_visuals(ui: &mut Ui, theme: &Theme) {
 
 /// Paints an island: a rounded `fill` with a hairline border.
 pub fn island(ui: &Ui, rect: Rect, fill: Color32, theme: &Theme) {
-    let radius = Radius::corners(RADIUS_GROUP);
-    ui.painter().rect_filled(rect, radius, fill);
-    let stroke = Stroke::new(hairline(ui), theme.border);
-    ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    boo_plugin::ui::island(ui, rect, fill, theme);
 }
 
 /// A child ui that fills `rect`, clipped to it.
 pub fn in_rect<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.scope_builder(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)), |ui| {
-        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-        add(ui)
-    })
-    .inner
+    boo_plugin::ui::in_rect(ui, rect, add)
 }
 
 /// A small heading over a run of sidebar rows.
@@ -306,8 +299,8 @@ impl Group<'_> {
     ///
     /// A row with only a label centres it on the control band, so the space
     /// above and below is the same. A row with help or an error starts the
-    /// label at the top pad and centres the control on the label's first
-    /// line. A modified row gets a reset button left of the control, read
+    /// label at the top pad and centres the control on the whole label block
+    /// (label and help lines). A modified row gets a reset button left of the control, read
     /// back with [`Group::take_reset`]; an unmodified row reserves no space
     /// for it, so every control sits flush right.
     pub fn row_with<R>(&mut self, row: Row, control: impl FnOnce(&mut Ui) -> R) -> R {
@@ -352,7 +345,12 @@ impl Group<'_> {
                 }
             },
         );
-        let center = top + lift + line / 2.0;
+        // The control centres on the whole row: the label plus its help lines.
+        let center = if subtitled {
+            (top + label.response.rect.bottom().max(top + band)) / 2.0
+        } else {
+            top + lift + line / 2.0
+        };
         let x = left + label_width + Space::MD;
         let slot =
             Rect::from_min_max(egui::pos2(x, center - band / 2.0), egui::pos2(left + width, center + band / 2.0));

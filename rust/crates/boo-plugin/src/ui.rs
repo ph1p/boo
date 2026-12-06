@@ -38,6 +38,7 @@ use crate::theme::Theme;
 mod cards;
 mod dialog;
 mod header;
+mod native_window;
 mod split_stack;
 pub use cards::{card, empty_state, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{
@@ -45,6 +46,7 @@ pub use dialog::{
     Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
 pub use header::{action, toolbar, Header, HeaderActions, HeaderResponse, HEADER_HEIGHT, HEADER_MAX_ACTIONS};
+pub use native_window::{backdrop as native_backdrop, collapsible, footer, in_rect, island, FOOTER_HEIGHT};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
 
 /// The height of a sidebar row ([`Size::ROW`]).
@@ -280,7 +282,13 @@ fn badge_side(ui: &Ui, text: &str) -> f32 {
 }
 
 /// `text` on one line, cut with an ellipsis at `width`.
-fn truncated(painter: &egui::Painter, text: &str, font: egui::FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+pub(crate) fn truncated(
+    painter: &egui::Painter,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+) -> Arc<egui::Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     painter.layout_job(job)

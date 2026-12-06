@@ -751,17 +751,9 @@ impl SettingsWindow {
     /// and the page island.
     fn draw(&mut self, ui: &mut egui::Ui, frame: NativeFrame, theme: &Theme, host: &mut dyn Host) {
         form::apply_visuals(ui, theme);
-        let full = ui.max_rect();
         // Under the window material the desktop's blur shows through the
         // backdrop and the sidebar; the page stays opaque to read.
-        ui.painter().rect_filled(full, 0.0, theme.backdrop.gamma_multiply(frame.backdrop_alpha));
-        if frame.title_bar > 0.0 {
-            let band = Rect::from_min_size(full.min, vec2(full.width(), frame.title_bar));
-            let font = form::BODY.font();
-            ui.painter().text(band.center(), egui::Align2::CENTER_CENTER, "Settings", font, theme.text);
-        }
-        let top = full.top() + frame.title_bar.max(0.0) + if frame.title_bar > 0.0 { Space::XXS } else { form::GAP };
-        let body = Rect::from_min_max(egui::pos2(full.left() + form::GAP, top), full.max - vec2(form::GAP, form::GAP));
+        let body = boo_plugin::ui::native_backdrop(ui, frame, theme, "Settings");
         let side = Rect::from_min_size(body.min, vec2(SIDEBAR_WIDTH, body.height()));
         let page = Rect::from_min_max(egui::pos2(side.right() + form::GAP, body.top()), body.max);
 

@@ -17,6 +17,10 @@ const BAR_HEIGHT: f32 = 34.0;
 const CHIP_HEIGHT: f32 = 24.0;
 const CHIP_PAD: f32 = Space::SM;
 const CHIP_GAP: f32 = Space::XS;
+/// The least a chip shrinks to: its icon.
+const MIN_CHIP: f32 = CHIP_PAD * 2.0 + IconSize::INLINE;
+/// Space kept free between the left and the right chips.
+const MIDDLE_GAP: f32 = Space::LG;
 const EDGE: f32 = Space::SM;
 /// A row of the item list.
 const ROW_HEIGHT: f32 = 46.0;
@@ -181,12 +185,44 @@ fn chip_width(ui: &Ui, item: &Item) -> f32 {
 }
 
 /// Paints a chip: its icon and name.
-fn paint_chip(painter: &egui::Painter, rect: Rect, item: &Item, color: egui::Color32) {
+/// Paints the icon and the name, cut with an ellipsis to fit. Returns
+/// whether the name was cut.
+fn paint_chip(painter: &egui::Painter, rect: Rect, item: &Item, color: egui::Color32) -> bool {
     let mid = rect.center().y;
     let x = rect.left() + CHIP_PAD;
     paint_icon(painter, pos2(x + IconSize::INLINE / 2.0, mid), item.icon, IconSize::INLINE, color);
-    let text = pos2(x + IconSize::INLINE + Space::XS, mid);
-    painter.with_clip_rect(rect).text(text, Align2::LEFT_CENTER, &item.name, Type::Caption.font(), color);
+    let left = x + IconSize::INLINE + Space::XS;
+    let room = rect.right() - CHIP_PAD - left;
+    if room < Space::SM {
+        return true;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(item.name.clone(), Type::Caption.font(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let galley = painter.layout_job(job);
+    let cut = galley.elided;
+    painter.galley(pos2(left, mid - galley.size().y / 2.0), galley, color);
+    cut
+}
+
+/// The widest a chip may be so `widths` fit in `room`: every chip keeps its
+/// natural width when they fit; otherwise the widest shrink first, down to
+/// `min`, and the narrow ones stay whole.
+fn width_cap(widths: &[f32], room: f32, min: f32) -> f32 {
+    if widths.iter().sum::<f32>() <= room {
+        return f32::INFINITY;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut used = 0.0;
+    for (i, w) in sorted.iter().enumerate() {
+        let rest = (sorted.len() - i) as f32;
+        let cap = (room - used) / rest;
+        if cap <= *w {
+            return cap.max(min);
+        }
+        used += w;
+    }
+    min
 }
 
 /// The bar as it will look: the shown items on their sides, each a drag
@@ -206,10 +242,17 @@ fn preview(
     let arrangement = layout.arrange(defaults);
     let find = |key: &String| items.iter().find(|item| &item.key == key).filter(|_| !layout.is_hidden(key));
     let mid = rect.center().y;
+    let left_items: Vec<&Item> = arrangement.left.iter().filter_map(find).collect();
+    let right_items: Vec<&Item> = arrangement.right.iter().filter_map(find).collect();
+    let natural: Vec<f32> = left_items.iter().chain(&right_items).map(|item| chip_width(ui, item)).collect();
+    let gaps = (left_items.len().saturating_sub(1) + right_items.len().saturating_sub(1)) as f32 * CHIP_GAP;
+    let room = rect.width() - 2.0 * EDGE - gaps - MIDDLE_GAP;
+    let cap = width_cap(&natural, room, MIN_CHIP);
+    let fit = |item: &Item| chip_width(ui, item).min(cap);
     let mut chips = Vec::new();
     let mut x = rect.left() + EDGE;
-    for item in arrangement.left.iter().filter_map(find) {
-        let w = chip_width(ui, item);
+    for item in left_items {
+        let w = fit(item);
         chips.push(Chip {
             key: item.key.clone(),
             left: true,
@@ -219,8 +262,8 @@ fn preview(
     }
     let mut right = Vec::new();
     let mut x = rect.right() - EDGE;
-    for item in arrangement.right.iter().rev().filter_map(find) {
-        let w = chip_width(ui, item);
+    for item in right_items.into_iter().rev() {
+        let w = fit(item);
         x -= w;
         right.push(Chip {
             key: item.key.clone(),
@@ -248,9 +291,12 @@ fn preview(
         }
         let fill = if response.hovered() && dragged.is_none() { theme.hover_fill } else { theme.subtle_fill };
         chip_painter.rect_filled(chip.rect, Radius::SM, fill);
-        paint_chip(&chip_painter, chip.rect, item, theme.text_secondary);
+        let cut = paint_chip(&chip_painter, chip.rect, item, theme.text_secondary);
         if dragged.is_none() {
-            response.on_hover_cursor(CursorIcon::Grab);
+            let response = response.on_hover_cursor(CursorIcon::Grab);
+            if cut {
+                response.on_hover_text(&item.name);
+            }
         }
     }
     Bar { rect, chips }
@@ -339,6 +385,16 @@ mod tests {
     use super::*;
     use boo_plugin::serde_json::Value;
     use boo_plugin::RecordingHost;
+
+    #[test]
+    fn chips_shrink_widest_first_to_fit_the_bar() {
+        assert_eq!(width_cap(&[40.0, 60.0], 200.0, 20.0), f32::INFINITY);
+        // 40 stays whole; the two wide ones share the remaining 80.
+        assert_eq!(width_cap(&[40.0, 100.0, 120.0], 120.0, 20.0), 40.0);
+        assert_eq!(width_cap(&[30.0, 100.0, 120.0], 130.0, 20.0), 50.0);
+        // Never below the icon.
+        assert_eq!(width_cap(&[100.0, 100.0], 10.0, 20.0), 20.0);
+    }
 
     #[test]
     fn the_catalog_falls_back_to_the_built_in_segments() {

@@ -7,7 +7,7 @@ use boo_plugin::egui;
 use boo_plugin::serde_json::{json, Value};
 use boo_plugin::style::{Icon, Select, Space, Type};
 use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
-use boo_plugin::{PluginContext, Window};
+use boo_plugin::{NativeFrame, NativeWindow, PluginContext, Window};
 
 use crate::model::reply_error;
 
@@ -16,6 +16,8 @@ pub const TITLE: &str = "New Agent Task";
 pub const ERROR_TITLE: &str = "Can't Start Agent Task";
 /// The content width: room for the message on two lines.
 const WIDTH: f32 = 380.0;
+/// The window height it opens at; it then follows its content.
+const OPEN_HEIGHT: f32 = 430.0;
 /// The first message field's height, in lines.
 const PROMPT_ROWS: usize = 3;
 /// Shown under the fields when Start is pressed with nothing to start.
@@ -118,7 +120,13 @@ impl Window for NewTaskWindow {
         };
     }
 
-    fn show(&mut self, ctx: &egui::Context, open: &mut bool, cx: &mut PluginContext) {
+    fn native(&self) -> Option<NativeWindow> {
+        let width = Dialog::new("agents.new_task", TITLE).width(WIDTH).window_width();
+        Some(NativeWindow { size: [width, OPEN_HEIGHT], min_size: [width, 160.0], resizable: false })
+    }
+
+    fn show_native(&mut self, ui: &mut egui::Ui, frame: NativeFrame, open: &mut bool, cx: &mut PluginContext) {
+        let top = frame.title_bar;
         let form = &mut self.form;
         let failure = match (&form.repo, &form.error) {
             (_, Some(error)) => Some(error.clone()),
@@ -129,9 +137,10 @@ impl Window for NewTaskWindow {
             let outcome = Dialog::alert("agents.new_task.error", ERROR_TITLE)
                 .icon(Icon::TriangleAlert)
                 .message(&error)
+                .width(WIDTH)
                 .primary("OK")
                 .cancel(None)
-                .ask(ctx);
+                .ask_in(ui, top);
             if outcome != Outcome::Open {
                 *open = false;
             }
@@ -139,33 +148,34 @@ impl Window for NewTaskWindow {
         }
         let repo = form.repo.clone().unwrap_or_default();
         let message = message(&repo);
-        let outcome =
-            Dialog::new("agents.new_task", TITLE).icon(Icon::Bot).width(WIDTH).message(&message).primary("Start").show(
-                ctx,
-                |ui, theme| {
-                    field_label(ui, theme, "Task name");
-                    let name = text_field(ui, &mut form.name, "e.g. fix login redirect");
-                    if form.focus {
-                        name.request_focus();
-                        form.focus = false;
-                    }
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "First message (optional)");
-                    text_area(ui, &mut form.prompt, "What the agent should do first", PROMPT_ROWS);
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "Agent");
-                    let width = ui.available_width();
-                    ui.add(
-                        Select::new("agents.new_task.kind", &mut form.kind)
-                            .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
-                            .width(width),
-                    );
-                    if form.nudge && !can_start(&form.name, &form.prompt) {
-                        ui.add_space(Space::SM);
-                        ui.label(Type::Caption.rich(NUDGE).color(theme.warning));
-                    }
-                },
-            );
+        let outcome = Dialog::new("agents.new_task", TITLE)
+            .icon(Icon::Bot)
+            .width(WIDTH)
+            .message(&message)
+            .primary("Start")
+            .show_in(ui, top, |ui, theme| {
+                field_label(ui, theme, "Task name");
+                let name = text_field(ui, &mut form.name, "e.g. fix login redirect");
+                if form.focus {
+                    name.request_focus();
+                    form.focus = false;
+                }
+                ui.add_space(Space::LG);
+                field_label(ui, theme, "First message (optional)");
+                text_area(ui, &mut form.prompt, "What the agent should do first", PROMPT_ROWS);
+                ui.add_space(Space::LG);
+                field_label(ui, theme, "Agent");
+                let width = ui.available_width();
+                ui.add(
+                    Select::new("agents.new_task.kind", &mut form.kind)
+                        .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
+                        .width(width),
+                );
+                if form.nudge && !can_start(&form.name, &form.prompt) {
+                    ui.add_space(Space::SM);
+                    ui.label(Type::Caption.rich(NUDGE).color(theme.warning));
+                }
+            });
         let close = match outcome {
             Outcome::Open => false,
             Outcome::Alternate | Outcome::Cancel => true,

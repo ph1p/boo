@@ -260,6 +260,7 @@ impl Registry {
     /// calls it once with its OS title bar style.
     pub fn set_native_chrome(&mut self, chrome: NativeChrome) {
         self.chrome = chrome;
+        chrome.install();
     }
 
     /// The open native windows, as their ids.

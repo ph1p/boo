@@ -20,6 +20,9 @@ pub const BADGE: f32 = 40.0;
 /// The narrowest footer button, so "OK" is not a sliver.
 pub const BUTTON_MIN_WIDTH: f32 = 80.0;
 
+/// The height a dialog window opens at, before it fits its content.
+const WINDOW_START_HEIGHT: f32 = 180.0;
+
 /// The side of a colour [`swatch`].
 pub const SWATCH: f32 = Size::CONTROL_SM;
 
@@ -194,8 +197,98 @@ impl<'a> Dialog<'a> {
         self.draw(ctx, Some(Box::new(body)))
     }
 
+    /// Draws the dialog as the whole content of its own OS window (a
+    /// [`crate::Window::native`] one): the same head, fields and footer on
+    /// an opaque [`Theme::raised`] fill, `top` points down (the title bar
+    /// band), without a scrim. The window follows the content's height, so
+    /// open it [`Self::window_width`] wide and not resizable. Escape cancels.
+    pub fn show_in(self, ui: &mut Ui, top: f32, body: impl FnOnce(&mut Ui, &Theme)) -> Outcome {
+        self.draw_in(ui, top, Some(Box::new(body)))
+    }
+
+    /// [`Self::show_in`] without fields.
+    pub fn ask_in(self, ui: &mut Ui, top: f32) -> Outcome {
+        self.draw_in(ui, top, None)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn draw_in(self, ui: &mut Ui, top: f32, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
+        let ctx = ui.ctx().clone();
+        let theme = Theme::of(&ctx);
+        let mut input = Input { enter: enter_pressed(&ctx), ..Input::default() };
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, theme.raised);
+        let inner = egui::Rect::from_min_max(
+            egui::pos2(full.left() + Space::XXL, full.top() + top.max(Space::XXL)),
+            egui::pos2(full.right() - Space::XXL, f32::INFINITY),
+        );
+        let used = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
+                self.contents(ui, &theme, body, &mut input);
+                ui.min_rect().bottom()
+            })
+            .inner;
+        // Follows the content, so a nudge or a wrapped message never clips.
+        let wanted = (used + Space::XL - full.top()).ceil();
+        if (wanted - full.height()).abs() > 0.5 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(full.width(), wanted)));
+        }
+        input.dismissed = ctx.input(|i| i.key_pressed(Key::Escape));
+        decide(self.enabled, input)
+    }
+
+    /// The OS window width a [`Self::show_in`] dialog needs.
+    pub fn window_width(&self) -> f32 {
+        self.width + 2.0 * Space::XXL
+    }
+
+    /// Draws the dialog in its own small OS window, centered over the
+    /// window that asks, where the backend has more than one window; else
+    /// (tests) as an in-frame sheet over a scrim.
     #[allow(clippy::type_complexity)]
     fn draw(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
+        if ctx.embed_viewports() {
+            return self.draw_sheet(ctx, body);
+        }
+        let chrome = crate::window::NativeChrome::current();
+        let size = vec2(self.window_width(), WINDOW_START_HEIGHT);
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title(self.title)
+            .with_inner_size(size)
+            .with_resizable(false)
+            .with_minimize_button(false)
+            .with_maximize_button(false);
+        if let Some(parent) = ctx.input(|i| i.viewport().outer_rect) {
+            let top = parent.top() + (parent.height() / 3.0 - size.y / 2.0).max(0.0);
+            builder = builder.with_position(egui::pos2(parent.center().x - size.x / 2.0, top).round());
+        }
+        let viewport = egui::ViewportId::from_hash_of(("boo-dialog", self.id));
+        // The dialog blocks the window under it: a click there raises it
+        // again instead of losing it behind.
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+        }
+        // The callback runs once per frame, but egui asks for an `FnMut`.
+        let mut parts = Some((self, body));
+        ctx.show_viewport_immediate(viewport, (chrome.style)(builder), |ui, class| {
+            let embedded = class == egui::ViewportClass::EmbeddedWindow;
+            let top = if embedded { 0.0 } else { chrome.frame.title_bar };
+            if top > 0.0 {
+                let full = ui.max_rect();
+                (chrome.drag)(ui, egui::Rect::from_min_size(full.min, vec2(full.width(), top)));
+            }
+            let close = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::W);
+            let closed = ui.input_mut(|i| i.consume_shortcut(&close)) || ui.input(|i| i.viewport().close_requested());
+            let Some((dialog, body)) = parts.take() else { return Outcome::Open };
+            match dialog.draw_in(ui, top, body) {
+                Outcome::Open if closed => Outcome::Cancel,
+                outcome => outcome,
+            }
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn draw_sheet(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
         let theme = Theme::of(ctx);
         let mut input = Input { enter: enter_pressed(ctx), ..Input::default() };
         let shadow = egui::epaint::Shadow {
@@ -212,54 +305,67 @@ impl<'a> Dialog<'a> {
             .corner_radius(Radius::corners(Radius::ISLAND))
             .inner_margin(inset)
             .shadow(shadow);
-        let tint = if self.destructive { theme.error } else { theme.accent };
-        let modal = egui::Modal::new(self.id).frame(frame).backdrop_color(scrim(&theme)).show(ctx, |ui| {
-            ui.set_width(self.width);
-            ui.spacing_mut().item_spacing = vec2(Space::SM, 0.0);
-            ui.horizontal_top(|ui| {
-                if let Some(icon) = self.icon {
-                    badge(ui, icon, tint);
-                    ui.add_space(Space::LG - Space::SM);
-                }
-                ui.vertical(|ui| {
-                    // Centres a one-line title on the badge.
-                    let lone = self.message.is_none() && self.icon.is_some();
-                    if lone {
-                        ui.add_space((BADGE - Type::Headline.size() * 1.3) / 2.0);
-                    }
-                    ui.add(egui::Label::new(Type::Headline.rich(self.title).color(theme.text)).wrap());
-                    if let Some(message) = self.message {
-                        ui.add_space(Space::XS);
-                        ui.add(egui::Label::new(Type::Body.rich(message).color(theme.text_secondary)).wrap());
-                    }
-                });
-            });
-            if let Some(body) = body {
-                ui.add_space(Space::XL);
-                body(ui, &theme);
-            }
-            ui.add_space(Space::XXL);
-            ui.horizontal(|ui| {
-                let button = |label: &str| Button::secondary(label).size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH);
-                if let Some(label) = self.alternate {
-                    input.alternate = ui.add(button(label)).clicked();
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let primary = if self.destructive {
-                        Button::destructive(self.primary).confirming(true)
-                    } else {
-                        Button::primary(self.primary)
-                    };
-                    let primary = primary.size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH).enabled(self.enabled);
-                    input.primary = ui.add(primary).clicked();
-                    if let Some(label) = self.cancel {
-                        input.cancel = ui.add(button(label)).clicked();
-                    }
-                });
-            });
-        });
+        let modal = egui::Modal::new(self.id)
+            .frame(frame)
+            .backdrop_color(scrim(&theme))
+            .show(ctx, |ui| self.contents(ui, &theme, body, &mut input));
         input.dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape));
         decide(self.enabled, input)
+    }
+
+    /// The head, `body` and the footer, `self.width` wide.
+    #[allow(clippy::type_complexity)]
+    fn contents(
+        &self,
+        ui: &mut Ui,
+        theme: &Theme,
+        body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>,
+        input: &mut Input,
+    ) {
+        let tint = if self.destructive { theme.error } else { theme.accent };
+        ui.set_width(self.width);
+        ui.spacing_mut().item_spacing = vec2(Space::SM, 0.0);
+        ui.horizontal_top(|ui| {
+            if let Some(icon) = self.icon {
+                badge(ui, icon, tint);
+                ui.add_space(Space::LG - Space::SM);
+            }
+            ui.vertical(|ui| {
+                // Centres a one-line title on the badge.
+                let lone = self.message.is_none() && self.icon.is_some();
+                if lone {
+                    ui.add_space((BADGE - Type::Headline.size() * 1.3) / 2.0);
+                }
+                ui.add(egui::Label::new(Type::Headline.rich(self.title).color(theme.text)).wrap());
+                if let Some(message) = self.message {
+                    ui.add_space(Space::XS);
+                    ui.add(egui::Label::new(Type::Body.rich(message).color(theme.text_secondary)).wrap());
+                }
+            });
+        });
+        if let Some(body) = body {
+            ui.add_space(Space::XL);
+            body(ui, theme);
+        }
+        ui.add_space(Space::XXL);
+        ui.horizontal(|ui| {
+            let button = |label: &str| Button::secondary(label).size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH);
+            if let Some(label) = self.alternate {
+                input.alternate = ui.add(button(label)).clicked();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let primary = if self.destructive {
+                    Button::destructive(self.primary).confirming(true)
+                } else {
+                    Button::primary(self.primary)
+                };
+                let primary = primary.size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH).enabled(self.enabled);
+                input.primary = ui.add(primary).clicked();
+                if let Some(label) = self.cancel {
+                    input.cancel = ui.add(button(label)).clicked();
+                }
+            });
+        });
     }
 }
 
