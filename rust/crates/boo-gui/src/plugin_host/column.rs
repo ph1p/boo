@@ -187,14 +187,17 @@ impl PluginHost {
             .collect()
     }
 
-    /// The workspace's layout as drawn: a switcher stacked in a column with
-    /// no panel or island moves to the toolbar. A lone switcher card would
-    /// keep an empty sidebar open.
+    /// The workspace's layout as drawn: a switcher with at most one tab, or
+    /// stacked in a column with no panel or island, moves to the toolbar.
+    /// A card or rail holding only its "+" says nothing.
     fn drawn_layout(&self, core: &GuiCore, ws: &Workspace) -> (SidebarLayout, bool) {
         let mut layout = core.sidebar_layout(ws);
-        let (_, selected) = self.switcher_tabs(core, ws, &layout);
+        let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let empty = self.entries(&layout, !selected.is_empty()).iter().all(|(_, id)| *id == SWITCHER);
-        if empty && layout.switcher == SwitcherPlace::Stack {
+        // Nothing to switch to (the one tab already shows): only its "+",
+        // which the toolbar keeps.
+        let idle = tabs.len() <= 1 && layout.switcher != SwitcherPlace::Toolbar;
+        if idle || (empty && layout.switcher == SwitcherPlace::Stack) {
             layout.switcher = SwitcherPlace::Toolbar;
         }
         (layout, empty)
@@ -324,7 +327,7 @@ impl PluginHost {
             .on_hover_text(Type::Body.rich("Drag into the sidebar to move the switcher"));
         switcher_drag().arm(&handle, ());
         if handle.secondary_clicked() {
-            place_menu(&layout, !empty).show(ui.ctx(), switcher_menu());
+            place_menu(&layout, !empty && tabs.len() > 1).show(ui.ctx(), switcher_menu());
         }
         let painter = ui.painter();
         painter.rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
