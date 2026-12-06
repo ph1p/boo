@@ -302,6 +302,10 @@ pub struct SessionSnapshot {
     /// Panes shown in windows of their own (Rust port only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detached_panes: Option<Vec<SessionDetachedPane>>,
+    /// The Recently Closed tabs, panes and workspaces (Rust port only);
+    /// raw, read through `closed::ClosedItems::from_value`.
+    #[serde(rename = "recentlyClosed", skip_serializing_if = "Option::is_none")]
+    pub recently_closed: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

@@ -447,12 +447,21 @@ const GENERAL: &[Group] = &[
     },
     Group {
         title: "Closing",
-        fields: &[int_choice(
-            "undoCloseSeconds",
-            "Undo close",
-            10,
-            &[(0, "Off"), (5, "5 s"), (10, "10 s"), (20, "20 s"), (30, "30 s"), (60, "60 s")],
-        )],
+        fields: &[
+            int_choice(
+                "undoCloseSeconds",
+                "Undo close",
+                10,
+                &[(0, "Off"), (5, "5 s"), (10, "10 s"), (20, "20 s"), (30, "30 s"), (60, "60 s")],
+            ),
+            int_choice(
+                "keepClosedMinutes",
+                "Keep closed items for",
+                10,
+                &[(1, "1 min"), (5, "5 min"), (10, "10 min"), (30, "30 min"), (60, "60 min"), (0, "Until quit")],
+            )
+            .help("How long File > Recently Closed lists a closed tab or workspace."),
+        ],
     },
     Group {
         title: "Advanced",
@@ -1118,6 +1127,7 @@ mod tests {
         assert_eq!(field("sidebarPosition").default_value(), json!(1));
         assert_eq!(field("fontSize").default_value(), json!(13.0));
         assert_eq!(field("undoCloseSeconds").default_value(), json!(10));
+        assert_eq!(field("keepClosedMinutes").default_value(), json!(10));
         assert_eq!(field("browserHomePage").default_value(), json!("https://google.com"));
         assert_eq!(field("editorRenderWhitespace").default_value(), json!("selection"));
         assert_eq!(field("historyRetentionDays").default_value(), json!(365));

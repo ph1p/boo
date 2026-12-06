@@ -206,6 +206,16 @@ impl BooApp {
         }
     }
 
+    /// After a close that went to Recently Closed (`recorded`), toasts
+    /// "Closed <name> · Undo", whose button reopens it.
+    fn toast_closed(&mut self, recorded: bool) {
+        if !recorded {
+            return;
+        }
+        let Some((_, name, _)) = self.core.recently_closed().into_iter().next() else { return };
+        self.plugins.toast_with_action(&format!("Closed {name}"), "Undo", Action::UndoClose);
+    }
+
     /// Runs a control command, then shows its result.
     fn control(&mut self, cmd: &str, args: serde_json::Value) {
         self.core.control(cmd, args);
@@ -299,9 +309,10 @@ impl BooApp {
             self.quit(ctx);
             return;
         }
-        let undoable = self.nav.closing_tab(&self.model, tab);
+        let undoable = self.nav.closing_tab(&self.model, &self.core, tab);
         self.core.keep_for_undo(&undoable);
         self.core.close_tab(tab);
+        self.toast_closed(!undoable.is_empty());
         self.refresh();
     }
 
@@ -702,9 +713,10 @@ impl BooApp {
                 self.refresh();
             }
             Action::ClosePane => {
-                let undoable = self.nav.closing_pane(&self.model);
+                let undoable = self.nav.closing_pane(&self.model, &self.core);
                 self.core.keep_for_undo(&undoable);
                 self.control("close_pane", json!({}));
+                self.toast_closed(!undoable.is_empty());
             }
             Action::NewWindow
             | Action::MoveWorkspaceToNewWindow
@@ -777,6 +789,11 @@ impl BooApp {
             MenuCommand::Command(id) => self.apply(ctx, ChromeAction::Command(id.to_string())),
             MenuCommand::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             MenuCommand::Quit => self.quit_asking(ctx),
+            MenuCommand::ReopenClosed(place) => {
+                if self.core.reopen_closed(place) {
+                    self.refresh();
+                }
+            }
         }
     }
 
@@ -1004,7 +1021,9 @@ impl BooApp {
             ChromeAction::Close(id) => {
                 self.model.confirm_close = None;
                 // Refused for pinned and last workspaces, which offer no close button.
-                let _ = self.core.close_workspace(id);
+                if self.core.close_workspace(id).is_ok() {
+                    self.toast_closed(true);
+                }
                 self.refresh();
             }
             ChromeAction::CancelClose => self.model.confirm_close = None,
@@ -1483,6 +1502,17 @@ impl eframe::App for BooApp {
                 .is_some_and(|tab| tab.content_type() == ContentType::Browser)
         };
         self.menu.set_browser_items(browser);
+        // Each frame, so the menu drops an item the moment it expires and
+        // its places match what reopen_closed sees.
+        self.nav.recently_closed = self.core.recently_closed();
+        let now = boo_core::closed::now();
+        let closed: Vec<String> = self
+            .nav
+            .recently_closed
+            .iter()
+            .map(|(kind, name, at)| crate::native::menu::recently_closed_label(*kind, name, *at, now))
+            .collect();
+        self.menu.set_recently_closed(&closed);
         let enabled = self.nav.enabled(key_model);
         self.menu.set_actions_enabled(&enabled);
         self.menu.set_action_checked(

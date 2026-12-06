@@ -6,6 +6,7 @@ use crate::frontend::Frontend;
 use crate::paths::BooPaths;
 use crate::status::StatusRegistry;
 use crate::themes::{self, Theme};
+use boo_core::closed::{self, ClosedItems};
 use boo_core::content::ContentType;
 use boo_core::pane::Pane;
 use boo_core::profile::{Profile, ProfileFile};
@@ -94,6 +95,9 @@ pub struct AppState {
     /// The quick terminal and the detached panes: read from the session on
     /// load, kept current by the frontend that draws them, written on save.
     pub side_windows: SideWindows,
+    /// Recently closed tabs, panes and workspaces: read from the session on
+    /// load, without the expired ones, and written on save.
+    pub closed: ClosedItems,
     session_file: PathBuf,
     writable: bool,
     /// The command each tab runs now, and since when (shell integration reports).
@@ -142,6 +146,7 @@ impl AppState {
             agent_sessions: HashMap::new(),
             pending_resumes: Vec::new(),
             restored_terminals: Vec::new(),
+            closed: ClosedItems::default(),
         }
     }
 
@@ -219,6 +224,12 @@ impl AppState {
         self.windows.clear();
         self.active_window = 0;
         self.side_windows = snapshot.side_windows();
+        let lifetime = self.settings.closed_items_lifetime();
+        self.closed = snapshot
+            .recently_closed
+            .as_ref()
+            .map(|value| ClosedItems::from_value(value, closed::now(), lifetime))
+            .unwrap_or_default();
         self.pending_resumes.clear();
         self.restored_terminals.clear();
         for (index, saved) in snapshot.all_windows().iter().enumerate() {
@@ -304,6 +315,12 @@ impl AppState {
             .collect();
         let mut snapshot = SessionSnapshot::from_windows(windows, self.active_window);
         snapshot.set_side_windows(&self.side_windows);
+        // Items that live until quit are not saved.
+        let lifetime = self.settings.closed_items_lifetime();
+        self.closed.expire(closed::now(), lifetime);
+        if lifetime.is_some() && !self.closed.is_empty() {
+            snapshot.recently_closed = Some(self.closed.to_value());
+        }
         snapshot
     }
 
@@ -775,6 +792,36 @@ mod tests {
         state.side_windows = SideWindows::default();
         let snapshot = state.snapshot();
         assert_eq!((snapshot.quick_terminal, snapshot.detached_panes), (None, None));
+    }
+
+    #[test]
+    fn recently_closed_items_go_from_load_to_save_unless_expired() {
+        use boo_core::closed::ClosedItem;
+        let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+        // The setting is pinned on this state's own in-memory settings.
+        state.settings.set_keep_closed_minutes(10);
+        let ws = Workspace::new("/w", SidebarWorkspaceState::default());
+        let tab = ws.pane(ws.active_pane_id()).unwrap().tabs()[0].id;
+        let item = ClosedItem::closing_tab(&ws, tab).unwrap();
+        let now = closed::now();
+        state.closed.push_at(item.clone(), now - 3_600);
+        state.closed.push_at(item, now);
+
+        let saved = state.snapshot();
+        assert_eq!(
+            saved.recently_closed.as_ref().and_then(Value::as_array).map(Vec::len),
+            Some(1),
+            "the old one expired"
+        );
+        let mut loaded = AppState::new(BooPaths::new(std::env::temp_dir()));
+        loaded.settings.set_keep_closed_minutes(10);
+        loaded.restore(&saved, &|_| true);
+        assert_eq!(loaded.closed.len(), 1);
+
+        loaded.settings.set_keep_closed_minutes(0);
+        assert_eq!(loaded.snapshot().recently_closed, None, "until quit is not saved");
+        loaded.restore(&saved, &|_| true);
+        assert!(loaded.closed.is_empty(), "nor loaded");
     }
 
     #[test]

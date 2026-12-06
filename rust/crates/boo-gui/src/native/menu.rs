@@ -28,6 +28,8 @@ pub enum MenuCommand {
     Command(&'static str),
     /// Open the documentation in the browser.
     OpenUrl(&'static str),
+    /// Reopen the Recently Closed item at this place (0 the newest).
+    ReopenClosed(usize),
     /// Quit Boo, saving the session like closing the window does.
     Quit,
 }
@@ -62,6 +64,9 @@ pub enum Entry {
     },
     Native(NativeItem),
     Separator,
+    /// The Recently Closed submenu, filled at run time through
+    /// [`MenuBar::set_recently_closed`].
+    RecentlyClosed,
 }
 
 /// One top-level menu.
@@ -88,6 +93,10 @@ const NEW_AGENT_TASK: &str = "window.agents.newTask";
 const REVIEW_CHANGES: &str = "agents.reviewChanges";
 const SEND_TO_AGENT: &str = "agents.sendToAgent";
 const APPEND_TO_NOTE: &str = "notes.appendSelection";
+/// The File submenu that lists recently closed tabs, panes and workspaces.
+pub const RECENTLY_CLOSED: &str = "Recently Closed";
+/// Its placeholder while nothing is listed.
+const NOTHING_CLOSED: &str = "Nothing Recently Closed";
 /// Actions whose menu item is a toggle with a checkmark.
 pub const CHECKED: [Action; 1] = [Action::ToggleSecureKeyboardEntry];
 /// Boo's documentation.
@@ -159,6 +168,21 @@ fn unbound(entry: Entry) -> Entry {
     }
 }
 
+/// A Recently Closed menu item: an icon for its kind, its name and how
+/// long ago it closed, as "▦ boo · 4 min ago".
+pub fn recently_closed_label(kind: boo_core::closed::ClosedKind, name: &str, closed_at: u64, now: u64) -> String {
+    use boo_core::closed::ClosedKind;
+    use boo_core::content::ContentType;
+    let icon = match kind {
+        ClosedKind::Workspace => "\u{25A6}",
+        ClosedKind::Pane(_) => "\u{25EB}",
+        ClosedKind::Tab(ContentType::Terminal) => "\u{276F}",
+        ClosedKind::Tab(ContentType::Browser) => "\u{25CE}",
+        ClosedKind::Tab(_) => "\u{25A4}",
+    };
+    format!("{icon} {name} \u{00B7} {}", boo_core::closed::age_label(closed_at, now))
+}
+
 fn command(title: &str, command: MenuCommand, shortcut: Option<&str>) -> Entry {
     Entry::Item { title: title.to_string(), command, shortcut: shortcut.map(str::to_string) }
 }
@@ -207,6 +231,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         action(mac, Action::CloseTab),
         action(mac, Action::CloseWindow),
         action(mac, Action::UndoClose),
+        Entry::RecentlyClosed,
     ]);
     if !mac {
         file.extend([Separator, settings, Separator, quit]);
@@ -467,6 +492,17 @@ impl MenuBar {
         let _ = actions;
     }
 
+    /// Lists `rows` (labels, newest first) in File > Recently Closed. Cheap
+    /// each frame: only changes touch the menu.
+    pub fn set_recently_closed(&mut self, rows: &[String]) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(native) = &mut self.native {
+            native.set_recently_closed(rows);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = rows;
+    }
+
     /// Re-reads the shortcuts of the app action items from the keymap, after
     /// the settings changed them.
     pub fn refresh_shortcuts(&mut self) {
@@ -514,6 +550,8 @@ pub(in crate::native) mod native {
         /// Every item that can hold a shortcut, with its menu and entry index in
         /// [`menus`], to re-set the accelerators when the keymap changes.
         shortcut_items: Vec<(MenuItem, usize, usize)>,
+        /// File > Recently Closed, with the labels it lists now.
+        recent: Option<(Submenu, Option<Vec<String>>)>,
     }
 
     impl Installed {
@@ -574,6 +612,27 @@ pub(in crate::native) mod native {
             }
         }
 
+        /// Lists `rows` in Recently Closed, one item per closed item; an
+        /// empty list shows a disabled placeholder.
+        pub fn set_recently_closed(&mut self, rows: &[String]) {
+            let Some((submenu, shown)) = &mut self.recent else { return };
+            if shown.as_deref() == Some(rows) {
+                return;
+            }
+            while let Some(old) = submenu.remove_at(0) {
+                self.commands.remove(old.id());
+            }
+            if rows.is_empty() {
+                let _ = submenu.append(&MenuItem::new(super::NOTHING_CLOSED, false, None));
+            }
+            for (place, label) in rows.iter().enumerate() {
+                let item = MenuItem::new(label, true, None);
+                self.commands.insert(item.id().clone(), MenuCommand::ReopenClosed(place));
+                let _ = submenu.append(&item);
+            }
+            *shown = Some(rows.to_vec());
+        }
+
         /// Enables or disables the items that run `action`.
         pub fn set_action_enabled(&mut self, action: Action, on: bool) {
             for (_, item, enabled) in self.actions.iter_mut().filter(|(a, _, enabled)| *a == action && *enabled != on) {
@@ -593,11 +652,18 @@ pub(in crate::native) mod native {
         let mut shortcut_items = Vec::new();
         let mut window_menu = None;
         let mut help_menu = None;
+        let mut recent = None;
         for (menu_index, menu) in menus(mac).into_iter().enumerate() {
             let submenu = Submenu::new(menu.title, true);
             for (entry_index, entry) in menu.entries.iter().enumerate() {
                 let appended = match entry {
                     Entry::Separator => submenu.append(&PredefinedMenuItem::separator()),
+                    Entry::RecentlyClosed => {
+                        let list = Submenu::new(super::RECENTLY_CLOSED, false);
+                        let appended = submenu.append(&list);
+                        recent = Some(list);
+                        appended
+                    }
                     Entry::Native(item) => submenu.append(&predefined(*item)),
                     Entry::Item { title, command: MenuCommand::Action(action), .. }
                         if super::CHECKED.contains(action) =>
@@ -683,6 +749,7 @@ pub(in crate::native) mod native {
             actions,
             checks,
             shortcut_items,
+            recent: recent.map(|list| (list, None)),
         })
     }
 
@@ -984,5 +1051,19 @@ mod tests {
         );
         assert_eq!(accelerator("Ctrl+3", false, true), Some(Accel::Physical(Modifiers::CONTROL, Code::Digit3)));
         assert_eq!(accelerator("Primary+Plus", true, true), Some(Accel::Logical(Modifiers::META, "+")));
+    }
+
+    #[test]
+    fn recently_closed_rows_show_kind_name_and_age() {
+        use boo_core::closed::ClosedKind;
+        assert_eq!(recently_closed_label(ClosedKind::Workspace, "api", 100, 100), "\u{25A6} api \u{00B7} just now");
+        let tab = recently_closed_label(ClosedKind::Tab(boo_core::content::ContentType::Terminal), "zsh", 0, 600);
+        assert_eq!(tab, "\u{276F} zsh \u{00B7} 10 min ago");
+        let file = menus(true).into_iter().find(|menu| menu.title == "File").unwrap();
+        let undo = file
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Item { command: MenuCommand::Action(Action::UndoClose), .. }));
+        assert_eq!(file.entries.get(undo.unwrap() + 1), Some(&Entry::RecentlyClosed));
     }
 }

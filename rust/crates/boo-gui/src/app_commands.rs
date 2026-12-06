@@ -192,7 +192,7 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
     // Elsewhere Ctrl+Shift+N is New Workspace.
     ("app.new_window", "New Window", "File", per("Primary+N", "Primary+Alt+N"), Action::NewWindow),
     // Swift: Cmd+Opt+Z, kept as a second key on macOS.
-    ("app.undo_close", "Undo Close Tab", "File", per("Primary+Shift+T", "Primary+Alt+Z"), Action::UndoClose),
+    ("app.undo_close", "Reopen Last Closed", "File", per("Primary+Shift+T", "Primary+Alt+Z"), Action::UndoClose),
     // Swift: Cmd+Ctrl+P; Ctrl stays with the terminal here.
     ("app.pick_pane", "Pick Pane...", "Pane", hud!("P"), Action::PickPane),
     ("app.next_pane", "Focus Next Pane", "Pane", hud!("PageDown"), Action::CyclePanes { back: false }),

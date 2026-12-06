@@ -397,3 +397,28 @@ fn every_window_keeps_its_place_and_closes_its_terminals() {
     assert!(!app.core.close_window(first));
     assert_eq!(app.core.windows().active, Some(first));
 }
+
+#[test]
+fn a_closed_workspace_reopens_in_its_place() {
+    let app = App::start();
+    let folder = app._dir.0.join("home").join("api");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(ok(&app.core.control("new_workspace", json!({ "path": folder }))));
+    let first = app.core.snapshot().workspaces[0].id;
+    assert!(app.core.recently_closed().is_empty());
+
+    // Closing lists it under Recently Closed, newest first.
+    assert_eq!(app.core.close_workspace(first), Ok(()));
+    let closed = app.core.recently_closed();
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].0, boo_core::closed::ClosedKind::Workspace);
+    assert_eq!(closed[0].1, "home");
+    assert_eq!(workspaces(&app), [("api".to_string(), true)]);
+
+    // Reopening puts it back first, shows it, and empties the list.
+    assert!(app.core.reopen_closed(0));
+    assert_eq!(workspaces(&app), [("home".to_string(), true), ("api".to_string(), false)]);
+    assert_eq!(app.core.snapshot().workspaces[0].id, first);
+    assert!(app.core.recently_closed().is_empty());
+    assert!(!app.core.reopen_closed(0));
+}
