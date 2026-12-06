@@ -65,31 +65,62 @@ pub fn slot_y(placed: &[Placed], slot: usize, gap: f32) -> Option<f32> {
         .or_else(|| placed.last().map(|p| p.rect.bottom() + gap / 2.0))
 }
 
-/// Where a switcher dropped at `pointer` goes, over the sidebar `rect`
-/// (rail included): a rail when let go near a side, the toolbar above the
-/// column, else a slot of the stack. `None` (it snaps back) elsewhere.
+/// The drop zones of a dragged switcher over the sidebar `rect` (rail
+/// included), each `card` deep: the toolbar band above it, a band down
+/// each side, and the column's top and bottom. A column with no panel or
+/// island has no top or bottom: the switcher cannot stack alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitcherZones {
+    pub toolbar: Rect,
+    pub left: Rect,
+    pub right: Rect,
+    pub top: Option<Rect>,
+    pub bottom: Option<Rect>,
+}
+
+impl SwitcherZones {
+    pub fn new(rect: Rect, placed: &[Placed], card: f32) -> Self {
+        let card = card.min(rect.width() / 3.0).min(rect.height() / 3.0);
+        let toolbar = Rect::from_x_y_ranges(rect.x_range(), rect.top() - card..=rect.top());
+        let left = Rect::from_x_y_ranges(rect.left()..=rect.left() + card, rect.y_range());
+        let right = Rect::from_x_y_ranges(rect.right() - card..=rect.right(), rect.y_range());
+        let inner = left.right()..=right.left();
+        let stacks = placed.iter().any(|p| p.id != SWITCHER);
+        let top = stacks.then(|| Rect::from_x_y_ranges(inner.clone(), rect.top()..=rect.top() + card));
+        let bottom = stacks.then(|| Rect::from_x_y_ranges(inner, rect.bottom() - card..=rect.bottom()));
+        Self { toolbar, left, right, top, bottom }
+    }
+}
+
+/// Where a switcher dropped at `pointer` goes among `zones`: the toolbar,
+/// a rail, or the top, bottom or a slot between of the stack. `None` (it
+/// snaps back) elsewhere, and over a column it cannot stack in.
 pub fn switcher_drop(
-    rect: Rect,
+    zones: &SwitcherZones,
     placed: &[Placed],
     stack_len: usize,
     pointer: Pos2,
 ) -> Option<(SwitcherPlace, Option<usize>)> {
-    if pointer.y < rect.top() && rect.x_range().contains(pointer.x) {
+    if zones.toolbar.contains(pointer) {
         return Some((SwitcherPlace::Toolbar, None));
     }
-    if !rect.contains(pointer) {
-        return None;
-    }
-    let band = (rect.width() * 0.18).clamp(24.0, 56.0);
-    if pointer.x < rect.left() + band {
+    if zones.left.contains(pointer) {
         return Some((SwitcherPlace::Left, None));
     }
-    if pointer.x > rect.right() - band {
+    if zones.right.contains(pointer) {
         return Some((SwitcherPlace::Right, None));
     }
+    let (top, bottom) = (zones.top?, zones.bottom?);
     // Next to the switcher's own entry it stays put.
     let others: Vec<Placed> = placed.iter().filter(|p| p.id != SWITCHER).cloned().collect();
-    Some((SwitcherPlace::Stack, Some(slot_at(&others, pointer.y, stack_len))))
+    if top.contains(pointer) {
+        return Some((SwitcherPlace::Stack, Some(others.first().map_or(0, |p| p.index))));
+    }
+    if bottom.contains(pointer) {
+        return Some((SwitcherPlace::Stack, Some(stack_len)));
+    }
+    let column = Rect::from_x_y_ranges(top.x_range(), top.top()..=bottom.bottom());
+    column.contains(pointer).then(|| (SwitcherPlace::Stack, Some(slot_at(&others, pointer.y, stack_len))))
 }
 
 /// The resize between `above` and `below`: the island that takes the
@@ -191,11 +222,21 @@ mod tests {
     fn the_switcher_drops_on_a_side_the_toolbar_or_the_stack() {
         let layout = SidebarLayout::default();
         let placed = lay_out(&layout, &[(0, MAIN), (1, SWITCHER)], rect(), 40.0, 8.0);
-        assert_eq!(switcher_drop(rect(), &placed, 2, pos2(5.0, 300.0)), Some((SwitcherPlace::Left, None)));
-        assert_eq!(switcher_drop(rect(), &placed, 2, pos2(235.0, 300.0)), Some((SwitcherPlace::Right, None)));
-        assert_eq!(switcher_drop(rect(), &placed, 2, pos2(120.0, -10.0)), Some((SwitcherPlace::Toolbar, None)));
-        assert_eq!(switcher_drop(rect(), &placed, 2, pos2(120.0, 10.0)), Some((SwitcherPlace::Stack, Some(0))));
-        assert_eq!(switcher_drop(rect(), &placed, 2, pos2(400.0, 300.0)), None);
+        let zones = SwitcherZones::new(rect(), &placed, 40.0);
+        let drop = |x: f32, y: f32| switcher_drop(&zones, &placed, 2, pos2(x, y));
+        assert_eq!(drop(5.0, 300.0), Some((SwitcherPlace::Left, None)));
+        assert_eq!(drop(235.0, 300.0), Some((SwitcherPlace::Right, None)));
+        assert_eq!(drop(120.0, -10.0), Some((SwitcherPlace::Toolbar, None)));
+        assert_eq!(drop(120.0, -60.0), None, "above the toolbar band");
+        assert_eq!(drop(120.0, 10.0), Some((SwitcherPlace::Stack, Some(0))));
+        assert_eq!(drop(120.0, 590.0), Some((SwitcherPlace::Stack, Some(2))));
+        assert_eq!(drop(400.0, 300.0), None);
+        // A column with only the switcher: the toolbar or a side, no stack.
+        let alone = lay_out(&layout, &[(1, SWITCHER)], rect(), 40.0, 8.0);
+        let zones = SwitcherZones::new(rect(), &alone, 40.0);
+        assert_eq!((zones.top, zones.bottom), (None, None));
+        assert_eq!(switcher_drop(&zones, &alone, 2, pos2(120.0, 300.0)), None);
+        assert_eq!(switcher_drop(&zones, &alone, 2, pos2(5.0, 300.0)), Some((SwitcherPlace::Left, None)));
     }
 
     #[test]

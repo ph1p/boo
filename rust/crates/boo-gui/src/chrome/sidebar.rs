@@ -203,6 +203,11 @@ pub(crate) fn collapsed_for(_slot: WorkspacesSlot) -> Collapsed {
     Collapsed::Hidden
 }
 
+/// The open width's animation id: it eases to and from the rail.
+fn width_anim_id() -> egui::Id {
+    egui::Id::unique("boo.sidebar.width")
+}
+
 /// The open/close animation's id.
 fn anim_id() -> egui::Id {
     egui::Id::unique("boo.sidebar.open")
@@ -292,17 +297,20 @@ impl Part for Sidebar {
             }
         }
         let dragged_open = matches!(self.drag, Some(Drag { to: Width::Open(_), .. }));
-        // Empty, it folds away (to the rail when there is one) without
-        // turning the setting off: it comes back once it has something.
+        // Empty, it folds (away, or to the switcher's rail) without turning
+        // the setting off: it comes back once it has something.
+        let fold = cx.model.sidebar_fold.filter(|_| !dragged_open);
         let open = ((cx.model.sidebar_visible && !self.hiding) || self.showing || dragged_open)
             && self.drag.as_ref().is_none_or(|d| d.to != Width::Collapsed)
-            && (!cx.model.sidebar_empty || dragged_open);
-        let open_width = match self.drag {
-            Some(Drag { to: Width::Open(width), .. }) => width,
-            _ => self.width,
-        };
+            && fold.is_none_or(|width| width > 0.0);
         // A drag moves the edge at once; a toggle eases it.
         let secs = if dragging || reduce_motion(ctx) { 0.0 } else { Motion::SIDEBAR };
+        let open_width = match (self.drag.as_ref(), fold.filter(|width| *width > 0.0)) {
+            (Some(Drag { to: Width::Open(width), .. }), _) => *width,
+            (_, Some(width)) => width,
+            _ => self.width,
+        };
+        let open_width = ctx.animate_value_with_time(width_anim_id(), open_width, secs);
         let t = ctx.animate_bool_with_time_and_easing(anim_id(), open, secs, easing::cubic_out);
         self.animating = t > 0.0 && t < 1.0;
         let closed = self.collapsed.extent();

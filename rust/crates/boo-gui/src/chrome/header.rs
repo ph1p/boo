@@ -92,8 +92,7 @@ impl Part for Header {
 
 /// Whether the sidebar layout puts the plugin switcher in the toolbar.
 fn toolbar_switcher(cx: &Cx) -> bool {
-    cx.model.sidebar_visible
-        && cx.core.sidebar_layout(&cx.model.ws).switcher == boo_core::sidebar_layout::SwitcherPlace::Toolbar
+    cx.model.sidebar_visible && cx.model.switcher == boo_core::sidebar_layout::SwitcherPlace::Toolbar
 }
 
 /// Whether the header holds the workspace row: always for

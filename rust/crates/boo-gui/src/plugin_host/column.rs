@@ -187,15 +187,25 @@ impl PluginHost {
             .collect()
     }
 
-    /// Whether the column would draw nothing: no switcher rail, no panel,
-    /// no island. The sidebar then takes no room.
-    pub fn column_empty(&self, core: &GuiCore, ws: &Workspace) -> bool {
-        let layout = core.sidebar_layout(ws);
-        if matches!(layout.switcher, SwitcherPlace::Left | SwitcherPlace::Right) {
-            return false;
-        }
+    /// The workspace's layout as drawn: a switcher stacked in a column with
+    /// no panel or island moves to the toolbar. A lone switcher card would
+    /// keep an empty sidebar open.
+    fn drawn_layout(&self, core: &GuiCore, ws: &Workspace) -> (SidebarLayout, bool) {
+        let mut layout = core.sidebar_layout(ws);
         let (_, selected) = self.switcher_tabs(core, ws, &layout);
-        self.entries(&layout, !selected.is_empty()).is_empty()
+        let empty = self.entries(&layout, !selected.is_empty()).iter().all(|(_, id)| *id == SWITCHER);
+        if empty && layout.switcher == SwitcherPlace::Stack {
+            layout.switcher = SwitcherPlace::Toolbar;
+        }
+        (layout, empty)
+    }
+
+    /// Where the switcher shows, and the width the sidebar folds to when
+    /// the column has no panel or island: the rail's, or nothing.
+    pub fn column_fold(&self, core: &GuiCore, ws: &Workspace) -> (SwitcherPlace, Option<f32>) {
+        let (layout, empty) = self.drawn_layout(core, ws);
+        let rail = matches!(layout.switcher, SwitcherPlace::Left | SwitcherPlace::Right);
+        (layout.switcher, empty.then_some(if rail { SWITCHER_CARD } else { 0.0 }))
     }
 
     /// Whether `id` is one of the app's own panels, drawn by the app.
@@ -226,7 +236,7 @@ impl PluginHost {
     ) -> SidebarOutcome {
         let ctx = ui.ctx().clone();
         self.builtin = builtin.to_vec();
-        let mut layout = core.sidebar_layout(ws);
+        let (mut layout, _) = self.drawn_layout(core, ws);
         if let Some((id, height)) = &self.resize {
             layout.set_height(id, *height);
         }
@@ -289,7 +299,7 @@ impl PluginHost {
         core: &GuiCore,
         ws: &Workspace,
     ) -> Option<Rect> {
-        let layout = core.sidebar_layout(ws);
+        let (layout, _) = self.drawn_layout(core, ws);
         if layout.switcher != SwitcherPlace::Toolbar {
             return None;
         }
@@ -437,7 +447,7 @@ impl PluginHost {
         if let Some(id) = sidebar_strip::take_choice(&ctx, core) {
             self.open_island(core, &id);
         }
-        self.finish_switcher_drag(&ctx, core, strip, tabs, vertical);
+        self.finish_switcher_drag(&ctx, core, tabs, vertical);
         match ActionMenu::<SwitcherChoice>::take(&ctx, switcher_menu()) {
             Some(SwitcherChoice::Place(place, slot)) => self.edit_layout(core, |l| l.place_switcher(place, slot)),
             Some(SwitcherChoice::Save { global }) => {
@@ -534,12 +544,13 @@ impl PluginHost {
     /// Where the switcher would go if let go at `pointer`.
     fn switcher_target(&self, ctx: &egui::Context, pointer: Pos2) -> Option<(SwitcherPlace, Option<usize>)> {
         let target = column::published(ctx)?;
-        column::switcher_drop(target.rect, &target.placed, target.stack_len, pointer)
+        let zones = column::SwitcherZones::new(target.rect, &target.placed, SWITCHER_CARD);
+        column::switcher_drop(&zones, &target.placed, target.stack_len, pointer)
     }
 
     /// Advances the drag of the switcher itself: the target marked while it
     /// drags, the layout changed on a drop.
-    fn finish_switcher_drag(&mut self, ctx: &egui::Context, core: &GuiCore, strip: Rect, tabs: &[Tab], vertical: bool) {
+    fn finish_switcher_drag(&mut self, ctx: &egui::Context, core: &GuiCore, tabs: &[Tab], vertical: bool) {
         let ghost_of = |painter: &egui::Painter, ghost: Rect, theme: &boo_plugin::Theme| {
             painter.rect_filled(ghost, Radius::CONTROL, theme.raised);
             let cell = if vertical { ghost.width() } else { ghost.height() };
@@ -555,7 +566,7 @@ impl PluginHost {
             Step::Idle => {}
             Step::Dragging { pointer, ghost, .. } => {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-                self.paint_switcher_target(ctx, self.switcher_target(ctx, pointer), strip);
+                self.paint_switcher_target(ctx, self.switcher_target(ctx, pointer));
                 paint_ghost(ctx, "sidebar-switcher", ghost, Radius::CONTROL, |p| ghost_of(p, ghost, &self.theme));
                 ctx.request_repaint();
             }
@@ -571,37 +582,50 @@ impl PluginHost {
         }
     }
 
-    /// Marks every place a dragged switcher can go, faintly: both side
-    /// bands, the end of the stack and the toolbar above the sidebar. The
-    /// one it would land in (`target`) shows strong.
-    fn paint_switcher_target(&self, ctx: &egui::Context, target: Option<(SwitcherPlace, Option<usize>)>, strip: Rect) {
+    /// Marks every place a dragged switcher can go as a faint band: the
+    /// toolbar above the sidebar, both sides, the column's top and bottom.
+    /// The one it would land in (`target`) shows strong, with its name.
+    fn paint_switcher_target(&self, ctx: &egui::Context, target: Option<(SwitcherPlace, Option<usize>)>) {
         let Some(column) = column::published(ctx) else { return };
         let painter = drop_painter(ctx);
         let accent = self.theme.accent;
-        let rect = column.rect;
-        let gap = Metrics::default().gap;
-        let band = |x: f32| Rect::from_x_y_ranges(x..=x + SWITCHER_CARD, rect.y_range()).shrink(Space::XS);
-        let toolbar_y = rect.top() - strip.height().min(Space::LG) / 2.0;
-        let end_y = column::slot_y(&column.placed, column.stack_len, gap).unwrap_or(rect.bottom() - Space::LG);
-        let line = |y: f32, hot: bool| {
-            let stroke = if hot { Stroke::new(2.0, accent) } else { Stroke::new(1.0, accent.gamma_multiply(0.35)) };
-            painter.hline(rect.x_range().shrink(Space::SM), y, stroke);
-        };
-        let side = |r: Rect, hot: bool| {
-            let fill = accent.gamma_multiply(if hot { 0.18 } else { 0.06 });
-            let stroke = Stroke::new(1.0, accent.gamma_multiply(if hot { 0.8 } else { 0.3 }));
+        let zones = column::SwitcherZones::new(column.rect, &column.placed, SWITCHER_CARD);
+        let others: Vec<_> = column.placed.iter().filter(|p| p.id != SWITCHER).collect();
+        let first = others.first().map_or(0, |p| p.index);
+        // Each zone a faint band; the one it would land in strong, named.
+        let zone = |r: Rect, hot: bool, name: &str| {
+            let r = r.shrink(Space::XXS);
+            let fill = accent.gamma_multiply(if hot { 0.22 } else { 0.06 });
+            let stroke = Stroke::new(if hot { 1.5 } else { 1.0 }, accent.gamma_multiply(if hot { 0.9 } else { 0.3 }));
             painter.rect(r, Radius::CONTROL, fill, stroke, egui::StrokeKind::Inside);
-        };
-        side(band(rect.left()), target.is_some_and(|t| t.0 == SwitcherPlace::Left));
-        side(band(rect.right() - SWITCHER_CARD), target.is_some_and(|t| t.0 == SwitcherPlace::Right));
-        line(toolbar_y, target.is_some_and(|t| t.0 == SwitcherPlace::Toolbar));
-        match target {
-            Some((SwitcherPlace::Stack, Some(slot))) => {
-                if let Some(y) = column::slot_y(&column.placed, slot, gap) {
-                    line(y, true);
-                }
+            if hot && r.width() > r.height() {
+                painter.text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    name,
+                    Type::Caption.font(),
+                    self.theme.foreground,
+                );
             }
-            _ => line(end_y.min(rect.bottom() - Space::XS), false),
+        };
+        let (place, slot) = target.unwrap_or((SwitcherPlace::Stack, None));
+        let hot = |p: SwitcherPlace| target.is_some() && place == p;
+        zone(zones.toolbar, hot(SwitcherPlace::Toolbar), "Toolbar");
+        zone(zones.left, hot(SwitcherPlace::Left), "Left");
+        zone(zones.right, hot(SwitcherPlace::Right), "Right");
+        let stacked = |s: usize| hot(SwitcherPlace::Stack) && slot == Some(s);
+        if let Some(top) = zones.top {
+            zone(top, stacked(first), "Top");
+        }
+        if let Some(bottom) = zones.bottom {
+            zone(bottom, stacked(column.stack_len), "Bottom");
+        }
+        // Between two islands: a line in the gap.
+        if let Some(s) = slot.filter(|s| hot(SwitcherPlace::Stack) && *s != first && *s != column.stack_len) {
+            if let Some(y) = column::slot_y(&column.placed, s, Metrics::default().gap) {
+                let x = zones.left.right()..=zones.right.left();
+                painter.hline(egui::Rangef::from(x).shrink(Space::SM), y, Stroke::new(2.0, accent));
+            }
         }
     }
 

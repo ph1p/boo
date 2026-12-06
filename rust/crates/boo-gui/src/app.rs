@@ -1094,15 +1094,17 @@ impl BooApp {
         }
     }
 
-    /// Whether the sidebar has nothing to show: no workspace section and
-    /// an empty plugin column. A drag that can land in the column opens it
-    /// again once the pointer comes within its width of its edge.
-    fn sidebar_empty(&self, ctx: &egui::Context, window: egui::Rect) -> bool {
-        if self.model.workspaces_slot == boo_core::settings::WorkspacesSlot::Sidebar
-            || !self.plugins.column_empty(&self.core, &self.model.ws)
-        {
-            return false;
+    /// The width the sidebar folds to with nothing to show (no workspace
+    /// section, no panel, no island), and where the switcher shows. A drag
+    /// that can land in the column opens it again once the pointer comes
+    /// within its width of its edge.
+    fn sidebar_fold(&mut self, ctx: &egui::Context, window: egui::Rect) -> Option<f32> {
+        let (switcher, fold) = self.plugins.column_fold(&self.core, &self.model.ws);
+        self.model.switcher = switcher;
+        if self.model.workspaces_slot == boo_core::settings::WorkspacesSlot::Sidebar {
+            return None;
         }
+        let fold = fold?;
         let reach = self.model.sidebar_width + boo_plugin::style::Space::XL;
         let near = ctx.pointer_latest_pos().is_some_and(|p| {
             if self.model.sidebar_left {
@@ -1111,7 +1113,7 @@ impl BooApp {
                 p.x > window.right() - reach
             }
         });
-        !(near && crate::plugin_host::column_drag(ctx))
+        (!(near && crate::plugin_host::column_drag(ctx))).then_some(fold)
     }
 
     /// Draws the bars and side panels, then the panes, then the overlays.
@@ -1125,7 +1127,7 @@ impl BooApp {
 
         // Bars and side panels where the island layout puts them; the panes
         // get what is left. Island cards paint first, the parts over them.
-        self.model.sidebar_empty = self.sidebar_empty(&ctx, full);
+        self.model.sidebar_fold = self.sidebar_fold(&ctx, full);
         let prepared = {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
             self.chrome.prepare(&ctx, &cx)

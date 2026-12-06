@@ -61,9 +61,12 @@ pub struct Model {
     /// The sidebar's island card this frame: the sidebar paints it per
     /// island of its column. `None` draws them bare.
     pub sidebar_card: Option<super::islands::Card>,
-    /// The sidebar has nothing to show this frame (no workspaces, no
-    /// panel, no island): it takes no room.
-    pub sidebar_empty: bool,
+    /// The sidebar has no workspaces, panel or island this frame: it
+    /// shrinks to this width (0, or the switcher's rail).
+    pub sidebar_fold: Option<f32>,
+    /// Where the plugin switcher shows this frame: the layout's place,
+    /// except that a column with nothing else in it hands it to the toolbar.
+    pub switcher: boo_core::sidebar_layout::SwitcherPlace,
 }
 
 impl Model {
@@ -74,7 +77,8 @@ impl Model {
             workspaces: Vec::new(),
             active: None,
             sidebar_visible: true,
-            sidebar_empty: false,
+            sidebar_fold: None,
+            switcher: boo_core::sidebar_layout::SwitcherPlace::Stack,
             sidebar_width: boo_plugin::style::Size::SIDEBAR_DEFAULT,
             sidebar_left: false,
             workspace_bar: boo_core::settings::WorkspaceBarPosition::Top,
