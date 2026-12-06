@@ -69,7 +69,9 @@ impl PaneLayout for SplitLayout {
         // Laid out without the hole, then moved apart around it.
         let narrow = boo_core::Rect::new(outer.x, outer.y, outer.width - hole.shift, outer.height);
         let rects = pane_rects(tree, narrow, self.gap).into_iter().map(|(id, r)| (id, hole.rect(r))).collect();
-        let dividers = dividers(tree, narrow).iter().map(|d| hole.divider(d)).collect();
+        // The border the hole sits on is the sidebar's left edge: the
+        // sidebar resizes from it, so it is no pane divider to drag.
+        let dividers = dividers(tree, narrow).iter().filter(|d| !hole.on_edge(d)).map(|d| hole.divider(d)).collect();
         (rects, dividers)
     }
 

@@ -8,7 +8,7 @@
 //! pane right of the hole over by the sidebar's width.
 
 use boo_core::settings::SidebarPosition;
-use boo_core::{Rect, SplitDirection, SplitTree};
+use boo_core::{Id, Rect, SplitDirection, SplitTree};
 use boo_plugin::style::Size;
 use eframe::egui;
 
@@ -184,10 +184,12 @@ impl Hole {
     }
 }
 
-/// How a sidebar docked between columns resizes from its right edge: the
-/// edge follows the pointer 1:1 and the left column stays put. The panes
-/// right of the sidebar give up the room: every border at or left of the
-/// sidebar keeps its place, so the split tree is re-ratioed as it goes.
+/// How a sidebar docked between columns resizes from one of its edges: the
+/// dragged edge follows the pointer 1:1 and the other one stays put.
+/// From the right edge the panes right of the sidebar give up the room and
+/// every border at or left of it keeps its place; from the left edge the
+/// panes left of it give it up and every border right of it keeps its place
+/// on screen. The split tree is re-ratioed as it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EdgeDrag {
     /// The split tree when the drag began.
@@ -200,9 +202,11 @@ pub struct EdgeDrag {
     /// The sidebar's width when the drag began.
     from: f32,
     min_pane: f64,
-    /// Widest the sidebar may get before a pane right of it drops under
-    /// the minimum.
+    /// Widest the sidebar may get before a pane on the dragged side drops
+    /// under the minimum.
     pub cap: f32,
+    /// Dragged by its left edge (else its right edge).
+    left: bool,
 }
 
 impl EdgeDrag {
@@ -215,10 +219,16 @@ impl EdgeDrag {
         frames: &[egui::Rect],
         gap: f32,
         min_pane: f32,
+        left: bool,
     ) -> Option<EdgeDrag> {
         let first = frames.first()?;
         let all = frames.iter().fold(*first, |all, r| all.union(*r));
-        frames.iter().find(|r| r.left() >= sidebar.right())?;
+        // The side the edge moves into gives the room.
+        if left {
+            frames.iter().find(|r| r.right() <= sidebar.left())?;
+        } else {
+            frames.iter().find(|r| r.left() >= sidebar.right())?;
+        }
         let narrow = Rect::new(
             all.left() as f64,
             all.top() as f64,
@@ -235,21 +245,65 @@ impl EdgeDrag {
             from: sidebar.width(),
             min_pane: min_pane as f64,
             cap: sidebar.width(),
+            left,
         };
-        drag.cap = drag.widest(gap as f64);
+        drag.cap = if left { drag.widest_left(gap as f64) } else { drag.widest(gap as f64) };
         Some(drag)
     }
 
-    /// The width that puts the right edge where the pointer is: the width
-    /// at the press plus the pointer's move `delta`. Never wider than the cap.
+    /// The width that puts the dragged edge where the pointer is: the
+    /// width at the press changed by the pointer's move `delta`. Never wider
+    /// than the cap.
     pub fn width(&self, delta: f32) -> f32 {
+        let delta = if self.left { -delta } else { delta };
         (self.from + delta).min(self.cap)
     }
 
-    /// The split tree for the sidebar `width` wide: the left column where
-    /// it was when the drag began.
+    /// The split tree for the sidebar `width` wide: the undragged side
+    /// where it was when the drag began.
     pub fn tree(&self, width: f32) -> SplitTree {
-        anchor_left(&self.tree, self.narrow, self.narrowed(width), self.hole_x, self.min_pane)
+        let to = self.narrowed(width);
+        if self.left {
+            anchor_right(&self.tree, self.narrow, to, self.hole_x, (width - self.from) as f64, self.min_pane)
+        } else {
+            anchor_left(&self.tree, self.narrow, to, self.hole_x, self.min_pane)
+        }
+    }
+
+    /// The widest the sidebar gets from its left edge: the border under it
+    /// reaches the pointer, every pane left of it at least the minimum wide
+    /// (never under the width it has).
+    fn widest_left(&self, gap: f64) -> f32 {
+        let left: Vec<Id> = pane_rects(&self.tree, self.narrow, gap)
+            .into_iter()
+            .filter(|(_, r)| r.max_x() <= self.hole_x + Hole::EPS)
+            .map(|(id, _)| id)
+            .collect();
+        let fits = |width: f32| {
+            let (narrow, tree) = (self.narrowed(width), self.tree(width));
+            let edge = self.hole_x - (width - self.from) as f64;
+            let reached = dividers(&tree, narrow)
+                .iter()
+                .any(|d| d.direction == SplitDirection::Horizontal && (d.position - edge).abs() < 1e-3);
+            reached
+                && pane_rects(&tree, narrow, gap)
+                    .iter()
+                    .filter(|(id, _)| left.contains(id))
+                    .all(|(_, r)| r.width + gap / 2.0 >= self.min_pane)
+        };
+        let (mut lo, mut hi) = (self.from, self.from + self.narrow.width as f32);
+        if !fits(lo) {
+            return lo;
+        }
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if fits(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
     }
 
     fn narrowed(&self, width: f32) -> Rect {
@@ -306,6 +360,25 @@ pub fn anchor_left(tree: &SplitTree, from: Rect, to: Rect, x: f64, min: f64) -> 
         }
         let Some(now) = dividers(&out, to).into_iter().find(|d| d.path == old.path) else { continue };
         out = with_ratio(&out, &old.path, now.ratio_at(old.position, 0.0, min));
+    }
+    out
+}
+
+/// `tree` re-ratioed for the panes' room going from `from` to `to` (same
+/// left edge, `grow` narrower) as the sidebar on the border at `x` grows by
+/// `grow` to the left: that border moves left by `grow`, borders left of it
+/// stay, and borders right of it move left by `grow` in the tree, so they
+/// keep their place on screen (the hole shifts them back by `grow` more).
+pub fn anchor_right(tree: &SplitTree, from: Rect, to: Rect, x: f64, grow: f64, min: f64) -> SplitTree {
+    const EPS: f64 = 0.5;
+    let mut out = tree.clone();
+    for old in dividers(tree, from) {
+        if old.direction != SplitDirection::Horizontal {
+            continue;
+        }
+        let target = if old.position < x - EPS { old.position } else { old.position - grow };
+        let Some(now) = dividers(&out, to).into_iter().find(|d| d.path == old.path) else { continue };
+        out = with_ratio(&out, &old.path, now.ratio_at(target, 0.0, min));
     }
     out
 }
@@ -451,38 +524,50 @@ mod tests {
     }
 
     #[test]
-    fn dragging_the_left_edge_tracks_the_pointer_one_to_one() {
-        use crate::chrome::panes::PaneLayout;
-        let (a, b) = (Id::new(), Id::new());
-        let tree = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), SplitTree::Leaf(b), 0.5);
-        let (layout, dividers, hole) = docked(&tree);
-        let edge = layout.divider_at(&dividers, egui::pos2(150.0, 50.0)).unwrap().clone();
-        assert!(hole.on_edge(&edge));
-        let outer = Rect::new(0.0, 0.0, 410.0, 100.0);
-        // Left of the old edge, inside the old sidebar, and almost at the right clamp.
-        for pointer in [100.0_f32, 200.0, 215.0] {
-            let moved = layout.resize(&tree, &edge, egui::pos2(pointer, 50.0));
-            let (hole, left) = hole_in(&moved, outer, 10.0, 1, 100.0).unwrap();
-            assert!((hole.x - pointer as f64).abs() < 1e-9, "{pointer}: {hole:?}");
-            // The sidebar keeps its width and rides along.
-            assert!((left - (pointer as f64 + 5.0)).abs() < 1e-9);
-            assert_eq!(hole.shift, 110.0);
-        }
-    }
-
-    #[test]
-    fn the_left_edge_stops_before_a_column_collapses() {
+    fn the_sidebars_left_edge_is_no_pane_divider() {
         use crate::chrome::panes::PaneLayout;
         let (a, b) = (Id::new(), Id::new());
         let tree = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), SplitTree::Leaf(b), 0.5);
         let (layout, dividers, _) = docked(&tree);
-        let edge = layout.divider_at(&dividers, egui::pos2(150.0, 50.0)).unwrap().clone();
+        // The sidebar's own handle resizes it from there.
+        assert!(layout.divider_at(&dividers, egui::pos2(150.0, 50.0)).is_none());
+    }
+
+    #[test]
+    fn the_left_edge_follows_the_pointer_and_the_right_column_stays() {
+        use crate::chrome::panes::{PaneLayout, SplitLayout};
+        let (a, b) = (Id::new(), Id::new());
+        let tree = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), SplitTree::Leaf(b), 0.5);
+        // Left column 0..145, sidebar 155..255, right pane 265..410.
+        let panes = [
+            ERect::from_min_max(pos2(0.0, 0.0), pos2(145.0, 100.0)),
+            ERect::from_min_max(pos2(265.0, 0.0), pos2(410.0, 100.0)),
+        ];
+        let side = ERect::from_min_max(pos2(155.0, 0.0), pos2(255.0, 100.0));
+        let drag = EdgeDrag::new(&tree, side, &panes, 10.0, 80.0, true).unwrap();
+        // Left grows it, right shrinks it.
+        assert_eq!(drag.width(-10.0), 110.0);
+        assert_eq!(drag.width(10.0), 90.0);
         let outer = Rect::new(0.0, 0.0, 410.0, 100.0);
-        for (pointer, want) in [(-50.0_f32, 80.0), (5000.0, 220.0)] {
-            let moved = layout.resize(&tree, &edge, egui::pos2(pointer, 50.0));
-            let (hole, _) = hole_in(&moved, outer, 10.0, 1, 100.0).unwrap();
-            assert!((hole.x - want).abs() < 1e-9, "{pointer}: {hole:?}");
+        for width in [60.0_f32, 100.0, 140.0] {
+            let moved = drag.tree(width);
+            let (hole, left) = hole_in(&moved, outer, 10.0, 1, width as f64).unwrap();
+            // The sidebar's right edge is where it was; its left edge moves with the width.
+            assert!((left + width as f64 - 255.0).abs() < 1e-6, "{width}: {hole:?}");
+            let layout = SplitLayout { hole: Some(hole), gap: 10.0, ..SplitLayout::default() };
+            let (rects, _) = layout.layout(&moved, outer);
+            let right = rects.iter().find(|(id, _)| *id == b).unwrap().1;
+            assert!((right.x - 265.0).abs() < 1e-6, "{width}: {right:?}");
+            assert!((right.max_x() - 410.0).abs() < 1e-6, "{width}: {right:?}");
+            let first = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+            assert!((first.max_x() - (left - 10.0)).abs() < 1e-6, "{width}: {first:?}");
         }
+        // The left column (150 as the tree sees it) keeps 80: the sidebar
+        // grows by 70 at most.
+        assert!((drag.cap - 170.0).abs() < 0.01, "{}", drag.cap);
+        assert_eq!(drag.width(-5000.0), drag.cap);
+        // No pane left of it: nothing to give room.
+        assert!(EdgeDrag::new(&tree, side, &panes[1..], 10.0, 80.0, true).is_none());
     }
 
     #[test]
@@ -536,7 +621,7 @@ mod tests {
             ERect::from_min_max(pos2(265.0, 0.0), pos2(410.0, 100.0)),
         ];
         let side = ERect::from_min_max(pos2(155.0, 0.0), pos2(255.0, 100.0));
-        let drag = EdgeDrag::new(&tree, side, &panes, 10.0, 80.0).unwrap();
+        let drag = EdgeDrag::new(&tree, side, &panes, 10.0, 80.0, false).unwrap();
         assert_eq!(drag.width(10.0), 110.0);
         assert_eq!(drag.width(-10.0), 90.0);
         let outer = Rect::new(0.0, 0.0, 410.0, 100.0);
@@ -562,11 +647,11 @@ mod tests {
         ];
         let side = ERect::from_min_max(pos2(310.0, 0.0), pos2(360.0, 100.0));
         let narrow = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), SplitTree::Leaf(b), 0.85);
-        let drag = EdgeDrag::new(&narrow, side, &tight, 10.0, 80.0).unwrap();
+        let drag = EdgeDrag::new(&narrow, side, &tight, 10.0, 80.0, false).unwrap();
         assert_eq!(drag.cap, 50.0);
-        assert!(EdgeDrag::new(&tree, side, &[], 10.0, 80.0).is_none());
+        assert!(EdgeDrag::new(&tree, side, &[], 10.0, 80.0, false).is_none());
         // No pane right of it: nothing to give room.
-        assert!(EdgeDrag::new(&tree, side, &panes[..1], 10.0, 80.0).is_none());
+        assert!(EdgeDrag::new(&tree, side, &panes[..1], 10.0, 80.0, false).is_none());
     }
 
     #[test]

@@ -124,6 +124,9 @@ struct Drag {
     /// Docked between columns: how the width follows the pointer, and
     /// the width its split tree was last sent for.
     edge: Option<(dock::EdgeDrag, f32)>,
+    /// The handle on the sidebar's left edge (else its right edge) is
+    /// dragged; both have one when docked between columns.
+    left_edge: bool,
 }
 
 /// The sidebar on the window's left or right edge, as the settings say.
@@ -249,7 +252,7 @@ impl Part for Sidebar {
             if let Some(x) = x {
                 let raw = match &drag.edge {
                     Some((edge, _)) => edge.width(x - drag.press_x),
-                    None => dragged_width(drag.from, drag.press_x, x, cx.model.sidebar_left || self.between),
+                    None => dragged_width(drag.from, drag.press_x, x, !drag.left_edge),
                 };
                 drag.to = drag_width(raw);
             }
@@ -390,9 +393,20 @@ impl Sidebar {
         if self.animating {
             return;
         }
-        let left = cx.model.sidebar_left || self.between;
-        let handle = handle_rect(rect, left, Metrics::default().gap);
-        let response = ui.interact(handle, egui::Id::unique("boo.sidebar.resize"), Sense::click_and_drag());
+        let gap = Metrics::default().gap;
+        // The inner edge always resizes; docked between columns both do,
+        // each in place: the other edge stays where it is.
+        let inner_right = cx.model.sidebar_left || self.between;
+        self.edge_handle(ui, rect, cx, handle_rect(rect, inner_right, gap), !inner_right);
+        if self.between {
+            self.edge_handle(ui, rect, cx, handle_rect(rect, false, gap), true);
+        }
+    }
+
+    /// One resize handle, `handle` on the sidebar's left edge when `left_edge`.
+    fn edge_handle(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, handle: Rect, left_edge: bool) {
+        let id = egui::Id::unique(if left_edge { "boo.sidebar.resize.left" } else { "boo.sidebar.resize" });
+        let response = ui.interact(handle, id, Sense::click_and_drag());
         if response.double_clicked() {
             self.drag = None;
             self.width = Size::SIDEBAR_DEFAULT;
@@ -405,13 +419,15 @@ impl Sidebar {
                     cx.model.panes.iter().filter(|a| !cx.model.ws.is_floating(a.pane)).map(pane_frame).collect();
                 let min_pane = super::panes::SplitLayout::default().min_pane as f32;
                 let tree = cx.model.ws.split_tree();
-                dock::EdgeDrag::new(tree, rect, &frames, Metrics::default().gap, min_pane).map(|edge| (edge, from))
+                dock::EdgeDrag::new(tree, rect, &frames, Metrics::default().gap, min_pane, left_edge)
+                    .map(|edge| (edge, from))
             } else {
                 None
             };
-            self.drag = Some(Drag { from, press_x, to: Width::Open(clamp_width(from)), edge });
+            self.drag = Some(Drag { from, press_x, to: Width::Open(clamp_width(from)), edge, left_edge });
         }
-        if response.hovered() || self.drag.is_some() {
+        let dragged = self.drag.as_ref().is_some_and(|d| d.left_edge == left_edge);
+        if (response.hovered() && self.drag.is_none()) || dragged {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             let line = Rect::from_center_size(handle.center(), egui::vec2(Size::RESIZE_LINE, handle.height()));
             ui.painter().rect_filled(line, Size::RESIZE_LINE / 2.0, cx.tokens.accent);
