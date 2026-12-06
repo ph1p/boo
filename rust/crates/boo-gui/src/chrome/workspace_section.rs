@@ -171,6 +171,40 @@ impl WorkspaceSection {
             Some(Shown::Line(to)) => frame.layout.runs.iter().position(|r| r.start < *to && *to < r.end),
             _ => None,
         };
+        // An open folder and its members sit on one soft island.
+        let mut island: Option<(f32, f32)> = None;
+        let paint_island = |span: (f32, f32)| {
+            let rect = Rect::from_min_max(
+                pos2(frame.view.left(), frame.origin + span.0),
+                pos2(frame.view.right(), frame.origin + span.1),
+            );
+            if rect.intersects(clip) {
+                painter.rect_filled(rect, Radius::CONTROL, frame.cx.tokens.theme.subtle_fill);
+            }
+        };
+        for row in &frame.layout.rows {
+            match &row.kind {
+                RowKind::Folder { collapsed: false, .. } => {
+                    if let Some(span) = island.take() {
+                        paint_island(span);
+                    }
+                    island = Some((row.top, row.top + Size::ROW));
+                }
+                RowKind::Workspace { nested: true, .. } => {
+                    if let Some(span) = island.as_mut() {
+                        span.1 = row.top + Size::ROW;
+                    }
+                }
+                _ => {
+                    if let Some(span) = island.take() {
+                        paint_island(span);
+                    }
+                }
+            }
+        }
+        if let Some(span) = island.take() {
+            paint_island(span);
+        }
         for row in &frame.layout.rows {
             match &row.kind {
                 RowKind::Heading(heading) => {

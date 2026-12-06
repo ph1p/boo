@@ -312,4 +312,45 @@ mod snapshots {
             eprintln!("{} frames, first {}", paths.len(), paths[0].display());
         }
     }
+
+    /// The row with two groups: open trays sit on one island with their
+    /// head; at a narrow width the last tray collapses to its head.
+    #[test]
+    #[ignore]
+    fn snapshot_titlebar_groups() {
+        use boo_core::pane::WorkspaceColor;
+        use boo_core::workspace::WorkspaceGroup;
+        let height = metrics::COMPACT_TOOLBAR_HEIGHT;
+        let names = ["boo", "api", "web", "design-system", "infra", "release", "notes"];
+        let roster: Vec<WorkspaceInfo> = names.iter().map(|n| workspace(n, None, None)).collect();
+        let group = |id: &str, name: &str, members: &[usize]| WorkspaceGroup {
+            id: id.into(),
+            name: name.into(),
+            is_collapsed: false,
+            members: members.iter().map(|&i| roster[i].id.to_string()).collect(),
+            color: WorkspaceColor::None,
+            custom_color_hex: None,
+        };
+        let groups = vec![group("g1", "frontend", &[2, 3]), group("g2", "ops", &[4, 5])];
+        snapshot::core().write_settings(|s| s.set_workspace_groups(&groups));
+        for (case, width) in [("wide", 1100.0), ("narrow", 640.0)] {
+            for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+                let mut model = snapshot::model();
+                model.workspaces_slot = WorkspacesSlot::Titlebar;
+                model.workspaces = roster.clone();
+                model.active = Some(0);
+                let size = vec2(width, height);
+                let name = format!("header-groups-{case}-{suffix}");
+                let shot = Shot { name: &name, theme, size, pointer: None };
+                let mut header = Header::default();
+                let path = shot.render(&model, |ui, cx| {
+                    let rect = Rect::from_min_size(pos2(0.0, 0.0), size);
+                    let (mut occupied, mut actions) = (Vec::new(), Vec::new());
+                    show_row(&mut header.row, ui, rect, cx, &mut occupied, &mut actions);
+                });
+                eprintln!("{}", path.display());
+            }
+        }
+        snapshot::core().write_settings(|s| s.set_workspace_groups(&[]));
+    }
 }

@@ -90,6 +90,8 @@ const KBD_PAD: f32 = 4.0;
 const DROP_HEIGHT: f32 = 20.0;
 /// The overflow popover.
 const POP_WIDTH: f32 = 320.0;
+/// A group's dropdown: narrower, it lists only the group's members.
+const GROUP_POP_WIDTH: f32 = 260.0;
 const POP_LIST_MAX: f32 = 440.0;
 const POP_FOOTER: f32 = 32.0;
 const POP_SECTION: f32 = 23.0;
@@ -159,6 +161,8 @@ struct TrayWidth {
     shut: f32,
     active: bool,
     collapsed: bool,
+    /// The tray the user opened last: it collapses after every other.
+    keep: bool,
 }
 
 /// What [`fit`] measures: everything left of "+".
@@ -210,7 +214,8 @@ fn loose_fit(pills: &[f32], room: f32, more: f32) -> usize {
 }
 
 /// Fits the strip into `room`: gives way recent by recent from the oldest
-/// (never the active one), then collapses trays from the last, then drops
+/// (never the active one), then collapses trays from the last (the one
+/// the user opened last after all others), then drops
 /// collapsed trays without the active workspace, then makes the jump
 /// button compact. Pinned pills always show, so it may still overflow.
 fn fit(widths: &Widths, room: f32) -> Fit {
@@ -244,7 +249,9 @@ fn fit(widths: &Widths, room: f32) -> Fit {
             continue;
         }
         let trays = widths.trays.len();
-        if let Some(i) = (0..trays).rev().find(|&i| !fit.collapsed[i] && !fit.dropped[i]) {
+        let open = |i: &usize| !fit.collapsed[*i] && !fit.dropped[*i];
+        let next = (0..trays).rev().filter(open).find(|&i| !widths.trays[i].keep);
+        if let Some(i) = next.or_else(|| (0..trays).rev().find(open)) {
             fit.collapsed[i] = true;
             continue;
         }
@@ -443,6 +450,12 @@ pub struct Row {
     /// How many loose pills the room held last frame: the recents grow to
     /// it, so "N more" only takes what does not fit.
     fits: usize,
+    /// The group the user opened last: its tray stays open the longest.
+    opened: Option<String>,
+    /// The group whose last head click toggled it: a double-click toggles it
+    /// back before it renames.
+    toggled: Option<String>,
+    group_pop: Option<GroupPop>,
 }
 
 /// What every part of one frame reads.
@@ -468,6 +481,17 @@ struct HeadLook<'a> {
     members: &'a [usize],
     aggregate: Status,
     collapsed: bool,
+    /// Whether it would show open, kept over the other trays: if not, a
+    /// click drops its members down in a popover instead.
+    fits_open: bool,
+}
+
+/// A group's members dropped down from its head, for a tray the strip has
+/// no room to open.
+#[derive(Clone, Debug)]
+struct GroupPop {
+    group: String,
+    opened: f64,
 }
 
 /// `text` laid out in one line of `kind`, cut short at `max`.
@@ -538,9 +562,9 @@ impl Frame<'_> {
         self.glyph(painter, index, pos2(rect.left() + PAD_LEFT + GLYPH / 2.0, mid));
         let is_active = self.active == Some(index);
         let (kind, ink) = if is_active {
-            (Type::BodyStrong, tokens.tab_active_text)
+            (Type::ControlStrong, tokens.tab_active_text)
         } else {
-            (Type::Body, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
+            (Type::Control, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
         };
         let name = &self.names[index];
         let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
@@ -666,7 +690,7 @@ impl Row {
             .iter()
             .enumerate()
             .map(|(i, ws)| {
-                let kind = if active == Some(i) { Type::BodyStrong } else { Type::Body };
+                let kind = if active == Some(i) { Type::ControlStrong } else { Type::Control };
                 line(&painter, &ctx, &ws.name, kind, tokens.text, NAME_MAX)
             })
             .collect();
@@ -691,7 +715,7 @@ impl Row {
         let head_names: Vec<Arc<Galley>> = frame
             .groups
             .iter()
-            .map(|group| line(&frame.painter, &ctx, &group.name, Type::BodyStrong, tokens.text_muted, NAME_MAX))
+            .map(|group| line(&frame.painter, &ctx, &group.name, Type::ControlStrong, tokens.text_muted, NAME_MAX))
             .collect();
         let counts: Vec<Arc<Galley>> = members
             .iter()
@@ -713,7 +737,7 @@ impl Row {
             TRAY_PAD + head_width(g) + pills + TRAY_PAD
         };
         let more_label = |frame: &Frame, n: usize| {
-            frame.painter.layout_no_wrap(format!("{n} more"), Type::Body.font(), tokens.text_muted)
+            frame.painter.layout_no_wrap(format!("{n} more"), Type::Control.font(), tokens.text_muted)
         };
         let more_width =
             |label: &Galley| (MORE_PAD_LEFT + label.size().x + Space::XXS + CHEVRON + MORE_PAD_RIGHT).ceil();
@@ -739,6 +763,7 @@ impl Row {
                     shut: tray_width(&frame, g, true),
                     active: active.is_some_and(|a| members[g].contains(&a)),
                     collapsed: frame.groups[g].is_collapsed,
+                    keep: self.opened.as_deref() == Some(frame.groups[g].id.as_str()),
                 })
                 .collect(),
             hidden: loose.len() - recents.len(),
@@ -748,6 +773,20 @@ impl Row {
         };
         let room = span.end - span.start - HEIGHT - GAP;
         let fitted = fit(&widths, room);
+        // Whether each tray would show open if it were the one kept.
+        let fits_open: Vec<bool> = (0..trays.len())
+            .map(|t| {
+                if !fitted.collapsed[t] {
+                    return true;
+                }
+                let mut w = widths.clone();
+                for (i, tray) in w.trays.iter_mut().enumerate() {
+                    tray.keep = i == t;
+                }
+                w.trays[t].collapsed = false;
+                !fit(&w, room).collapsed[t]
+            })
+            .collect();
         // How many loose pills the room holds beside the rest, most recent
         // first; next frame's recents grow or shrink to it.
         let trays_width: f32 =
@@ -778,11 +817,11 @@ impl Row {
         // Who shows where, and the strip's order for ⌘1-⌘9.
         let shown_recents: Vec<usize> =
             recents.iter().zip(&fitted.recents).filter(|(_, shown)| **shown).map(|(&i, _)| i).collect();
-        let shown_trays: Vec<(usize, bool)> = trays
+        let shown_trays: Vec<(usize, bool, bool)> = trays
             .iter()
             .enumerate()
             .filter(|&(t, _)| !fitted.dropped[t])
-            .map(|(t, &g)| (g, fitted.collapsed[t]))
+            .map(|(t, &g)| (g, fitted.collapsed[t], fits_open[t]))
             .collect();
         let mut hidden: Vec<usize> = loose.iter().copied().filter(|i| !shown_recents.contains(i)).collect();
         for (t, &g) in trays.iter().enumerate() {
@@ -795,7 +834,7 @@ impl Row {
             match top {
                 top_level::TopItem::Workspace(i) if shown_recents.contains(i) => strip.push(*i),
                 top_level::TopItem::Group { members: run, .. }
-                    if shown_trays.iter().any(|&(g, _)| frame.group_of[run.start] == Some(g)) =>
+                    if shown_trays.iter().any(|&(g, ..)| frame.group_of[run.start] == Some(g)) =>
                 {
                     strip.extend(run.clone());
                 }
@@ -883,10 +922,17 @@ impl Row {
                     let Some(g) = frame.group_of[run_members.start] else { continue };
                     let run = self.runs.len();
                     self.runs.push((g, run_members.clone()));
-                    let Some(&(_, collapsed)) = shown_trays.iter().find(|(t, _)| *t == g) else { continue };
+                    let Some(&(_, collapsed, fits_open)) = shown_trays.iter().find(|(t, ..)| *t == g) else { continue };
                     let width = tray_width(&frame, g, collapsed);
                     let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
+                    // The tray holds its head and members in one island.
                     frame.painter.rect_filled(tray, Radius::ISLAND, tokens.theme.subtle_fill);
+                    frame.painter.rect_stroke(
+                        tray,
+                        Radius::ISLAND,
+                        Stroke::new(1.0, tokens.border),
+                        StrokeKind::Inside,
+                    );
                     occupied.push(tray);
                     let head = Rect::from_min_size(pos2(x + TRAY_PAD, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook {
@@ -895,6 +941,7 @@ impl Row {
                         members: &members[g],
                         aggregate: aggregate[g],
                         collapsed,
+                        fits_open,
                     };
                     self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);
                     let mut px = head.right();
@@ -957,6 +1004,7 @@ impl Row {
             }
             None => self.popover = None,
         }
+        self.group_popover(&frame, &members, now, actions);
         if let Some(drag) = drag {
             self.drop(&frame, drag, actions);
         }
@@ -1001,8 +1049,8 @@ impl Row {
         if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
             // The name turns into a field in place; the pill keeps its room.
             painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
-            let field = draw.shrink2(vec2(Space::XXS, (HEIGHT - Type::Body.size()) / 2.0 - 2.0));
-            inline_rename::show(&mut self.renaming, ui, field, Type::Body, actions);
+            let field = draw.shrink2(vec2(Space::XXS, (HEIGHT - Type::Control.size()) / 2.0 - 2.0));
+            inline_rename::show(&mut self.renaming, ui, field, Type::Control, actions);
         } else if dragged {
             // The origin keeps a hollow slot while the ghost follows.
             let hollow = tokens.text_faint.gamma_multiply(0.5);
@@ -1067,8 +1115,8 @@ impl Row {
         let target = Target::Group(group.id.clone());
         if self.renaming.as_ref().is_some_and(|r| r.is(&target)) {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
-            let field = rect.shrink2(vec2(Space::XXS, (HEIGHT - Type::BodyStrong.size()) / 2.0 - 2.0));
-            inline_rename::show(&mut self.renaming, ui, field, Type::BodyStrong, actions);
+            let field = rect.shrink2(vec2(Space::XXS, (HEIGHT - Type::ControlStrong.size()) / 2.0 - 2.0));
+            inline_rename::show(&mut self.renaming, ui, field, Type::ControlStrong, actions);
             self.heads.push((g, rect));
             occupied.push(rect);
             return;
@@ -1083,15 +1131,18 @@ impl Row {
         }
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
         let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, CHEVRON_TURN));
-        if hover > 0.0 {
+        let popped = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
+        if popped {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
+        } else if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
         let mid = rect.center().y;
-        let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
+        let ink = if popped { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
         let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
         agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
         let mut left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
-        painter.galley(pos2(left, cap_top(look.name, Type::BodyStrong.size(), mid)), look.name.clone(), ink);
+        painter.galley(pos2(left, cap_top(look.name, Type::ControlStrong.size(), mid)), look.name.clone(), ink);
         left += look.name.size().x + GLYPH_GAP;
         let badge = Rect::from_min_size(
             pos2(left, mid - COUNT_HEIGHT / 2.0),
@@ -1109,13 +1160,38 @@ impl Row {
         if super::drag::any_active(ctx) {
             // A drag elsewhere owns the release.
         } else {
+            let toggle = || ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone()));
             match inline_rename::head_click(&response) {
                 HeadClick::Rename => {
                     self.renaming = Some(Rename::group(&group.id, &group.name));
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                    self.group_pop = None;
+                    // Undo what the first click toggled, if it toggled.
+                    if self.toggled.take().as_deref() == Some(group.id.as_str()) {
+                        actions.push(toggle());
+                    }
                 }
                 HeadClick::Toggle => {
-                    actions.push(ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone())));
+                    self.toggled = None;
+                    if !look.collapsed {
+                        actions.push(toggle());
+                        self.toggled = Some(group.id.clone());
+                        if self.opened.as_deref() == Some(group.id.as_str()) {
+                            self.opened = None;
+                        }
+                    } else if look.fits_open {
+                        // Kept open from now on, over the other trays.
+                        if group.is_collapsed {
+                            actions.push(toggle());
+                            self.toggled = Some(group.id.clone());
+                        }
+                        self.opened = Some(group.id.clone());
+                        self.group_pop = None;
+                    } else {
+                        // No room to open it: drop its members down.
+                        let open = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
+                        self.group_pop =
+                            (!open).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
+                    }
                 }
                 HeadClick::None => {}
             }
@@ -1162,7 +1238,7 @@ impl Row {
         let mid = rect.center().y;
         let ink = if open { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
         let left = rect.left() + MORE_PAD_LEFT;
-        painter.galley(pos2(left, cap_top(&label, Type::Body.size(), mid)), label.clone(), ink);
+        painter.galley(pos2(left, cap_top(&label, Type::Control.size(), mid)), label.clone(), ink);
         let chevron = pos2(left + label.size().x + Space::XXS + CHEVRON / 2.0, mid);
         paint_icon(painter, chevron, Icon::ChevronDown, IconSize::INLINE, ink);
         let urgent = Status::most_urgent(hidden.iter().map(|&i| frame.statuses[i]).filter(|s| s.badges()));
@@ -1327,7 +1403,7 @@ impl Row {
                 let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
                 let ghost = follow(ctx, head);
                 let group = &frame.groups[g];
-                let name = line(&frame.painter, ctx, &group.name, Type::BodyStrong, tokens.text, NAME_MAX);
+                let name = line(&frame.painter, ctx, &group.name, Type::ControlStrong, tokens.text, NAME_MAX);
                 super::drag::paint_ghost(ctx, "workspace_group", ghost, Radius::CONTROL, |painter| {
                     painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
                     let mid = ghost.center().y;
@@ -1335,9 +1411,71 @@ impl Row {
                     let ink = group_tint(group).unwrap_or(tokens.text_muted);
                     agent_status::paint_chevron(painter, chevron, CHEVRON, 1.0, ink);
                     let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
-                    painter.galley(pos2(left, cap_top(&name, Type::BodyStrong.size(), mid)), name, tokens.text);
+                    painter.galley(pos2(left, cap_top(&name, Type::ControlStrong.size(), mid)), name, tokens.text);
                 });
             }
+        }
+    }
+
+    /// The members of a tray with no room to open, dropped down from its
+    /// head while open. A click on one switches to it; Esc, a click outside
+    /// or a second click on the head closes.
+    fn group_popover(&mut self, frame: &Frame, members: &[Vec<usize>], now: f64, actions: &mut Vec<ChromeAction>) {
+        let Some(pop) = self.group_pop.take() else { return };
+        let Some(g) = frame.groups.iter().position(|group| group.id == pop.group) else { return };
+        let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            return;
+        }
+        let section = Section { title: frame.groups[g].name.clone(), rows: members[g].clone() };
+        let t = if Motion::reduced(ctx) { 1.0 } else { ease_out((now - pop.opened) as f32 / POP_IN) };
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        let top = head.bottom() + Space::SM - POP_DROP * (1.0 - t);
+        let mut chosen = None;
+        let area = egui::Area::new(egui::Id::unique("boo.header.workspace_group_pop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(head.left() - Space::SM, top))
+            .constrain(true)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(t);
+                egui::Frame::new()
+                    .fill(tokens.floating)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(Radius::corners(Radius::ISLAND))
+                    .shadow(ctx.global_style().visuals.popup_shadow)
+                    .show(ui, |ui| {
+                        let width = GROUP_POP_WIDTH - 2.0;
+                        ui.set_width(width);
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        section_title(ui, &section, width, tokens);
+                        egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            for &index in &section.rows {
+                                let selected = frame.active == Some(index);
+                                if Self::overflow_row(ui, frame, width, index, selected) {
+                                    chosen = Some(index);
+                                }
+                            }
+                            ui.add_space(Space::SM);
+                        });
+                    });
+            });
+        if let Some(index) = chosen {
+            if frame.active != Some(index) {
+                actions.push(ChromeAction::Switch(index));
+            }
+            return;
+        }
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !head.contains(p))
+        });
+        if !outside {
+            self.group_pop = Some(pop);
         }
     }
 
@@ -1415,7 +1553,7 @@ impl Row {
                                     rect.center(),
                                     egui::Align2::CENTER_CENTER,
                                     "No workspace matches.",
-                                    Type::Body.font(),
+                                    Type::Control.font(),
                                     tokens.text_faint,
                                 );
                                 return;
@@ -1495,7 +1633,7 @@ impl Row {
             0.0
         };
         let room = rect.right() - Space::MD - trailing - Space::MD - left;
-        let kind = if frame.active == Some(index) { Type::BodyStrong } else { Type::Body };
+        let kind = if frame.active == Some(index) { Type::ControlStrong } else { Type::Control };
         let name = line(painter, ctx, &ws.name, kind, tokens.text, room.min(NAME_MAX));
         let name_w = name.size().x;
         painter.galley(pos2(left, cap_top(&name, kind.size(), mid)), name, tokens.text);
@@ -1529,7 +1667,7 @@ fn filter_field(ui: &mut egui::Ui, pop: &mut Popover, width: f32, tokens: &Token
     let edit = egui::TextEdit::singleline(&mut pop.query)
         .frame(egui::Frame::NONE)
         .hint_text(Type::Body.rich("Filter workspaces").color(tokens.text_faint))
-        .font(Type::Body.font())
+        .font(Type::Control.font())
         .text_color(tokens.text)
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(text.width());
@@ -1648,7 +1786,7 @@ mod tests {
             fixed: 0.0,
             recents: vec![100.0; recents],
             active_recent: Some(0),
-            trays: vec![TrayWidth { open: 200.0, shut: 80.0, active: false, collapsed: false }; trays],
+            trays: vec![TrayWidth { open: 200.0, shut: 80.0, active: false, collapsed: false, keep: false }; trays],
             hidden: 0,
             more: 60.0,
             jump: 50.0,
@@ -1674,6 +1812,15 @@ mod tests {
         let most = fit(&w, 10.0);
         assert_eq!(most.recents, vec![false, false, false, true]);
         assert!(most.compact);
+    }
+
+    #[test]
+    fn the_tray_opened_last_collapses_after_the_others() {
+        let mut w = widths(1, 2);
+        w.trays[1].keep = true;
+        // Room for one open tray: the kept one stays, though it is last.
+        assert_eq!(fit(&w, 450.0).collapsed, vec![true, false]);
+        assert_eq!(fit(&w, 340.0).collapsed, vec![true, true]);
     }
 
     #[test]

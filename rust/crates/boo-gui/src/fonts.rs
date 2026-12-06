@@ -546,6 +546,8 @@ fn forget_app_font() {
 
 /// Makes the user font `name` the first of egui's proportional family, so
 /// all interface text uses it (glyphs it lacks fall through to the UI font).
+/// The weight families follow: a strong label in the app font uses its bold
+/// face (or its regular one), never the UI font beside regular app text.
 /// An empty name, or one with no installed font, restores the default. Idempotent: call
 /// each frame; once settled on `name` it neither allocates nor touches the
 /// fonts, and while the font is still loading it keeps asking.
@@ -554,30 +556,59 @@ pub fn apply_app_font(ctx: &egui::Context, name: &str) {
     if settled_app_font().lock().is_ok_and(|settled| settled.as_deref() == Some(name)) {
         return;
     }
-    let wanted =
-        if name.is_empty() { None } else { ensure_family(ctx, name).map(|_| format!("{APP_FONT_PREFIX}{name}")) };
+    let wanted = if name.is_empty() { None } else { ensure_family(ctx, name).map(|_| name) };
     // A lookup in flight keeps what is shown; only an empty name resets.
     if wanted.is_none() && !name.is_empty() {
         return;
     }
-    let current =
-        ctx.fonts(|f| f.definitions().families.get(&FontFamily::Proportional).and_then(|chain| chain.first().cloned()));
-    let current = current.filter(|first| first.starts_with(APP_FONT_PREFIX));
-    if current != wanted {
-        let mut defs = ctx.fonts(|f| f.definitions().clone());
-        let chain = defs.families.entry(FontFamily::Proportional).or_default();
-        if current.is_some() {
-            chain.remove(0);
-        }
-        if let Some(face) = wanted {
-            chain.insert(0, face);
-        }
+    let mut defs = ctx.fonts(|f| f.definitions().clone());
+    if place_app_font(&mut defs, wanted) {
         ctx.set_fonts(defs);
         ctx.request_repaint();
     }
     if let Ok(mut settled) = settled_app_font().lock() {
         *settled = Some(name.to_owned());
     }
+}
+
+/// The prefix of the bold face [`register_named`] adds for a user family.
+const APP_BOLD_PREFIX: &str = "boo-user-bold:";
+
+/// Puts the app font `name` (registered by [`register_named`]) first in the
+/// proportional family and in every weight family, or takes it out for
+/// `None`. Returns whether a chain changed.
+fn place_app_font(defs: &mut FontDefinitions, name: Option<&str>) -> bool {
+    let regular = name.map(|name| format!("{APP_FONT_PREFIX}{name}"));
+    let bold = name.map(|name| format!("{APP_BOLD_PREFIX}{name}")).filter(|face| defs.font_data.contains_key(face));
+    let is_app = |face: &String| face.starts_with(APP_FONT_PREFIX) || face.starts_with(APP_BOLD_PREFIX);
+    let mut changed = false;
+    let mut place = |family: FontFamily, face: Option<&String>| {
+        let Some(chain) = defs.families.get_mut(&family) else { return };
+        let settled = match face {
+            Some(face) => chain.first() == Some(face) && !chain.get(1).is_some_and(is_app),
+            None => !chain.first().is_some_and(is_app),
+        };
+        if settled {
+            return;
+        }
+        while chain.first().is_some_and(is_app) {
+            chain.remove(0);
+        }
+        if let Some(face) = face {
+            chain.insert(0, face.clone());
+        }
+        changed = true;
+    };
+    place(FontFamily::Proportional, regular.as_ref());
+    for weight in boo_plugin::style::Weight::ALL {
+        let face = match weight {
+            boo_plugin::style::Weight::Regular => continue,
+            boo_plugin::style::Weight::Medium => regular.as_ref(),
+            _ => bold.as_ref().or(regular.as_ref()),
+        };
+        place(weight.family(), face);
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -641,6 +672,25 @@ mod tests {
         // Again: replaced, not duplicated.
         register_named(&mut defs, "Fira Code", &face());
         assert_eq!(defs.families[&FontFamily::Name("Fira Code".into())].len(), mono.len() + 1);
+    }
+
+    #[test]
+    fn the_app_font_leads_every_weight_and_leaves_cleanly() {
+        use boo_plugin::style::Weight;
+        let mut defs = FontDefinitions::default();
+        boo_plugin::style::install_fonts(&mut defs);
+        register_named(&mut defs, "X", &FontFace { regular: (vec![1], 0), bold: Some((vec![2], 0)) });
+        assert!(place_app_font(&mut defs, Some("X")));
+        assert_eq!(defs.families[&FontFamily::Proportional][0], "boo-user:X");
+        assert_eq!(defs.families[&Weight::Medium.family()][0], "boo-user:X");
+        assert_eq!(defs.families[&Weight::Semibold.family()][0], "boo-user-bold:X");
+        assert_eq!(defs.families[&Weight::Bold.family()][0], "boo-user-bold:X");
+        assert!(!place_app_font(&mut defs, Some("X")), "a second pass changes nothing");
+        assert!(place_app_font(&mut defs, None));
+        for family in [FontFamily::Proportional, Weight::Medium.family(), Weight::Semibold.family()] {
+            assert!(!defs.families[&family].iter().any(|n| n.starts_with("boo-user")), "{family:?}");
+        }
+        assert!(!place_app_font(&mut defs, None));
     }
 
     #[test]
