@@ -466,7 +466,7 @@ impl Sidebar {
         actions: &mut Vec<ChromeAction>,
     ) -> Grip {
         let ctx = ui.ctx().clone();
-        let strip = Rect::from_min_size(rect.min, egui::vec2(rect.width(), GRIP));
+        let strip = grip_strip(rect, ctx.content_rect());
         let response = ui.interact(strip, egui::Id::unique("boo.sidebar.grip"), Sense::drag());
         let drag = DragController::<()>::new("sidebar");
         drag.arm(&response, ());
@@ -474,8 +474,12 @@ impl Sidebar {
         if response.hovered() && !active {
             ctx.set_cursor_icon(CursorIcon::Grab);
         }
-        let shown =
-            ctx.animate_bool_with_time(response.id, response.hovered() || active, Motion::secs(&ctx, Motion::HOVER));
+        // Shown while the pointer is near it, over the card or the gap, as
+        // the switcher's grip is.
+        let near = ctx.pointer_hover_pos().is_some_and(|p| {
+            strip.expand(NEAR_GRIP).contains(p) && (strip.contains(p) || ui.rect_contains_pointer(rect))
+        });
+        let shown = ctx.animate_bool_with_time(response.id, near || active, Motion::secs(&ctx, Motion::HOVER));
 
         let column = cx.core.read_settings(|s| s.sidebar_dock_column());
         let current = match usize::try_from(column) {
@@ -524,7 +528,7 @@ impl Sidebar {
                 self.landing(&ctx, rect)
             }
         };
-        Grip { shown, active, offset }
+        Grip { shown, active, offset, strip }
     }
 
     /// The glide from where a drop let go into the slot: the offset this
@@ -549,31 +553,36 @@ struct Grip {
     shown: f32,
     active: bool,
     offset: Option<Vec2>,
+    /// Where it sits: the gap above the card.
+    strip: Rect,
 }
 
 impl Grip {
-    /// The bar slides down out of the card's top edge on hover, above the
-    /// panel header: it takes no room of its own.
+    /// A bare bar fades in, centred in the gap above the card, as the
+    /// switcher's grip does: it takes no room of the card.
     fn paint(&self, ui: &egui::Ui, rect: Rect, cx: &Cx) {
         if self.shown <= 0.0 {
             return;
         }
-        let eased = easing::cubic_out(self.shown);
-        let thick = if self.active { boo_plugin::ui::MOVE_ACTIVE } else { boo_plugin::ui::MOVE_REST };
-        let y = egui::lerp(rect.top() - thick..=rect.top() + GRIP_Y, eased);
         let color = if self.active { cx.tokens.accent } else { cx.tokens.text_muted };
-        let painter = ui.painter().with_clip_rect(rect);
-        let center = pos2(rect.center().x, y);
+        let painter = ui.painter().with_clip_rect(self.strip.union(rect));
+        let center = pos2(rect.center().x, self.strip.center().y);
         boo_plugin::ui::move_grip(&painter, center, GRIP_BAR, false, self.active, color.gamma_multiply(self.shown));
     }
 }
 
-/// The grip strip along the sidebar's top, and its bar.
-const GRIP: f32 = Space::MD;
+/// The grip's bar, and how near the pointer must come to show it.
 const GRIP_BAR: f32 = Size::CONTROL_SM;
-/// Where the grip bar's middle comes to rest below the card's top: halfway
-/// down the room above the first line of content, so it sits centred there.
-const GRIP_Y: f32 = Space::SM + 1.0;
+const NEAR_GRIP: f32 = Size::CONTROL_SM;
+
+/// The grip's strip: the gap above the card, flush against it, so a press
+/// there moves the sidebar and not the window. At the window's top edge,
+/// where no gap is, it takes the card's top instead.
+fn grip_strip(card: Rect, screen: Rect) -> Rect {
+    let top = (card.top() - Space::GAP).max(screen.top());
+    let bottom = if top < card.top() { card.top() } else { card.top() + Space::GAP };
+    Rect::from_min_max(pos2(card.left(), top), pos2(card.right(), bottom))
+}
 
 /// A pane's whole rect: its tab bar and body.
 fn pane_frame(area: &super::panes::PaneArea) -> Rect {

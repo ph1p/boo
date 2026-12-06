@@ -264,7 +264,8 @@ impl PluginHost {
                 }
                 MAIN => match builtin.iter().find(|(id, _, _)| *id == selected) {
                     Some((id, _, _)) => outcome.builtin = Some((id, entry.rect)),
-                    None => outcome.refresh |= self.draw_panel(ui, entry.rect, core, &selected, None),
+                    // At the card's top: the header row's own height centres its title.
+                    None => outcome.refresh |= self.draw_panel(ui, entry.rect, core, &selected, None, 0.0),
                 },
                 id => outcome.refresh |= self.draw_island(ui, entry.rect, core, id),
             }
@@ -402,11 +403,7 @@ impl PluginHost {
             sidebar_strip::context_menu(&ctx, &response, id, name);
             drawn.push((index, r));
             let active = id == selected;
-            if active || response.hovered() {
-                painter.rect_filled(r.shrink(Space::XS), Radius::CONTROL, self.theme.highlight);
-            }
-            let color = if active { self.theme.foreground } else { self.theme.muted };
-            paint_icon(&painter, r.center(), *icon, IconSize::STANDARD, color);
+            paint_icon(&painter, r.center(), *icon, IconSize::STANDARD, self.cell_ink(active, response.hovered()));
             if response.clicked() && sidebar_strip::drag().dragged(&ctx).is_none() {
                 self.selected = Some(id.clone());
             }
@@ -497,12 +494,20 @@ impl PluginHost {
     /// An icon button cell of the switcher.
     fn strip_button(&self, ui: &mut egui::Ui, r: Rect, id: egui::Id, icon: Icon, tip: &str) -> egui::Response {
         let response = ui.interact(r, id, Sense::click()).on_hover_text(Type::Body.rich(tip));
-        if response.hovered() {
-            ui.painter().rect_filled(r.shrink(Space::XS), Radius::CONTROL, self.theme.highlight);
-        }
-        let color = if response.hovered() { self.theme.foreground } else { self.theme.muted };
-        paint_icon(ui.painter(), r.center(), icon, IconSize::STANDARD, color);
+        paint_icon(ui.painter(), r.center(), icon, IconSize::STANDARD, self.cell_ink(false, response.hovered()));
         response
+    }
+
+    /// A switcher cell's icon colour; the cells draw no fill. The selected
+    /// panel is in the accent, the rest dimmed until the pointer is on them.
+    fn cell_ink(&self, active: bool, hovered: bool) -> egui::Color32 {
+        if active {
+            self.theme.accent
+        } else if hovered {
+            self.theme.foreground
+        } else {
+            self.theme.foreground.gamma_multiply(CELL_IDLE)
+        }
     }
 
     /// The switcher's grip in `grip`, beside `strip`, `reveal` of the way
@@ -817,7 +822,7 @@ impl PluginHost {
         }
         let ctx = ui.ctx().clone();
         header_offer_row(&ctx, Some(head.row));
-        let refresh = self.draw_panel(ui, head.body, core, id, tab);
+        let refresh = self.draw_panel(ui, head.body, core, id, tab, super::PANEL_TOP);
         header_offer_row(&ctx, None);
         refresh
     }
@@ -983,6 +988,8 @@ fn grip_bar(painter: &egui::Painter, grip: Rect, strip: Rect, active: bool, colo
 
 /// How near the grip the pointer must come, over the strip, to show it.
 const NEAR_GRIP: f32 = Size::CONTROL_SM;
+/// How much of the ink an idle switcher icon keeps.
+const CELL_IDLE: f32 = 0.5;
 
 /// Where the switcher's grip pops out of `strip`: before it (left, or above
 /// when `vertical`) when `screen` has room there, else after it.

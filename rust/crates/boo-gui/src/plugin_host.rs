@@ -679,7 +679,10 @@ impl PluginHost {
     /// Draws the plugin panel `panel` in `body`: its pinned header, then its
     /// body scrolling under it. The sidebar and panel tabs ("islands") share
     /// it; `salt` keeps two copies of one panel apart (none for the sidebar).
+    /// `top` is the step above the header: none at a card's own top edge,
+    /// [`PANEL_TOP`] under an island head or a tab bar.
     /// True when the panel asked for a refresh.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_panel(
         &mut self,
         ui: &mut egui::Ui,
@@ -687,6 +690,7 @@ impl PluginHost {
         core: &GuiCore,
         panel: &str,
         salt: Option<Id>,
+        top: f32,
     ) -> bool {
         let ctx = ui.ctx().clone();
         let clip = body.intersect(ui.clip_rect());
@@ -718,10 +722,7 @@ impl PluginHost {
             self.run_requests(core, &ctx);
             return std::mem::take(&mut self.requests.refresh);
         }
-        // The header sits a small step below the card edge, so its title does
-        // not crowd the top.
-        let inner =
-            egui::Rect::from_min_max(body.min + vec2(Space::MD, Space::SM), body.max - vec2(Space::MD, Space::SM));
+        let inner = egui::Rect::from_min_max(body.min + vec2(Space::MD, top), body.max - vec2(Space::MD, Space::SM));
         // The pinned top (header, toolbars) stays; the body scrolls under it.
         let mut head = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("panel-head", &panel, salt)));
         head.set_clip_rect(clip);
@@ -1158,6 +1159,10 @@ pub(crate) fn notify(title: &str, body: &str) -> std::io::Result<()> {
     let child = Command::new("notify-send").args([title, body]).spawn();
     child.map(|_| ())
 }
+
+/// The step between a line above a panel (an island head, a tab bar) and its
+/// header, so the header does not crowd it.
+pub const PANEL_TOP: f32 = Space::SM;
 
 #[cfg(test)]
 mod tests {

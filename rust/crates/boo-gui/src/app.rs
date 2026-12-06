@@ -1393,7 +1393,8 @@ impl BooApp {
             let panel_tab =
                 pane.active_tab().and_then(|tab| Some((tab.id, tab.state.content_state.panel()?.to_string())));
             if let Some((tab, panel)) = panel_tab {
-                panel_refresh |= self.plugins.draw_panel(ui, body, &self.core, &panel, Some(tab));
+                panel_refresh |=
+                    self.plugins.draw_panel(ui, body, &self.core, &panel, Some(tab), crate::plugin_host::PANEL_TOP);
             } else if let Some(tab) = viewer {
                 let (id, state) = (tab.id, tab.state.content_state.clone());
                 self.plugins.show_content(ui, inner, id, &state, &self.core);
