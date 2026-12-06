@@ -117,26 +117,20 @@ pub fn to_core(rect: egui::Rect) -> boo_core::Rect {
 
 /// The resize grip on a hovered or dragged divider (Swift's
 /// `ThemedSplitView.drawDivider`): a rounded bar centred in the gap, 6pt in
-/// from both ends; 2pt at 60% of `color` on hover, 3pt solid while dragged.
+/// from both ends: [`boo_plugin::ui::resize_grip`], as every resizable edge.
 pub fn paint_divider_grip(ctx: &egui::Context, divider: &Divider, dragging: bool, color: egui::Color32) {
-    const INSET: f32 = 6.0;
-    let (thickness, color) = if dragging { (3.0, color) } else { (2.0, color.gamma_multiply(0.6)) };
     let span = to_egui(divider.span);
     let at = divider.position as f32;
-    let rect = match divider.direction {
-        SplitDirection::Horizontal => egui::Rect::from_min_max(
-            egui::pos2(at - thickness / 2.0, span.top() + INSET),
-            egui::pos2(at + thickness / 2.0, span.bottom() - INSET),
-        ),
-        SplitDirection::Vertical => egui::Rect::from_min_max(
-            egui::pos2(span.left() + INSET, at - thickness / 2.0),
-            egui::pos2(span.right() - INSET, at + thickness / 2.0),
-        ),
+    let (edge, vertical) = match divider.direction {
+        SplitDirection::Horizontal => {
+            (egui::Rect::from_min_max(egui::pos2(at, span.top()), egui::pos2(at, span.bottom())), true)
+        }
+        SplitDirection::Vertical => {
+            (egui::Rect::from_min_max(egui::pos2(span.left(), at), egui::pos2(span.right(), at)), false)
+        }
     };
-    if rect.is_positive() {
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("boo.divider-grip"));
-        ctx.layer_painter(layer).rect_filled(rect, thickness / 2.0, color);
-    }
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("boo.divider-grip"));
+    boo_plugin::ui::resize_grip(&ctx.layer_painter(layer), edge, vertical, dragging, color);
 }
 
 /// Resize arrows for a split border running in `direction`.

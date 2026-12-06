@@ -429,8 +429,7 @@ impl Sidebar {
         let dragged = self.drag.as_ref().is_some_and(|d| d.left_edge == left_edge);
         if (response.hovered() && self.drag.is_none()) || dragged {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-            let line = Rect::from_center_size(handle.center(), egui::vec2(Size::RESIZE_LINE, handle.height()));
-            ui.painter().rect_filled(line, Size::RESIZE_LINE / 2.0, cx.tokens.accent);
+            boo_plugin::ui::resize_grip(ui.painter(), handle, true, dragged, cx.tokens.accent_emphasis);
         }
     }
     /// The grip along the top: drag it to dock the sidebar elsewhere. The

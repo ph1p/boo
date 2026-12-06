@@ -66,9 +66,12 @@ pub const RECENTS: usize = 4;
 /// The pinned separator.
 const SEPARATOR: f32 = 1.0;
 const SEPARATOR_HEIGHT: f32 = 16.0;
-/// A group's tray: its height, padding and the gap between its pills.
-const TRAY_HEIGHT: f32 = 32.0;
-const TRAY_PAD: f32 = 2.0;
+/// A group's tray: its padding, its height and the gap between its pills.
+/// The pad is the same on every side, so the hover fill of a head or pill
+/// sits concentric in the tray: `Radius::CONTROL + TRAY_PAD` is
+/// `Radius::ISLAND`.
+const TRAY_PAD: f32 = 3.0;
+const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * TRAY_PAD;
 const TRAY_GAP: f32 = 2.0;
 /// A group head's padding, its chevron and its count badge.
 const HEAD_PAD_LEFT: f32 = 4.0;
@@ -925,14 +928,9 @@ impl Row {
                     let Some(&(_, collapsed, fits_open)) = shown_trays.iter().find(|(t, ..)| *t == g) else { continue };
                     let width = tray_width(&frame, g, collapsed);
                     let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
-                    // The tray holds its head and members in one island.
+                    // The tray holds its head and members in one island: a fill
+                    // only, no hairline, so hover fills inside sit on an even inset.
                     frame.painter.rect_filled(tray, Radius::ISLAND, tokens.theme.subtle_fill);
-                    frame.painter.rect_stroke(
-                        tray,
-                        Radius::ISLAND,
-                        Stroke::new(1.0, tokens.border),
-                        StrokeKind::Inside,
-                    );
                     occupied.push(tray);
                     let head = Rect::from_min_size(pos2(x + TRAY_PAD, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook {
@@ -1148,7 +1146,7 @@ impl Row {
             pos2(left, mid - COUNT_HEIGHT / 2.0),
             vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
         );
-        painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
+        painter.rect_filled(badge, COUNT_HEIGHT / 2.0, tokens.hover_strong);
         let at =
             pos2(badge.center().x - look.count.size().x / 2.0, cap_top(look.count, Type::CaptionStrong.size(), mid));
         painter.galley(at, look.count.clone(), tokens.text_muted);

@@ -131,8 +131,9 @@ pub fn visuals(c: &ChromeColors) -> Visuals {
         collapsing_header_frame: false,
         indent_has_left_vline: false,
         // Binning renders each glyph at four fractional offsets, which blurs
-        // stems. Whole-pixel glyph origins stay crisp; hinting stays on, and the
-        // per-theme color transfer function of `base` is kept.
+        // stems. Whole-pixel glyph origins keep the monospace grid crisp; the
+        // UI font turns binning back on (`native::fonts::ui_tweak`). Hinting
+        // stays on, and the per-theme color transfer function of `base` is kept.
         text_options: egui::epaint::TextOptions { subpixel_binning: false, ..base.text_options },
         ..base
     };

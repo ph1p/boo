@@ -156,8 +156,7 @@ impl<'a> SplitStack<'a> {
             }
             if response.hovered() || response.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-                let line = Rect::from_center_size(hit.center(), vec2(rect.width(), Size::RESIZE_LINE));
-                ui.painter().rect_filled(line, Size::RESIZE_LINE / 2.0, accent);
+                super::resize_grip(ui.painter(), hit, false, response.dragged(), accent);
             }
             y += HANDLE_GAP;
         }

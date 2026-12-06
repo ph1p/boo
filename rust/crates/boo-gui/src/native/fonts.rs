@@ -169,6 +169,10 @@ fn ui_tweak(data: &FontData, wght: Option<f32>) -> FontTweak {
     }
     FontTweak {
         hinting_target: HintingTarget::Smooth(SmoothHinting { light: true, ..Default::default() }),
+        // Proportional text needs fractional glyph origins: snapped to whole
+        // pixels its letter spacing goes uneven and looks jagged on a 1x
+        // display. The global setting stays off for the terminal grid.
+        subpixel_binning: Some(true),
         coords,
         ..Default::default()
     }
