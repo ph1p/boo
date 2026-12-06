@@ -12,7 +12,7 @@ use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, P
 
 use super::{ChromeAction, Model, PaneLayout, TermMode};
 use crate::keys::{encode_key, encode_paste, encode_text, Action};
-use crate::layout::{autoscroll_lines, cell_at, CellHit, CellMetrics, Divider};
+use crate::layout::{autoscroll_lines, balanced, cell_at, CellHit, CellMetrics, Divider};
 use crate::mouse::{encode_mouse, Button, ClickCounter, MouseAction, MouseMods, MouseReport};
 use crate::term_view::TabView;
 
@@ -65,6 +65,8 @@ pub struct InputRouter {
     clicks: ClickCounter,
     /// The cell last reported to a program tracking all motion (mode 1003).
     hover: Option<(Id, (usize, usize))>,
+    /// When and which divider was last pressed, for a double click.
+    divider_press: Option<(f64, Vec<bool>)>,
 }
 
 /// What a clipboard event does: Copy and Cut copy the terminal selection (a
@@ -217,6 +219,15 @@ impl InputRouter {
         }
         if button == PointerButton::Primary && !over_floating(model, pos) {
             if let Some(divider) = cx.layout.divider_at(&model.dividers, pos) {
+                // A double click shares the split evenly between its panes.
+                let again = self
+                    .divider_press
+                    .take()
+                    .is_some_and(|(t, path)| path == divider.path && cx.time - t <= crate::mouse::MULTI_CLICK);
+                if again {
+                    return vec![ChromeAction::SetSplitTree(balanced(model.ws.split_tree(), &divider.path))];
+                }
+                self.divider_press = Some((cx.time, divider.path.clone()));
                 self.drag = Some(Drag::Divider(divider.clone()));
                 return Vec::new();
             }

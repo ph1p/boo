@@ -178,6 +178,21 @@ pub fn with_ratio(tree: &SplitTree, path: &[bool], ratio: f64) -> SplitTree {
 
 /// Widths of `count` tabs sharing `available` points: each wants `preferred`,
 /// shrinks evenly down to `min`, and never grows past `preferred`.
+/// `tree` with the split at `path` set to its balanced ratio: every leaf
+/// along its direction gets the same share, as a double click on the divider
+/// asks.
+pub fn balanced(tree: &SplitTree, path: &[bool]) -> SplitTree {
+    let mut node = tree;
+    for &second in path {
+        let SplitTree::Split { first, second: other, .. } = node else { return tree.clone() };
+        node = if second { other } else { first };
+    }
+    match node.balanced_ratio() {
+        Some(ratio) => with_ratio(tree, path, ratio),
+        None => tree.clone(),
+    }
+}
+
 pub fn tab_width(available: f32, count: usize, preferred: f32, min: f32) -> f32 {
     if count == 0 {
         return preferred;
@@ -262,6 +277,21 @@ mod tests {
         assert!(matches!(**second, SplitTree::Split { ratio, .. } if ratio == 0.75));
         assert!(moved.has_same_structure(&tree));
         assert_eq!(with_ratio(&tree, &[false, true], 0.9), tree);
+    }
+
+    #[test]
+    fn balancing_a_split_shares_its_direction_evenly() {
+        let (a, b, c) = (Id::new(), Id::new(), Id::new());
+        let right = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(b), SplitTree::Leaf(c), 0.9);
+        let tree = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), right, 0.8);
+        // Three columns: the outer split gives the left one a third.
+        let SplitTree::Split { ratio, second, .. } = balanced(&tree, &[]) else { panic!() };
+        assert!((ratio - 1.0 / 3.0).abs() < 1e-9);
+        // Only that split changes.
+        assert!(matches!(*second, SplitTree::Split { ratio, .. } if ratio == 0.9));
+        let SplitTree::Split { second, ratio, .. } = balanced(&tree, &[true]) else { panic!() };
+        assert_eq!(ratio, 0.8);
+        assert!(matches!(*second, SplitTree::Split { ratio, .. } if ratio == 0.5));
     }
 
     #[test]
