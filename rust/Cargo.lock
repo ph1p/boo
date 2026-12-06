@@ -324,6 +324,7 @@ dependencies = [
  "boo-term",
  "eframe",
  "egui",
+ "egui-wgpu",
  "egui_kittest",
  "fontdb",
  "global-hotkey",
@@ -338,6 +339,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "wgpu",
  "window-vibrancy",
  "windows-sys 0.101.0",
 ]
