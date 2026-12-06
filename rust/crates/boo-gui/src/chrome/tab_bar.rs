@@ -413,6 +413,8 @@ pub struct WrapLayout {
     pub places: Vec<Option<(usize, f32)>>,
     /// The new-tab button's row and start.
     pub plus: (usize, f32),
+    /// Each item's drawn length: its own, cut to what its row has left.
+    pub widths: Vec<f32>,
     /// Rows the strip takes.
     pub rows: usize,
     /// Items were cut off: the last row ends in the tab menu.
@@ -424,35 +426,48 @@ pub struct WrapLayout {
 /// new-tab button (`button` points) follows the last item. Past `max_rows`
 /// the items that do not fit are cut off, and the last row keeps room for
 /// the new-tab button and the tab menu after it.
+///
+/// No item runs past its row: one longer than a whole row is cut to it (its
+/// title ends in an ellipsis), so it never slides under the pane's buttons.
+/// A first row too short for even a narrow tab stays empty when the rows
+/// below have more room.
 pub fn wrap_layout(widths: &[f32], first: f32, rest: f32, button: f32, max_rows: usize) -> WrapLayout {
     let room = |row: usize| if row == 0 { first } else { rest };
     let max_rows = max_rows.max(1);
     let mut places = Vec::with_capacity(widths.len());
-    let (mut row, mut x) = (0, 0.0);
+    let mut drawn = Vec::with_capacity(widths.len());
+    let skip_first = !widths.is_empty() && first < MIN_WRAPPED_TAB && rest > first && max_rows > 1;
+    let (mut row, mut x) = (usize::from(skip_first), 0.0);
     for &width in widths {
         if x > 0.0 && x + width > room(row) + 0.5 {
             row += 1;
             x = 0.0;
         }
+        let width = width.min(room(row) - x).max(0.0);
         places.push(Some((row, x)));
+        drawn.push(width);
         x += width;
     }
     let plus = if x > 0.0 && x + button > room(row) + 0.5 { (row + 1, 0.0) } else { (row, x) };
     if plus.0 < max_rows {
-        return WrapLayout { places, plus, rows: plus.0 + 1, overflow: false };
+        return WrapLayout { places, plus, widths: drawn, rows: plus.0 + 1, overflow: false };
     }
     let last = max_rows - 1;
     let limit = room(last) - 2.0 * button;
     let mut end = 0.0_f32;
-    for (place, &width) in places.iter_mut().zip(widths) {
+    for (place, &width) in places.iter_mut().zip(&drawn) {
         match *place {
             Some((row, _)) if row < last => {}
             Some((row, x)) if row == last && x + width <= limit + 0.5 => end = x + width,
             _ => *place = None,
         }
     }
-    WrapLayout { places, plus: (last, end), rows: max_rows, overflow: true }
+    WrapLayout { places, plus: (last, end), widths: drawn, rows: max_rows, overflow: true }
 }
+
+/// The narrowest tab worth starting a wrapped strip's first row with: its
+/// icon, a few characters and the close button.
+const MIN_WRAPPED_TAB: f32 = 72.0;
 
 /// The largest share of a pane's height a wrapped strip takes.
 const WRAP_MAX_FRACTION: f32 = 0.4;
@@ -528,14 +543,14 @@ impl HorizontalTabBar {
         pane_buttons(ui, buttons, pane, focused, cx, &mut actions);
 
         let rows = ((bar.height() - self.height) / self.row_pitch()).round().max(0.0) as usize + 1;
-        let (items, widths, layout) = self.wrap_plan(ui, (bar.left(), bar.right()), rows, pane, cx);
+        let (items, _, layout) = self.wrap_plan(ui, (bar.left(), bar.right()), rows, pane, cx);
         let left = bar.left() + STRIP_PAD;
         let row_top = |row: usize| bar.top() + row as f32 * self.row_pitch();
 
         let mut strip = ui.new_child(egui::UiBuilder::new().max_rect(bar));
         strip.set_clip_rect(bar.intersect(ui.clip_rect()));
         let mut slots = Vec::new();
-        for ((item, place), width) in items.iter().zip(&layout.places).zip(&widths) {
+        for ((item, place), width) in items.iter().zip(&layout.places).zip(&layout.widths) {
             let Some((row, x)) = *place else { continue };
             let rect = egui::Rect::from_min_size(pos2(left + x, row_top(row)), vec2(*width, self.height));
             match *item {
@@ -1298,6 +1313,26 @@ mod tests {
         assert_eq!(layout.plus, (1, 200.0));
         assert_eq!(layout.rows, 2);
         assert!(!layout.overflow);
+    }
+
+    #[test]
+    fn a_tab_longer_than_its_row_is_cut_to_it_and_never_runs_under_the_buttons() {
+        let layout = wrap_layout(&[300.0, 50.0], 180.0, 400.0, 30.0, 4);
+        assert_eq!(layout.places, vec![Some((0, 0.0)), Some((1, 0.0))]);
+        assert_eq!(layout.widths, vec![180.0, 50.0]);
+        let layout = wrap_layout(&[100.0, 500.0], 400.0, 400.0, 30.0, 4);
+        assert_eq!(layout.widths, vec![100.0, 400.0]);
+    }
+
+    #[test]
+    fn a_first_row_too_short_for_a_tab_stays_empty() {
+        let layout = wrap_layout(&[120.0], 40.0, 300.0, 30.0, 4);
+        assert_eq!(layout.places, vec![Some((1, 0.0))]);
+        assert_eq!(layout.rows, 2);
+        // One row only: the tab goes to the overflow menu, not under the buttons.
+        let layout = wrap_layout(&[120.0], 40.0, 300.0, 30.0, 1);
+        assert_eq!(layout.places, vec![None]);
+        assert!(layout.overflow);
     }
 
     #[test]
