@@ -409,7 +409,8 @@ impl Sidebar {
     /// The resize handle on the inner edge: hover and drag show the accent
     /// line; a drag starts here and [`Part::prepare`] follows it.
     fn show_handle(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx) {
-        if self.animating {
+        // Folded to its rail, it has no width of its own to resize.
+        if self.animating || cx.model.sidebar_fold.is_some() {
             return;
         }
         let gap = Metrics::default().gap;

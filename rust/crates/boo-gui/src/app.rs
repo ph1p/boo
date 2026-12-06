@@ -1113,7 +1113,30 @@ impl BooApp {
                 p.x > window.right() - reach
             }
         });
-        (!(near && crate::plugin_host::column_drag(ctx))).then_some(fold)
+        let dragging = crate::plugin_host::column_drag(ctx);
+        if dragging && !near && self.model.sidebar_visible {
+            self.paint_sidebar_reach(ctx, window, reach);
+        }
+        (!(near && dragging)).then_some(fold)
+    }
+
+    /// While something that can land in a folded sidebar drags elsewhere:
+    /// where the sidebar opens, a faint zone at its window edge with a bar
+    /// on the edge, so the way back is in sight.
+    fn paint_sidebar_reach(&self, ctx: &egui::Context, window: egui::Rect, reach: f32) {
+        use boo_plugin::style::{Radius, Space};
+        let left = self.model.sidebar_left;
+        let x = if left { window.left()..=window.left() + reach } else { window.right() - reach..=window.right() };
+        let zone = egui::Rect::from_x_y_ranges(x, window.y_range());
+        let accent = self.tokens.accent;
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.sidebar.reach"));
+        let painter = ctx.layer_painter(layer);
+        painter.rect_filled(zone, 0.0, accent.gamma_multiply(0.04));
+        let edge = if left { zone.left() + Space::XS } else { zone.right() - Space::XS };
+        let bar =
+            egui::Rect::from_center_size(egui::pos2(edge, zone.center().y), egui::vec2(Space::XS, zone.height() / 3.0));
+        painter.rect_filled(bar, Radius::CONTROL, accent.gamma_multiply(0.6));
+        ctx.request_repaint();
     }
 
     /// Draws the bars and side panels, then the panes, then the overlays.
