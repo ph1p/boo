@@ -11,6 +11,7 @@ use boo_core::pane::{Pane, Tab, TabState};
 use boo_core::path::expanding_tilde;
 use boo_core::recipe;
 use boo_core::settings::NewTabCwdMode;
+use boo_core::sidebar_layout::WORKSPACES;
 use boo_core::sync::lock;
 use boo_core::workspace::groups::group_for_member;
 use boo_core::workspace::{FloatRect, SidebarWorkspaceState, Workspace};
@@ -490,9 +491,11 @@ impl Control<'_> {
     fn new_tab(&mut self, message: &Message) -> Reply {
         let index = self.window().active_workspace.ok_or_else(|| fail("no active pane"))?;
         let workspace = self.workspace(index);
-        let pane_id = workspace.active_pane_id();
+        // Never into a pane of plugin panels.
+        let pane_id = workspace.tab_pane_id();
         let cwd = message.str("cwd").map_or_else(|| workspace.folder_path.clone(), str::to_string);
         let command = launch_command(message);
+        self.focus(index, pane_id);
         let pane = self.workspace_mut(index).pane_mut(pane_id).ok_or_else(|| fail("no active pane"))?;
         let tab_index = pane.add_tab(&cwd, None);
         let tab = pane.tabs()[tab_index].id;
@@ -522,7 +525,8 @@ impl Control<'_> {
             return Err(fail(format!("invalid host: {host:?}")));
         }
         let index = self.window().active_workspace.ok_or_else(|| fail("no active pane"))?;
-        let pane_id = self.workspace(index).active_pane_id();
+        let pane_id = self.workspace(index).tab_pane_id();
+        self.focus(index, pane_id);
         let local = self.workspace(index).folder_path.clone();
         let pane = self.workspace_mut(index).pane_mut(pane_id).ok_or_else(|| fail("no active pane"))?;
         let tab_index = pane.add_tab(&local, Some(host));
@@ -847,7 +851,13 @@ impl Control<'_> {
     /// one more card.
     fn open_panel(&mut self, message: &Message) -> Reply {
         let wanted = message.str("panel").filter(|p| !p.is_empty()).ok_or_else(|| fail("panel required"))?;
-        let known = resolve_panel(&self.state.panels, wanted).cloned();
+        // The workspace list is no plugin, but lands in a pane as one.
+        let list = (wanted == WORKSPACES).then(|| PanelInfo {
+            id: WORKSPACES.to_string(),
+            name: "Workspaces".to_string(),
+            icon: "square.grid.2x2".to_string(),
+        });
+        let known = list.or_else(|| resolve_panel(&self.state.panels, wanted).cloned());
         if known.is_none() && !self.state.panels.is_empty() {
             let names: Vec<&str> = self.state.panels.iter().map(|panel| panel.name.as_str()).collect();
             return Err(fail(format!("unknown panel {wanted}; panels: {}", names.join(", "))));
@@ -1229,8 +1239,14 @@ impl Control<'_> {
             .ok_or_else(|| fail("workspace cannot move (pinned or out of range)"))?;
         let workspace = self.window_mut().workspaces.remove(index);
         let into = &mut self.state.windows[target];
-        into.workspaces.push(workspace);
-        into.active_workspace = Some(into.workspaces.len() - 1);
+        // A drop slot from the target's strip; never ahead of its pinned ones.
+        let pinned = into.workspaces.iter().take_while(|ws| ws.is_pinned).count();
+        let at = message
+            .int("at")
+            .and_then(|at| usize::try_from(at).ok())
+            .map_or(into.workspaces.len(), |at| at.clamp(pinned, into.workspaces.len()));
+        into.workspaces.insert(at, workspace);
+        into.active_workspace = Some(at);
         self.state.active_window = target;
         let window = &mut self.state.windows[source];
         if window.workspaces.is_empty() {

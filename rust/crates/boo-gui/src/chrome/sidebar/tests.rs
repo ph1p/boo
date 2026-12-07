@@ -56,20 +56,6 @@ fn the_handle_sits_in_the_gap_facing_the_panes() {
 }
 
 #[test]
-fn collapsed_extents() {
-    assert_eq!(Collapsed::Hidden.extent(), 0.0);
-    assert_eq!(Collapsed::Rail.extent(), Size::SIDEBAR_RAIL);
-}
-
-#[test]
-fn hiding_never_turns_the_sidebar_into_a_rail() {
-    use boo_core::settings::WorkspacesSlot;
-    for slot in [WorkspacesSlot::Titlebar, WorkspacesSlot::Sidebar, WorkspacesSlot::Rail, WorkspacesSlot::Top] {
-        assert_eq!(collapsed_for(slot), Collapsed::Hidden, "{slot:?}");
-    }
-}
-
-#[test]
 fn the_width_setting_defaults_to_the_style_default() {
     let settings = AppSettings::new(MemoryStore::new(), None, "/Users/me");
     assert_eq!(settings.sidebar_width() as f32, Size::SIDEBAR_DEFAULT);
@@ -77,7 +63,6 @@ fn the_width_setting_defaults_to_the_style_default() {
 
 #[test]
 fn the_constants_order() {
-    const { assert!(Size::SIDEBAR_RAIL < Size::SIDEBAR_SNAP) };
     const { assert!(Size::SIDEBAR_SNAP < Size::SIDEBAR_MIN) };
     const { assert!(Size::SIDEBAR_MIN <= Size::SIDEBAR_DEFAULT && Size::SIDEBAR_DEFAULT <= Size::SIDEBAR_MAX) };
 }

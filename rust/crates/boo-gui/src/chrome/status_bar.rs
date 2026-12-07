@@ -367,8 +367,9 @@ impl Part for StatusBar {
                 if clickable && (hovered || popover_open) { lift(segment.color, &theme) } else { segment.color };
             let text = shown[index].as_deref().unwrap_or(&segment.text);
             paint_chip(&chip_painter, chip, segment, text, color);
-            if clickable && dragged.is_none() {
-                response = response.on_hover_cursor(CursorIcon::PointingHand);
+            // Every chip drags: the open hand, clickable or not.
+            if dragged.is_none() {
+                response = response.on_hover_cursor(CursorIcon::Grab);
             }
             if !segment.tooltip.is_empty() && !popover_open && dragged.is_none() {
                 response = response.on_hover_text(Type::Body.rich(&segment.tooltip));

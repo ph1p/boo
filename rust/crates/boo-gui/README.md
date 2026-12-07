@@ -10,8 +10,7 @@ chrome. Everything on screen around the terminals is a part in
 | Module | Part | Slot | Feature |
 | --- | --- | --- | --- |
 | `status_bar.rs` | `StatusBar`: the plugins' status items | bottom (or top) | always |
-| `workspace_bar.rs` | `WorkspaceBar`: workspace pills, rename, `+` | header, or a side strip | `workspace-bar` |
-| `header.rs` | `Header`: a bare drag strip under the traffic lights when the workspaces are not in the header | header | always |
+| `header.rs` | `Header`: the workspace row beside the traffic lights, or the window title when the workspaces live in a panel | header | always |
 | `sidebar.rs` | `Sidebar`: plugin panel strip plus built-in `SidebarPanel`s | left or right | always |
 | `find_bar.rs` | `FindBar`: search the focused terminal | overlay | `find-bar` |
 | `dialogs.rs` | `ConfirmClose`, `ConfirmDiscard`, `ConfirmTabMove`, `FolderPickerPart`, `approval` | overlay | always |
@@ -80,7 +79,7 @@ it as plain data, so rearranging the window is a data change:
 {"regions": [
   {"id": "status", "parts": ["status-bar"], "edge": "bottom", "size": {"fixed": 28},
    "outer": "footerBottomGap", "inner": "footerTopGap", "cross": "gap"},
-  {"id": "header", "parts": ["workspace-bar", "header"], "edge": "top", "size": "part",
+  {"id": "header", "parts": ["header"], "edge": "top", "size": {"fixed": 40},
    "outer": "barGap", "inner": "headerBottomGap", "cross": "gap"},
   {"id": "sidebar", "parts": ["sidebar"], "edge": "right", "size": "part",
    "outer": "gap", "inner": "gap",
@@ -106,9 +105,8 @@ it as plain data, so rearranging the window is a data change:
   rect with no egui context, so the geometry is tested on its own.
 
 `Chrome::islands` is `None` by default: the layout then is
-`IslandLayout::standard` for the `sidebarPosition` and
-`workspaceBarPosition` settings (the workspaces in the header, or in a
-46 pt strip on the left or right with a compact 36 pt header). Set it to
+`IslandLayout::standard` for the `sidebarPosition` and `workspacesSlot`
+settings (a 40 pt header). Set it to
 another `IslandLayout` to rearrange the window in code. A bar or side part
 no region names gets a region of its own from its `Slot`.
 
@@ -145,7 +143,6 @@ The default build has everything (`default = ["all-plugins", "all-chrome"]`).
 | `copy-mode` | copy mode (Cmd+Shift+C on macOS, Ctrl+Shift+X elsewhere) |
 | `quick-select` | quick select |
 | `find-bar` | the find bar |
-| `workspace-bar` | the workspace bar |
 | `detached-panes` | move the focused pane into its own window (Primary+Shift+J) and back (Primary+Shift+M) |
 | `quick-terminal` | a borderless always-on-top terminal at the top of the screen (Primary+Shift+K, command `app.quick_terminal`) |
 | `tab-drag` | drag tabs: reorder, move to another pane, drop on an edge to split, Option/Alt over a pane to swap, hover a workspace pill to switch |

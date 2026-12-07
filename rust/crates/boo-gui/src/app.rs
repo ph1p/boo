@@ -79,6 +79,8 @@ pub struct BooApp {
     recordings: crate::recording::Recordings,
     /// Undo Close, focus history, Broadcast Input and Pick Pane.
     nav: crate::chrome::nav::Nav,
+    /// The workspace list when it sits in a pane of panels, not the sidebar.
+    pane_workspaces: crate::chrome::workspace_section::WorkspaceSection,
     /// The main window this pass draws (see `crate::main_windows`).
     window: Option<Id>,
     /// That window is the key window: the menu bar, the palette and the
@@ -169,6 +171,7 @@ impl BooApp {
             context_menus: Default::default(),
             recordings: Default::default(),
             nav: Default::default(),
+            pane_workspaces: Default::default(),
             window: None,
             key: true,
             window_size: None,
@@ -196,7 +199,6 @@ impl BooApp {
         model.sidebar_visible = snapshot.sidebar_visible;
         model.sidebar_width = snapshot.sidebar_width;
         model.sidebar_left = snapshot.sidebar_left;
-        model.workspace_bar = snapshot.workspace_bar;
         model.workspaces_slot = snapshot.workspaces_slot;
         model.default_folder = snapshot.default_folder;
         model.agents = self.core.agent_rows();
@@ -782,7 +784,8 @@ impl BooApp {
                 }
                 let discard = self.discard();
                 let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard };
-                if self.chrome.keyboard(&cx) == Keyboard::Exclusive || self.chrome.modal(&cx) {
+                let renaming = self.pane_workspaces.renaming();
+                if renaming || self.chrome.keyboard(&cx) == Keyboard::Exclusive || self.chrome.modal(&cx) {
                     return;
                 }
                 self.run(ctx, action, Modifiers::NONE);
@@ -790,6 +793,10 @@ impl BooApp {
             MenuCommand::Command(id) => self.apply(ctx, ChromeAction::Command(id.to_string())),
             MenuCommand::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             MenuCommand::Quit => self.quit_asking(ctx),
+            MenuCommand::WorkspacesIn(slot) => {
+                self.core.write_settings(|s| s.set_workspaces_slot(slot));
+                self.refresh();
+            }
             MenuCommand::ReopenClosed(place) => {
                 if self.core.reopen_closed(place) {
                     self.refresh();
@@ -868,6 +875,7 @@ impl BooApp {
                 // A rename field or a dialog takes the keyboard; dialogs take the mouse too.
                 // So does a drag: Escape cancels it instead of reaching a terminal.
                 typing: keyboard == Keyboard::Exclusive
+                    || self.pane_workspaces.renaming()
                     || modal
                     || crate::chrome::drag::any_active(ctx)
                     || boo_plugin::menu::popup::is_open(ctx),
@@ -1044,9 +1052,19 @@ impl BooApp {
             }
             ChromeAction::CloseTab(tab) => self.close(ctx, tab),
             ChromeAction::PinIsland { tab, island, slot } => {
-                self.core.edit_sidebar_layout(|layout| {
-                    layout.insert(&island, Some(slot));
-                });
+                self.plugins.place_island(&self.core, &island, Some(slot));
+                // The workspace list back in the column: its slot follows.
+                if island == boo_core::sidebar_layout::WORKSPACES {
+                    self.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Sidebar));
+                }
+                self.close(ctx, tab);
+                self.refresh();
+            }
+            ChromeAction::TuckPanel { tab, panel, edge } => {
+                if let Some(edge) = edge {
+                    crate::chrome::sidebar_edges::dock(&self.core, edge);
+                }
+                self.plugins.tuck(&self.core, &panel, None);
                 self.close(ctx, tab);
                 self.refresh();
             }
@@ -1094,13 +1112,13 @@ impl BooApp {
                 let frame = to_session(frame, primary_screen_height());
                 self.control("move_workspace_to_new_window", serde_json::json!({ "index": index, "frame": frame }));
             }
-            ChromeAction::MoveWorkspaceToWindow { index, viewport } => {
+            ChromeAction::MoveWorkspaceToWindow { index, viewport, at } => {
                 let ids: Vec<Id> = self.core.windows().windows.iter().map(|window| window.id).collect();
                 let target = crate::main_windows::window_for(viewport, &ids, self.main_windows.root);
                 if let Some(target) = target.filter(|target| Some(*target) != self.window) {
                     self.control(
                         "move_workspace_to_window",
-                        serde_json::json!({ "index": index, "window": target.to_string() }),
+                        serde_json::json!({ "index": index, "window": target.to_string(), "at": at }),
                     );
                 }
             }
@@ -1119,7 +1137,8 @@ impl BooApp {
     fn sidebar_fold(&mut self, ctx: &egui::Context, window: egui::Rect) -> Option<f32> {
         let (switcher, fold) = self.plugins.column_fold(&self.core, &self.model.ws);
         self.model.switcher = switcher;
-        if self.model.workspaces_slot == boo_core::settings::WorkspacesSlot::Sidebar {
+        if self.model.workspaces_slot == boo_core::settings::WorkspacesSlot::Sidebar && !self.model.workspaces_in_pane()
+        {
             return None;
         }
         let fold = fold?;
@@ -1145,7 +1164,9 @@ impl BooApp {
         use boo_plugin::style::{Radius, Space};
         let left = self.model.sidebar_left;
         let x = if left { window.left()..=window.left() + reach } else { window.right() - reach..=window.right() };
-        let zone = egui::Rect::from_x_y_ranges(x, window.y_range());
+        // Under the toolbar, clear of the traffic lights, like the edge bands.
+        let top = crate::chrome::sidebar_edges::published(ctx).map_or(window.top(), |e| e.area.top().max(window.top()));
+        let zone = egui::Rect::from_x_y_ranges(x, top..=window.bottom());
         let accent = self.tokens.accent;
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.sidebar.reach"));
         let painter = ctx.layer_painter(layer);
@@ -1215,12 +1236,22 @@ impl BooApp {
             arranged.slots.iter().map(|&(index, rect)| (self.chrome.parts[index].id(), rect)).collect();
         // The traffic lights center in the top bar that holds them.
         // A workspace bar on a side is a column, not a top bar.
-        let top_bar = self.model.regions.iter().filter(|(id, rect)| {
-            matches!(*id, islands::part::HEADER | islands::part::WORKSPACE_BAR | "title-bar")
-                && rect.width() > rect.height()
-        });
-        if let Some((_, rect)) = top_bar.min_by(|a, b| a.1.top().total_cmp(&b.1.top())) {
-            crate::native::window::set_header(ui.ctx(), ui.ctx().viewport_id(), *rect);
+        let top_bar =
+            self.model.regions.iter().filter(|(id, rect)| {
+                matches!(*id, islands::part::HEADER | "title-bar") && rect.width() > rect.height()
+            });
+        let header = top_bar.min_by(|a, b| a.1.top().total_cmp(&b.1.top())).map(|(_, rect)| *rect);
+        if let Some(rect) = header {
+            crate::native::window::set_header(ui.ctx(), ui.ctx().viewport_id(), rect);
+        }
+        // Where a dragged panel goes back into a shown sidebar: the window
+        // edges under the toolbar, clear of the traffic lights.
+        if self.model.sidebar_visible {
+            let top = header.map_or(full.top(), |rect| rect.bottom());
+            let area = egui::Rect::from_min_max(egui::pos2(full.left(), top), full.max);
+            let column = self.core.read_settings(|s| s.sidebar_dock_column());
+            let side = (column <= 0).then_some(self.model.sidebar_left);
+            crate::chrome::sidebar_edges::publish(&ctx, area, side);
         }
         for (index, rect) in arranged.slots {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
@@ -1253,9 +1284,10 @@ impl BooApp {
         // A zoomed pane fills the window: no dividers to drag.
         let tree = self.model.ws.displayed_tree();
         let (rects, dividers) = self.chrome.layout.layout(&tree, outer);
-        // Where a plugin dragged out of the switcher can open, while one
-        // drags (the drop reads the last frame's).
-        if crate::plugin_host::column_drag(&ctx) {
+        // Where a plugin dragged out of the switcher, or the workspace list
+        // lifted by its grip, can open while it drags (the drop reads the
+        // last frame's).
+        if crate::plugin_host::column_drag(&ctx) || crate::chrome::workspace_dock::lifted(&ctx) {
             let tiled_rects = rects.iter().map(|(id, frame)| (*id, to_egui(*frame))).collect();
             panel_drop::publish(&ctx, tiled_rects, self.model.ws.panel_pane());
         }
@@ -1309,6 +1341,16 @@ impl BooApp {
                 }
                 let mut heads = Vec::new();
                 for ((index, tab, panel), rect) in cards.iter().zip(&rects) {
+                    // The workspace list as a card: same body as in the
+                    // sidebar, its header drags it like any panel.
+                    if panel == boo_core::sidebar_layout::WORKSPACES {
+                        let (head, card) = self.plugins.workspaces_head(ui, *rect, *tab);
+                        let cx =
+                            Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
+                        self.pane_workspaces.show_card(ui, &card, &cx, &mut actions);
+                        heads.push((*index, *tab, head));
+                        continue;
+                    }
                     let (head, refresh) = self.plugins.draw_panel_card(ui, *rect, &self.core, panel, *tab);
                     panel_refresh |= refresh;
                     if head.clicked() {
@@ -1600,7 +1642,10 @@ impl eframe::App for BooApp {
             Some(state) => &state.model.ws,
             None => &self.model.ws,
         };
-        if self.plugins.begin_frame(&self.core, &ctx, key_ws, &style.palette) {
+        // A window of only panels has no terminal to follow: plugins keep
+        // the main window's.
+        let plugin_ws = if key_ws.terminal_pane().is_some() { key_ws } else { &self.model.ws };
+        if self.plugins.begin_frame(&self.core, &ctx, plugin_ws, &style.palette) {
             self.refresh();
         }
         // One notifier for the app: the root pass sees every window.
@@ -1624,6 +1669,20 @@ impl eframe::App for BooApp {
         style.background_alpha = material.terminal_alpha();
         use crate::main_windows::Queued;
         use crate::native::menu::MenuCommand;
+        // A panel put in the sidebar column closes its pane tabs: it shows
+        // in one place.
+        for panel in self.plugins.take_placed() {
+            let tabs: Vec<Id> = (self.model.ws.panes().values().flat_map(|pane| pane.tabs()))
+                .filter(|tab| tab.state.content_state.panel() == Some(panel.as_str()))
+                .map(|tab| tab.id)
+                .collect();
+            for tab in tabs {
+                // Never the window's last tab: that would close the window.
+                if self.window.is_none_or(|window| self.core.window_tab_count(window) > 1) {
+                    self.close(&ctx, tab);
+                }
+            }
+        }
         for action in self.plugins.take_app_actions() {
             if self.key {
                 self.run(&ctx, action, Modifiers::NONE);
@@ -1670,6 +1729,7 @@ impl eframe::App for BooApp {
             Action::ToggleSecureKeyboardEntry,
             self.core.read_settings(|s| s.secure_keyboard_entry()),
         );
+        self.menu.set_workspaces_slot(self.model.workspaces_slot);
         self.plugins.set_actions_enabled(&enabled);
         self.context_menus.deliver(&ctx, self.menu.take_others());
         // Menu choices are scoped to the window that showed the menu.

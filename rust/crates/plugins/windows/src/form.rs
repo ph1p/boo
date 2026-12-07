@@ -21,6 +21,10 @@ pub const RADIUS_CONTROL: f32 = Radius::CONTROL;
 pub const GAP: f32 = Space::GAP;
 /// Inside an island.
 pub const INSET: f32 = Space::CONTENT_INSET;
+
+/// The reset button left of a row's control and its gap. Reserved on
+/// every row, so the label wraps before it and never runs underneath.
+pub const RESET_COLUMN: f32 = Size::CONTROL_SM + Space::SM;
 /// A sidebar row.
 pub const SIDEBAR_ROW: f32 = Size::CONTROL;
 /// The smallest form row.
@@ -309,7 +313,7 @@ impl Group<'_> {
         let ui = &mut *self.ui;
         ui.add_space(ROW_PAD);
         let width = ui.available_width();
-        let label_width = (width - control_width(width) - Space::MD).max(140.0).min(width);
+        let label_width = (width - control_width(width) - RESET_COLUMN - Space::MD).max(140.0).min(width);
         // The label's real first-line height, so text and control share a centre.
         let line = ui.painter().layout_no_wrap(row.label.to_string(), BODY.font(), theme.text).size().y;
         let band = Size::CONTROL.max(line);

@@ -36,6 +36,7 @@ pub struct Select<'a, T> {
     enabled: bool,
     placeholder: String,
     color: Option<Color32>,
+    hairline: bool,
 }
 
 impl<'a, T: PartialEq + Clone + Send + Sync + 'static> Select<'a, T> {
@@ -51,6 +52,7 @@ impl<'a, T: PartialEq + Clone + Send + Sync + 'static> Select<'a, T> {
             enabled: true,
             placeholder: "—".into(),
             color: None,
+            hairline: false,
         }
     }
 
@@ -85,6 +87,13 @@ impl<'a, T: PartialEq + Clone + Send + Sync + 'static> Select<'a, T> {
     /// The label in `color` instead of the theme's text (a warning tone).
     pub fn color(mut self, color: Color32) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// The macOS settings look: a neutral fill, a hairline border and muted
+    /// chevrons with no accent box behind them.
+    pub fn hairline(mut self) -> Self {
+        self.hairline = true;
         self
     }
 
@@ -127,7 +136,8 @@ impl<'a, T: PartialEq + Clone + Send + Sync + 'static> Select<'a, T> {
 
     /// The width for a widest label of `label` points.
     pub fn desired_width(&self, label: f32) -> f32 {
-        self.width.unwrap_or(label + self.size.padding() + Space::SM + BOX + Space::XXS)
+        let chevrons = if self.hairline { CHEVRON + self.size.padding() } else { BOX + Space::XXS };
+        self.width.unwrap_or(label + self.size.padding() + Space::SM + chevrons)
     }
 }
 
@@ -229,7 +239,17 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> Widget for Select<'_, T> {
             );
             let state = ButtonState { hover, press, enabled, selected: false, confirming: false };
             let colors = ButtonColors::resolve(ButtonVariant::Secondary, &theme, state);
-            painter.rect_filled(rect, Radius::CONTROL, colors.fill);
+            if self.hairline {
+                painter.rect_filled(rect, Radius::CONTROL, theme.control_fill);
+                let lift = (hover + press * 0.5).min(1.0);
+                if lift > 0.0 {
+                    painter.rect_filled(rect, Radius::CONTROL, theme.hover_fill.gamma_multiply(lift));
+                }
+                let border = Stroke::new(1.0 / ctx.pixels_per_point(), theme.border);
+                painter.rect_stroke(rect, Radius::CONTROL, border, StrokeKind::Inside);
+            } else {
+                painter.rect_filled(rect, Radius::CONTROL, colors.fill);
+            }
             let pad = self.size.padding();
             let mid = rect.center().y;
             let text_color = match (self.color, self.selected()) {
@@ -238,14 +258,24 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> Widget for Select<'_, T> {
                 (_, None) => theme.text_secondary,
             };
             let galley = painter.layout_no_wrap(self.label().to_string(), font, text_color);
-            let chevrons = chevron_box(rect);
+            let chevrons = if self.hairline {
+                let right = rect.right() - pad;
+                Rect::from_min_max(pos2(right - CHEVRON, rect.top()), pos2(right, rect.bottom()))
+            } else {
+                chevron_box(rect)
+            };
             let text_rect = rect.with_max_x(chevrons.left() - Space::SM);
             painter.with_clip_rect(text_rect).galley(
                 pos2(rect.left() + pad, mid - galley.size().y / 2.0),
                 galley,
                 text_color,
             );
-            paint_chevron_box(&painter, chevrons, &theme, enabled);
+            if self.hairline {
+                let color = if enabled { theme.text_secondary } else { theme.text_tertiary };
+                paint_chevrons(&painter, chevrons.center(), color);
+            } else {
+                paint_chevron_box(&painter, chevrons, &theme, enabled);
+            }
             if response.has_focus() {
                 painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(2.0, theme.focus_ring), StrokeKind::Outside);
             }
@@ -271,9 +301,13 @@ pub fn paint_chevron_box(painter: &egui::Painter, rect: Rect, theme: &Theme, ena
     } else {
         theme.text_tertiary
     };
-    let c = rect.center();
-    paint_icon(painter, pos2(c.x, c.y - CHEVRON * 0.3), Icon::ChevronUp, CHEVRON, chevron);
-    paint_icon(painter, pos2(c.x, c.y + CHEVRON * 0.3), Icon::ChevronDown, CHEVRON, chevron);
+    paint_chevrons(painter, rect.center(), chevron);
+}
+
+/// The stacked up/down chevron pair centred on `c`.
+fn paint_chevrons(painter: &egui::Painter, c: egui::Pos2, color: Color32) {
+    paint_icon(painter, pos2(c.x, c.y - CHEVRON * 0.3), Icon::ChevronUp, CHEVRON, color);
+    paint_icon(painter, pos2(c.x, c.y + CHEVRON * 0.3), Icon::ChevronDown, CHEVRON, color);
 }
 
 #[cfg(test)]

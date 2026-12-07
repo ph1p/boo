@@ -109,7 +109,11 @@ impl ListLayout {
                 push(&mut layout.rows, RowKind::Workspace { index, nested: false }, 1.0);
             }
         }
-        push(&mut layout.rows, RowKind::Heading(Heading::Workspaces), 1.0);
+        // The panel's own header names the list: a heading of its own only
+        // parts the rest from the pinned.
+        if pinned > 0 {
+            push(&mut layout.rows, RowKind::Heading(Heading::Workspaces), 1.0);
+        }
         for segment in rules::segments(items, collapsed.len()) {
             match segment {
                 Segment::Single(index) if index < pinned => {}
@@ -211,11 +215,6 @@ impl ListLayout {
     }
 }
 
-/// How tall the section draws: its content, at most `share` of the sidebar.
-pub fn section_height(content: f32, sidebar: f32, share: f32) -> f32 {
-    content.min((sidebar * share).floor()).max(0.0)
-}
-
 /// A scroll offset kept inside the content.
 pub fn clamp_scroll(scroll: f32, content: f32, view: f32) -> f32 {
     scroll.clamp(0.0, (content - view).max(0.0))
@@ -269,10 +268,7 @@ mod tests {
     #[test]
     fn no_pinned_heading_without_pins() {
         let layout = ListLayout::new(&[ws(false, None)], &[]);
-        assert_eq!(
-            kinds(&layout),
-            vec![RowKind::Heading(Heading::Workspaces), RowKind::Workspace { index: 0, nested: false }]
-        );
+        assert_eq!(kinds(&layout), vec![RowKind::Workspace { index: 0, nested: false }]);
     }
 
     #[test]
@@ -284,7 +280,6 @@ mod tests {
         assert_eq!(
             kinds(&layout),
             vec![
-                RowKind::Heading(Heading::Workspaces),
                 RowKind::Folder { run: 0, group: 0, count: 3, collapsed: true, hidden_attention: true },
                 RowKind::Workspace { index: 1, nested: true },
             ]
@@ -293,7 +288,7 @@ mod tests {
         items[2].attention = false;
         items[1].attention = true;
         let layout = ListLayout::new(&items, &[true]);
-        assert!(matches!(layout.rows[1].kind, RowKind::Folder { hidden_attention: false, .. }));
+        assert!(matches!(layout.rows[0].kind, RowKind::Folder { hidden_attention: false, .. }));
     }
 
     #[test]
@@ -302,9 +297,9 @@ mod tests {
         items[0].active = true;
         let layout = ListLayout::folding(&items, &[true], &[0.5]);
         let heights: Vec<f32> = layout.rows.iter().map(|r| r.height).collect();
-        assert_eq!(heights, vec![Size::ROW, Size::ROW, Size::ROW, Size::ROW / 2.0, Size::ROW]);
-        assert_eq!(layout.rows[4].top, 3.5 * Size::ROW);
-        assert_eq!(layout.height(), 4.5 * Size::ROW);
+        assert_eq!(heights, vec![Size::ROW, Size::ROW, Size::ROW / 2.0, Size::ROW]);
+        assert_eq!(layout.rows[3].top, 2.5 * Size::ROW);
+        assert_eq!(layout.height(), 3.5 * Size::ROW);
         // Folded all the way: the hidden member has no row.
         assert_eq!(ListLayout::folding(&items, &[true], &[0.0]), ListLayout::new(&items, &[true]));
     }
@@ -314,14 +309,12 @@ mod tests {
         let items = [ws(false, None), ws(false, Some(0)), ws(false, Some(0))];
         let layout = ListLayout::new(&items, &[false]);
         let row = Size::ROW;
-        // Row 1 is workspace 0.
-        assert_eq!(layout.hover_at(row + 2.0), Hover { header: None, middle: None, insertion: 0 });
-        assert_eq!(layout.hover_at(row + row / 2.0), Hover { header: None, middle: Some(0), insertion: 1 });
-        // Row 2 is the folder.
-        assert_eq!(layout.hover_at(2.0 * row + 2.0), Hover { header: Some((0, 0)), middle: None, insertion: 1 });
-        assert_eq!(layout.hover_at(2.0 * row + row - 1.0).insertion, 3);
-        // The heading inserts before the first unpinned workspace.
-        assert_eq!(layout.hover_at(2.0).insertion, 0);
+        // Row 0 is workspace 0.
+        assert_eq!(layout.hover_at(2.0), Hover { header: None, middle: None, insertion: 0 });
+        assert_eq!(layout.hover_at(row / 2.0), Hover { header: None, middle: Some(0), insertion: 1 });
+        // Row 1 is the folder.
+        assert_eq!(layout.hover_at(row + 2.0), Hover { header: Some((0, 0)), middle: None, insertion: 1 });
+        assert_eq!(layout.hover_at(row + row - 1.0).insertion, 3);
         // Past the end appends; above the list goes first.
         assert_eq!(layout.hover_at(100.0 * row).insertion, 3);
         assert_eq!(layout.hover_at(-5.0).insertion, 0);
@@ -333,10 +326,10 @@ mod tests {
         let layout = ListLayout::new(&items, &[false]);
         let row = Size::ROW;
         // Workspace 0 dropped on the folder row joins its group.
-        let folder = layout.hover_at(3.0 * row + 2.0);
+        let folder = layout.hover_at(2.0 * row + 2.0);
         assert_eq!(rules::resolve(folder, 0, &items), Some(rules::Drop::JoinGroup(0)));
         // On workspace 1's middle it stacks.
-        let middle = layout.hover_at(2.0 * row + row / 2.0);
+        let middle = layout.hover_at(row + row / 2.0);
         assert_eq!(rules::resolve(middle, 0, &items), Some(rules::Drop::Stack(1)));
     }
 
@@ -345,17 +338,15 @@ mod tests {
         let items = [ws(false, None), ws(false, Some(0)), ws(false, Some(0))];
         let layout = ListLayout::new(&items, &[true]);
         let row = Size::ROW;
-        assert_eq!(layout.indicator_y(0), row);
+        assert_eq!(layout.indicator_y(0), 0.0);
         // Before the run's first member: above its folder.
-        assert_eq!(layout.indicator_y(1), 2.0 * row);
+        assert_eq!(layout.indicator_y(1), row);
         // Members of a collapsed folder are hidden: past them is the end.
         assert_eq!(layout.indicator_y(3), layout.height());
     }
 
     #[test]
-    fn section_is_capped_and_scroll_clamped() {
-        assert_eq!(section_height(100.0, 1000.0, 0.4), 100.0);
-        assert_eq!(section_height(900.0, 1000.0, 0.4), 400.0);
+    fn scroll_is_clamped() {
         assert_eq!(clamp_scroll(-3.0, 500.0, 400.0), 0.0);
         assert_eq!(clamp_scroll(300.0, 500.0, 400.0), 100.0);
         assert_eq!(clamp_scroll(30.0, 100.0, 400.0), 0.0);

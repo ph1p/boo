@@ -27,9 +27,7 @@ pub struct Model {
     /// The open sidebar's width setting, before the sidebar clamps it.
     pub sidebar_width: f32,
     pub sidebar_left: bool,
-    /// Where the workspaces go: the header, or a strip on a side.
-    pub workspace_bar: boo_core::settings::WorkspaceBarPosition,
-    /// Where the workspace list lives: sidebar section, rail, or top bar.
+    /// Where the workspace list lives: title bar, sidebar section, or rail.
     pub workspaces_slot: boo_core::settings::WorkspacesSlot,
     pub default_folder: String,
     pub agents: Arc<Vec<AgentRow>>,
@@ -70,6 +68,12 @@ pub struct Model {
 }
 
 impl Model {
+    /// Whether a pane of this workspace holds the workspace list: then no
+    /// other place shows it, whatever `workspaces_slot` says.
+    pub fn workspaces_in_pane(&self) -> bool {
+        self.ws.shows_panel(boo_core::sidebar_layout::WORKSPACES)
+    }
+
     pub fn new(ws: Workspace, default_folder: String) -> Self {
         Model {
             ws,
@@ -81,7 +85,6 @@ impl Model {
             switcher: boo_core::sidebar_layout::SwitcherPlace::Stack,
             sidebar_width: boo_plugin::style::Size::SIDEBAR_DEFAULT,
             sidebar_left: false,
-            workspace_bar: boo_core::settings::WorkspaceBarPosition::Top,
             workspaces_slot: boo_core::settings::WorkspacesSlot::Titlebar,
             default_folder,
             agents: Arc::default(),
@@ -123,7 +126,7 @@ impl Model {
 
     /// The folder for a new tab or split: where the focused shell is now.
     pub fn next_cwd(&self) -> String {
-        let tab = self.focused_tab();
+        let tab = self.ws.pane(self.ws.terminal_pane_id()).and_then(actions::active_tab_of);
         tab.and_then(|t| self.views.get(&t))
             .and_then(TabView::session)
             .and_then(|s| s.cwd())

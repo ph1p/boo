@@ -66,8 +66,9 @@ pub fn slot_y(placed: &[Placed], slot: usize, gap: f32) -> Option<f32> {
 }
 
 /// The drop zones of a dragged switcher over the sidebar `rect` (rail
-/// included), each `card` deep: the toolbar band above it, a band down
-/// each side, and the column's top and bottom. A column with no panel or
+/// included), each `card` deep: the toolbar band above it (right of
+/// `lead`, clear of the traffic lights), a band down each side, and the
+/// column's top and bottom. A column with no panel or
 /// island has no top or bottom: the switcher cannot stack alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitcherZones {
@@ -79,9 +80,10 @@ pub struct SwitcherZones {
 }
 
 impl SwitcherZones {
-    pub fn new(rect: Rect, placed: &[Placed], card: f32) -> Self {
+    pub fn new(rect: Rect, placed: &[Placed], card: f32, lead: f32) -> Self {
         let card = card.min(rect.width() / 3.0).min(rect.height() / 3.0);
-        let toolbar = Rect::from_x_y_ranges(rect.x_range(), rect.top() - card..=rect.top());
+        let toolbar_left = rect.left().max(lead).min(rect.right() - card);
+        let toolbar = Rect::from_x_y_ranges(toolbar_left..=rect.right(), rect.top() - card..=rect.top());
         let left = Rect::from_x_y_ranges(rect.left()..=rect.left() + card, rect.y_range());
         let right = Rect::from_x_y_ranges(rect.right() - card..=rect.right(), rect.y_range());
         let inner = left.right()..=right.left();
@@ -222,7 +224,7 @@ mod tests {
     fn the_switcher_drops_on_a_side_the_toolbar_or_the_stack() {
         let layout = SidebarLayout::default();
         let placed = lay_out(&layout, &[(0, MAIN), (1, SWITCHER)], rect(), 40.0, 8.0);
-        let zones = SwitcherZones::new(rect(), &placed, 40.0);
+        let zones = SwitcherZones::new(rect(), &placed, 40.0, 0.0);
         let drop = |x: f32, y: f32| switcher_drop(&zones, &placed, 2, pos2(x, y));
         assert_eq!(drop(5.0, 300.0), Some((SwitcherPlace::Left, None)));
         assert_eq!(drop(235.0, 300.0), Some((SwitcherPlace::Right, None)));
@@ -233,7 +235,11 @@ mod tests {
         assert_eq!(drop(400.0, 300.0), None);
         // A column with only the switcher: the toolbar or a side, no stack.
         let alone = lay_out(&layout, &[(1, SWITCHER)], rect(), 40.0, 8.0);
-        let zones = SwitcherZones::new(rect(), &alone, 40.0);
+        let zones = SwitcherZones::new(rect(), &alone, 40.0, 0.0);
+        // Clear of the traffic lights: the toolbar band starts past them.
+        let lit = SwitcherZones::new(rect(), &alone, 40.0, 78.0);
+        assert_eq!(lit.toolbar.left(), 78.0);
+        assert_eq!(switcher_drop(&lit, &alone, 2, pos2(30.0, -10.0)), None);
         assert_eq!((zones.top, zones.bottom), (None, None));
         assert_eq!(switcher_drop(&zones, &alone, 2, pos2(120.0, 300.0)), None);
         assert_eq!(switcher_drop(&zones, &alone, 2, pos2(5.0, 300.0)), Some((SwitcherPlace::Left, None)));

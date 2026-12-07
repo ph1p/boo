@@ -147,13 +147,9 @@ pub fn resolve(anchor: Anchor, layout: &Layout) -> Option<Rect> {
                 })
             };
             match layout.slot {
-                WorkspacesSlot::Rail => layout.region(part::WORKSPACE_RAIL).or_else(in_sidebar),
-                WorkspacesSlot::Top => layout.region(part::WORKSPACE_BAR).or_else(in_sidebar),
                 // The switcher sits in the header, beside the traffic lights.
                 WorkspacesSlot::Titlebar => layout.region(part::HEADER).or_else(in_sidebar),
-                WorkspacesSlot::Sidebar => in_sidebar()
-                    .or_else(|| layout.region(part::WORKSPACE_RAIL))
-                    .or_else(|| layout.region(part::WORKSPACE_BAR)),
+                WorkspacesSlot::Sidebar => in_sidebar(),
             }
         }
         Anchor::Tabs => layout.focused_area().map(|area| area.bar).filter(Rect::is_positive),
@@ -299,7 +295,6 @@ mod tests {
     #[test]
     fn anchors_come_from_the_laid_out_regions() {
         let sidebar = rect(0.0, 40.0, 260.0, 600.0);
-        let rail = rect(0.0, 40.0, 56.0, 600.0);
         let regions = [(part::HEADER, rect(0.0, 0.0, 1000.0, 40.0)), (part::SIDEBAR, sidebar)];
         let left = pane(rect(270.0, 40.0, 300.0, 32.0), rect(270.0, 72.0, 300.0, 568.0));
         let right = pane(rect(580.0, 40.0, 400.0, 32.0), rect(580.0, 72.0, 400.0, 568.0));
@@ -315,16 +310,11 @@ mod tests {
         assert_eq!(resolve(Anchor::Tabs, &layout), Some(right.bar));
         assert_eq!(resolve(Anchor::Panes, &layout), Some(rect(270.0, 40.0, 710.0, 600.0)));
         assert_eq!(resolve(Anchor::Center, &layout), None);
-
-        // The rail when the workspaces live there.
-        let regions = [(part::WORKSPACE_RAIL, rail), (part::SIDEBAR, sidebar)];
-        let layout = Layout { regions: &regions, slot: WorkspacesSlot::Rail, ..layout };
-        assert_eq!(resolve(Anchor::Workspaces, &layout), Some(rail));
     }
 
     #[test]
     fn missing_regions_leave_the_card_in_the_middle() {
-        let layout = Layout { regions: &[], panes: &[], focused: None, slot: WorkspacesSlot::Top };
+        let layout = Layout { regions: &[], panes: &[], focused: None, slot: WorkspacesSlot::Titlebar };
         for anchor in [Anchor::Workspaces, Anchor::Tabs, Anchor::Panes, Anchor::Sidebar] {
             assert_eq!(resolve(anchor, &layout), None, "{anchor:?}");
         }

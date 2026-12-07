@@ -68,9 +68,14 @@ pub fn dragged_tab(ctx: &egui::Context) -> Option<Id> {
     controller().dragged(ctx).map(|dragged| dragged.tab)
 }
 
+/// The widest a dragged tab's ghost gets.
+const PREVIEW_WIDTH: f32 = 200.0;
+
 /// Arms a drag of a tab from its response (pressed this frame).
 pub fn track(response: &egui::Response, pane: Id, index: usize, tab: Id, face: Face) {
-    controller().arm(response, Dragged { tab, pane, index, face });
+    // A tab as wide as its pane (a panel's header) drags a small pill.
+    let preview = egui::vec2(PREVIEW_WIDTH, response.rect.height());
+    controller().arm_preview(response, Dragged { tab, pane, index, face }, preview);
 }
 
 /// Reports a workspace target (a sidebar row, a strip pill): a tab dropped
@@ -259,7 +264,15 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         swap,
     };
     let panel = panel_of(cx, dragged.tab);
-    let target = if over_workspace.is_some() { None } else { resolve_drop(&query) };
+    // A plugin's main panel can go back into the sidebar's switcher: on
+    // the column's main card or a window-edge band, which beat the panes'
+    // edge splits under them.
+    let tuck = panel
+        .as_deref()
+        .filter(|id| !id.contains('/') && *id != boo_core::sidebar_layout::WORKSPACES)
+        .filter(|_| over_workspace.is_none())
+        .and_then(|_| super::sidebar_edges::target(&ctx, true, pointer));
+    let target = if over_workspace.is_some() || tuck.is_some() { None } else { resolve_drop(&query) };
     // Terminals and panels do not share a pane: a drop into the other kind
     // slides back (a split beside it is fine).
     let target = target.filter(|target| {
@@ -269,8 +282,20 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
 
     // A panel tab over the sidebar column lands there as an island; a
     // terminal has no place there and slides back.
-    let island = if over_workspace.is_none() && target.is_none() {
-        panel.zip(super::sidebar_column::drop_slot(&ctx, pointer))
+    let island = if over_workspace.is_none() && target.is_none() && tuck.is_none() {
+        panel.clone().zip(super::sidebar_column::drop_slot(&ctx, pointer))
+    } else {
+        None
+    };
+
+    // The workspace list over the title bar goes back to being its switcher.
+    let titlebar = if over_workspace.is_none() && target.is_none() && island.is_none() {
+        panel
+            .as_deref()
+            .filter(|id| *id == boo_core::sidebar_layout::WORKSPACES)
+            .and_then(|_| cx.model.regions.iter().find(|(part, _)| *part == super::islands::part::HEADER))
+            .map(|(_, rect)| *rect)
+            .filter(|rect| rect.contains(pointer))
     } else {
         None
     };
@@ -281,8 +306,18 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             actions.extend(workspace_drop(&dragged, index, holds(index)));
         } else if let Some(target) = target {
             actions.push(drop_action(&dragged, target));
+        } else if let Some(tuck) = tuck {
+            let edge = match tuck {
+                super::sidebar_edges::Tuck::Edge(drop) => Some(drop),
+                super::sidebar_edges::Tuck::Main => None,
+            };
+            actions.push(ChromeAction::TuckPanel { tab: dragged.tab, panel: panel.unwrap_or_default(), edge });
         } else if let Some((island, slot)) = island {
             actions.push(ChromeAction::PinIsland { tab: dragged.tab, island, slot });
+        } else if titlebar.is_some() {
+            cx.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Titlebar));
+            actions.push(ChromeAction::CloseTab(dragged.tab));
+            actions.push(ChromeAction::Refresh);
         }
         return actions;
     };
@@ -308,6 +343,14 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             let x = column.rect.x_range().shrink(Space::SM);
             painter.hline(x, y, Stroke::new(2.0, cx.tokens.accent));
         }
+    }
+    if let Some(rect) = titlebar {
+        let accent = cx.tokens.accent;
+        painter.rect_filled(rect.shrink(Space::XS), Radius::ISLAND, accent.gamma_multiply(0.12));
+        painter.rect_stroke(rect.shrink(Space::XS), Radius::ISLAND, Stroke::new(2.0, accent), egui::StrokeKind::Inside);
+    }
+    if panel.as_deref().is_some_and(|id| !id.contains('/') && id != boo_core::sidebar_layout::WORKSPACES) {
+        super::sidebar_edges::paint(&ctx, &cx.tokens.theme, true, Some(pointer));
     }
     paint_ghost(&ctx, cx, &dragged, ghost);
 

@@ -7,8 +7,9 @@
 //! stacks or moves into and out of groups by the strip's rules
 //! ([`super::workspace_drop`]); loose rows and folders mix in any order. The
 //! insertion line takes a folder's indent, and the folder lights up, when a
-//! drop lands between its members. The section takes at most
-//! [`Size::SIDEBAR_WORKSPACES_SHARE`] of the sidebar and scrolls on its own.
+//! drop lands between its members. In the sidebar it is a panel of the
+//! column: it fills the card it gets, which resizes and moves like any
+//! island, and scrolls on its own.
 
 use boo_core::agents::State;
 use boo_core::workspace::WorkspaceGroup;
@@ -25,6 +26,8 @@ use super::workspace_drop::{self as rules, Drop};
 use super::workspace_list::{self as list, Entry, Heading, ListLayout, RowKind};
 use super::workspace_menu::{group_menu, group_of_each, group_tint, rgb, workspace_menu};
 use super::workspace_ops::WorkspaceOp;
+use super::workspace_strip::metrics::{FILL_INK, SLIDE_SECS};
+use super::workspace_strip::Slide;
 use super::{ChromeAction, Cx};
 use crate::workspaces::attention_counts;
 
@@ -81,9 +84,25 @@ impl WorkspaceSection {
         self.renaming.is_some()
     }
 
+    /// The list inside its card: the "+" on the header row, then the rows.
+    /// The same in the sidebar column and in a pane of panels.
+    pub fn show_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &crate::plugin_host::WorkspacesCard,
+        cx: &Cx,
+        actions: &mut Vec<ChromeAction>,
+    ) {
+        if card.row.width() >= Size::CONTROL_SM {
+            new_button(ui, card.row, actions);
+        }
+        self.show(ui, card.body, cx, actions);
+        crate::digits::mark(ui, card.body, crate::digits::Level::Workspaces);
+    }
+
     /// Draws the section from the top of `rect` and returns the height it
     /// took, separator included.
-    pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> f32 {
+    pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) {
         let model = cx.model;
         let groups = cx.core.read_settings(|settings| settings.workspace_groups());
         let group_of = group_of_each(&model.workspaces, &groups);
@@ -117,11 +136,8 @@ impl WorkspaceSection {
             .map(|ws| list::most_urgent(model.agents.iter().filter(|a| ws.tabs.contains(&a.tab)).map(|a| a.state)))
             .collect();
 
-        let pad = Space::XS;
-        let content = layout.height() + 2.0 * pad;
-        let height = list::section_height(content, rect.height(), Size::SIDEBAR_WORKSPACES_SHARE);
-        let section = Rect::from_min_size(rect.min, vec2(rect.width(), height));
-        let view = section.shrink2(vec2(Space::SM, pad));
+        let section = rect;
+        let view = section.shrink2(vec2(Space::SM, Space::XS));
         let hovered = ui.rect_contains_pointer(section);
         if hovered {
             self.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
@@ -133,13 +149,22 @@ impl WorkspaceSection {
         self.drag = controller().dragging(ui.ctx());
         let pointer = ui.ctx().pointer_interact_pos();
         let drop = self.drop_op(&frame, pointer);
-        self.draw_rows(ui, &painter, &frame, drop.as_ref(), actions);
+        // A workspace dragged in another window, over this list: where it lands.
+        let ctx = ui.ctx().clone();
+        let incoming = self
+            .drag
+            .is_none()
+            .then(|| drag::incoming(&ctx))
+            .flatten()
+            .filter(|incoming| frame.view.expand(Space::SM).contains(incoming.at))
+            .map(|incoming| (frame.layout.hover_at(incoming.at.y - frame.origin).insertion, incoming.name));
+        drag::offer(&ctx, incoming.as_ref().map(|(at, _)| *at));
+        let shown = drop.as_ref().map(|(_, shown)| shown.clone()).or(incoming.as_ref().map(|(at, _)| Shown::Line(*at)));
+        let gap = open_gap(&frame, self.drag.as_ref(), shown.as_ref());
+        let lift = self.drag.as_ref().and_then(|drag| Lift::new(&ctx, &frame, drag, &gap));
+        let room = Room { gap, lift, incoming: incoming.map(|(_, name)| name) };
+        self.draw_rows(ui, &painter, &frame, shown.as_ref(), &room, actions);
         self.finish_drag(ui, &frame, drop, actions);
-
-        // A hairline between the section and the panels below.
-        let y = section.bottom() + Space::XS;
-        painter.with_clip_rect(rect).hline(view.x_range(), y, Stroke::new(1.0, cx.tokens.border));
-        height + 2.0 * Space::XS
     }
 
     /// The op a release at `pointer` would run, with what to show for it.
@@ -173,38 +198,95 @@ impl WorkspaceSection {
         ui: &mut egui::Ui,
         painter: &egui::Painter,
         frame: &Frame,
-        drop: Option<&(WorkspaceOp, Shown)>,
+        shown: Option<&Shown>,
+        room: &Room,
         actions: &mut Vec<ChromeAction>,
     ) {
-        let shown = drop.map(|(_, shown)| shown);
+        let ctx = ui.ctx().clone();
         let clip = painter.clip_rect();
+        let tokens = frame.cx.tokens;
+        let lifted = |i: usize| room.lift.as_ref().filter(|lift| lift.rows.contains(&i));
+        // Where each row stands this frame: slid aside for room a drag
+        // opens, or carried with the lifted rows.
+        let tops: Vec<f32> = frame
+            .layout
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| match lifted(i) {
+                Some(lift) => row.top + lift.offset,
+                None => row.top + room.gap.shift(&ctx, i, row.top),
+            })
+            .collect();
         // A line between two members of a folder: the drop joins it.
         let joins = match shown {
             Some(Shown::Line(to)) => frame.layout.runs.iter().position(|r| r.start < *to && *to < r.end),
             _ => None,
         };
+        // A lone row lifted out of a folder takes the indent of where it
+        // lands.
+        let nests = |i: usize, nested: bool| match room.lift.as_ref() {
+            Some(lift) if lift.rows == (i..i + 1) && room.gap.moving() => joins.is_some(),
+            _ => nested,
+        };
+        // The lifted rows float on one faint panel.
+        if let Some(lift) = room.lift.as_ref().filter(|lift| lift.fade > 0.0) {
+            let (_, height) = span(frame, &lift.rows);
+            let first = &frame.layout.rows[lift.rows.start];
+            let nested = matches!(first.kind, RowKind::Workspace { nested: true, .. });
+            let indent = if nests(lift.rows.start, nested) { Space::XL } else { 0.0 };
+            let top = frame.origin + tops[lift.rows.start];
+            let rect =
+                Rect::from_min_max(pos2(frame.view.left() + indent, top), pos2(frame.view.right(), top + height));
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(lift.fade));
+        }
+        // A workspace from another window: a faint row where it would land.
+        if let (Some(name), Some((line, _))) = (&room.incoming, room.gap.open) {
+            let id = egui::Id::unique("boo.workspaces.incoming");
+            let top = ctx.animate_value_with_time(id, line, Motion::secs(&ctx, SLIDE_SECS));
+            let rect = frame.row_rect(top, joins.is_some());
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
+            let mut ink = painter.clone();
+            ink.multiply_opacity(FILL_INK);
+            let mid = rect.center().y;
+            ink.circle_filled(
+                pos2(rect.left() + Space::XS + IconSize::LARGE / 2.0, mid),
+                Size::DOT / 2.0,
+                tokens.neutral,
+            );
+            let font = Type::Control.font();
+            let name = ink.layout_no_wrap(drawable(&ctx, &font, name).into_owned(), font, tokens.text);
+            let at =
+                pos2(rect.left() + Space::XS + IconSize::LARGE + Space::SM, cap_top(&name, Type::Control.size(), mid));
+            ink.with_clip_rect(rect.intersect(clip)).galley(at, name, tokens.text);
+            ctx.request_repaint();
+        }
         // An open folder and its members sit on one soft island.
-        let mut island: Option<(f32, f32)> = None;
-        let paint_island = |span: (f32, f32)| {
+        let mut island: Option<(f32, f32, f32)> = None;
+        let paint_island = |(top, bottom, ink): (f32, f32, f32)| {
             let rect = Rect::from_min_max(
-                pos2(frame.view.left(), frame.origin + span.0),
-                pos2(frame.view.right(), frame.origin + span.1),
+                pos2(frame.view.left(), frame.origin + top),
+                pos2(frame.view.right(), frame.origin + bottom),
             );
             if rect.intersects(clip) {
-                painter.rect_filled(rect, Radius::CONTROL, frame.cx.tokens.theme.subtle_fill);
+                painter.rect_filled(rect, Radius::CONTROL, tokens.theme.subtle_fill.gamma_multiply(ink));
             }
         };
-        for row in &frame.layout.rows {
+        for (i, (row, top)) in frame.layout.rows.iter().zip(&tops).enumerate() {
+            let ink = lifted(i).map_or(1.0, Lift::ink);
             match &row.kind {
                 RowKind::Folder { collapsed: false, .. } => {
                     if let Some(span) = island.take() {
                         paint_island(span);
                     }
-                    island = Some((row.top, row.bottom()));
+                    island = Some((*top, top + row.height, ink));
                 }
+                // A member lifted out of its folder leaves the island.
+                RowKind::Workspace { nested: true, .. }
+                    if room.lift.as_ref().is_some_and(|lift| lift.rows == (i..i + 1)) => {}
                 RowKind::Workspace { nested: true, .. } => {
                     if let Some(span) = island.as_mut() {
-                        span.1 = row.bottom();
+                        span.1 = top + row.height;
                     }
                 }
                 _ => {
@@ -217,64 +299,52 @@ impl WorkspaceSection {
         if let Some(span) = island.take() {
             paint_island(span);
         }
-        for row in &frame.layout.rows {
+        for (i, (row, top)) in frame.layout.rows.iter().zip(&tops).enumerate() {
+            let top = *top;
+            // The lifted rows draw faint, wherever they float.
+            let mut painter = painter.clone();
+            if let Some(lift) = lifted(i) {
+                painter.multiply_opacity(lift.ink());
+            }
             match &row.kind {
                 RowKind::Heading(heading) => {
-                    let rect = frame.row_rect(row.top, false);
+                    let rect = frame.row_rect(top, false);
                     if rect.intersects(clip) {
-                        self.heading(ui, painter, frame, rect, *heading, actions);
+                        Self::heading(&painter, frame, rect, *heading);
                     }
                 }
                 RowKind::Folder { run, group, count, collapsed, hidden_attention } => {
-                    let rect = frame.row_rect(row.top, false);
+                    let rect = frame.row_rect(top, false);
                     if !rect.intersects(clip) {
                         continue;
                     }
                     let target = shown == Some(&Shown::Folder(*run)) || joins == Some(*run);
                     let folder = Folder { run: *run, group: *group, count: *count, collapsed: *collapsed };
-                    self.folder(ui, painter, frame, rect, folder, *hidden_attention, target, actions);
+                    self.folder(ui, &painter, frame, rect, folder, *hidden_attention, target, actions);
                 }
                 RowKind::Workspace { index, nested } => {
-                    let rect = frame.row_rect(row.top, *nested);
+                    let rect = frame.row_rect(top, nests(i, *nested));
                     if !rect.intersects(clip) {
                         continue;
                     }
                     let ring = shown == Some(&Shown::Ring(*index));
                     if row.height >= Size::ROW {
-                        self.workspace(ui, painter, frame, rect, *index, ring, actions);
+                        self.workspace(ui, &painter, frame, rect, *index, ring, actions);
                         continue;
                     }
                     // Half folded: the part of the row its share leaves,
                     // fading with it.
-                    let band = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + row.height));
+                    let band = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + row.height.min(Size::ROW)));
                     let mut part = painter.with_clip_rect(band.intersect(clip));
-                    part.multiply_opacity(row.height / Size::ROW);
+                    part.multiply_opacity(row.height.min(Size::ROW) / Size::ROW);
                     self.workspace(ui, &part, frame, rect, *index, ring, actions);
                 }
             }
         }
-        if let Some(Shown::Line(index)) = shown {
-            let y = frame.origin + frame.layout.indicator_y(*index);
-            // Inside a folder the line takes the members' indent.
-            let left = frame.view.left() + if joins.is_some() { Space::XL } else { 0.0 };
-            let line = Rect::from_min_max(
-                pos2(left, y - Size::DROP_LINE / 2.0),
-                pos2(frame.view.right(), y + Size::DROP_LINE / 2.0),
-            );
-            painter.rect_filled(line, Size::DROP_LINE / 2.0, frame.cx.tokens.accent);
-        }
     }
 
     /// "Pinned", or "Workspaces" with a new-workspace button.
-    fn heading(
-        &self,
-        ui: &mut egui::Ui,
-        painter: &egui::Painter,
-        frame: &Frame,
-        rect: Rect,
-        heading: Heading,
-        actions: &mut Vec<ChromeAction>,
-    ) {
+    fn heading(painter: &egui::Painter, frame: &Frame, rect: Rect, heading: Heading) {
         let tokens = frame.cx.tokens;
         let text = match heading {
             Heading::Pinned => "Pinned",
@@ -284,26 +354,6 @@ impl WorkspaceSection {
         let galley = painter.layout_job(job);
         let at = pos2(rect.left() + Space::XS, cap_top(&galley, Type::Section.size(), rect.center().y));
         painter.galley(at, galley, tokens.text_muted);
-        if heading != Heading::Workspaces {
-            return;
-        }
-        let button = Rect::from_center_size(
-            pos2(rect.right() - Space::XS - Size::CLOSE / 2.0, rect.center().y),
-            vec2(Size::CLOSE, Size::CLOSE),
-        );
-        let response = ui
-            .interact(button.intersect(painter.clip_rect()), egui::Id::unique("boo.workspaces.new"), Sense::CLICK)
-            .on_hover_text(Type::Body.rich("New Workspace"));
-        let ink = if response.hovered() {
-            painter.rect_filled(button, Radius::SM, tokens.hover);
-            tokens.text
-        } else {
-            tokens.text_muted
-        };
-        paint_icon(painter, button.center(), Icon::Plus, IconSize::INLINE, ink);
-        if response.clicked() {
-            actions.push(ChromeAction::NewWorkspace);
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -371,6 +421,7 @@ impl WorkspaceSection {
         );
 
         controller().arm(&response, Dragging::Group(folder.run));
+        drag::grab_on_hover(&response);
         // A release that ends a drag is not a click.
         if !drag::any_active(ui.ctx()) {
             // A click folds or unfolds at once; Rename… in its menu renames.
@@ -506,6 +557,7 @@ impl WorkspaceSection {
             if truncated && self.drag.is_none() { response.on_hover_text(Type::Body.rich(&ws.name)) } else { response };
         if !ws.pinned {
             controller().arm(&response, Dragging::Workspace(index));
+            drag::grab_on_hover(&response);
         }
         // A release that ends a drag is not a click.
         let settled = !drag::any_active(ui.ctx());
@@ -532,21 +584,32 @@ impl WorkspaceSection {
         actions: &mut Vec<ChromeAction>,
     ) {
         let ctx = ui.ctx();
-        let (drag, ghost) = match controller().update(ctx) {
+        let (drag, ghost, pointer) = match controller().update(ctx) {
             Step::Idle => return,
             Step::Dropped { payload, pointer } => {
                 actions.extend(drop.map(|(op, _)| ChromeAction::Workspace(op)));
-                // Out of this window: onto another, or into one of its own.
+                // Far from the list: onto another window, or into one of its own.
                 if let Dragging::Workspace(index) = payload {
-                    actions.extend(super::drag::drop_outside(ctx, pointer, index));
+                    actions.extend(drag::drop_away(ctx, pointer, index, frame.view));
                 }
                 return;
             }
-            Step::Dragging { payload, ghost, .. } => {
+            Step::Dragging { payload, ghost, pointer } => {
                 ctx.set_cursor_icon(CursorIcon::Grabbing);
-                (payload, ghost)
+                (payload, ghost, Some(pointer))
             }
-            Step::Returning { payload, ghost } => (payload, ghost),
+            Step::Returning { payload, ghost } => {
+                drag::end_flight(ctx);
+                (payload, ghost, None)
+            }
+        };
+        // Far from the list, a release opens a window: the ghost shows one.
+        let window = match (&drag, pointer) {
+            (Dragging::Workspace(index), Some(pointer)) => {
+                let name = frame.cx.model.workspaces.get(*index).map_or("", |ws| ws.name.as_str());
+                Some((pointer, drag::follow_away(ctx, pointer, frame.view, name)))
+            }
+            _ => None,
         };
         let label = match &drag {
             Dragging::Workspace(index) => frame.cx.model.workspaces.get(*index).map(|ws| ws.name.clone()),
@@ -555,9 +618,86 @@ impl WorkspaceSection {
             }
         };
         if let Some(label) = label {
-            paint_ghost(ctx, frame, ghost, &label);
+            paint_ghost(ctx, frame, ghost, &label, window);
         }
     }
+}
+
+/// The rows a drag lifts: a workspace row, or a folder with its members.
+fn lifted_rows(frame: &Frame, drag: &Dragging) -> Option<std::ops::Range<usize>> {
+    let rows = &frame.layout.rows;
+    let first = rows.iter().position(|row| match (&row.kind, drag) {
+        (RowKind::Workspace { index, .. }, Dragging::Workspace(from)) => index == from,
+        (RowKind::Folder { run, .. }, Dragging::Group(from)) => run == from,
+        _ => false,
+    })?;
+    let Dragging::Group(run) = drag else { return Some(first..first + 1) };
+    let members = frame.layout.runs.get(*run)?.clone();
+    let end = (first + 1..rows.len())
+        .find(|i| !matches!(rows[*i].kind, RowKind::Workspace { index, .. } if members.contains(&index)))
+        .unwrap_or(rows.len());
+    Some(first..end)
+}
+
+/// Where `rows` rest and how much room they take, up to the next row.
+fn span(frame: &Frame, rows: &std::ops::Range<usize>) -> (f32, f32) {
+    let layout = &frame.layout;
+    let top = layout.rows[rows.start].top;
+    let end = layout.rows.get(rows.end).map_or(layout.height(), |row| row.top);
+    (top, end - top)
+}
+
+/// The room a drop line opens: the lifted rows' size, which leave a hole
+/// where they rest, or one row for a workspace from another window.
+fn open_gap(frame: &Frame, drag: Option<&Dragging>, shown: Option<&Shown>) -> Slide {
+    let rest = Slide::at_rest(frame.cx.model.workspaces.iter().map(|ws| ws.id));
+    let Some(Shown::Line(to)) = shown else { return rest };
+    let line = frame.layout.indicator_y(*to);
+    let hole = drag.and_then(|drag| lifted_rows(frame, drag)).map(|rows| span(frame, &rows));
+    let room = hole.map_or(Size::ROW, |(_, room)| room);
+    Slide { open: Some((line, room)), hole, ..rest }
+}
+
+/// The rows a drag lifts, sliding as one faint panel into the room it
+/// opens.
+struct Lift {
+    rows: std::ops::Range<usize>,
+    /// How far they stand from where they rest.
+    offset: f32,
+    /// 0 at rest, 1 once they float.
+    fade: f32,
+}
+
+impl Lift {
+    fn new(ctx: &egui::Context, frame: &Frame, drag: &Dragging, gap: &Slide) -> Option<Self> {
+        let rows = lifted_rows(frame, drag)?;
+        let (top, _) = span(frame, &rows);
+        // The room opens below the line when the hole sits above it.
+        let target = match (gap.open, gap.moving()) {
+            (Some((line, room)), true) if line > top => line - room - top,
+            (Some((line, _)), true) => line - top,
+            _ => 0.0,
+        };
+        // One slide per drag, so the next starts where its rows rest.
+        let press = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
+        let id = egui::Id::unique(("boo.workspaces.lift", press.x.to_bits(), press.y.to_bits()));
+        let secs = Motion::secs(ctx, SLIDE_SECS);
+        let offset = ctx.animate_value_with_time(id, target, secs);
+        let fade = ctx.animate_bool_with_time(id.with("fade"), gap.moving(), secs);
+        Some(Lift { rows, offset, fade })
+    }
+
+    fn ink(&self) -> f32 {
+        1.0 - self.fade * (1.0 - FILL_INK)
+    }
+}
+
+/// What moves this frame: the room a drop opens, the rows a drag lifts and
+/// the name of a workspace dragged in from another window.
+struct Room {
+    gap: Slide,
+    lift: Option<Lift>,
+    incoming: Option<String>,
 }
 
 /// What a pending drop shows.
@@ -588,9 +728,13 @@ fn paint_rotated_icon(painter: &egui::Painter, center: Pos2, icon: Icon, angle: 
     painter.add(TextShape::new(pos, galley, color).with_angle(angle));
 }
 
-/// A copy of the dragged row at `rect`.
-fn paint_ghost(ctx: &egui::Context, frame: &Frame, rect: Rect, label: &str) {
+/// A copy of the dragged row at `rect`; with `window`, the pointer and how
+/// far it grew into a window a release would open.
+fn paint_ghost(ctx: &egui::Context, frame: &Frame, rect: Rect, label: &str, window: Option<(Pos2, f32)>) {
     let tokens = frame.cx.tokens;
+    if let Some(away) = window.filter(|(_, t)| *t > 0.0) {
+        return drag::paint_window_ghost(ctx, "workspace_row", away, rect, Radius::CONTROL, label, tokens);
+    }
     drag::paint_ghost(ctx, "workspace_row", rect, Radius::CONTROL, |painter| {
         painter.rect_filled(rect, Radius::CONTROL, tokens.floating);
         painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
@@ -604,4 +748,19 @@ fn paint_ghost(ctx: &egui::Context, frame: &Frame, rect: Rect, label: &str) {
             tokens.text,
         );
     });
+}
+
+/// "+" for a new workspace at the right of `row`, the card header's room
+/// for actions: a plugin header action, so it lines up and looks like one.
+pub fn new_button(ui: &mut egui::Ui, row: Rect, actions: &mut Vec<ChromeAction>) {
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(egui::Layout::right_to_left(egui::Align::Center))
+            .id_salt("boo.workspaces.new"),
+    );
+    ui.set_clip_rect(row);
+    if boo_plugin::ui::action(&mut ui, Icon::Plus, "New Workspace").clicked() {
+        actions.push(ChromeAction::NewWorkspace);
+    }
 }

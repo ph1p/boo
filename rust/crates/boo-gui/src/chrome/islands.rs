@@ -10,7 +10,7 @@
 //! rects and [`paint_island`] draws a card.
 
 use boo_app::themes::chrome::metrics as m;
-use boo_core::settings::{WorkspaceBarPosition, WorkspacesSlot};
+use boo_core::settings::WorkspacesSlot;
 use eframe::egui::{pos2, Color32, CornerRadius, Painter, Rect, Stroke, StrokeKind};
 use serde::{Deserialize, Serialize};
 
@@ -197,10 +197,7 @@ impl Metrics {
 /// Where the user put things: the settings the standard layout follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Arrangement {
-    /// `workspaceBarPosition`: in the header, or a strip on a side. Only
-    /// read when `slot` is `Top`.
-    pub workspaces: WorkspaceBarPosition,
-    /// `workspacesSlot`: the bar (`Top`), a sidebar section, or a rail.
+    /// `workspacesSlot`: the title bar or a panel of the sidebar.
     pub slot: WorkspacesSlot,
     /// `sidebarPosition` is left.
     pub sidebar_left: bool,
@@ -210,28 +207,21 @@ pub struct Arrangement {
 
 impl Default for Arrangement {
     fn default() -> Self {
-        // Swift's classic window; the app passes the user's settings.
-        Arrangement {
-            workspaces: WorkspaceBarPosition::Top,
-            slot: WorkspacesSlot::Top,
-            sidebar_left: false,
-            status_top: false,
-        }
+        // The app passes the user's settings.
+        Arrangement { slot: WorkspacesSlot::Titlebar, sidebar_left: false, status_top: false }
     }
 }
 
 /// Part ids the standard layout names.
 pub mod part {
     pub const HEADER: &str = "header";
-    pub const WORKSPACE_BAR: &str = "workspace-bar";
     pub const SIDEBAR: &str = "sidebar";
-    pub const WORKSPACE_RAIL: &str = "workspace-rail";
     pub const STATUS_BAR: &str = "status-bar";
 }
 
 impl IslandLayout {
-    /// Swift Boo's window for `arrangement`: header, optional side workspace
-    /// strip, sidebar island, pane islands, status bar.
+    /// The window for `arrangement`: header, optional workspace rail,
+    /// sidebar island, pane islands, status bar.
     pub fn standard(arrangement: Arrangement) -> Self {
         let strip = |id: &str, parts: &[&str], edge, size, outer, inner| Region {
             id: id.into(),
@@ -244,34 +234,16 @@ impl IslandLayout {
             cross: Spacing::Gap,
             card: None,
         };
-        let side = match (arrangement.slot, arrangement.workspaces) {
-            (WorkspacesSlot::Top, WorkspaceBarPosition::Left) => Some(Edge::Left),
-            (WorkspacesSlot::Top, WorkspaceBarPosition::Right) => Some(Edge::Right),
-            _ => None,
-        };
         let sidebar_edge = if arrangement.sidebar_left { Edge::Left } else { Edge::Right };
-        // The header holds the workspaces, as tall as the workspace bar says,
-        // unless they have a strip of their own or live in the sidebar or the
-        // rail; then it is a compact strip naming the shown workspace.
-        let in_header = arrangement.slot == WorkspacesSlot::Top && side.is_none();
-        let header = match in_header {
-            true => strip(
-                "header",
-                &[part::WORKSPACE_BAR, part::HEADER],
-                Edge::Top,
-                Size::Part,
-                Spacing::BarGap,
-                Spacing::HeaderBottomGap,
-            ),
-            false => strip(
-                "header",
-                &[part::HEADER],
-                Edge::Top,
-                Size::Fixed(m::COMPACT_TOOLBAR_HEIGHT),
-                Spacing::BarGap,
-                Spacing::HeaderBottomGap,
-            ),
-        };
+        // A compact strip: the workspace row, or the shown workspace's name.
+        let header = strip(
+            "header",
+            &[part::HEADER],
+            Edge::Top,
+            Size::Fixed(m::COMPACT_TOOLBAR_HEIGHT),
+            Spacing::BarGap,
+            Spacing::HeaderBottomGap,
+        );
         let status = if arrangement.status_top {
             // Under the header: the tight footer gaps mirrored.
             strip(
@@ -300,34 +272,6 @@ impl IslandLayout {
         } else {
             regions.push(status);
             regions.push(header);
-        }
-        if let Some(edge) = side {
-            regions.push(Region {
-                id: "workspaces".into(),
-                parts: vec![part::WORKSPACE_BAR.into()],
-                edge,
-                size: Size::Fixed(m::SIDE_STRIP_WIDTH),
-                visible: true,
-                outer: Spacing::Gap,
-                inner: Spacing::Gap,
-                cross: Spacing::None,
-                card: None,
-            });
-        }
-        if arrangement.slot == WorkspacesSlot::Rail {
-            // A column of workspace tiles on the window edge, outside the
-            // sidebar, as wide as the rail part says.
-            regions.push(Region {
-                id: "workspaces".into(),
-                parts: vec![part::WORKSPACE_RAIL.into()],
-                edge: sidebar_edge,
-                size: Size::Part,
-                visible: true,
-                outer: Spacing::Gap,
-                inner: Spacing::Gap,
-                cross: Spacing::None,
-                card: Some(Card { fill: Fill::Surface, border: Border::Chrome, radius: Radius::Outer, focus: false }),
-            });
         }
         regions.push(Region {
             id: "sidebar".into(),

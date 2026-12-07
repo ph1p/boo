@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 pub const SWITCHER: &str = "@switcher";
 /// The stack entry for the main panel the switcher picks.
 pub const MAIN: &str = "@main";
+/// The stack entry for the workspace list, while `workspacesSlot` is the
+/// sidebar: an island like a plugin's, which cannot be closed.
+pub const WORKSPACES: &str = "@workspaces";
 /// An island's height before it is resized, in points.
 pub const DEFAULT_HEIGHT: f64 = 220.0;
 /// The least an island can be resized to, in points.
@@ -88,7 +91,7 @@ impl SidebarLayout {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 
-    /// Every entry once, with [`MAIN`] and [`SWITCHER`] present.
+    /// Every entry once (the first), with [`MAIN`] and [`SWITCHER`] present.
     pub fn normalized(mut self) -> Self {
         let mut seen = std::collections::HashSet::new();
         self.stack.retain(|id| !id.is_empty() && seen.insert(id.clone()));
@@ -111,9 +114,22 @@ impl SidebarLayout {
         self.index(id).is_some()
     }
 
-    /// The islands in the stack, without the fixed entries.
+    /// The plugin islands in the stack, without the fixed entries or the
+    /// workspace list.
     pub fn islands(&self) -> impl Iterator<Item = &str> {
-        self.stack.iter().map(String::as_str).filter(|id| !is_fixed(id))
+        self.stack.iter().map(String::as_str).filter(|id| !is_fixed(id) && *id != WORKSPACES)
+    }
+
+    /// Puts the workspace list in the stack, at the top unless it has a
+    /// place already, or takes it out.
+    pub fn show_workspaces(&mut self, shown: bool) {
+        match (shown, self.index(WORKSPACES)) {
+            (true, None) => self.stack.insert(0, WORKSPACES.to_string()),
+            (false, Some(at)) => {
+                self.stack.remove(at);
+            }
+            _ => {}
+        }
     }
 
     /// Whether `plugin`'s main panel is kept open as its own island.
@@ -139,7 +155,8 @@ impl SidebarLayout {
     }
 
     /// Puts `id` at `slot` (a stack index counted before it moves), or at
-    /// [`Self::default_slot`]. Returns whether anything changed.
+    /// [`Self::default_slot`]. An entry shows once: one already there
+    /// moves. Returns whether anything changed.
     pub fn insert(&mut self, id: &str, slot: Option<usize>) -> bool {
         let before = self.stack.clone();
         let mut slot = slot.unwrap_or_else(|| self.default_slot());
@@ -153,9 +170,10 @@ impl SidebarLayout {
         self.stack != before
     }
 
-    /// Takes island `id` out of the column. The fixed entries stay.
+    /// Takes island `id` out of the column. The fixed entries and the
+    /// workspace list stay.
     pub fn remove(&mut self, id: &str) -> bool {
-        if is_fixed(id) {
+        if is_fixed(id) || id == WORKSPACES {
             return false;
         }
         let Some(at) = self.index(id) else { return false };
@@ -166,7 +184,7 @@ impl SidebarLayout {
 
     /// Removes the islands `keep` rejects (a plugin that went away).
     pub fn retain_islands(&mut self, keep: impl Fn(&str) -> bool) {
-        self.stack.retain(|id| is_fixed(id) || keep(id));
+        self.stack.retain(|id| is_fixed(id) || id == WORKSPACES || keep(id));
         let stack = &self.stack;
         self.heights.retain(|id, _| stack.contains(id));
     }

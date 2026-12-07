@@ -315,8 +315,6 @@ impl Size {
     pub const SIDEBAR_MAX: f32 = 480.0;
     /// Dragged narrower than this, the sidebar collapses.
     pub const SIDEBAR_SNAP: f32 = 160.0;
-    /// A collapsed sidebar's icon rail.
-    pub const SIDEBAR_RAIL: f32 = 56.0;
     /// The invisible hit strip on a resizable edge.
     pub const RESIZE_HANDLE: f32 = 6.0;
     /// The accent line marking where a dragged row or pill lands.

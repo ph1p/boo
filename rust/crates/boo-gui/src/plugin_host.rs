@@ -81,6 +81,9 @@ struct Requests {
     /// App commands (`app.*`) run through the palette or a plugin, for the
     /// app to do; see [`PluginHost::take_app_actions`].
     app_actions: Vec<crate::keys::Action>,
+    /// Plugins that got an island in the column: their pane tabs close, so
+    /// a plugin shows in one place.
+    placed: Vec<String>,
 }
 
 /// How long a toast stays up.
@@ -297,10 +300,24 @@ impl Host for GuiHost<'_> {
     }
 }
 
+/// The workspace list's card, in the column or a pane: its header, with an
+/// island's title, is drawn; the app fills the rest.
+#[derive(Clone, Copy, Debug)]
+pub struct WorkspacesCard {
+    /// The header: a drag on it lifts the list.
+    pub head: egui::Rect,
+    /// Room in the header, right of the title, for actions.
+    pub row: egui::Rect,
+    /// Under the header: the list.
+    pub body: egui::Rect,
+}
+
 /// What [`PluginHost::draw_sidebar`] left to the app.
 pub struct SidebarOutcome {
     /// A built-in panel is selected: draw it into this rect.
     pub builtin: Option<(&'static str, egui::Rect)>,
+    /// The workspace list is in the column, on a card of its own.
+    pub workspaces: Option<WorkspacesCard>,
     /// The model changed: read it again.
     pub refresh: bool,
 }
@@ -357,6 +374,7 @@ const PIN_COMMAND: &str = "boo.pin.";
 
 mod column;
 pub use column::column_drag;
+pub use column::switcher_grip_shown;
 
 /// Runs `$body` with a [`Frame`] over the host's state; the registry stays
 /// borrowable beside it.
@@ -653,6 +671,11 @@ impl PluginHost {
     /// The app actions commands asked for since the last call, in order.
     pub fn take_app_actions(&mut self) -> Vec<crate::keys::Action> {
         std::mem::take(&mut self.requests.app_actions)
+    }
+
+    /// The plugins that got an island in the column since the last call.
+    pub fn take_placed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.requests.placed)
     }
 
     /// Opens window `id`.
@@ -999,7 +1022,8 @@ struct ContextView<'a> {
 
 impl<'a> ContextView<'a> {
     fn of(ws: &'a Workspace) -> Self {
-        let pane = ws.active_pane_id();
+        // The terminal the user works in, not a focused plugin panel.
+        let pane = ws.terminal_pane_id();
         let mut view = ContextView {
             folder: &ws.folder_path,
             workspace_id: ws.id,

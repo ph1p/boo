@@ -399,17 +399,9 @@ fn section(ui: &mut egui::Ui, t: &super::Tokens, title: &str) {
     ui.add_space(Space::XS);
 }
 
-/// The workspace places to offer: the top bar only when it is built in.
+/// The workspace places to offer.
 fn workspace_slots() -> Vec<(&'static str, WorkspacesSlot)> {
-    let mut slots = vec![
-        ("Title bar", WorkspacesSlot::Titlebar),
-        ("Sidebar", WorkspacesSlot::Sidebar),
-        ("Rail", WorkspacesSlot::Rail),
-    ];
-    if cfg!(feature = "workspace-bar") {
-        slots.push(("Top bar", WorkspacesSlot::Top));
-    }
-    slots
+    vec![("Title bar", WorkspacesSlot::Titlebar), ("Sidebar", WorkspacesSlot::Sidebar)]
 }
 
 /// The theme choice the settings hold: 0 System, 1 Light, 2 Dark, or none
@@ -486,9 +478,8 @@ mod tests {
     }
 
     #[test]
-    fn workspace_slots_offer_the_top_bar_only_when_built_in() {
-        let slots = workspace_slots();
-        assert_eq!(slots.iter().any(|(_, slot)| *slot == WorkspacesSlot::Top), cfg!(feature = "workspace-bar"));
-        assert_eq!(slots[0].1, WorkspacesSlot::Titlebar);
+    fn workspace_slots_offer_title_bar_and_sidebar() {
+        let slots: Vec<_> = workspace_slots().into_iter().map(|(_, slot)| slot).collect();
+        assert_eq!(slots, [WorkspacesSlot::Titlebar, WorkspacesSlot::Sidebar]);
     }
 }

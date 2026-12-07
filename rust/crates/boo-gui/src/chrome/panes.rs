@@ -342,3 +342,64 @@ mod tests {
         assert!(!resize_handle(body).contains(egui::pos2(100.0, 50.0)));
     }
 }
+
+/// The narrowest a pane holding only the workspace list gets: an open
+/// sidebar's minimum, so its rows never squeeze.
+pub const LIST_MIN: f64 = boo_plugin::style::Size::SIDEBAR_MIN as f64;
+
+/// `tree` after a drag of `divider`, with a pane that holds only the
+/// workspace list (`list_only`) kept at least [`LIST_MIN`] wide.
+pub fn hold_list_min(tree: SplitTree, divider: &Divider, list_only: impl Fn(Id) -> bool) -> SplitTree {
+    let span = divider.span.width;
+    if divider.direction != SplitDirection::Horizontal || span <= 2.0 * LIST_MIN {
+        return tree;
+    }
+    let mut node = &tree;
+    for &second in &divider.path {
+        let SplitTree::Split { first: a, second: b, .. } = node else { return tree };
+        node = if second { b } else { a };
+    }
+    let SplitTree::Split { first, second, ratio, .. } = node else { return tree };
+    let min = LIST_MIN / span;
+    let held = match (&**first, &**second) {
+        (SplitTree::Leaf(id), _) if list_only(*id) && *ratio < min => min,
+        (_, SplitTree::Leaf(id)) if list_only(*id) && *ratio > 1.0 - min => 1.0 - min,
+        _ => return tree,
+    };
+    with_ratio(&tree, &divider.path, held)
+}
+
+#[cfg(test)]
+mod list_min_tests {
+    use super::*;
+
+    fn split(ratio: f64) -> (SplitTree, Divider, Id, Id) {
+        let (a, b) = (Id::new(), Id::new());
+        let tree = SplitTree::split(SplitDirection::Horizontal, SplitTree::Leaf(a), SplitTree::Leaf(b), ratio);
+        let divider = dividers(&tree, boo_core::Rect::new(0.0, 0.0, 1000.0, 500.0)).remove(0);
+        (tree, divider, a, b)
+    }
+
+    fn ratio(tree: &SplitTree) -> f64 {
+        match tree {
+            SplitTree::Split { ratio, .. } => *ratio,
+            SplitTree::Leaf(_) => panic!("a split"),
+        }
+    }
+
+    #[test]
+    fn a_workspace_list_pane_keeps_its_minimum() {
+        let (tree, divider, a, _) = split(0.1);
+        assert_eq!(ratio(&hold_list_min(tree, &divider, |id| id == a)), LIST_MIN / 1000.0);
+        let (tree, divider, _, b) = split(0.9);
+        assert_eq!(ratio(&hold_list_min(tree, &divider, |id| id == b)), 1.0 - LIST_MIN / 1000.0);
+    }
+
+    #[test]
+    fn wide_or_other_panes_keep_the_drag() {
+        let (tree, divider, a, _) = split(0.4);
+        assert_eq!(ratio(&hold_list_min(tree, &divider, |id| id == a)), 0.4);
+        let (tree, divider, _, _) = split(0.1);
+        assert_eq!(ratio(&hold_list_min(tree, &divider, |_| false)), 0.1);
+    }
+}

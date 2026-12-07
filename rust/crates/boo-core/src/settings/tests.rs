@@ -182,10 +182,12 @@ fn workspaces_slot_defaults_to_titlebar_and_ignores_unknown_values() {
     assert_eq!(s.workspaces_slot(), WorkspacesSlot::Titlebar);
     s.set_workspaces_slot(WorkspacesSlot::Sidebar);
     assert_eq!(s.workspaces_slot(), WorkspacesSlot::Sidebar);
-    s.set_workspaces_slot(WorkspacesSlot::Rail);
-    assert_eq!(s.workspaces_slot(), WorkspacesSlot::Rail);
-    s.set_workspaces_slot(WorkspacesSlot::Top);
-    assert_eq!(s.workspaces_slot(), WorkspacesSlot::Top);
+    // The retired rail is the sidebar panel, drawn narrow.
+    s.put("workspacesSlot", json!("rail"));
+    assert_eq!(s.workspaces_slot(), WorkspacesSlot::Sidebar);
+    // The retired top bar becomes the title bar.
+    s.put("workspacesSlot", json!("top"));
+    assert_eq!(s.workspaces_slot(), WorkspacesSlot::Titlebar);
     // A value written by a newer build, or a wrong type, falls back to the default.
     s.put("workspacesSlot", json!("floating"));
     assert_eq!(s.workspaces_slot(), WorkspacesSlot::Titlebar);

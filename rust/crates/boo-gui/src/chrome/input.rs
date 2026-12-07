@@ -288,7 +288,17 @@ impl InputRouter {
         let model = cx.model;
         match self.drag.clone() {
             Some(Drag::Divider(divider)) => {
-                return vec![ChromeAction::SetSplitTree(cx.layout.resize(model.ws.split_tree(), &divider, pos))];
+                let tree = cx.layout.resize(model.ws.split_tree(), &divider, pos);
+                // A pane of only the workspace list keeps its minimum.
+                let list_only = |id: Id| {
+                    model.ws.pane(id).is_some_and(|pane| {
+                        pane.tabs()
+                            .iter()
+                            .all(|tab| tab.state.content_state.panel() == Some(boo_core::sidebar_layout::WORKSPACES))
+                    })
+                };
+                let tree = super::panes::hold_list_min(tree, &divider, list_only);
+                return vec![ChromeAction::SetSplitTree(tree)];
             }
             Some(Drag::Select { tab, inner, cell }) => {
                 let Some(view) = model.views.get(&tab) else { return Vec::new() };

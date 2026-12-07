@@ -593,6 +593,11 @@ impl Workspace {
         self.split_tree().leaf_ids().into_iter().find(|id| self.panes.get(id).is_some_and(Pane::is_panel_pane))
     }
 
+    /// Whether a pane holds `panel` as a card or tab.
+    pub fn shows_panel(&self, panel: &str) -> bool {
+        self.panes.values().flat_map(Pane::tabs).any(|tab| tab.state.content_state.panel() == Some(panel))
+    }
+
     pub fn pane(&self, id: Id) -> Option<&Pane> {
         self.panes.get(&id)
     }
@@ -643,8 +648,44 @@ impl Workspace {
     }
 
     /// Working directory of the active pane's active tab; None when unknown.
+    /// The pane whose terminal the app follows (title, folder, plugin
+    /// context): the focused pane while it shows a terminal, else the
+    /// terminal pane focused last. A focused panel or viewer is no terminal
+    /// and moves nothing. The focused pane when no pane shows a terminal.
+    pub fn terminal_pane_id(&self) -> Id {
+        self.terminal_pane().unwrap_or(self.active_pane_id)
+    }
+
+    /// The pane a new or opened tab goes to: the focused pane, unless it
+    /// holds plugin panels, which take no tabs: then the pane focused last
+    /// that does.
+    pub fn tab_pane_id(&self) -> Id {
+        let takes_tabs = |id: &Id| self.panes.get(id).is_some_and(|pane| !pane.is_panel_pane());
+        std::iter::once(&self.active_pane_id)
+            .chain(self.focus_history.iter().rev())
+            .find(|id| takes_tabs(id))
+            .copied()
+            .or_else(|| self.split_tree.leaf_ids().into_iter().find(takes_tabs))
+            .unwrap_or(self.active_pane_id)
+    }
+
+    /// [`Self::terminal_pane_id`], `None` when no pane shows a terminal.
+    pub fn terminal_pane(&self) -> Option<Id> {
+        let shows_terminal = |id: &Id| {
+            self.panes
+                .get(id)
+                .and_then(Pane::active_tab)
+                .is_some_and(|tab| tab.content_type() == crate::content::ContentType::Terminal)
+        };
+        std::iter::once(&self.active_pane_id)
+            .chain(self.focus_history.iter().rev())
+            .find(|id| shows_terminal(id))
+            .copied()
+            .or_else(|| self.split_tree.leaf_ids().into_iter().find(shows_terminal))
+    }
+
     pub fn active_working_directory(&self) -> Option<&str> {
-        let cwd = self.pane(self.active_pane_id)?.active_tab()?.working_directory();
+        let cwd = self.pane(self.terminal_pane_id())?.active_tab()?.working_directory();
         (!cwd.is_empty()).then_some(cwd)
     }
 

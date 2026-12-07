@@ -95,6 +95,15 @@ pub fn advance(phase: Phase, press: Pos2, input: Pointer, settle: f64) -> Transi
 
 /// The ghost under the pointer: the item's `size`, held where it was
 /// grabbed (`grab`: the press from the item's top left).
+/// A preview card of `size` (no wider than `source`) along the top of
+/// `source`, centred on `press` as far as `source` allows: the press stays
+/// on it.
+pub fn preview_rect(source: Rect, press: Pos2, size: Vec2) -> Rect {
+    let width = size.x.min(source.width());
+    let left = (press.x - width / 2.0).clamp(source.left(), (source.right() - width).max(source.left()));
+    Rect::from_min_size(Pos2::new(left, source.top()), Vec2::new(width, size.y.max(source.height())))
+}
+
 pub fn ghost_rect(pointer: Pos2, grab: Vec2, size: Vec2) -> Rect {
     Rect::from_min_size(pointer - grab, size)
 }
@@ -277,17 +286,36 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
         DragController { id: egui::Id::unique(("boo.drag", name)), _payload: PhantomData }
     }
 
+    /// Each window drags on its own: the context's data is shared by all.
+    fn key(&self, ctx: &egui::Context) -> egui::Id {
+        self.id.with(ctx.viewport_id())
+    }
+
     fn session(&self, ctx: &egui::Context) -> Option<Session<P>> {
-        ctx.data(|data| data.get_temp::<Option<Session<P>>>(self.id)).flatten()
+        // The key first: `viewport_id` locks the context, which `data` holds.
+        let key = self.key(ctx);
+        ctx.data(|data| data.get_temp::<Option<Session<P>>>(key)).flatten()
     }
 
     fn store(&self, ctx: &egui::Context, session: Option<Session<P>>) {
-        ctx.data_mut(|data| data.insert_temp(self.id, session));
+        let key = self.key(ctx);
+        ctx.data_mut(|data| data.insert_temp(key, session));
     }
 
     /// Arms a drag of `payload` when `response` (its item) was pressed this
     /// frame with the primary button. It starts past [`THRESHOLD`].
     pub fn arm(&self, response: &egui::Response, payload: P) {
+        self.arm_sized(response, payload, None);
+    }
+
+    /// Like [`Self::arm`], but its ghost is a small preview of at most
+    /// `preview`, over the source where it was grabbed, not the whole
+    /// source (a header as wide as the column).
+    pub fn arm_preview(&self, response: &egui::Response, payload: P, preview: Vec2) {
+        self.arm_sized(response, payload, Some(preview));
+    }
+
+    fn arm_sized(&self, response: &egui::Response, payload: P, preview: Option<Vec2>) {
         let ctx = &response.ctx;
         let pressed = ctx.input(|i| i.pointer.primary_pressed());
         if !pressed || !response.is_pointer_button_down_on() || self.session(ctx).is_some() {
@@ -295,7 +323,7 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
         }
         let Some(press) = ctx.input(|i| i.pointer.press_origin()) else { return };
         let nonce = ctx.cumulative_pass_nr();
-        let source = response.rect;
+        let source = preview.map_or(response.rect, |size| preview_rect(response.rect, press, size));
         self.store(
             ctx,
             Some(Session { payload, press, grab: press - source.min, source, phase: Phase::Pressed, nonce }),
@@ -391,6 +419,14 @@ fn mark_active(ctx: &egui::Context) {
 
 /// Whether any drag ran this frame or the last one: the keyboard belongs to
 /// it (Escape cancels it instead of reaching a terminal).
+/// The open hand over `response` while nothing drags: a drag can start
+/// there. Call it after the widgets on top (a close button) interact.
+pub fn grab_on_hover(response: &egui::Response) {
+    if response.hovered() && !any_active(&response.ctx) {
+        response.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+    }
+}
+
 pub fn any_active(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|data| data.get_temp::<u64>(active_id())).is_some_and(|at| at + 1 >= pass)
@@ -410,7 +446,12 @@ pub fn paint_ghost(
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(("boo.drag.ghost", layer)));
     let window = ctx.input(|i| i.viewport().inner_rect);
     match window.filter(|_| !ctx.content_rect().contains_rect(rect)) {
-        Some(window) => float_ghost(ctx, layer, rect, radius, window.min.to_vec2(), content),
+        // A layer of its own: a layer transform is sticky and shared by
+        // every window, so the floating one would shift the next ghost here.
+        Some(window) => {
+            let layer = egui::LayerId::new(layer.order, layer.id.with("float"));
+            float_ghost(ctx, layer, rect, radius, window.min.to_vec2(), content)
+        }
         None => ghost_shape(ctx, &ctx.layer_painter(layer), rect, radius, content),
     }
 }
@@ -472,37 +513,230 @@ fn float_ghost(
     });
 }
 
-/// What the workspace at `index`, released at `pointer` (in this window's
-/// points) outside this window, does: over another window it moves there,
-/// over none it opens as a window of its own, the window's size with its
-/// top-left at the pointer. None inside this window.
-pub fn drop_outside(ctx: &egui::Context, pointer: Pos2, index: usize) -> Option<ChromeAction> {
-    if ctx.content_rect().contains(pointer) {
-        return None;
+/// How far past its strip or list a dragged workspace goes before a release
+/// opens it as a window of its own.
+const DETACH_REACH: f32 = 48.0;
+/// The window a dragged workspace turns into far from home.
+const WINDOW_GHOST: Vec2 = Vec2::new(176.0, 112.0);
+/// That window's title bar.
+const WINDOW_GHOST_TITLE: f32 = 22.0;
+const WINDOW_GHOST_RADIUS: f32 = 10.0;
+/// How long other windows keep a dragged workspace they no longer hear of.
+const FLIGHT_TTL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Where a workspace dragged from `home` (its strip or list) lands if let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Landing {
+    /// Near home: the strip or list takes it.
+    Home,
+    /// Over another main window: it moves there.
+    Window(egui::ViewportId),
+    /// Far from home, over no other window: a new window at this frame
+    /// (screen points), the source window's size with its title bar
+    /// centred under the pointer, where the ghost showed it.
+    New(Rect),
+}
+
+/// Where a workspace dragged from `home` lands when let go at `pointer`,
+/// both in this window's points.
+fn landing(ctx: &egui::Context, pointer: Pos2, home: Rect) -> Landing {
+    if home.expand(DETACH_REACH).contains(pointer) {
+        return Landing::Home;
     }
     let own = ctx.viewport_id();
-    let (window, under) = ctx.input(|i| {
-        let window = i.viewport().inner_rect?;
+    let inside = ctx.content_rect().contains(pointer);
+    ctx.input(|i| {
+        let Some(window) = i.viewport().inner_rect else { return Landing::Home };
         let at = window.min + pointer.to_vec2();
+        let size = i.viewport().outer_rect.map_or(window.size(), |outer| outer.size());
         let under = i
             .raw
             .viewports
             .iter()
-            .filter(|(id, _)| **id != ghost_viewport() && **id != own)
+            .filter(|(id, _)| !inside && **id != ghost_viewport() && **id != own)
             .find(|(_, info)| info.outer_rect.is_some_and(|rect| rect.contains(at)))
             .map(|(id, _)| *id);
-        Some((Rect::from_min_size(at, window.size()), under))
-    })?;
-    Some(match under {
-        Some(viewport) => ChromeAction::MoveWorkspaceToWindow { index, viewport },
-        None => ChromeAction::DetachWorkspace { index, frame: window },
+        match under {
+            Some(viewport) => Landing::Window(viewport),
+            None => Landing::New(Rect::from_min_size(at - egui::vec2(size.x / 2.0, WINDOW_GHOST_TITLE / 2.0), size)),
+        }
     })
+}
+
+/// What the workspace at `index`, dragged from `home` and let go at
+/// `pointer`, does away from home: moves to the window under it, at the
+/// slot that window offered, or opens as a window of its own. None near
+/// home. Ends the drag's flight.
+pub fn drop_away(ctx: &egui::Context, pointer: Pos2, index: usize, home: Rect) -> Option<ChromeAction> {
+    let slot = end_flight(ctx);
+    match landing(ctx, pointer, home) {
+        Landing::Home => None,
+        Landing::Window(viewport) => Some(ChromeAction::MoveWorkspaceToWindow {
+            index,
+            viewport,
+            at: slot.filter(|(offered, _)| *offered == viewport).map(|(_, at)| at),
+        }),
+        Landing::New(frame) => Some(ChromeAction::DetachWorkspace { index, frame }),
+    }
+}
+
+/// A workspace dragging in one window, as every window sees it: a window it
+/// hovers shows where it would land there and offers that slot.
+#[derive(Clone, Debug)]
+struct Flight {
+    source: egui::ViewportId,
+    /// The pointer, in screen points.
+    screen: Pos2,
+    /// When the source last saw it. Wall clock: each window's input time
+    /// counts from when that window opened.
+    time: std::time::Instant,
+    /// The window it hovers and the slot that window offers.
+    slot: Option<(egui::ViewportId, usize)>,
+    /// The workspace's name, for the room a window opens for it.
+    name: String,
+}
+
+/// A workspace dragged in another window, over this one.
+#[derive(Clone, Debug)]
+pub struct Incoming {
+    /// The pointer, in this window's points.
+    pub at: Pos2,
+    pub name: String,
+}
+
+fn flight_id() -> egui::Id {
+    egui::Id::unique("boo.drag.flight")
+}
+
+/// Tells the other windows this window drags the workspace `name` at
+/// `pointer`. Call every frame of the drag.
+fn fly(ctx: &egui::Context, pointer: Pos2, name: &str) {
+    let Some(window) = ctx.input(|i| i.viewport().inner_rect) else { return };
+    let time = std::time::Instant::now();
+    let source = ctx.viewport_id();
+    let screen = window.min + pointer.to_vec2();
+    let start = || Flight { source, screen, time, slot: None, name: name.to_owned() };
+    ctx.data_mut(|data| {
+        // The same flight keeps its offered slot and name; anything else
+        // starts over.
+        let flight = data.get_temp_mut_or_insert_with(flight_id(), start);
+        if flight.source != source || flight.name != name || time.duration_since(flight.time) >= FLIGHT_TTL {
+            *flight = start();
+        }
+        flight.screen = screen;
+        flight.time = time;
+    });
+}
+
+/// Ends this window's flight; the slot another window offered, if any.
+pub fn end_flight(ctx: &egui::Context) -> Option<(egui::ViewportId, usize)> {
+    ctx.animate_bool_with_time(window_t_id(ctx), false, 0.0);
+    let own = ctx.viewport_id();
+    ctx.data_mut(|data| {
+        let flight = data.get_temp::<Flight>(flight_id()).filter(|f| f.source == own)?;
+        data.remove::<Flight>(flight_id());
+        flight.slot
+    })
+}
+
+/// The workspace dragged in another window, while it hovers over this one.
+pub fn incoming(ctx: &egui::Context) -> Option<Incoming> {
+    let flight = ctx.data(|data| data.get_temp::<Flight>(flight_id()))?;
+    if flight.source == ctx.viewport_id() {
+        return None;
+    }
+    let window = ctx.input(|i| i.viewport().inner_rect);
+    if flight.time.elapsed() > FLIGHT_TTL {
+        return None;
+    }
+    let at = flight.screen - window?.min.to_vec2();
+    ctx.content_rect().contains(at).then_some(Incoming { at, name: flight.name })
+}
+
+/// Offers the incoming workspace slot `at` in this window, or withdraws
+/// this window's offer.
+pub fn offer(ctx: &egui::Context, at: Option<usize>) {
+    let own = ctx.viewport_id();
+    ctx.data_mut(|data| {
+        let Some(mut flight) = data.get_temp::<Flight>(flight_id()) else { return };
+        let ours = flight.slot.is_some_and(|(viewport, _)| viewport == own);
+        if at.is_none() && !ours {
+            return;
+        }
+        flight.slot = at.map(|at| (own, at));
+        data.insert_temp(flight_id(), flight);
+    });
+}
+
+fn window_t_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.drag.window_ghost").with(ctx.viewport_id())
+}
+
+/// Follows the workspace `name` dragged from `home` to `pointer`: tells the other
+/// windows, and answers how far its ghost has grown into a window, 1 while
+/// a release would open one, easing back to 0 near home.
+pub fn follow_away(ctx: &egui::Context, pointer: Pos2, home: Rect, name: &str) -> f32 {
+    fly(ctx, pointer, name);
+    let away = matches!(landing(ctx, pointer, home), Landing::New(_));
+    ctx.animate_bool_with_time(window_t_id(ctx), away, Motion::secs(ctx, Motion::HOVER))
+}
+
+/// The ghost of a workspace that would open as a window: a small window
+/// titled `title`, its title bar under `pointer`, grown by `t` from the
+/// pill at `from` (`radius` its corners).
+pub fn paint_window_ghost(
+    ctx: &egui::Context,
+    layer: &'static str,
+    (pointer, t): (Pos2, f32),
+    from: Rect,
+    radius: f32,
+    title: &str,
+    tokens: &super::tokens::Tokens,
+) {
+    let font = boo_plugin::style::Type::Control.font();
+    let title = super::text::drawable(ctx, &font, title).into_owned();
+    let window =
+        Rect::from_min_size(pointer - egui::vec2(WINDOW_GHOST.x / 2.0, WINDOW_GHOST_TITLE / 2.0), WINDOW_GHOST);
+    let rect = from.lerp_towards(&window, t);
+    let radius = egui::lerp(radius..=WINDOW_GHOST_RADIUS, t);
+    paint_ghost(ctx, layer, rect, radius, |painter| {
+        let painter = painter.with_clip_rect(rect);
+        painter.rect_filled(rect, radius, tokens.terminal);
+        let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), WINDOW_GHOST_TITLE.min(rect.height())));
+        painter.rect_filled(bar, egui::CornerRadius { nw: radius as u8, ne: radius as u8, sw: 0, se: 0 }, tokens.bar);
+        let ink = |color: egui::Color32| color.gamma_multiply(t);
+        for i in 0..3 {
+            let center = egui::pos2(bar.left() + Space::MD + 2.0 + i as f32 * 11.0, bar.center().y);
+            painter.circle_filled(center, 3.5, ink(tokens.text_faint));
+        }
+        painter.text(bar.center(), egui::Align2::CENTER_CENTER, title, font, tokens.text);
+        // A prompt and a line of output, faint.
+        let left = rect.left() + Space::MD;
+        for (row, width) in [(0.0, 0.45), (1.0, 0.7)] {
+            let y = bar.bottom() + Space::MD + row * Space::MD * 1.5;
+            let line =
+                Rect::from_min_size(egui::pos2(left, y), egui::vec2((rect.width() - 2.0 * Space::MD) * width, 3.0));
+            painter.rect_filled(line, 1.5, ink(tokens.text_faint.gamma_multiply(0.6)));
+        }
+        painter.rect_stroke(rect, radius, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use eframe::egui::{pos2, vec2};
+
+    #[test]
+    fn a_preview_is_small_and_keeps_the_press_on_it() {
+        let header = Rect::from_min_size(pos2(0.0, 100.0), vec2(800.0, 28.0));
+        let card = preview_rect(header, pos2(400.0, 110.0), vec2(200.0, 104.0));
+        assert_eq!(card, Rect::from_min_size(pos2(300.0, 100.0), vec2(200.0, 104.0)));
+        let edge = preview_rect(header, pos2(790.0, 110.0), vec2(200.0, 104.0));
+        assert_eq!(edge.right(), 800.0, "stays over its source");
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 30.0));
+        assert_eq!(preview_rect(narrow, pos2(10.0, 10.0), vec2(200.0, 20.0)), narrow, "never wider or lower");
+    }
 
     fn input(pos: Pos2, down: bool) -> Pointer {
         Pointer { pos: Some(pos), down, escape: false, time: 1.0 }

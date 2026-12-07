@@ -361,9 +361,6 @@ pub mod metrics {
     pub const FOOTER_BOTTOM_GAP: f32 = 3.0;
     /// Between the sidebar tab strip and the sidebar island's edge.
     pub const TAB_BAR_EDGE_PADDING: f32 = 2.0;
-    /// Width of the workspace strip when the workspaces sit on a side
-    /// (Swift's `WorkspaceBarView.verticalWidth`).
-    pub const SIDE_STRIP_WIDTH: f32 = 46.0;
     /// The status bar's height (Swift's comfortable `DensityMetrics`).
     pub const STATUS_BAR_HEIGHT: f32 = 28.0;
     pub const RADIUS: f32 = 10.0;

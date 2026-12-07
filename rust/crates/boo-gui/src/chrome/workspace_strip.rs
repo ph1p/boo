@@ -5,6 +5,9 @@
 
 use std::ops::Range;
 
+use boo_plugin::style::Motion;
+use eframe::egui;
+
 use super::workspace_drop::{self as rules, Hover, Member, Segment};
 pub use super::workspace_drop::{valid_drop_index, Drop};
 
@@ -50,8 +53,8 @@ pub mod metrics {
     pub const FADE: f32 = Space::XXL;
     /// Motion: scrolls, reveals and sliding pills ease out over this long.
     pub const SLIDE_SECS: f32 = 0.15;
-    /// How far the pills after a drop line slide apart.
-    pub const DROP_NUDGE: f32 = GAP;
+    /// The ink of the shape a drag leaves where it would land.
+    pub const FILL_INK: f32 = 0.45;
     /// How far below or above the bar a dragged pill may go and still drop.
     pub const DROP_SLOP: f32 = 40.0;
     /// A drag this close to a scrolled edge scrolls the strip ...
@@ -362,3 +365,40 @@ pub fn edge_scroll_speed(x: f32, room: f32) -> f32 {
 #[cfg(test)]
 #[path = "workspace_strip/tests.rs"]
 mod tests;
+
+/// The room a drag opens along a strip or list and the room its source
+/// gives up, at rest positions, as `(position, room)`. Every part resting
+/// at or past the open line slides on by its room; past the hole, back by
+/// its room.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slide {
+    pub open: Option<(f32, f32)>,
+    pub hole: Option<(f32, f32)>,
+    /// The model order: a new order (a drop landed) snaps the slides, so
+    /// everything stands at its new place instead of sliding back.
+    pub order: u64,
+}
+
+impl Slide {
+    /// No room anywhere yet, for workspaces in this order.
+    pub fn at_rest<T: std::hash::Hash>(ids: impl IntoIterator<Item = T>) -> Self {
+        use std::hash::Hasher;
+        let mut hasher = std::hash::DefaultHasher::new();
+        ids.into_iter().for_each(|id| id.hash(&mut hasher));
+        Slide { order: hasher.finish(), ..Slide::default() }
+    }
+
+    /// The dragged part hides while its room opens elsewhere.
+    pub fn moving(&self) -> bool {
+        self.hole.is_some()
+    }
+
+    /// How far a part resting at `pos` moves aside, eased. `key` names the
+    /// part within its surface.
+    pub fn shift(&self, ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, pos: f32) -> f32 {
+        let room = self.open.filter(|(line, _)| pos >= line - 0.5).map_or(0.0, |(_, room)| room);
+        let hole = self.hole.filter(|(at, _)| pos > at + 0.5).map_or(0.0, |(_, room)| room);
+        let id = egui::Id::unique(("boo.workspace_slide", key, self.order));
+        ctx.animate_value_with_time(id, room - hole, Motion::secs(ctx, SLIDE_SECS))
+    }
+}

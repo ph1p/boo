@@ -10,13 +10,13 @@
 //! The grip along its top moves it: drag it to the other window edge or
 //! between two pane columns ([`super::dock`]).
 
-use boo_core::settings::{SidebarPosition, WorkspacesSlot};
+use boo_core::settings::SidebarPosition;
 use boo_plugin::style::{Motion, Radius, Size, Space};
 use eframe::egui::{self, emath::easing, emath::TSTransform, pos2, CursorIcon, Pos2, Rect, Sense, Vec2};
 
 use super::dock;
 use super::drag::{DragController, Step};
-use super::islands::{paint_island, IslandStyle, Metrics};
+use super::islands::{IslandStyle, Metrics};
 use super::workspace_section::WorkspaceSection;
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
 use crate::keys::Action;
@@ -42,27 +42,6 @@ pub fn standard_panels() -> Vec<Box<dyn SidebarPanel>> {
 /// and project. The sidebar never opens on it by itself, so an agent starting
 /// does not take the sidebar over.
 pub const AGENTS_PANEL: &str = boo_core::settings::AGENTS_PLUGIN_ID;
-
-/// What a collapsed sidebar leaves on its edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Collapsed {
-    /// Nothing: the panes take the whole width.
-    #[default]
-    Hidden,
-    /// A [`Size::SIDEBAR_RAIL`] strip of workspace tiles (see
-    /// [`super::workspace_rail`]), when the workspaces live in the sidebar.
-    Rail,
-}
-
-impl Collapsed {
-    /// The width a collapsed sidebar keeps.
-    pub fn extent(self) -> f32 {
-        match self {
-            Collapsed::Hidden => 0.0,
-            Collapsed::Rail => Size::SIDEBAR_RAIL,
-        }
-    }
-}
 
 /// Where a drag of the sidebar's edge leaves it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,8 +111,6 @@ struct Drag {
 /// The sidebar on the window's left or right edge, as the settings say.
 pub struct Sidebar {
     pub panels: Vec<Box<dyn SidebarPanel>>,
-    /// What it leaves when collapsed.
-    pub collapsed: Collapsed,
     /// The open width: the setting, clamped, or where the last drag left it.
     width: f32,
     /// The width setting as last seen in the model.
@@ -143,12 +120,11 @@ pub struct Sidebar {
     drag: Option<Drag>,
     /// A drag collapsed it: closed until the model hides it too.
     hiding: bool,
-    /// A drag out of the rail opened it: open until the model shows it too.
+    /// A drag from the hidden edge opened it: open until the model shows
+    /// it too.
     showing: bool,
     /// The workspace section at the top (`workspacesSlot = sidebar`).
     section: WorkspaceSection,
-    /// The collapsed rail: its scroll and an open rename.
-    rail: super::workspace_rail::Rail,
     /// The open/close animation is running.
     animating: bool,
     /// Docked between pane columns: the resize handle is on the right.
@@ -174,7 +150,6 @@ impl Sidebar {
     pub fn new(panels: Vec<Box<dyn SidebarPanel>>) -> Self {
         Sidebar {
             panels,
-            collapsed: Collapsed::default(),
             width: Size::SIDEBAR_DEFAULT,
             synced: Size::SIDEBAR_DEFAULT,
             shown: Size::SIDEBAR_DEFAULT,
@@ -182,7 +157,6 @@ impl Sidebar {
             hiding: false,
             showing: false,
             section: WorkspaceSection::default(),
-            rail: Default::default(),
             animating: false,
             between: false,
             moving: None,
@@ -196,14 +170,7 @@ impl Sidebar {
     }
 }
 
-/// What hiding the sidebar leaves for `slot`: nothing, always. Hiding it
-/// must not move the workspaces into a rail; they stay where the slot says
-/// (the header switcher stands in while a sidebar slot is hidden).
-pub(crate) fn collapsed_for(_slot: WorkspacesSlot) -> Collapsed {
-    Collapsed::Hidden
-}
-
-/// The open width's animation id: it eases to and from the rail.
+/// The open width's animation id: it eases open and shut.
 fn width_anim_id() -> egui::Id {
     egui::Id::unique("boo.sidebar.width")
 }
@@ -248,7 +215,6 @@ impl Part for Sidebar {
         } else {
             self.hiding = false;
         }
-        self.collapsed = collapsed_for(cx.model.workspaces_slot);
         // The drag follows the pointer here, not in `show`: a collapsed
         // sidebar is not drawn, and dragging back out must still reopen it.
         let dragging = self.drag.is_some();
@@ -280,7 +246,7 @@ impl Part for Sidebar {
                     Width::Open(width) => {
                         self.width = width;
                         Self::save(cx, width);
-                        // Dragged out of the rail: open it.
+                        // Dragged out of the hidden edge: open it.
                         if !cx.model.sidebar_visible {
                             self.showing = true;
                             actions.push(ChromeAction::Run(Action::ToggleSidebar));
@@ -297,7 +263,7 @@ impl Part for Sidebar {
             }
         }
         let dragged_open = matches!(self.drag, Some(Drag { to: Width::Open(_), .. }));
-        // Empty, it folds (away, or to the switcher's rail) without turning
+        // Empty, it folds away without turning
         // the setting off: it comes back once it has something.
         let fold = cx.model.sidebar_fold.filter(|_| !dragged_open);
         let open = ((cx.model.sidebar_visible && !self.hiding) || self.showing || dragged_open)
@@ -313,8 +279,7 @@ impl Part for Sidebar {
         let open_width = ctx.animate_value_with_time(width_anim_id(), open_width, secs);
         let t = ctx.animate_bool_with_time_and_easing(anim_id(), open, secs, easing::cubic_out);
         self.animating = t > 0.0 && t < 1.0;
-        let closed = self.collapsed.extent();
-        self.shown = closed + (open_width - closed) * t;
+        self.shown = open_width * t;
         actions
     }
 
@@ -325,7 +290,7 @@ impl Part for Sidebar {
     }
 
     fn keyboard(&self, _cx: &Cx) -> Keyboard {
-        if self.section.renaming() || self.rail.renaming() {
+        if self.section.renaming() {
             Keyboard::Exclusive
         } else {
             Keyboard::None
@@ -340,17 +305,6 @@ impl Part for Sidebar {
             IslandStyle { fill: egui::Color32::TRANSPARENT, border: egui::Stroke::NONE, radius: 0.0 },
             |card| IslandStyle::of(&card, cx.tokens, &Metrics::default(), false),
         );
-        // Collapsed (or on its way) to the rail: the workspace tiles. A
-        // double click on the rail, or a drag of its edge, opens it again.
-        if self.collapsed == Collapsed::Rail && rect.width() < Size::SIDEBAR_SNAP {
-            paint_island(ui.painter(), rect, &style);
-            let reopen = super::workspace_rail::draw(ui, rect, cx, &mut self.rail, &mut actions);
-            if reopen && !cx.model.sidebar_visible {
-                actions.push(ChromeAction::Run(Action::ToggleSidebar));
-            }
-            self.show_handle(ui, rect, cx);
-            return actions;
-        }
         let frames: Vec<Rect> = cx.model.panes.iter().map(pane_frame).collect();
         self.between = dock::between(rect, &frames);
         let grip = self.grip(ui, rect, cx, &frames, &mut actions);
@@ -375,20 +329,21 @@ impl Part for Sidebar {
         if grip.offset.is_some() {
             super::panes::paint_float_shadow(ui.ctx(), ui.painter(), rect, Radius::ISLAND);
         }
-        // The workspace section, then the panels below it.
-        let mut body = rect;
-        if cx.model.workspaces_slot == WorkspacesSlot::Sidebar {
-            let section = egui::Rect::from_min_max(body.min, egui::pos2(body.right(), body.top()));
-            let fill = ui.painter().add(egui::Shape::Noop);
-            let used = self.section.show(ui, body, cx, &mut actions);
-            let section = egui::Rect::from_min_max(section.min, egui::pos2(section.right(), section.top() + used));
-            ui.painter().set(fill, egui::Shape::rect_filled(section, style.radius, style.fill));
-            paint_island(ui.painter(), section, &style.border_only());
-            crate::digits::mark(ui, section, crate::digits::Level::Workspaces);
-            body.min.y = (body.top() + used + Metrics::default().gap).min(rect.bottom());
-        }
+        // The column: the workspace list is one of its panels, when it
+        // docks here.
         let builtin: Vec<_> = self.panels.iter().map(|p| (p.id(), p.title(), p.icon())).collect();
-        let outcome = plugins.draw_sidebar(ui, body, cx.core, &cx.model.ws, &builtin, style);
+        let outcome = plugins.draw_sidebar(ui, rect, cx.core, &cx.model.ws, &builtin, style);
+        if let Some(card) = outcome.workspaces {
+            // Its header lifts the list: into another slot of the column,
+            // onto the title bar or into a pane.
+            let head = card.head;
+            super::workspace_dock::Grip { handle: head, bar: None, vertical: false, near: head, id: "sidebar" }.show(
+                ui,
+                cx,
+                &mut actions,
+            );
+            self.section.show_card(ui, &card, cx, &mut actions);
+        }
         if outcome.refresh {
             actions.push(ChromeAction::Refresh);
         }
@@ -409,7 +364,7 @@ impl Sidebar {
     /// The resize handle on the inner edge: hover and drag show the accent
     /// line; a drag starts here and [`Part::prepare`] follows it.
     fn show_handle(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx) {
-        // Folded to its rail, it has no width of its own to resize.
+        // Folded, it has no width of its own to resize.
         if self.animating || cx.model.sidebar_fold.is_some() {
             return;
         }
@@ -475,10 +430,12 @@ impl Sidebar {
             ctx.set_cursor_icon(CursorIcon::Grab);
         }
         // Shown while the pointer is near it, over the card or the gap, as
-        // the switcher's grip is.
-        let near = ctx.pointer_hover_pos().is_some_and(|p| {
-            strip.expand(NEAR_GRIP).contains(p) && (strip.contains(p) || ui.rect_contains_pointer(rect))
-        });
+        // the switcher's grip is; not while that grip shows beside it.
+        let switcher = crate::plugin_host::switcher_grip_shown(&ctx);
+        let near = !switcher
+            && ctx.pointer_hover_pos().is_some_and(|p| {
+                strip.expand(NEAR_GRIP).contains(p) && (strip.contains(p) || ui.rect_contains_pointer(rect))
+            });
         let shown = ctx.animate_bool_with_time(response.id, near || active, Motion::secs(&ctx, Motion::HOVER));
 
         let column = cx.core.read_settings(|s| s.sidebar_dock_column());

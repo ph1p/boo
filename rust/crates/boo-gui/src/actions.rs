@@ -38,7 +38,9 @@ pub fn focused_tab(ws: &Workspace) -> Option<Id> {
 
 /// Opens a terminal tab in the focused pane; returns its id.
 pub fn new_tab(ws: &mut Workspace, cwd: &str) -> Option<Id> {
-    let pane = ws.pane_mut(ws.active_pane_id())?;
+    let pane_id = ws.tab_pane_id();
+    ws.set_active_pane_id(pane_id);
+    let pane = ws.pane_mut(pane_id)?;
     let index = pane.add_tab(cwd, None);
     pane.tabs().get(index).map(|tab| tab.id)
 }
@@ -172,7 +174,7 @@ pub fn tab_label(tab: &Tab) -> String {
 
 /// Window title: the focused tab's label, else "Boo".
 pub fn window_title(ws: &Workspace) -> String {
-    ws.pane(ws.active_pane_id())
+    ws.pane(ws.terminal_pane_id())
         .and_then(Pane::active_tab)
         .map(tab_label)
         .filter(|title| !title.is_empty())

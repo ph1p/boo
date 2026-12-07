@@ -721,11 +721,9 @@ const LAYOUT: &[Group] = &[
                 "workspacesSlot",
                 "Workspaces in",
                 "titlebar",
-                &[("titlebar", "Title bar"), ("sidebar", "Sidebar"), ("rail", "Rail"), ("top", "Top bar")],
+                &[("titlebar", "Title bar"), ("sidebar", "Sidebar"), ("rail", "Rail")],
             )
-            .help("Show the workspace list as a switcher in the title bar, in the sidebar, as a rail of tiles, or as a bar."),
-            int_choice("workspaceBarPosition", "Workspace bar position", 1, &[(0, "Left"), (1, "Top"), (2, "Right")])
-                .help("Position of the workspace switcher bar."),
+            .help("Show the workspace list as a switcher in the title bar, in the sidebar, or as a rail of tiles."),
             b("autoColorWorkspaces", "Color new workspaces by project", false),
             b("openWorkspaceEditorOnCreate", "Edit name and color of new workspaces", true),
         ],

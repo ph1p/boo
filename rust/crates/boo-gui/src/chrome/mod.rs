@@ -45,6 +45,7 @@ pub mod quick_switcher;
 mod settings_snapshots;
 pub mod sidebar;
 pub mod sidebar_column;
+pub mod sidebar_edges;
 pub mod sidebar_strip;
 #[cfg(test)]
 pub mod snapshot;
@@ -56,11 +57,11 @@ pub mod tab_menu;
 pub mod tab_ops;
 pub mod text;
 pub mod tokens;
+pub mod workspace_dock;
 pub mod workspace_drop;
 pub mod workspace_list;
 pub mod workspace_menu;
 pub mod workspace_ops;
-pub mod workspace_rail;
 pub mod workspace_row;
 pub mod workspace_section;
 
@@ -70,9 +71,6 @@ pub mod find_bar;
 pub mod tab_drag;
 #[cfg(feature = "vertical-tabs")]
 pub mod vertical_tab_bar;
-#[cfg(feature = "workspace-bar")]
-pub mod workspace_bar;
-#[cfg(feature = "workspace-bar")]
 pub mod workspace_strip;
 
 pub use islands::IslandLayout;
@@ -104,6 +102,8 @@ pub enum ChromeAction {
     MoveWorkspaceToWindow {
         index: usize,
         viewport: egui::ViewportId,
+        /// The slot that window offered, from its strip or list; None for its end.
+        at: Option<usize>,
     },
     /// Move the workspace at this index to a new window at `frame` (screen
     /// points): it was dragged out of every Boo window.
@@ -149,6 +149,14 @@ pub enum ChromeAction {
         tab: Id,
         island: String,
         slot: usize,
+    },
+    /// Close the panel tab `tab` and put its panel back among the sidebar
+    /// switcher's tabs; a drop on a window edge (`edge`) may move the
+    /// sidebar there too.
+    TuckPanel {
+        tab: Id,
+        panel: String,
+        edge: Option<sidebar_edges::EdgeDrop>,
     },
     /// Keep the tab a confirmation asked about where it is.
     CancelTabMove,
@@ -277,14 +285,10 @@ impl Chrome {
     pub fn standard() -> Self {
         let mut parts: Vec<Box<dyn Part>> = Vec::new();
         parts.push(Box::new(status_bar::StatusBar::default()));
-        #[cfg(feature = "workspace-bar")]
-        parts.push(Box::new(workspace_bar::WorkspaceBar::default()));
         // The header when the workspace bar is not in it: keeps the panes
         // out from under the macOS traffic lights and moves the window.
         parts.push(Box::<header::Header>::default());
         parts.push(Box::new(sidebar::Sidebar::new(sidebar::standard_panels())));
-        // The workspace rail when `workspacesSlot` is `rail`; no room otherwise.
-        parts.push(Box::new(workspace_rail::WorkspaceRail::default()));
         #[cfg(feature = "find-bar")]
         parts.push(Box::new(find_bar::FindBar::default()));
         parts.push(Box::new(quick_switcher::QuickSwitcher::default()));
@@ -333,7 +337,6 @@ impl Chrome {
     pub fn island_layout(&self, cx: &Cx) -> IslandLayout {
         let mut layout = self.islands.clone().unwrap_or_else(|| {
             IslandLayout::standard(islands::Arrangement {
-                workspaces: cx.model.workspace_bar,
                 slot: cx.model.workspaces_slot,
                 sidebar_left: match self.sidebar_preview {
                     Some(dock::Dock::Left) => true,
@@ -555,8 +558,7 @@ mod tests {
         for arrangement in [
             islands::Arrangement::default(),
             islands::Arrangement {
-                workspaces: boo_core::settings::WorkspaceBarPosition::Left,
-                slot: boo_core::settings::WorkspacesSlot::Top,
+                slot: boo_core::settings::WorkspacesSlot::Sidebar,
                 sidebar_left: true,
                 status_top: false,
             },

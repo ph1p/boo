@@ -12,7 +12,6 @@ fn window() -> Rect {
 fn all(region: &Region) -> Option<f32> {
     match region.parts.first().map(String::as_str) {
         Some(part::SIDEBAR) => Some(240.0),
-        Some(part::WORKSPACE_BAR) => Some(36.0),
         Some(_) => Some(30.0),
         None => None,
     }
@@ -26,17 +25,8 @@ fn rect(layout: &IslandLayout, resolved: &Resolved, id: &str) -> Rect {
     resolved.rect(layout, id).unwrap_or_else(|| panic!("{id} not shown"))
 }
 
-fn standard(workspaces: WorkspaceBarPosition, sidebar_left: bool) -> IslandLayout {
-    IslandLayout::standard(Arrangement { workspaces, slot: WorkspacesSlot::Top, sidebar_left, status_top: false })
-}
-
 fn slotted(slot: WorkspacesSlot, sidebar_left: bool) -> IslandLayout {
-    IslandLayout::standard(Arrangement {
-        workspaces: WorkspaceBarPosition::Left,
-        slot,
-        sidebar_left,
-        status_top: false,
-    })
+    IslandLayout::standard(Arrangement { slot, sidebar_left, status_top: false })
 }
 
 #[test]
@@ -54,26 +44,26 @@ fn metrics_default_to_swift_values() {
 fn standard_layout_matches_swift_geometry() {
     let layout = IslandLayout::default();
     let r = run(&layout);
-    // Header: barGap from the top, as tall as the workspace bar's extent
-    // (36), gap in from both sides.
+    // Header: barGap from the top, the compact toolbar height (40), gap in
+    // from both sides.
     let header = rect(&layout, &r, "header");
-    assert_eq!(header, Rect::from_min_max(pos2(8.0, 4.0), pos2(W - 8.0, 40.0)));
+    assert_eq!(header, Rect::from_min_max(pos2(8.0, 4.0), pos2(W - 8.0, 44.0)));
     // Status bar: footerBottomGap from the bottom, 28 tall.
     let status = rect(&layout, &r, "status");
     assert_eq!(status, Rect::from_min_max(pos2(8.0, H - 3.0 - 28.0), pos2(W - 8.0, H - 3.0)));
     // Sidebar on the right by default, gap from the edge, 240 wide; between
     // header + headerBottomGap and status - footerTopGap.
     let sidebar = rect(&layout, &r, "sidebar");
-    assert_eq!(sidebar, Rect::from_min_max(pos2(W - 8.0 - 240.0, 42.0), pos2(W - 8.0, H - 31.0 - 1.0)));
+    assert_eq!(sidebar, Rect::from_min_max(pos2(W - 8.0 - 240.0, 46.0), pos2(W - 8.0, H - 31.0 - 1.0)));
     // Panes: gap from the left edge, gap before the sidebar.
-    assert_eq!(r.fill, Rect::from_min_max(pos2(8.0, 42.0), pos2(sidebar.left() - 8.0, sidebar.bottom())));
-    // The workspace bar sits in the header, so no side strip.
+    assert_eq!(r.fill, Rect::from_min_max(pos2(8.0, 46.0), pos2(sidebar.left() - 8.0, sidebar.bottom())));
+    // The workspaces sit in the header, so no side strip.
     assert!(r.rect(&layout, "workspaces").is_none());
 }
 
 #[test]
 fn sidebar_left_is_a_data_change() {
-    let layout = standard(WorkspaceBarPosition::Top, true);
+    let layout = slotted(WorkspacesSlot::Titlebar, true);
     let r = run(&layout);
     let sidebar = rect(&layout, &r, "sidebar");
     assert_eq!(sidebar.left(), 8.0);
@@ -83,42 +73,9 @@ fn sidebar_left_is_a_data_change() {
 }
 
 #[test]
-fn side_workspace_strip_compacts_the_header() {
-    let layout = standard(WorkspaceBarPosition::Left, false);
-    let r = run(&layout);
-    let header = rect(&layout, &r, "header");
-    assert_eq!(header.height(), 40.0);
-    let strip = rect(&layout, &r, "workspaces");
-    assert_eq!(strip.left(), 8.0);
-    assert_eq!(strip.width(), 46.0);
-    // Same vertical span as the sidebar and panes.
-    let sidebar = rect(&layout, &r, "sidebar");
-    assert_eq!((strip.top(), strip.bottom()), (sidebar.top(), sidebar.bottom()));
-    assert_eq!(r.fill.left(), 8.0 + 46.0 + 8.0);
-    // The header only lists the header part then: the workspaces own the strip.
-    let header_region = layout.regions.iter().find(|r| r.id == "header").unwrap();
-    assert_eq!(header_region.parts, vec![part::HEADER.to_string()]);
-}
-
-#[test]
-fn right_workspace_strip_sits_outside_the_sidebar() {
-    let layout = standard(WorkspaceBarPosition::Right, false);
-    let r = run(&layout);
-    let strip = rect(&layout, &r, "workspaces");
-    let sidebar = rect(&layout, &r, "sidebar");
-    assert_eq!(strip.right(), W - 8.0);
-    assert_eq!(sidebar.right(), strip.left() - 8.0);
-    assert_eq!(r.fill.right(), sidebar.left() - 8.0);
-    assert_eq!(r.fill.left(), 8.0);
-}
-
-#[test]
 fn sidebar_slot_keeps_workspaces_out_of_the_header() {
-    // The side strip setting is ignored: the list lives in the sidebar.
+    // The list lives in the sidebar.
     let layout = slotted(WorkspacesSlot::Sidebar, false);
-    let named: Vec<&str> = layout.regions.iter().flat_map(|r| r.parts.iter().map(String::as_str)).collect();
-    assert!(!named.contains(&part::WORKSPACE_BAR));
-    assert!(!named.contains(&part::WORKSPACE_RAIL));
     assert!(layout.regions.iter().all(|r| r.id != "workspaces"));
     let header = layout.regions.iter().find(|r| r.id == "header").unwrap();
     assert_eq!(header.parts, vec![part::HEADER.to_string()]);
@@ -126,35 +83,9 @@ fn sidebar_slot_keeps_workspaces_out_of_the_header() {
 }
 
 #[test]
-fn rail_slot_sits_outside_the_sidebar_on_its_edge() {
-    for sidebar_left in [false, true] {
-        let layout = slotted(WorkspacesSlot::Rail, sidebar_left);
-        let r = run(&layout);
-        let rail = rect(&layout, &r, "workspaces");
-        let sidebar = rect(&layout, &r, "sidebar");
-        assert_eq!(rail.width(), 30.0);
-        if sidebar_left {
-            assert_eq!(rail.left(), 8.0);
-            assert_eq!(sidebar.left(), rail.right() + 8.0);
-            assert_eq!(r.fill.left(), sidebar.right() + 8.0);
-        } else {
-            assert_eq!(rail.right(), W - 8.0);
-            assert_eq!(sidebar.right(), rail.left() - 8.0);
-            assert_eq!(r.fill.right(), sidebar.left() - 8.0);
-        }
-        let named: Vec<&str> = layout.regions.iter().flat_map(|r| r.parts.iter().map(String::as_str)).collect();
-        assert!(!named.contains(&part::WORKSPACE_BAR));
-    }
-}
-
-#[test]
 fn status_bar_on_top_is_a_data_change() {
-    let layout = IslandLayout::standard(Arrangement {
-        workspaces: WorkspaceBarPosition::Top,
-        slot: WorkspacesSlot::Top,
-        sidebar_left: false,
-        status_top: true,
-    });
+    let layout =
+        IslandLayout::standard(Arrangement { slot: WorkspacesSlot::Titlebar, sidebar_left: false, status_top: true });
     let r = run(&layout);
     let header = rect(&layout, &r, "header");
     let status = rect(&layout, &r, "status");
@@ -188,12 +119,12 @@ fn missing_parts_hide_every_strip() {
 }
 
 #[test]
-fn first_present_part_draws_the_header() {
-    // The header lists the workspace bar first and takes its extent.
+fn header_is_one_compact_strip() {
+    // The header is one compact strip, whatever the slot.
     let layout = IslandLayout::default();
     let header = layout.regions.iter().find(|r| r.id == "header").unwrap();
-    assert_eq!(header.parts, vec![part::WORKSPACE_BAR.to_string(), part::HEADER.to_string()]);
-    assert_eq!(header.size, Size::Part);
+    assert_eq!(header.parts, vec![part::HEADER.to_string()]);
+    assert_eq!(header.size, Size::Fixed(m::COMPACT_TOOLBAR_HEIGHT));
 }
 
 #[test]
@@ -221,7 +152,7 @@ fn side_regions_take_at_most_half() {
 
 #[test]
 fn tiny_window_never_inverts_a_rect() {
-    let layout = standard(WorkspaceBarPosition::Left, true);
+    let layout = slotted(WorkspacesSlot::Sidebar, true);
     for size in [0.0, 5.0, 20.0, 60.0, 100.0] {
         let win = Rect::from_min_size(pos2(10.0, 10.0), vec2(size, size));
         let r = resolve(&layout, win, &Metrics::default(), &all);
@@ -328,13 +259,8 @@ fn corner_helpers_round_one_side() {
 fn layout_round_trips_through_json() {
     for layout in [
         IslandLayout::default(),
-        standard(WorkspaceBarPosition::Left, true),
-        IslandLayout::standard(Arrangement {
-            workspaces: WorkspaceBarPosition::Right,
-            slot: WorkspacesSlot::Top,
-            sidebar_left: false,
-            status_top: true,
-        }),
+        slotted(WorkspacesSlot::Sidebar, true),
+        IslandLayout::standard(Arrangement { slot: WorkspacesSlot::Sidebar, sidebar_left: false, status_top: true }),
     ] {
         let json = serde_json::to_string(&layout).unwrap();
         let back: IslandLayout = serde_json::from_str(&json).unwrap();

@@ -3,7 +3,8 @@
 //! height (the compact toolbar when the workspaces sit in a side strip, the
 //! sidebar or the rail); it paints no fill, so the window backdrop shows, as
 //! in Swift. When the workspace list lives in the sidebar or the rail, the
-//! header names the shown workspace and its branch. In the title bar slot,
+//! header names the shown workspace and its branch, centred, with the jump
+//! button at its end. In the title bar slot,
 //! and for a hidden sidebar, it holds the workspace strip instead
 //! ([`super::workspace_row`]): pinned pills, recents, group trays, "N more",
 //! the jump button and "+". The active pill carries its own branch.
@@ -12,14 +13,16 @@ use std::sync::Arc;
 
 use boo_app::themes::chrome::metrics;
 use boo_core::settings::WorkspacesSlot;
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Rect};
 
 use super::text::{cap_top, drawable};
+use super::workspace_dock;
 use super::workspace_menu::rgb;
 use super::workspace_row::{self, Row};
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
-use crate::native::window::{custom_title_bar, leading_inset, DragArea};
+use crate::keys::Action;
+use crate::native::window::{leading_inset, DragArea};
 use crate::plugin_host::PluginHost;
 
 #[derive(Debug, Default)]
@@ -44,15 +47,10 @@ impl Part for Header {
         }
     }
 
-    /// Only macOS draws its own title bar; elsewhere the system's sits above
-    /// the window and the header takes no room, unless it names the shown
+    /// Always a compact strip: it holds the workspace row or names the shown
     /// workspace.
-    fn extent(&self, cx: &Cx) -> f32 {
-        if custom_title_bar() || cx.model.workspaces_slot != WorkspacesSlot::Top || toolbar_switcher(cx) {
-            metrics::COMPACT_TOOLBAR_HEIGHT
-        } else {
-            0.0
-        }
+    fn extent(&self, _cx: &Cx) -> f32 {
+        metrics::COMPACT_TOOLBAR_HEIGHT
     }
 
     fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, plugins: &mut PluginHost) -> Vec<ChromeAction> {
@@ -71,28 +69,23 @@ impl Part for Header {
                 }
             }
         }
-        if cx.model.workspaces_slot != WorkspacesSlot::Top {
-            if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) {
-                show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
-            } else {
-                self.row.stop_renaming();
-                workspace_row::clear_order(ui.ctx());
-                paint_title(ui, rect, cx);
-            }
+        let elsewhere = cx.model.workspaces_in_pane();
+        if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) && !elsewhere {
+            show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
         } else {
             self.row.stop_renaming();
             workspace_row::clear_order(ui.ctx());
+            // The jump button stays at the top, at the row's end.
+            let button = jump(ui, rect, cx, &mut actions);
+            occupied.push(button);
+            rect.max.x = (button.left() - Space::SM).max(rect.left());
+            paint_title(ui, rect, cx);
         }
         // The title is not a control: a drag on it still moves the window.
         // The row's pills and buttons are.
         drag.finish(ui, &occupied);
         actions
     }
-}
-
-/// Whether the sidebar layout puts the plugin switcher in the toolbar.
-fn toolbar_switcher(cx: &Cx) -> bool {
-    cx.model.sidebar_visible && cx.model.switcher == boo_core::sidebar_layout::SwitcherPlace::Toolbar
 }
 
 /// Whether the header holds the workspace row: always for
@@ -102,7 +95,6 @@ pub fn shows_switcher(slot: WorkspacesSlot, sidebar_visible: bool) -> bool {
     match slot {
         WorkspacesSlot::Titlebar => true,
         WorkspacesSlot::Sidebar => !sidebar_visible,
-        WorkspacesSlot::Rail | WorkspacesSlot::Top => false,
     }
 }
 
@@ -121,6 +113,11 @@ fn show_row(
     actions: &mut Vec<ChromeAction>,
 ) {
     let start = leading(ui.ctx(), rect);
+    // A grip in the gap before the strip lifts the whole list.
+    let handle = Rect::from_x_y_ranges(start - Space::LG..=start - Space::XS, rect.y_range());
+    let grip = workspace_dock::Grip { handle, bar: Some(handle.center()), vertical: true, near: rect, id: "title-bar" };
+    grip.show(ui, cx, actions);
+    occupied.push(handle);
     let span = start..rect.right() - Space::SM;
     row.show(ui, rect, span, cx, occupied, actions);
 }
@@ -134,10 +131,15 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
     let ctx = ui.ctx();
     let painter = ui.painter().with_clip_rect(rect);
     let mid = rect.center().y;
-    let mut x = leading(ctx, rect);
 
     let font = Type::ControlStrong.font();
     let name = painter.layout_no_wrap(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
+    let branch = ws.branch.as_deref().map(|branch| branch_label(ui, branch, cx));
+    // Centred in the window when it fits, else from the leading edge.
+    let chip = branch.as_ref().map_or(0.0, |label| Space::MD + branch_width(label));
+    let total = IconSize::LARGE + Space::SM + name.size().x + chip;
+    let start = leading(ctx, rect);
+    let mut x = (ui.ctx().content_rect().center().x - total / 2.0).min(rect.right() - Space::LG - total).max(start);
     let room = (rect.right() - Space::LG - (x + IconSize::LARGE + Space::SM)).max(0.0);
     let name_width = name.size().x.min(room);
 
@@ -157,10 +159,41 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
     );
     x += name_width + Space::MD;
 
-    if let Some(branch) = ws.branch.as_deref() {
-        let label = branch_label(ui, branch, cx);
+    if let Some(label) = branch {
         paint_branch(&painter, rect, x, label, cx);
     }
+}
+
+/// The jump button at the end of `rect`: opens the quick switcher.
+/// Returns the rect it took.
+fn jump(ui: &egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
+    let size = Size::CONTROL_SM;
+    let button = Rect::from_center_size(pos2(rect.right() - Space::SM - size / 2.0, rect.center().y), vec2(size, size));
+    let id = egui::Id::unique("boo.header.title_jump");
+    let tooltip = super::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher);
+    let response = ui
+        .interact(button, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip);
+    let place = super::key_hints::Place::Bottom;
+    super::key_hints::register_action(ui.ctx(), button, Action::QuickSwitcher, cx.model.mac, place);
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
+    let painter = ui.painter().with_clip_rect(rect);
+    if hover > 0.0 {
+        painter.rect_filled(button, Radius::CONTROL, cx.tokens.hover.gamma_multiply(hover));
+    }
+    let ink = cx.tokens.text_muted.lerp_to_gamma(cx.tokens.text, hover);
+    paint_icon(&painter, button.center(), Icon::Search, IconSize::STANDARD, ink);
+    if response.clicked() {
+        actions.push(ChromeAction::Run(Action::QuickSwitcher));
+    }
+    button
+}
+
+/// The branch chip's full width for `label`.
+fn branch_width(label: &Galley) -> f32 {
+    IconSize::INLINE + Space::XS + label.size().x + 2.0 * Space::SM
 }
 
 /// A branch name laid out for its chip.
@@ -173,7 +206,7 @@ fn branch_label(ui: &egui::Ui, branch: &str, cx: &Cx) -> Arc<Galley> {
 fn paint_branch(painter: &egui::Painter, rect: Rect, x: f32, label: Arc<Galley>, cx: &Cx) {
     let tokens = cx.tokens;
     let mid = rect.center().y;
-    let width = IconSize::INLINE + Space::XS + label.size().x + 2.0 * Space::SM;
+    let width = branch_width(&label);
     let room = rect.right() - Space::LG - x;
     if room < IconSize::INLINE + 2.0 * Space::SM {
         return;
@@ -201,8 +234,6 @@ mod tests {
         assert!(shows_switcher(WorkspacesSlot::Titlebar, false));
         assert!(shows_switcher(WorkspacesSlot::Sidebar, false));
         assert!(!shows_switcher(WorkspacesSlot::Sidebar, true));
-        assert!(!shows_switcher(WorkspacesSlot::Rail, false));
-        assert!(!shows_switcher(WorkspacesSlot::Top, false));
     }
 }
 

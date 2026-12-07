@@ -13,8 +13,8 @@ use boo_app::remote_control::RemoteControl;
 use boo_app::{AppHandler, AppState, BooPaths, Events, Frontend, LoadOptions, PtyFrontend, TerminalEvent};
 use boo_core::closed::{self, ClosedItem, ClosedKind};
 use boo_core::content::{BrowserContentState, ContentState, ContentType};
-use boo_core::settings::{AppSettings, MemoryStore, SidebarPosition, WorkspaceBarPosition, WorkspacesSlot};
-use boo_core::sidebar_layout::SidebarLayout;
+use boo_core::settings::{AppSettings, MemoryStore, SidebarPosition, WorkspacesSlot};
+use boo_core::sidebar_layout::{SidebarLayout, WORKSPACES};
 use boo_core::workspace::Workspace;
 use boo_core::{Id, Size};
 use boo_ipc::server::{Config, Handler, Server};
@@ -255,7 +255,6 @@ pub struct Snapshot {
     /// The sidebar position setting is left (the default is right).
     pub sidebar_left: bool,
     /// The workspace bar position setting: the header, or a side strip.
-    pub workspace_bar: WorkspaceBarPosition,
     /// Where the workspace list lives: sidebar section, rail, or top bar.
     pub workspaces_slot: WorkspacesSlot,
     /// Where a new workspace opens: the default folder setting.
@@ -433,7 +432,6 @@ impl GuiCore {
                 sidebar_visible: window.is_some_and(|w| w.sidebar_visible),
                 sidebar_width: state.settings.sidebar_width() as f32,
                 sidebar_left: state.settings.sidebar_position() == SidebarPosition::Left,
-                workspace_bar: state.settings.workspace_bar_position(),
                 workspaces_slot: state.settings.workspaces_slot(),
                 default_folder: state.settings.default_folder(),
                 key: index == state.active_window,
@@ -871,18 +869,28 @@ impl GuiCore {
 
     /// The sidebar column `ws` shows: its own, else the global one.
     pub fn sidebar_layout(&self, ws: &Workspace) -> SidebarLayout {
-        ws.sidebar_layout.clone().unwrap_or_else(|| self.read_settings(AppSettings::sidebar_layout))
+        let (global, slot) = self.read_settings(|s| (s.sidebar_layout(), s.workspaces_slot()));
+        let mut layout = ws.sidebar_layout.clone().unwrap_or(global);
+        // A pane holding the list takes it from the column.
+        layout.show_workspaces(slot == WorkspacesSlot::Sidebar && !ws.shows_panel(WORKSPACES));
+        layout
     }
 
     /// Changes the active workspace's sidebar column: its own when it has
     /// one, else the global one every other workspace follows too.
     pub fn edit_sidebar_layout(&self, f: impl FnOnce(&mut SidebarLayout)) {
         self.handler.update(|state, _, _| {
+            // The stack as drawn, the workspace list in or out, so the
+            // slots a drop computed line up.
+            let in_pane = state.active_workspace_mut().is_some_and(|ws| ws.shows_panel(WORKSPACES));
+            let shown = state.settings.workspaces_slot() == WorkspacesSlot::Sidebar && !in_pane;
             if let Some(own) = state.active_workspace_mut().and_then(|ws| ws.sidebar_layout.as_mut()) {
+                own.show_workspaces(shown);
                 f(own);
                 return;
             }
             let mut global = state.settings.sidebar_layout();
+            global.show_workspaces(shown);
             f(&mut global);
             state.settings.set_sidebar_layout(&global);
         });
@@ -982,7 +990,12 @@ impl GuiCore {
                     return Some(id);
                 }
             }
-            let pane_id = ws.active_pane_id();
+            // Never into a pane of plugin panels: into the last pane that takes tabs.
+            let pane_id = ws.tab_pane_id();
+            if ws.active_pane_id() != pane_id {
+                ws.set_active_pane_id(pane_id);
+                events.focus_changed(pane_id);
+            }
             let folder = std::path::Path::new(target).parent().map(|p| p.to_string_lossy().into_owned());
             let pane = ws.pane_mut(pane_id)?;
             let index = pane.add_tab_of(kind, folder.as_deref().unwrap_or("/"), None);
@@ -1007,9 +1020,13 @@ impl GuiCore {
     /// Opens `url` in a new browser tab of the focused pane, even when another
     /// tab shows it (Swift's New Browser Tab), and selects it.
     pub fn new_browser_tab(&self, url: &str) -> Option<Id> {
-        let tab = self.handler.update(|state, _, _| {
+        let tab = self.handler.update(|state, _, events| {
             let ws = state.active_workspace_mut()?;
-            let pane_id = ws.active_pane_id();
+            let pane_id = ws.tab_pane_id();
+            if ws.active_pane_id() != pane_id {
+                ws.set_active_pane_id(pane_id);
+                events.focus_changed(pane_id);
+            }
             let pane = ws.pane_mut(pane_id)?;
             let index = pane.add_tab_of(ContentType::Browser, "/", None);
             let t = pane.tab_mut(index)?;

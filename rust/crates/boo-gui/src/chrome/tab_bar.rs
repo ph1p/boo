@@ -602,6 +602,10 @@ fn new_tab_button(
     cx: &Cx,
     actions: &mut Vec<ChromeAction>,
 ) {
+    // A pane of plugin panels takes no tabs.
+    if pane.is_panel_pane() {
+        return;
+    }
     let response = ui.put(rect, icon_button(Icon::Plus, "New Tab"));
     if focused {
         key_hints::register_action(ui.ctx(), rect, Action::NewTab, cx.model.mac, Place::Bottom);
@@ -645,6 +649,10 @@ fn pane_buttons(
     cx: &Cx,
     actions: &mut Vec<ChromeAction>,
 ) {
+    // A pane of plugin panels is no terminal: no new tab, split or more.
+    if pane.is_panel_pane() {
+        return;
+    }
     if focused {
         let (ctx, mac) = (ui.ctx(), cx.model.mac);
         key_hints::register_action(ctx, at.right, Action::SplitRight, mac, Place::Bottom);
@@ -936,7 +944,10 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
         actions.push(ChromeAction::SelectTab { pane: pane.id, index });
     }
     #[cfg(feature = "tab-drag")]
-    super::tab_drag::track(&tab_response, pane.id, index, tab.id, face);
+    {
+        super::tab_drag::track(&tab_response, pane.id, index, tab.id, face);
+        super::drag::grab_on_hover(&tab_response);
+    }
     if tab_response.secondary_clicked() {
         super::tab_menu::show_tab_menu(ui.ctx(), pane, index, cx);
     }

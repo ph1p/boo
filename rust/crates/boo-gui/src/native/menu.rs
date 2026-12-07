@@ -17,6 +17,8 @@
 //! to the window, where egui's own clipboard path handles them. The menu's
 //! Copy and egui's copy therefore never both fire.
 
+use boo_core::settings::WorkspacesSlot;
+
 use crate::keys::Action;
 
 /// What a custom menu item does when chosen.
@@ -30,6 +32,8 @@ pub enum MenuCommand {
     OpenUrl(&'static str),
     /// Reopen the Recently Closed item at this place (0 the newest).
     ReopenClosed(usize),
+    /// Move the workspace list: title bar, sidebar or rail.
+    WorkspacesIn(WorkspacesSlot),
     /// Quit Boo, saving the session like closing the window does.
     Quit,
 }
@@ -67,6 +71,9 @@ pub enum Entry {
     /// The Recently Closed submenu, filled at run time through
     /// [`MenuBar::set_recently_closed`].
     RecentlyClosed,
+    /// View > Workspaces In: one checkmarked item per place, kept in step
+    /// through [`MenuBar::set_workspaces_slot`].
+    WorkspacesIn,
 }
 
 /// One top-level menu.
@@ -99,6 +106,10 @@ pub const RECENTLY_CLOSED: &str = "Recently Closed";
 const NOTHING_CLOSED: &str = "Nothing Recently Closed";
 /// Actions whose menu item is a toggle with a checkmark.
 pub const CHECKED: [Action; 1] = [Action::ToggleSecureKeyboardEntry];
+/// The View submenu that moves the workspace list, and its places.
+pub const WORKSPACES_IN: &str = "Workspaces In";
+pub const WORKSPACE_PLACES: [(&str, WorkspacesSlot); 2] =
+    [("Title Bar", WorkspacesSlot::Titlebar), ("Sidebar", WorkspacesSlot::Sidebar)];
 /// Boo's documentation.
 pub const DOCS_URL: &str = "https://ph1p.github.io/boo/";
 
@@ -253,6 +264,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
 
     let mut view = vec![
         action(mac, Action::ToggleSidebar),
+        Entry::WorkspacesIn,
         command("Command Palette", MenuCommand::Command(PALETTE), Some("Primary+Shift+P")),
         Separator,
         titled(mac, "Bigger Font", Action::FontBigger),
@@ -495,6 +507,17 @@ impl MenuBar {
         let _ = actions;
     }
 
+    /// Checks the View > Workspaces In item of `slot`. Cheap each frame:
+    /// only changes touch the menu.
+    pub fn set_workspaces_slot(&mut self, slot: WorkspacesSlot) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(native) = &mut self.native {
+            native.set_workspaces_slot(slot);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = slot;
+    }
+
     /// Lists `rows` (labels, newest first) in File > Recently Closed. Cheap
     /// each frame: only changes touch the menu.
     pub fn set_recently_closed(&mut self, rows: &[String]) {
@@ -535,7 +558,7 @@ pub(in crate::native) mod native {
     use muda::accelerator::{Accelerator, KeyAccelerator};
     use muda::{CheckMenuItem, IsMenuItem, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 
-    use super::{menus, Action, Entry, MenuCommand, NativeItem};
+    use super::{menus, Action, Entry, MenuCommand, NativeItem, WorkspacesSlot};
 
     /// The native menus, kept alive, and where their clicks arrive.
     pub struct Installed {
@@ -555,6 +578,8 @@ pub(in crate::native) mod native {
         shortcut_items: Vec<(MenuItem, usize, usize)>,
         /// File > Recently Closed, with the labels it lists now.
         recent: Option<(Submenu, Option<Vec<String>>)>,
+        /// View > Workspaces In, one item per place, and the place checked now.
+        places: (Vec<(WorkspacesSlot, CheckMenuItem)>, Option<WorkspacesSlot>),
     }
 
     impl Installed {
@@ -636,6 +661,18 @@ pub(in crate::native) mod native {
             *shown = Some(rows.to_vec());
         }
 
+        /// Checks the Workspaces In item of `slot` and unchecks the others.
+        pub fn set_workspaces_slot(&mut self, slot: WorkspacesSlot) {
+            let (items, shown) = &mut self.places;
+            if *shown == Some(slot) {
+                return;
+            }
+            for (place, item) in items.iter() {
+                item.set_checked(*place == slot);
+            }
+            *shown = Some(slot);
+        }
+
         /// Enables or disables the items that run `action`.
         pub fn set_action_enabled(&mut self, action: Action, on: bool) {
             for (_, item, enabled) in self.actions.iter_mut().filter(|(a, _, enabled)| *a == action && *enabled != on) {
@@ -656,6 +693,7 @@ pub(in crate::native) mod native {
         let mut window_menu = None;
         let mut help_menu = None;
         let mut recent = None;
+        let mut places = Vec::new();
         for (menu_index, menu) in menus(mac).into_iter().enumerate() {
             let submenu = Submenu::new(menu.title, true);
             for (entry_index, entry) in menu.entries.iter().enumerate() {
@@ -666,6 +704,16 @@ pub(in crate::native) mod native {
                         let appended = submenu.append(&list);
                         recent = Some(list);
                         appended
+                    }
+                    Entry::WorkspacesIn => {
+                        let list = Submenu::new(super::WORKSPACES_IN, true);
+                        for (title, slot) in super::WORKSPACE_PLACES {
+                            let item = CheckMenuItem::new(title, true, false, None);
+                            commands.insert(item.id().clone(), MenuCommand::WorkspacesIn(slot));
+                            let _ = list.append(&item);
+                            places.push((slot, item));
+                        }
+                        submenu.append(&list)
                     }
                     Entry::Native(item) => submenu.append(&predefined(*item)),
                     Entry::Item { title, command: MenuCommand::Action(action), .. }
@@ -753,6 +801,7 @@ pub(in crate::native) mod native {
             checks,
             shortcut_items,
             recent: recent.map(|list| (list, None)),
+            places: (places, None),
         })
     }
 
@@ -1054,6 +1103,17 @@ mod tests {
         );
         assert_eq!(accelerator("Ctrl+3", false, true), Some(Accel::Physical(Modifiers::CONTROL, Code::Digit3)));
         assert_eq!(accelerator("Primary+Plus", true, true), Some(Accel::Logical(Modifiers::META, "+")));
+    }
+
+    #[test]
+    fn view_offers_every_workspace_place() {
+        for mac in [true, false] {
+            let view = menus(mac).into_iter().find(|m| m.title == "View").unwrap();
+            assert!(view.entries.contains(&Entry::WorkspacesIn));
+        }
+        let places: Vec<_> = WORKSPACE_PLACES.iter().map(|(_, slot)| *slot).collect();
+        assert_eq!(places.len(), WorkspacesSlot::ALL.len());
+        assert!(WorkspacesSlot::ALL.iter().all(|slot| places.contains(slot)));
     }
 
     #[test]

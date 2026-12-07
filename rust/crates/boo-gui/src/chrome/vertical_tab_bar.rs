@@ -140,39 +140,46 @@ impl TabBar for VerticalTabBar {
         }
 
         // The "New Tab" row, with the pane's split buttons at its end: split
-        // right (a vertical divider) and split down (a horizontal one).
-        let row = egui::Rect::from_min_size(pos2(bar.left(), new_tab_top), vec2(bar.width(), self.row_height));
-        let mut pill = pill_rect(row, true);
-        if focused {
-            key_hints::register_action(ui.ctx(), pill, Action::NewTab, cx.model.mac, Place::End);
-        }
-        let button = Size::CONTROL_SM;
-        let room = 2.0 * button + Space::XXS;
-        let mut run = |action: Action| {
-            actions.push(ChromeAction::FocusPane(pane.id));
-            actions.push(ChromeAction::Run(action));
-        };
-        // Only when the column leaves the pill room for its label.
-        if pill.width() - room >= 72.0 {
-            let down =
-                egui::Rect::from_center_size(pos2(pill.right() - button / 2.0, pill.center().y), vec2(button, button));
-            let right = down.translate(vec2(-(button + Space::XXS), 0.0));
+        // right (a vertical divider) and split down (a horizontal one). None
+        // for a pane of plugin panels, which takes no tabs.
+        if !pane.is_panel_pane() {
+            let row = egui::Rect::from_min_size(pos2(bar.left(), new_tab_top), vec2(bar.width(), self.row_height));
+            let mut pill = pill_rect(row, true);
             if focused {
-                let mac = cx.model.mac;
-                key_hints::register_action(ui.ctx(), right, Action::SplitRight, mac, Place::Bottom);
-                key_hints::register_action(ui.ctx(), down, Action::SplitDown, mac, Place::Bottom);
+                key_hints::register_action(ui.ctx(), pill, Action::NewTab, cx.model.mac, Place::End);
             }
-            pill.max.x = right.left() - Space::XXS;
-            if ui.put(right, icon_button(Icon::Columns2, &action_tooltip("Split Right", Action::SplitRight))).clicked()
-            {
-                run(Action::SplitRight);
+            let button = Size::CONTROL_SM;
+            let room = 2.0 * button + Space::XXS;
+            let mut run = |action: Action| {
+                actions.push(ChromeAction::FocusPane(pane.id));
+                actions.push(ChromeAction::Run(action));
+            };
+            // Only when the column leaves the pill room for its label.
+            if pill.width() - room >= 72.0 {
+                let down = egui::Rect::from_center_size(
+                    pos2(pill.right() - button / 2.0, pill.center().y),
+                    vec2(button, button),
+                );
+                let right = down.translate(vec2(-(button + Space::XXS), 0.0));
+                if focused {
+                    let mac = cx.model.mac;
+                    key_hints::register_action(ui.ctx(), right, Action::SplitRight, mac, Place::Bottom);
+                    key_hints::register_action(ui.ctx(), down, Action::SplitDown, mac, Place::Bottom);
+                }
+                pill.max.x = right.left() - Space::XXS;
+                if ui
+                    .put(right, icon_button(Icon::Columns2, &action_tooltip("Split Right", Action::SplitRight)))
+                    .clicked()
+                {
+                    run(Action::SplitRight);
+                }
+                if ui.put(down, icon_button(Icon::Rows2, &action_tooltip("Split Down", Action::SplitDown))).clicked() {
+                    run(Action::SplitDown);
+                }
             }
-            if ui.put(down, icon_button(Icon::Rows2, &action_tooltip("Split Down", Action::SplitDown))).clicked() {
-                run(Action::SplitDown);
+            if new_tab_row(ui, pill, pane, cx) {
+                run(Action::NewTab);
             }
-        }
-        if new_tab_row(ui, pill, pane, cx) {
-            run(Action::NewTab);
         }
 
         #[cfg(feature = "tab-drag")]

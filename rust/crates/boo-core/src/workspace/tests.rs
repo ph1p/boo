@@ -593,3 +593,32 @@ fn group_drop_snaps_to_group_edges() {
     // Stays past pinned workspaces.
     assert_eq!(groups::drop_index(0, 4..7, &ranges, 1), Some(1));
 }
+
+#[test]
+fn a_focused_viewer_keeps_the_terminal_pane() {
+    let mut ws = workspace("/tmp");
+    let shell = ws.active_pane_id();
+    let viewer = ws.split_pane(shell, SplitDirection::Horizontal, Some("/Users/me"), false).unwrap();
+    ws.pane_mut(viewer).unwrap().tab_mut(0).unwrap().set_content_type(crate::content::ContentType::Editor);
+    ws.set_active_pane_id(viewer);
+    assert_eq!(ws.terminal_pane_id(), shell);
+    assert_eq!(ws.active_working_directory(), Some("/tmp"));
+    let other = ws.split_pane(shell, SplitDirection::Vertical, Some("/var"), false).unwrap();
+    ws.set_active_pane_id(other);
+    ws.set_active_pane_id(viewer);
+    assert_eq!(ws.terminal_pane_id(), other);
+}
+
+#[test]
+fn a_focused_panel_pane_sends_new_tabs_to_the_pane_before() {
+    let mut ws = workspace("/tmp");
+    let shell = ws.active_pane_id();
+    let panels = ws.split_pane(shell, SplitDirection::Horizontal, None, false).unwrap();
+    let state = crate::pane::TabState::panel(crate::content::PluginViewContentState::panel("git", "Git", "git"), "/");
+    let pane = ws.pane_mut(panels).unwrap();
+    pane.tab_mut(0).unwrap().state = state;
+    ws.set_active_pane_id(panels);
+    assert_eq!(ws.tab_pane_id(), shell);
+    ws.set_active_pane_id(shell);
+    assert_eq!(ws.tab_pane_id(), shell);
+}

@@ -35,6 +35,21 @@ fn islands_can_sit_between_the_switcher_and_the_panel() {
 }
 
 #[test]
+fn a_panel_shows_once_a_plugin_many_times() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("git/branches", None);
+    layout.insert("git/changes", None);
+    layout.insert("git", Some(0));
+    assert_eq!(stack(&layout), ["git", MAIN, SWITCHER, "git/changes", "git/branches"]);
+    layout.insert("git/branches", Some(0));
+    assert_eq!(stack(&layout), ["git/branches", "git", MAIN, SWITCHER, "git/changes"]);
+    // Saved twice, it loads once: the first.
+    let saved = json!({ "stack": [MAIN, SWITCHER, "git/branches", "git", "git/branches", "git"] });
+    let layout = SidebarLayout::from_value(&saved).unwrap();
+    assert_eq!(stack(&layout), [MAIN, SWITCHER, "git/branches", "git"]);
+}
+
+#[test]
 fn removing_keeps_the_fixed_entries() {
     let mut layout = SidebarLayout::default();
     layout.insert("git", None);
@@ -100,4 +115,21 @@ fn without_the_main_panel_the_last_island_fills() {
     layout.insert("tasks", None);
     let h = heights(&layout, &["git", "tasks"], 600.0, 36.0, 8.0);
     assert_eq!(h, vec![DEFAULT_HEIGHT, 600.0 - 8.0 - DEFAULT_HEIGHT]);
+}
+
+#[test]
+fn the_workspace_list_tops_the_stack_and_never_closes() {
+    let mut layout = SidebarLayout::default();
+    layout.show_workspaces(true);
+    assert_eq!(layout.stack, vec![WORKSPACES, MAIN, SWITCHER]);
+    assert_eq!(layout.islands().count(), 0);
+    assert!(!layout.remove(WORKSPACES));
+    layout.retain_islands(|_| false);
+    assert!(layout.contains(WORKSPACES));
+    // Moved below the panel, it keeps its place when shown again.
+    layout.insert(WORKSPACES, Some(2));
+    layout.show_workspaces(true);
+    assert_eq!(layout.stack, vec![MAIN, WORKSPACES, SWITCHER]);
+    layout.show_workspaces(false);
+    assert_eq!(layout.stack, vec![MAIN, SWITCHER]);
 }

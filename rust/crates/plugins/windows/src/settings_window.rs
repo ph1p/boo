@@ -807,7 +807,9 @@ const BROWSE_WIDTH: f32 = 76.0;
 /// the window between 160 and 280 points. The reset button's slot is left
 /// out.
 fn control_width(ui: &egui::Ui) -> f32 {
-    (ui.available_width() - Size::CONTROL_SM - Space::SM).clamp(160.0, 280.0)
+    // Never wider than the slot left of the reset column, or the reset
+    // button would spill over the label.
+    (ui.available_width() - form::RESET_COLUMN).clamp(0.0, 280.0)
 }
 
 /// A unit as it follows a number: " pt", or nothing.
@@ -837,7 +839,7 @@ fn choice<'a>(
     options: impl Iterator<Item = (Value, &'a str, bool)> + Clone,
 ) -> Option<Value> {
     let mut current = options.clone().find(|(_, _, selected)| *selected).map_or(Value::Null, |(value, _, _)| value);
-    let select = Select::new(id, &mut current).options(options.map(|(value, label, _)| (value, label)));
+    let select = Select::new(id, &mut current).options(options.map(|(value, label, _)| (value, label))).hairline();
     ui.add(select.width(width)).changed().then_some(current)
 }
 

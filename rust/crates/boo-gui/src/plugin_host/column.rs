@@ -7,30 +7,36 @@
 //! it, or as a card of the panel pane. While it drags, outlines show both
 //! places. An island's header moves it in the column, tucks it back into the
 //! switcher, or opens it among the panes the same way; the switcher's own background moves it to a rail, the toolbar or
-//! another slot. The gaps between islands resize them.
+//! another slot. The main card's header drags the selected panel out of
+//! the switcher the same way. An island, the main panel or a panel tab
+//! goes back into the switcher on the main card or a window edge
+//! ([`sidebar_edges`]). The gaps between islands resize them.
 
-use boo_core::sidebar_layout::{SidebarLayout, SwitcherPlace, MAIN, MIN_HEIGHT, SWITCHER};
+use boo_core::sidebar_layout::{SidebarLayout, SwitcherPlace, MAIN, MIN_HEIGHT, SWITCHER, WORKSPACES};
 use boo_core::workspace::Workspace;
 use boo_ipc::MessageExt;
 use boo_plugin::icons;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::ui::offer_row as header_offer_row;
-use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 use serde_json::json;
 
-use super::{switcher, PluginHost, SidebarOutcome, STRIP_HEIGHT, TAB_CELL_MIN, TAB_CELL_WIDTH};
+use super::{switcher, PluginHost, SidebarOutcome, WorkspacesCard, STRIP_HEIGHT, TAB_CELL_MIN, TAB_CELL_WIDTH};
 use crate::chrome::drag::{paint_ghost, DragController, Step};
 use crate::chrome::islands::{paint_island, IslandStyle, Metrics};
 use crate::chrome::panel_drop;
 use crate::chrome::sidebar_column::{self as column, Placed};
+use crate::chrome::sidebar_edges::{self, Tuck};
 use crate::chrome::sidebar_strip;
 use crate::core::GuiCore;
 
 /// The switcher card's height in the column, and a rail's width.
 pub const SWITCHER_CARD: f32 = STRIP_HEIGHT + 2.0 * Space::XS;
-/// An island's header: icon, title and close button. Drag it to move.
+/// An island's header: title and close button. Drag it to move.
 const HEADER: f32 = 28.0;
+/// A dragged island's ghost: a small card, not its whole width.
+const PREVIEW: Vec2 = Vec2::new(200.0, 104.0);
 
 /// A switcher tab: plugin id, name and icon.
 type Tab = (String, String, Icon);
@@ -71,6 +77,10 @@ fn fresh(ctx: &egui::Context, pass: u64) -> bool {
 enum IslandChoice {
     Tab(String),
     Close(String),
+    /// Keep the main panel open as an island of its own.
+    Pin(String),
+    /// Back among the switcher's tabs.
+    Tuck(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +116,11 @@ fn switcher_menu() -> egui::Id {
     egui::Id::unique("boo.sidebar.switcher_menu")
 }
 
+/// Where the toolbar starts: past the traffic lights.
+fn toolbar_lead(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().left() + crate::native::window::leading_inset(ctx)
+}
+
 fn drop_painter(ctx: &egui::Context) -> egui::Painter {
     ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.sidebar.drop")))
 }
@@ -124,24 +139,41 @@ impl PluginHost {
     /// Applies `f` to the sidebar layout the column reads, then reads the
     /// model again (a workspace's own layout lives in it).
     fn edit_layout(&mut self, core: &GuiCore, f: impl FnOnce(&mut SidebarLayout)) {
-        core.edit_sidebar_layout(f);
+        let mut placed = Vec::new();
+        core.edit_sidebar_layout(|layout| {
+            let before: Vec<String> = layout.islands().map(str::to_string).collect();
+            f(layout);
+            placed = (layout.islands()).filter(|id| !before.iter().any(|b| b == id)).map(str::to_string).collect();
+        });
+        self.requests.placed.extend(placed);
         self.requests.refresh = true;
+    }
+
+    /// Puts island `id` in the column at `slot` (see
+    /// [`SidebarLayout::insert`]).
+    pub fn place_island(&mut self, core: &GuiCore, id: &str, slot: Option<usize>) {
+        self.edit_layout(core, |layout| {
+            layout.insert(id, slot);
+        });
     }
 
     /// The switcher's tabs (pinned plugins left out) in their saved order,
     /// and the one selected.
     fn switcher_tabs(&self, core: &GuiCore, ws: &Workspace, layout: &SidebarLayout) -> (Vec<Tab>, String) {
-        // A plugin whose panel shows elsewhere (an island here, a pane's
-        // card) leaves the switcher.
+        // A panel shows in one place: one kept open as an island or in a
+        // pane leaves the switcher.
         let in_pane = |id: &str| {
-            ws.panes().values().flat_map(|pane| pane.tabs()).any(|tab| tab.state.content_state.panel() == Some(id))
+            (ws.panes().values().flat_map(|pane| pane.tabs()))
+                .any(|tab| tab.state.content_state.panel().is_some_and(|panel| panel == id))
         };
+        let in_column = |id: &str| layout.islands().any(|island| island == id);
+        let mut seen = std::collections::HashSet::new();
         let mut tabs: Vec<Tab> = self
             .builtin
             .iter()
             .map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon)))
             .chain(self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))))
-            .filter(|(id, _, _)| !layout.is_pinned(id) && !in_pane(id))
+            .filter(|(id, _, _)| !in_column(id) && !in_pane(id) && seen.insert(id.clone()))
             .collect();
         let saved = core.read_settings(|s| s.sidebar_tab_order());
         sidebar_strip::sort_by_saved(&mut tabs, |t| t.0.as_str(), &saved);
@@ -181,22 +213,24 @@ impl PluginHost {
             .filter(|(_, id)| match id.as_str() {
                 SWITCHER => layout.switcher == SwitcherPlace::Stack,
                 MAIN => column::shows_main(id, has_selection),
+                WORKSPACES => true,
                 island => self.island_label(island).is_some(),
             })
             .map(|(index, id)| (index, id.as_str()))
             .collect()
     }
 
-    /// The workspace's layout as drawn: a switcher with at most one tab, or
-    /// stacked in a column with no panel or island, moves to the toolbar.
-    /// A card or rail holding only its "+" says nothing.
+    /// The workspace's layout as drawn: a stacked switcher with at most one
+    /// tab, or in a column with no panel or island, moves to the toolbar:
+    /// a card holding only its "+" says nothing. A rail stays where it was
+    /// put, empty or not.
     fn drawn_layout(&self, core: &GuiCore, ws: &Workspace) -> (SidebarLayout, bool) {
         let mut layout = core.sidebar_layout(ws);
         let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let empty = self.entries(&layout, !selected.is_empty()).iter().all(|(_, id)| *id == SWITCHER);
         // Nothing to switch to (the one tab already shows): only its "+",
         // which the toolbar keeps.
-        let idle = tabs.len() <= 1 && layout.switcher != SwitcherPlace::Toolbar;
+        let idle = tabs.len() <= 1 && layout.switcher == SwitcherPlace::Stack;
         if idle || (empty && layout.switcher == SwitcherPlace::Stack) {
             layout.switcher = SwitcherPlace::Toolbar;
         }
@@ -256,7 +290,7 @@ impl PluginHost {
         for card in &cards {
             paint_island(&painter, *card, &style.fill_only());
         }
-        let mut outcome = SidebarOutcome { builtin: None, refresh: false };
+        let mut outcome = SidebarOutcome { builtin: None, workspaces: None, refresh: false };
         for entry in &placed {
             match entry.id.as_str() {
                 SWITCHER => {
@@ -264,9 +298,9 @@ impl PluginHost {
                 }
                 MAIN => match builtin.iter().find(|(id, _, _)| *id == selected) {
                     Some((id, _, _)) => outcome.builtin = Some((id, entry.rect)),
-                    // At the card's top: the header row's own height centres its title.
-                    None => outcome.refresh |= self.draw_panel(ui, entry.rect, core, &selected, None, 0.0),
+                    None => outcome.refresh |= self.draw_main(ui, entry.rect, core, &selected),
                 },
+                WORKSPACES => outcome.workspaces = Some(self.workspaces_head(ui, entry.rect, "sidebar").1),
                 id => outcome.refresh |= self.draw_island(ui, entry.rect, core, id),
             }
         }
@@ -288,6 +322,10 @@ impl PluginHost {
             Some(IslandChoice::Close(id)) => self.edit_layout(core, |l| {
                 l.remove(&id);
             }),
+            Some(IslandChoice::Pin(id)) => self.edit_layout(core, |l| {
+                l.insert(&id, None);
+            }),
+            Some(IslandChoice::Tuck(id)) => self.tuck(core, &id, None),
             None => {}
         }
         outcome.refresh |= std::mem::take(&mut self.requests.refresh);
@@ -295,7 +333,8 @@ impl PluginHost {
     }
 
     /// The switcher in the window toolbar, right-aligned in `rect`, when
-    /// the layout puts it there. Returns the rect it took.
+    /// the layout puts it there. Returns the rect it took, its grip
+    /// included.
     pub fn draw_toolbar_switcher(
         &mut self,
         ui: &mut egui::Ui,
@@ -330,7 +369,10 @@ impl PluginHost {
         ui.painter().rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
         let stacks = !empty && !tabs.is_empty();
         self.draw_switcher(ui, pill, core, &layout, &tabs, &selected, false, Some(stacks));
-        Some(pill)
+        // The grip that pops out beside the pill is the switcher's too: a
+        // press on it must move the switcher, not the window.
+        let grip = grip_rect(pill, false, ui.ctx().content_rect(), 0.0);
+        Some(pill.union(hit_area(grip, pill)))
     }
 
     /// The switcher in `strip` (a column of cells when `vertical`): a cell
@@ -364,8 +406,9 @@ impl PluginHost {
         let source = strip.union(grip);
         ctx.data_mut(|d| d.insert_temp(switcher_ghost(), (source, strip, grip)));
         switcher_drag().arm(&with_rect(&background, source), ());
+        crate::chrome::drag::grab_on_hover(&background);
         let moving = switcher_drag().dragged(&ctx).is_some() || switcher_drag().returning(&ctx);
-        let reveal_id = background.id.with("grip");
+        let reveal_id = switcher_reveal();
         // Shown last frame: the pointer may then move onto it.
         let shown = ctx.data(|d| d.get_temp::<bool>(reveal_id)).unwrap_or(false);
         let pointer = ctx.pointer_hover_pos();
@@ -400,6 +443,7 @@ impl PluginHost {
                 .interact(r, egui::Id::unique(("sidebar-tab", id)), Sense::click())
                 .on_hover_text(Type::Body.rich(name));
             sidebar_strip::drag().arm(&response, id.clone());
+            crate::chrome::drag::grab_on_hover(&response);
             sidebar_strip::context_menu(&ctx, &response, id, name);
             drawn.push((index, r));
             let active = id == selected;
@@ -515,7 +559,7 @@ impl PluginHost {
     /// drags the switcher, `source` with the grip, along.
     fn grip(&self, ctx: &egui::Context, grip: Rect, strip: Rect, reveal: f32, moving: bool, source: Rect) {
         let inward = (strip.center() - grip.center()).normalized() * grip.size().min_elem() * 0.5;
-        let at = grip.translate(inward * (1.0 - reveal));
+        let offset = inward * (1.0 - reveal);
         // A near miss lands on the window background and moves the window:
         // the grip takes presses a little past its edges, except on the
         // side of the strip, whose plugins keep theirs. The bar slides out
@@ -527,16 +571,17 @@ impl PluginHost {
             .show(ctx, |ui| {
                 ui.multiply_opacity(reveal);
                 let (_, response) = ui.allocate_exact_size(hit.size(), Sense::click());
-                let bar = at;
                 switcher_drag().arm(&with_rect(&response, source), ());
                 let hot = moving || response.hovered();
                 if hot {
                     ctx.set_cursor_icon(if moving { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
                 }
-                // The sidebar head's bar, bare: muted, accent while it drags.
-                let painter = ui.painter().with_clip_rect(hit);
-                let color = if moving { self.theme.accent } else { self.theme.muted };
-                grip_bar(&painter, bar, strip, moving, color);
+                // The sidebar head's bar, bare and muted. While the switcher
+                // drags, its ghost carries the bar: none stays behind.
+                if !moving {
+                    let painter = ui.painter().with_clip_rect(hit);
+                    grip_bar(&painter, grip, strip, offset, false, self.theme.muted);
+                }
             });
     }
 
@@ -568,7 +613,8 @@ impl PluginHost {
             message["direction"] = json!(edge.name());
         }
         core.control("open_panel", message);
-        self.requests.refresh = true;
+        // A panel shows in one place: its island leaves the column.
+        self.edit_layout(core, |layout| layout.retain_islands(|island| island != id));
         true
     }
 
@@ -605,7 +651,7 @@ impl PluginHost {
     /// Where the switcher would go if let go at `pointer`.
     fn switcher_target(&self, ctx: &egui::Context, pointer: Pos2) -> Option<(SwitcherPlace, Option<usize>)> {
         let target = column::published(ctx)?;
-        let zones = column::SwitcherZones::new(target.rect, &target.placed, SWITCHER_CARD);
+        let zones = column::SwitcherZones::new(target.rect, &target.placed, SWITCHER_CARD, toolbar_lead(ctx));
         column::switcher_drop(&zones, &target.placed, target.stack_len, pointer)
     }
 
@@ -624,7 +670,7 @@ impl PluginHost {
                 None => (ghost, Rect::NOTHING),
             };
             if grip.is_positive() {
-                grip_bar(painter, grip, cells, true, theme.accent);
+                grip_bar(painter, grip, cells, Vec2::ZERO, true, theme.accent);
             }
             let cell = if vertical { cells.width() } else { cells.height() };
             for (slot, (_, _, icon)) in tabs.iter().enumerate() {
@@ -662,7 +708,7 @@ impl PluginHost {
         let Some(column) = column::published(ctx) else { return };
         let painter = drop_painter(ctx);
         let accent = self.theme.accent;
-        let zones = column::SwitcherZones::new(column.rect, &column.placed, SWITCHER_CARD);
+        let zones = column::SwitcherZones::new(column.rect, &column.placed, SWITCHER_CARD, toolbar_lead(ctx));
         let others: Vec<_> = column.placed.iter().filter(|p| p.id != SWITCHER).collect();
         let first = others.first().map_or(0, |p| p.index);
         // Each zone a faint band; the one it would land in strong, named.
@@ -717,18 +763,22 @@ impl PluginHost {
         }
     }
 
-    /// One island of the column: a header (icon, title, close) that drags
+    /// One island of the column: a header (title, close) that drags
     /// and has a menu, then the island's body. True when it asked for a
     /// refresh.
     fn draw_island(&mut self, ui: &mut egui::Ui, rect: Rect, core: &GuiCore, id: &str) -> bool {
         let ctx = ui.ctx().clone();
-        let Some((name, icon)) = self.island_label(id) else { return false };
-        let head = self.island_head(ui, rect, ("sidebar-island", id), &name, icon, "Close Island");
-        head.response.clone().on_hover_cursor(egui::CursorIcon::Grab);
-        island_drag().arm(&head.response, id.to_string());
+        let Some((name, _)) = self.island_label(id) else { return false };
+        let head = self.island_head(ui, rect, ("sidebar-island", id), &name, Some("Close Island"));
+        crate::chrome::drag::grab_on_hover(&head.response);
+        island_drag().arm_preview(&head.response, id.to_string(), PREVIEW);
         if head.response.secondary_clicked() {
             let mut menu = ActionMenu::new();
             menu.add(MenuItem::new("", "Open as Tab").icon(Icon::Columns2), IslandChoice::Tab(id.to_string()));
+            if !id.contains('/') {
+                let back = IslandChoice::Tuck(id.to_string());
+                menu.add(MenuItem::new("", "Back to Sidebar").icon(Icon::PanelLeft), back);
+            }
             menu.add(MenuItem::new("", "Close Island").icon(Icon::X), IslandChoice::Close(id.to_string()));
             menu.show(&ctx, island_menu());
         }
@@ -752,8 +802,8 @@ impl PluginHost {
         panel: &str,
         tab: boo_core::Id,
     ) -> (egui::Response, bool) {
-        let (name, icon) = self.island_label(panel).unwrap_or_else(|| (panel.to_string(), icons::icon("")));
-        let head = self.island_head(ui, rect, ("panel-card", tab), &name, icon, "Close Panel");
+        let name = self.island_label(panel).map_or_else(|| panel.to_string(), |(name, _)| name);
+        let head = self.island_head(ui, rect, ("panel-card", tab), &name, Some("Close Panel"));
         let response = head.response.clone();
         if head.closed {
             core.close_tab(tab);
@@ -763,7 +813,39 @@ impl PluginHost {
         (response, refresh)
     }
 
-    /// An island's header in `rect`: icon, title and close button over a
+    /// The selected panel on the column's main card, under an island's
+    /// header so it looks the same docked as undocked; no close, for the
+    /// switcher picks it. The header drags it out of the switcher, as an
+    /// island's does; a right click keeps it open or opens it as a tab.
+    fn draw_main(&mut self, ui: &mut egui::Ui, rect: Rect, core: &GuiCore, id: &str) -> bool {
+        let ctx = ui.ctx().clone();
+        let name = self.island_label(id).map(|(name, _)| name).unwrap_or_else(|| id.to_string());
+        let head = self.island_head(ui, rect, ("sidebar-main", id), &name, None);
+        crate::chrome::drag::grab_on_hover(&head.response);
+        island_drag().arm_preview(&head.response, id.to_string(), PREVIEW);
+        if head.response.secondary_clicked() {
+            let mut menu = ActionMenu::new();
+            menu.add(MenuItem::new("", "Keep Open as Island").icon(Icon::Pin), IslandChoice::Pin(id.to_string()));
+            menu.add(MenuItem::new("", "Open as Tab").icon(Icon::Columns2), IslandChoice::Tab(id.to_string()));
+            menu.show(&ctx, island_menu());
+        }
+        self.island_body(ui, head, core, id, None)
+    }
+
+    /// The workspace list's header in `rect`, in the column or in a pane:
+    /// an island's, without a close button, for the list never closes.
+    pub fn workspaces_head(
+        &self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    ) -> (egui::Response, WorkspacesCard) {
+        let head = self.island_head(ui, rect, ("workspaces", salt), "Workspaces", None);
+        let card = WorkspacesCard { head: head.response.rect, row: head.row, body: head.body };
+        (head.response, card)
+    }
+
+    /// An island's header in `rect`: title and close button over a
     /// hairline. The space between title and close is the plugin's
     /// header row ([`header_offer_row`]).
     fn island_head(
@@ -772,8 +854,7 @@ impl PluginHost {
         rect: Rect,
         salt: impl std::hash::Hash + std::fmt::Debug + Copy,
         name: &str,
-        icon: Icon,
-        close_tip: &str,
+        close_tip: Option<&str>,
     ) -> IslandHead {
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER.min(rect.height())));
         let painter = ui.painter_at(rect);
@@ -781,17 +862,24 @@ impl PluginHost {
         let size = 20.0;
         let close =
             Rect::from_center_size(pos2(head.right() - Space::SM - size / 2.0, head.center().y), vec2(size, size));
-        let closer = ui
-            .interact(close, egui::Id::unique(("island-close", salt)), Sense::click())
-            .on_hover_text(Type::Body.rich(close_tip));
-        if closer.hovered() {
-            painter.rect_filled(close, Radius::CONTROL, self.theme.hover_fill);
-        }
-        let close_color = if closer.hovered() { self.theme.text } else { self.theme.text_tertiary };
-        paint_icon(&painter, close.center(), Icon::X, IconSize::INLINE, close_color);
-        let icon_x = head.left() + Space::MD + IconSize::INLINE / 2.0;
-        paint_icon(&painter, pos2(icon_x, head.center().y), icon, IconSize::INLINE, self.theme.text_secondary);
-        let title_x = icon_x + IconSize::INLINE / 2.0 + Space::SM;
+        // Without a tip, no close button: its room goes to the row.
+        let close = if close_tip.is_some() {
+            close
+        } else {
+            Rect::from_x_y_ranges(close.right()..=close.right(), close.y_range())
+        };
+        let closer = close_tip.map(|tip| {
+            let closer = ui
+                .interact(close, egui::Id::unique(("island-close", salt)), Sense::click())
+                .on_hover_text(Type::Body.rich(tip));
+            if closer.hovered() {
+                painter.rect_filled(close, Radius::CONTROL, self.theme.hover_fill);
+            }
+            let close_color = if closer.hovered() { self.theme.text } else { self.theme.text_tertiary };
+            paint_icon(&painter, close.center(), Icon::X, IconSize::INLINE, close_color);
+            closer
+        });
+        let title_x = head.left() + Space::MD;
         let title_clip = Rect::from_x_y_ranges(title_x..=close.left() - Space::XS, head.y_range());
         let title = painter.with_clip_rect(title_clip).text(
             pos2(title_x, head.center().y),
@@ -804,7 +892,7 @@ impl PluginHost {
         let row_left = (title.right() + Space::SM).min(close.left());
         let row = Rect::from_x_y_ranges(row_left..=close.left() - Space::XXS, head.y_range());
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
-        IslandHead { response, closed: closer.clicked(), row, body }
+        IslandHead { response, closed: closer.is_some_and(|c| c.clicked()), row, body }
     }
 
     /// The panel `id` under its island header; the panel's own header
@@ -867,6 +955,12 @@ impl PluginHost {
     /// Advances the drag of an island header: on the switcher it tucks the
     /// island back in (a plugin's main panel takes the slot it was dropped
     /// on), in the column it moves, elsewhere it opens as a pane tab.
+    /// Advances the drag of an island header, or of the main card's (the
+    /// selected panel, not in the stack): on the switcher, the main card or
+    /// a window edge it goes back among the switcher's tabs (on the
+    /// switcher at the slot it was dropped on); in the column it moves, or
+    /// the main panel stays open there as an island; elsewhere it opens as
+    /// a pane tab. The main panel let go over its own card stays put.
     fn finish_island_drag(
         &mut self,
         ctx: &egui::Context,
@@ -879,6 +973,15 @@ impl PluginHost {
         let strip = self.targets.strip.clone().filter(|s| fresh(ctx, s.pass));
         let on_strip = |pointer: Pos2| strip.as_ref().filter(|s| s.rect.expand(Space::SM).contains(pointer));
         let accent = self.theme.accent;
+        let main_card = placed.iter().find(|p| p.id == MAIN).map(|p| p.rect);
+        // The main panel is the one dragged that the column does not draw.
+        let is_main = |payload: &str| !placed.iter().any(|p| p.id == payload);
+        let home = |payload: &str, pointer: Pos2| is_main(payload) && main_card.is_some_and(|r| r.contains(pointer));
+        // Only a plugin's main panel has a tab to go back to.
+        let tucks = |payload: &str| !payload.contains('/');
+        let tuck_at = |payload: &str, pointer: Pos2| {
+            tucks(payload).then(|| sidebar_edges::target(ctx, !is_main(payload), pointer)).flatten()
+        };
         match island_drag().update(ctx) {
             Step::Idle => {}
             Step::Dragging { payload, pointer, ghost } => {
@@ -886,6 +989,8 @@ impl PluginHost {
                 let painter = drop_painter(ctx);
                 if let Some(s) = on_strip(pointer) {
                     painter.rect_stroke(s.rect, Radius::CONTROL, Stroke::new(2.0, accent), egui::StrokeKind::Outside);
+                } else if home(&payload, pointer) || tuck_at(&payload, pointer).is_some() {
+                    // Its own card, or a place back in the switcher (marked below).
                 } else if col.contains(pointer) {
                     let slot = column::slot_at(placed, pointer.y, stack_len);
                     if let Some(y) = column::slot_y(placed, slot, gap) {
@@ -893,6 +998,9 @@ impl PluginHost {
                     }
                 } else {
                     self.paint_drop_hints(ctx, None, Some(pointer));
+                }
+                if tucks(&payload) {
+                    sidebar_edges::paint(ctx, &self.theme, !is_main(&payload), Some(pointer));
                 }
                 self.paint_island_ghost(ctx, ghost, &payload);
                 ctx.request_repaint();
@@ -903,17 +1011,21 @@ impl PluginHost {
             }
             Step::Dropped { payload, pointer } => {
                 if let Some(s) = on_strip(pointer) {
-                    self.edit_layout(core, |l| {
-                        l.remove(&payload);
-                    });
-                    if !payload.contains('/') {
+                    if tucks(&payload) {
                         let along = if s.vertical { pointer.y } else { pointer.x };
                         let before = sidebar_strip::insertion(&s.cells, along, s.vertical);
-                        let mut order = s.order.clone();
-                        order.insert(before.min(order.len()), payload.clone());
-                        core.write_settings(|settings| settings.set_sidebar_tab_order(&order));
-                        self.selected = Some(payload);
+                        self.tuck(core, &payload, Some((&s.order, before)));
+                    } else {
+                        self.edit_layout(core, |l| {
+                            l.remove(&payload);
+                        });
                     }
+                } else if home(&payload, pointer) {
+                } else if let Some(tuck) = tuck_at(&payload, pointer) {
+                    if let Tuck::Edge(drop) = tuck {
+                        sidebar_edges::dock(core, drop);
+                    }
+                    self.tuck(core, &payload, None);
                 } else if col.contains(pointer) {
                     let slot = column::slot_at(placed, pointer.y, stack_len);
                     self.edit_layout(core, |l| {
@@ -928,19 +1040,37 @@ impl PluginHost {
         }
     }
 
+    /// Puts panel `id` back among the switcher's tabs, selected: out of the
+    /// column, and in the tab order before index `before` of `order` when it
+    /// was dropped on the switcher.
+    pub fn tuck(&mut self, core: &GuiCore, id: &str, at: Option<(&[String], usize)>) {
+        self.edit_layout(core, |l| {
+            l.remove(id);
+        });
+        if let Some((order, before)) = at {
+            let order = reordered(order, id, before);
+            core.write_settings(|s| s.set_sidebar_tab_order(&order));
+        }
+        self.selected = Some(id.to_string());
+    }
+
     fn paint_island_ghost(&self, ctx: &egui::Context, ghost: Rect, id: &str) {
-        let Some((name, icon)) = self.island_label(id) else { return };
-        paint_ghost(ctx, "sidebar-island", ghost, Radius::CONTROL, |p| {
-            p.rect_filled(ghost, Radius::CONTROL, self.theme.raised);
-            let icon_x = ghost.left() + Space::MD + IconSize::INLINE / 2.0;
-            paint_icon(p, pos2(icon_x, ghost.center().y), icon, IconSize::INLINE, self.theme.text_secondary);
-            p.text(
-                pos2(icon_x + IconSize::INLINE / 2.0 + Space::SM, ghost.center().y),
+        let Some((name, _)) = self.island_label(id) else { return };
+        // A small island: its header with the name over an empty body.
+        paint_ghost(ctx, "sidebar-island", ghost, Radius::ISLAND, |p| {
+            p.rect_filled(ghost, Radius::ISLAND, self.theme.raised);
+            let head = Rect::from_min_size(ghost.min, vec2(ghost.width(), HEADER.min(ghost.height())));
+            let clip = head.shrink2(vec2(Space::MD, 0.0));
+            p.with_clip_rect(clip).text(
+                pos2(clip.left(), head.center().y),
                 Align2::LEFT_CENTER,
                 name,
                 Type::Body.font(),
                 self.theme.text,
             );
+            if ghost.height() > head.height() {
+                p.hline(ghost.x_range(), head.bottom() - 0.5, Stroke::new(1.0, self.theme.separator));
+            }
         });
     }
 }
@@ -967,7 +1097,10 @@ fn place_menu(layout: &SidebarLayout, stacks: bool) -> ActionMenu<SwitcherChoice
 
 /// Paints the switcher grip's bar in `grip`, the sidebar head's own: it
 /// runs along the edge of `strip` it hangs from, thicker while `active`.
-fn grip_bar(painter: &egui::Painter, grip: Rect, strip: Rect, active: bool, color: egui::Color32) {
+/// The bar of the grip in `grip` beside `strip`, moved by `offset` as it
+/// slides out: its side comes from where the grip rests, so the slide never
+/// flips it across.
+fn grip_bar(painter: &egui::Painter, grip: Rect, strip: Rect, offset: Vec2, active: bool, color: egui::Color32) {
     let vertical = grip.right() <= strip.left() || grip.left() >= strip.right();
     let along = if vertical { grip.height() } else { grip.width() };
     let length = (along - 2.0 * Space::SM).min(Size::CONTROL_SM);
@@ -983,7 +1116,7 @@ fn grip_bar(painter: &egui::Painter, grip: Rect, strip: Rect, active: bool, colo
     } else {
         pos2(grip.right() - half, c.y)
     };
-    boo_plugin::ui::move_grip(painter, center, length, vertical, active, color);
+    boo_plugin::ui::move_grip(painter, center + offset, length, vertical, active, color);
 }
 
 /// How near the grip the pointer must come, over the strip, to show it.
@@ -1036,6 +1169,49 @@ fn with_rect(response: &egui::Response, rect: Rect) -> egui::Response {
 
 /// Where the switcher drawn last sat as it drags: the whole it drags, its
 /// strip and its grip.
+fn switcher_reveal() -> egui::Id {
+    egui::Id::unique("boo.sidebar.switcher.reveal")
+}
+
+/// Whether the switcher's grip showed last frame: the sidebar's own grip
+/// stays hidden meanwhile, so one bar answers the pointer at a time.
+pub fn switcher_grip_shown(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(switcher_reveal())).unwrap_or(false)
+}
+
 fn switcher_ghost() -> egui::Id {
     egui::Id::unique("boo.sidebar.switcher.ghost")
+}
+
+/// `order` with `id` moved (or put) before the tab at index `before`,
+/// counted with `id` where it was.
+fn reordered(order: &[String], id: &str, before: usize) -> Vec<String> {
+    let mut order = order.to_vec();
+    let mut before = before;
+    if let Some(at) = order.iter().position(|t| t == id) {
+        order.remove(at);
+        if at < before {
+            before -= 1;
+        }
+    }
+    order.insert(before.min(order.len()), id.to_string());
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reordered;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_tab_tucked_back_lands_once_where_it_was_dropped() {
+        let order = ids(&["a", "b", "c"]);
+        assert_eq!(reordered(&order, "x", 1), ids(&["a", "x", "b", "c"]));
+        assert_eq!(reordered(&order, "a", 3), ids(&["b", "c", "a"]), "moved, not doubled");
+        assert_eq!(reordered(&order, "c", 0), ids(&["c", "a", "b"]));
+        assert_eq!(reordered(&order, "x", 9), ids(&["a", "b", "c", "x"]));
+    }
 }

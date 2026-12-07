@@ -209,12 +209,14 @@ impl TextOpenMode {
 
 str_enum!(LinkOpenMode { BrowserTab = "browserTab", ExternalBrowser = "externalBrowser" });
 str_enum!(SidebarTabBarPosition { Top = "top", Bottom = "bottom" });
-// Where the workspace list lives. `Top` is the classic strip, placed by
-// `workspaceBarPosition`; `Sidebar` puts a section at the top of the sidebar
-// card; `Rail` shows a narrow column of tiles beside it. A new key instead of
-// a new `workspaceBarPosition` value, so the Swift app keeps reading its own.
-// `Titlebar` (the default) is a compact switcher beside the traffic lights.
-str_enum!(WorkspacesSlot { Sidebar = "sidebar", Rail = "rail", Top = "top", Titlebar = "titlebar" });
+// Where the workspace list lives. `Titlebar` (the default) is a compact
+// switcher beside the traffic lights; `Sidebar` puts a section at the top of
+// the sidebar card, as a panel that can also move into a pane (and draws as
+// a rail of tiles when narrow). A new key instead of a new
+// `workspaceBarPosition` value, so the Swift app keeps reading its own. The
+// retired "top" (the classic strip) reads as `Titlebar`, the retired "rail"
+// as `Sidebar`: the rail is now the narrow panel.
+str_enum!(WorkspacesSlot { Sidebar = "sidebar", Titlebar = "titlebar" });
 str_enum!(EditorRenderWhitespace {
     None = "none",
     Boundary = "boundary",
@@ -1077,7 +1079,19 @@ impl<S: SettingsStore> AppSettings<S> {
 
     str_choice_settings! {
         sidebar_tab_bar_position / set_sidebar_tab_bar_position: SidebarTabBarPosition = "sidebarTabBarPosition", Bottom;
-        workspaces_slot / set_workspaces_slot: WorkspacesSlot = "workspacesSlot", Titlebar;
+    }
+
+    /// Where the workspace list lives; unset or unknown reads as the title
+    /// bar, the retired rail as the sidebar panel.
+    pub fn workspaces_slot(&self) -> WorkspacesSlot {
+        match self.string("workspacesSlot").as_deref() {
+            Some("rail") => WorkspacesSlot::Sidebar,
+            raw => raw.and_then(WorkspacesSlot::from_raw).unwrap_or(WorkspacesSlot::Titlebar),
+        }
+    }
+
+    pub fn set_workspaces_slot(&mut self, value: WorkspacesSlot) {
+        self.put("workspacesSlot", Value::from(value.raw()));
     }
 
     int_settings! {

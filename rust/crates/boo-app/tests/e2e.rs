@@ -358,6 +358,11 @@ fn workspaces_windows_and_unknown_commands() {
     assert_eq!(back.int("windows"), Some(1));
     assert_eq!(app.handler.with_state(|state| (state.active_window, state.windows[0].active_workspace)), (0, Some(2)));
     assert_eq!(app.control("move_workspace_to_new_window", json!({"index": 2})).int("windows"), Some(2));
+    // Dropped at a slot: never ahead of the pinned workspace.
+    let slotted = app.control("move_workspace_to_window", json!({"index": 0, "window": first, "at": 0}));
+    assert_eq!(slotted.int("windows"), Some(1));
+    assert_eq!(app.handler.with_state(|state| state.windows[0].active_workspace), Some(1));
+    assert_eq!(app.control("move_workspace_to_new_window", json!({"index": 1})).int("windows"), Some(2));
     assert_eq!(app.control("merge_all_windows", json!({})).int("workspaces"), Some(3));
     assert_eq!(app.control("new_window", json!({})).int("windows"), Some(2));
 
