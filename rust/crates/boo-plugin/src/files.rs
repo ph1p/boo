@@ -3,7 +3,7 @@
 use boo_core::content::ContentType;
 
 pub const IMAGE_EXTENSIONS: &[&str] =
-    &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tiff", "tif", "ico"];
+    &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tiff", "tif", "ico", "svg", "svgz"];
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn"];
 pub const HTML_EXTENSIONS: &[&str] = &["html", "htm", "xhtml"];
 pub const PDF_EXTENSIONS: &[&str] = &["pdf"];

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use boo_plugin::egui::{self, Key, ScrollArea, TextureHandle, TextureOptions, Ui, Vec2};
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type, UiExt};
+use boo_plugin::ui::{Edge, ZoomStep};
 use boo_plugin::{ui as kit, PluginContext, Theme};
 
 use crate::tools::{self, PdfInfo, TempDir};
@@ -133,14 +134,18 @@ impl PdfTab {
         let theme = cx.theme.clone();
         self.poll(ui.ctx());
         self.toolbar(ui, &theme, cx);
-        ui.separator();
         match &self.info {
             None => {
-                kit::empty(ui, &theme, "Loading…");
+                kit::viewer_loading(ui, &theme, "Opening document…");
                 return;
             }
             Some(Err(error)) => {
-                kit::error(ui, &theme, error);
+                let (error, path) = (error.clone(), self.path.to_string_lossy().into_owned());
+                kit::viewer_failed(ui, &theme, "Can't show this PDF", &error, |ui| {
+                    if ui.add(Button::secondary("Open with default app").size(ButtonSize::Sm)).clicked() {
+                        cx.host.open_external(&path);
+                    }
+                });
                 return;
             }
             Some(Ok(_)) => {}
@@ -149,43 +154,52 @@ impl PdfTab {
         let page = self.page;
         if let Some(texture) = self.pages.get(&page) {
             let size = texture.resolution_vec2();
-            let width = (ui.available_width() - 16.0).max(50.0) * self.zoom;
+            let page_rect = ui.available_rect_before_wrap();
+            let fit = Vec2::new(page_rect.width(), page_rect.height()) - Vec2::splat(2.0 * Space::XL);
+            let width = (fit.x.min(fit.y * size.x / size.y.max(1.0))).max(50.0) * self.zoom;
             let shown = Vec2::new(width, width * size.y / size.x.max(1.0));
+            let canvas = ui.painter_at(page_rect);
+            canvas.rect_filled(page_rect, 0.0, theme.background);
             ScrollArea::both().auto_shrink(false).id_salt(("pdf", page)).show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add(egui::Image::from_texture((texture.id(), shown)));
-                });
+                let room = Vec2::new(ui.available_width().max(shown.x + 2.0 * Space::XL), shown.y + 2.0 * Space::XL);
+                let (area, _) = ui.allocate_exact_size(room, egui::Sense::hover());
+                let rect = egui::Rect::from_center_size(area.center(), shown);
+                kit::paint_page(ui.painter(), &theme, rect);
+                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                ui.painter().image(texture.id(), rect, uv, egui::Color32::WHITE);
             });
-        } else if let Some(error) = self.errors.get(&page) {
-            kit::error(ui, &theme, error);
-            self.details(ui, &theme);
+        } else if let Some(error) = self.errors.get(&page).cloned() {
+            kit::viewer_failed(ui, &theme, &format!("Can't show page {}", page + 1), &error, |ui| {
+                self.details(ui, &theme);
+            });
         } else {
-            kit::empty(ui, &theme, "Rendering page…");
+            kit::viewer_loading(ui, &theme, &format!("Rendering page {}…", page + 1));
         }
     }
 
     fn details(&self, ui: &mut Ui, theme: &Theme) {
         let Some(Ok(info)) = &self.info else { return };
-        ui.add_space(Space::MD);
-        kit::section(ui, theme, "Document");
-        egui::Grid::new(ui.make_persistent_id("pdf-info")).num_columns(2).show(ui, |ui| {
-            let mut row = |key: &str, value: String| {
-                ui.label(Type::Body.rich(key).color(theme.text_secondary));
-                ui.label(value);
-                ui.end_row();
-            };
-            row("Pages", info.pages.to_string());
-            row("Size", kit::human_bytes(info.bytes));
-            if let Some(title) = &info.title {
-                row("Title", title.clone());
-            }
-            if let Some(size) = &info.page_size {
-                row("Page size", size.clone());
-            }
-            if let Some(producer) = &info.producer {
-                row("Producer", producer.clone());
-            }
-        });
+        egui::Grid::new(ui.make_persistent_id("pdf-info")).num_columns(2).spacing([Space::LG, Space::XS]).show(
+            ui,
+            |ui| {
+                let mut row = |key: &str, value: String| {
+                    ui.label(Type::Caption.rich(key).color(theme.text_tertiary));
+                    ui.label(Type::Caption.rich(value).color(theme.text_secondary));
+                    ui.end_row();
+                };
+                row("Pages", info.pages.to_string());
+                row("Size", kit::human_bytes(info.bytes));
+                if let Some(title) = &info.title {
+                    row("Title", title.clone());
+                }
+                if let Some(size) = &info.page_size {
+                    row("Page size", size.clone());
+                }
+                if let Some(producer) = &info.producer {
+                    row("Producer", producer.clone());
+                }
+            },
+        );
     }
 
     fn keys(&mut self, ui: &mut Ui) {
@@ -220,52 +234,50 @@ impl PdfTab {
 
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
         let pages = self.page_count();
-        ui.horizontal(|ui| {
+        let path = self.path.to_string_lossy().into_owned();
+        kit::bar(ui, theme, Edge::Top, |ui| {
             if pages > 0 {
-                let previous = Button::icon_only(Icon::ChevronLeft).tooltip("Previous page").enabled(self.page > 0);
-                if ui.add(previous).clicked() {
+                if ui
+                    .add_enabled(
+                        self.page > 0,
+                        Button::icon_only(Icon::ChevronLeft).tooltip("Previous page (\u{2190})"),
+                    )
+                    .clicked()
+                {
                     self.go(self.page.saturating_sub(1));
                 }
-                ui.label(Type::MonoBody.rich(format!("{} / {pages}", self.page + 1)).color(theme.text_secondary));
-                let next = Button::icon_only(Icon::ChevronRight).tooltip("Next page").enabled(self.page + 1 < pages);
-                if ui.add(next).clicked() {
+                let label = format!("{} / {pages}", self.page + 1);
+                ui.label(Type::MonoCaption.rich(label).color(theme.text_secondary));
+                let next = Button::icon_only(Icon::ChevronRight).tooltip("Next page (\u{2192})");
+                if ui.add_enabled(self.page + 1 < pages, next).clicked() {
                     self.go(self.page + 1);
                 }
-                ui.separator();
-                if kit::tool_button(ui, Icon::Minus, "Zoom out (\u{2318}-)").clicked() {
-                    self.zoom = (self.zoom / ZOOM_STEP).max(0.25);
+                kit::bar_divider(ui, theme);
+                match kit::zoom_control(ui, theme, self.zoom, "Fit page (\u{2318}0)") {
+                    Some(ZoomStep::In) => self.zoom = (self.zoom * ZOOM_STEP).min(4.0),
+                    Some(ZoomStep::Out) => self.zoom = (self.zoom / ZOOM_STEP).max(0.25),
+                    Some(ZoomStep::Reset) => self.zoom = 1.0,
+                    None => {}
                 }
-                ui.label(Type::MonoBody.rich(format!("{:.0}%", self.zoom * 100.0)).color(theme.text_secondary));
-                if kit::tool_button(ui, Icon::Plus, "Zoom in (\u{2318}+)").clicked() {
-                    self.zoom = (self.zoom * ZOOM_STEP).min(4.0);
-                }
-                if ui.add(Button::plain("Fit").size(ButtonSize::Sm).tooltip("Fit width (\u{2318}0)")).clicked() {
+                let fit = Button::plain("Fit").size(ButtonSize::Sm).selected(self.zoom == 1.0);
+                if ui.add(fit.tooltip("Fit page (\u{2318}0)")).clicked() {
                     self.zoom = 1.0;
                 }
+                kit::bar_divider(ui, theme);
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let path = self.path.to_string_lossy().into_owned();
-                if kit::tool_button(ui, Icon::RefreshCw, "Reload").clicked() {
-                    self.reload();
-                }
-                if kit::tool_button(ui, Icon::Copy, "Copy path").clicked() {
-                    cx.host.copy(&path);
-                    cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
-                }
-                if kit::tool_button(ui, Icon::Folder, "Reveal in file manager").clicked() {
-                    cx.host.reveal(&path);
-                }
-                if kit::tool_button(ui, Icon::ExternalLink, "Open with default app").clicked() {
-                    cx.host.open_external(&path);
-                }
-                if let Some(Ok(info)) = &self.info {
+            kit::file_actions(ui, cx.host, &path);
+            if ui.icon_button(Icon::RefreshCw, "Reload").clicked() {
+                self.reload();
+            }
+            if let Some(Ok(info)) = &self.info {
+                kit::bar_end(ui, |ui| {
                     let text = match &info.title {
-                        Some(title) => format!("{title} · {}", kit::human_bytes(info.bytes)),
+                        Some(title) => format!("{title}  \u{00b7}  {}", kit::human_bytes(info.bytes)),
                         None => kit::human_bytes(info.bytes),
                     };
-                    ui.label(Type::Caption.rich(text).color(theme.text_secondary));
-                }
-            });
+                    kit::bar_caption(ui, theme, &text);
+                });
+            }
         });
     }
 }

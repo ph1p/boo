@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use boo_plugin::egui::{self, Align, ColorImage, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Segmented, Space, Type};
+use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Segmented, Space, Type, UiExt};
+use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
 
 pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link, Marker, Row, Span, Style};
@@ -239,14 +240,17 @@ impl MarkdownTab {
         self.poll(ui.ctx());
         let theme = cx.theme.clone();
         self.toolbar(ui, &theme, cx);
-        if let Some(error) = &self.error {
-            ui.add_space(Space::MD);
-            kit::error(ui, &theme, error);
+        if let Some(error) = self.error.clone() {
+            let path = self.path.to_string_lossy().to_string();
+            kit::viewer_failed(ui, &theme, "Can't show this document", &error, |ui| {
+                if ui.add(Button::secondary("Open in editor").size(ButtonSize::Sm)).clicked() {
+                    cx.host.open_in_editor(&path);
+                }
+            });
             return;
         }
         let Some(doc) = self.doc.as_ref() else {
-            ui.add_space(Space::MD);
-            kit::empty(ui, &theme, "Loading…");
+            kit::viewer_loading(ui, &theme, "Loading document…");
             return;
         };
 
@@ -306,20 +310,18 @@ impl MarkdownTab {
 
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
         let path = self.path.to_string_lossy().to_string();
-        ui.horizontal(|ui| {
+        kit::bar(ui, theme, Edge::Top, |ui| {
             ui.add(Segmented::new(&mut self.shows_source).option(false, "Preview").option(true, "Source"));
-            ui.separator();
-            if kit::tool_button(ui, Icon::Pencil, "Edit in Boo").clicked() {
+            kit::bar_divider(ui, theme);
+            if ui.icon_button(Icon::Pencil, "Edit in Boo").clicked() {
                 cx.host.open_in_editor(&path);
             }
-            if kit::tool_button(ui, Icon::ExternalLink, "Open with default app").clicked() {
-                cx.host.open_external(&path);
-            }
-            if kit::tool_button(ui, Icon::RefreshCw, "Reload").clicked() {
+            kit::file_actions(ui, cx.host, &path);
+            if ui.icon_button(Icon::RefreshCw, "Reload").clicked() {
                 self.error = None;
                 self.start_load(ui.ctx());
             }
-            ui.label(Type::Caption.rich(&path).color(theme.text_secondary));
+            kit::bar_end(ui, |ui| kit::bar_caption(ui, theme, &path));
         });
     }
 }

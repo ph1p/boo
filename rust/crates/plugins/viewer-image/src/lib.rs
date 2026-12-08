@@ -7,10 +7,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use boo_plugin::egui::{
-    self, Color32, ColorImage, Key, Modifiers, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2,
+    self, Color32, ColorImage, CursorIcon, Key, Modifiers, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2,
 };
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Space, UiExt};
+use boo_plugin::ui::{Edge, ZoomStep};
 use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
 
 pub use decode::{decode, Decoded};
@@ -108,29 +109,34 @@ impl ImageTab {
         let theme = cx.theme.clone();
         let image_size =
             self.info.as_ref().map_or(Vec2::splat(1.0), |i| Vec2::new(i.original[0] as f32, i.original[1] as f32));
-        // The canvas is what remains below the toolbar; measured a frame late is fine.
+        // The stage is what remains below the toolbar; measured a frame late is fine.
         let view_id = ui.make_persistent_id(("boo-image-view", tab.0));
         let view_size = ui.data(|d| d.get_temp::<Vec2>(view_id)).unwrap_or(ui.available_size());
         self.toolbar(ui, &theme, cx, image_size, view_size);
 
-        if let Some(error) = &self.error {
-            ui.add_space(Space::MD);
-            kit::error(ui, &theme, error);
+        if let Some(error) = self.error.clone() {
+            let path = self.path.to_string_lossy().to_string();
+            kit::viewer_failed(ui, &theme, "Can't show this image", &error, |ui| {
+                if ui.add(Button::secondary("Open with default app").size(ButtonSize::Sm)).clicked() {
+                    cx.host.open_external(&path);
+                }
+            });
             return;
         }
         let Some(texture) = self.texture.clone() else {
-            ui.add_space(Space::MD);
-            kit::empty(ui, &theme, "Loading…");
+            kit::viewer_loading(ui, &theme, "Loading image…");
             return;
         };
 
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        ui.data_mut(|d| d.insert_temp(view_id, rect.size()));
-        let view = rect.size();
+        // A margin keeps the fitted image off the edges.
+        let stage = rect.shrink(Space::XL);
+        ui.data_mut(|d| d.insert_temp(view_id, stage.size()));
+        let view = stage.size();
         if response.hovered() {
             let (zoom, scroll, pointer) =
                 ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos()));
-            let anchor = pointer.map_or(Vec2::ZERO, |p| p - rect.center());
+            let anchor = pointer.map_or(Vec2::ZERO, |p| p - stage.center());
             if zoom != 1.0 {
                 self.zoom.zoom_by(zoom, anchor, image_size, view);
             } else if scroll != Vec2::ZERO {
@@ -141,9 +147,14 @@ impl ImageTab {
         if response.dragged() {
             self.zoom.pan_by(response.drag_delta(), image_size, view);
         }
+        let grab = if response.dragged() { CursorIcon::Grabbing } else { CursorIcon::Grab };
+        let shown = self.zoom.rect(image_size, stage).size();
+        if response.hovered() && (shown.x > view.x || shown.y > view.y) {
+            ui.ctx().set_cursor_icon(grab);
+        }
         if response.double_clicked() {
             if self.zoom.scale.is_none() {
-                let anchor = response.interact_pointer_pos().map_or(Vec2::ZERO, |p| p - rect.center());
+                let anchor = response.interact_pointer_pos().map_or(Vec2::ZERO, |p| p - stage.center());
                 let factor = 1.0 / self.zoom.effective(image_size, view);
                 self.zoom.zoom_by(factor, anchor, image_size, view);
             } else {
@@ -153,7 +164,8 @@ impl ImageTab {
 
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, theme.background);
-        let target = self.zoom.rect(image_size, rect);
+        let target = self.zoom.rect(image_size, stage);
+        kit::paint_page(&painter, &theme, target);
         checkerboard(&painter, target.intersect(rect), &theme);
         let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         painter.image(texture.id(), target, uv, Color32::WHITE);
@@ -184,16 +196,14 @@ impl ImageTab {
 
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext, image: Vec2, view: Vec2) {
         let path = self.path.to_string_lossy().to_string();
-        ui.horizontal(|ui| {
-            let ready = self.texture.is_some();
-            ui.add_enabled_ui(ready, |ui| {
-                if kit::tool_button(ui, Icon::Minus, "Zoom out (\u{2318}-)").clicked() {
-                    self.zoom.zoom_out(image, view);
-                }
-                let percent = (self.zoom.effective(image, view) * 100.0).round();
-                ui.label(Type::MonoBody.rich(format!("{percent}%")).color(theme.text_secondary));
-                if kit::tool_button(ui, Icon::Plus, "Zoom in (\u{2318}+)").clicked() {
-                    self.zoom.zoom_in(image, view);
+        kit::bar(ui, theme, Edge::Top, |ui| {
+            ui.add_enabled_ui(self.texture.is_some(), |ui| {
+                let scale = self.zoom.effective(image, view);
+                match kit::zoom_control(ui, theme, scale, "Fit (\u{2318}0)") {
+                    Some(ZoomStep::In) => self.zoom.zoom_in(image, view),
+                    Some(ZoomStep::Out) => self.zoom.zoom_out(image, view),
+                    Some(ZoomStep::Reset) => self.zoom.fit(),
+                    None => {}
                 }
                 let fit = Button::plain("Fit").size(ButtonSize::Sm).selected(self.zoom.scale.is_none());
                 if ui.add(fit.tooltip("Fit (\u{2318}0)")).clicked() {
@@ -204,22 +214,18 @@ impl ImageTab {
                     self.zoom.actual_size();
                 }
             });
-            ui.separator();
-            if kit::tool_button(ui, Icon::ExternalLink, "Open with default app").clicked() {
-                cx.host.open_external(&path);
+            kit::bar_divider(ui, theme);
+            if self.info.as_ref().is_some_and(|info| info.format == "SVG")
+                && ui.icon_button(Icon::Pencil, "Edit source").clicked()
+            {
+                cx.host.open_in_editor(&path);
             }
-            if kit::tool_button(ui, Icon::Folder, "Reveal in file manager").clicked() {
-                cx.host.reveal(&path);
-            }
-            if kit::tool_button(ui, Icon::Copy, "Copy path").clicked() {
-                cx.host.copy(&path);
-                cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
-            }
-            if kit::tool_button(ui, Icon::RefreshCw, "Reload").clicked() {
+            kit::file_actions(ui, cx.host, &path);
+            if ui.icon_button(Icon::RefreshCw, "Reload").clicked() {
                 self.reload();
             }
             if let Some(info) = &self.info {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                kit::bar_end(ui, |ui| {
                     let text = format!(
                         "{} \u{00d7} {}  \u{00b7}  {}  \u{00b7}  {}",
                         info.original[0],
@@ -227,7 +233,7 @@ impl ImageTab {
                         info.format,
                         kit::human_bytes(info.bytes)
                     );
-                    ui.label(Type::Caption.rich(text).color(theme.text_secondary));
+                    kit::bar_caption(ui, theme, &text);
                 });
             }
         });

@@ -23,6 +23,8 @@
 //!   takes the rest of the visible height, so a click on it can deselect.
 //! - Per-row buttons stay [`tool_button`]s; header-sized ones are only for
 //!   the header and the toolbar.
+//! - Content viewers (image, PDF, Markdown...) open with a viewer [`bar`]
+//!   and show [`viewer_loading`] and [`viewer_failed`] in place of the body.
 
 use std::sync::Arc;
 
@@ -41,6 +43,7 @@ mod grip;
 mod header;
 mod native_window;
 mod split_stack;
+mod viewer;
 pub use cards::{card, empty_state, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{
     decide, enter_pressed, label as field_label, scrim, swatch, swatches, text_area, text_field, Dialog,
@@ -52,6 +55,10 @@ pub use header::{
 };
 pub use native_window::{backdrop as native_backdrop, collapsible, footer, in_rect, island, FOOTER_HEIGHT};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
+pub use viewer::{
+    bar, bar_caption, bar_divider, bar_end, file_actions, paint_page, viewer_failed, viewer_loading, zoom_control,
+    Edge, ZoomStep, BAR_HEIGHT,
+};
 
 /// The height of a sidebar row ([`Size::ROW`]).
 pub const ROW_HEIGHT: f32 = Size::ROW;

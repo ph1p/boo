@@ -12,7 +12,8 @@ use boo_plugin::egui::{
     TextStyle, Ui, Vec2,
 };
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Space, Type};
+use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, Confirm, Id, PluginContext, Theme};
 
 use crate::commands::Move;
@@ -269,26 +270,32 @@ impl EditorTab {
 
         self.header(ui, tab, &theme, cx);
         let Some(doc) = self.doc.as_ref() else {
-            ui.add_space(Space::MD);
-            kit::empty(ui, &theme, "Loading…");
+            kit::viewer_loading(ui, &theme, "Opening file…");
             return;
         };
         if let Some(reason) = doc.blocked.clone() {
-            ui.add_space(Space::MD);
-            kit::empty(ui, &theme, &reason);
-            if let Some(path) = &self.path {
-                if ui.add(Button::secondary("Open with default app")).clicked() {
-                    cx.host.open_external(&path.to_string_lossy());
+            let path = self.path.as_ref().map(|p| p.to_string_lossy().into_owned());
+            kit::viewer_failed(ui, &theme, "Can't edit this file here", &reason, |ui| {
+                if let Some(path) = path {
+                    if ui.add(Button::secondary("Open with default app").size(ButtonSize::Sm)).clicked() {
+                        cx.host.open_external(&path);
+                    }
                 }
-            }
+            });
             return;
         }
-        if self.find.open {
-            self.find_bar(ui, &theme, text_id);
-        }
-
+        // The status bar keeps its place at the bottom; the editor fills the rest.
+        let full = ui.available_rect_before_wrap();
+        let (main, status) = full.split_top_bottom_at_y(full.bottom() - kit::BAR_HEIGHT);
         let font = boo_plugin::style::UserFont::editor(ui.ctx(), TextStyle::Monospace.resolve(ui.style()));
-        let requests = self.editor(ui, &theme, text_id, font);
+        let requests = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+                if self.find.open {
+                    self.find_bar(ui, &theme, text_id);
+                }
+                self.editor(ui, &theme, text_id, font)
+            })
+            .inner;
         if requests.save {
             match self.save() {
                 Ok(()) => cx.host.toast_kind("Saved", boo_plugin::ToastKind::Success),
@@ -301,7 +308,8 @@ impl EditorTab {
         if requests.escape && self.find.open {
             self.find.open = false;
         }
-        self.status_line(ui, &theme);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(status), |ui| self.status_line(ui, &theme));
+        ui.advance_cursor_after_rect(full);
     }
 
     /// Drops the buffer's edits and reads the file again.
@@ -329,35 +337,55 @@ impl EditorTab {
 
     fn header(&mut self, ui: &mut Ui, tab: Id, theme: &Theme, cx: &mut PluginContext) {
         let dirty = self.dirty();
-        ui.horizontal(|ui| {
-            let name = self.path.as_ref().map_or_else(|| "Untitled".to_string(), |p| p.display().to_string());
-            let mark = if dirty { " \u{2022}" } else { "" };
-            ui.label(Type::Body.rich(format!("{name}{mark}")).color(theme.text_secondary));
+        kit::bar(ui, theme, Edge::Top, |ui| {
+            ui.add_space(Space::XS);
+            let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            ui.label(Type::BodyStrong.rich(name.as_deref().unwrap_or("Untitled")).color(theme.text));
+            if dirty {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(Space::MD), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, theme.text_secondary);
+            }
+            if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
+                ui.add_space(Space::XS);
+                let dir = dir.display().to_string();
+                ui.add(egui::Label::new(Type::Caption.rich(dir).color(theme.text_tertiary)).truncate());
+            }
             if let Some(error) = &self.error {
-                ui.colored_label(theme.red, error);
+                kit::bar_end(ui, |ui| {
+                    ui.add(egui::Label::new(Type::Caption.rich(error).color(theme.red)).truncate());
+                });
             }
         });
         let conflict = self.doc.as_ref().is_some_and(|d| d.conflict);
         if conflict {
-            ui.horizontal(|ui| {
-                ui.colored_label(theme.yellow, "The file changed on disk.");
-                if ui.add(Button::destructive("Reload").size(ButtonSize::Sm)).clicked() {
-                    cx.host.confirm(
-                        Confirm::new("Reload from disk?", "Reload", format!("{RELOAD_PREFIX}{tab}"))
-                            .message("Your unsaved changes in this tab will be lost.")
-                            .destructive(),
-                    );
-                }
-                if ui.add(Button::secondary("Keep my changes").size(ButtonSize::Sm)).clicked() {
-                    if let Some(doc) = self.doc.as_mut() {
-                        doc.conflict = false;
+            kit::bar(ui, theme, Edge::Top, |ui| {
+                ui.add_space(Space::XS);
+                ui.label(
+                    egui::RichText::new(Icon::TriangleAlert.char().to_string())
+                        .font(Icon::font(IconSize::INLINE))
+                        .color(theme.yellow),
+                );
+                ui.add_space(Space::XS);
+                ui.label(Type::Caption.rich("The file changed on disk.").color(theme.text));
+                kit::bar_end(ui, |ui| {
+                    if let Some(path) = &self.path {
+                        if ui.add(Button::plain("Reveal").size(ButtonSize::Sm)).clicked() {
+                            cx.host.reveal(&path.to_string_lossy());
+                        }
                     }
-                }
-                if let Some(path) = &self.path {
-                    if ui.add(Button::plain("Reveal").size(ButtonSize::Sm)).clicked() {
-                        cx.host.reveal(&path.to_string_lossy());
+                    if ui.add(Button::secondary("Keep my changes").size(ButtonSize::Sm)).clicked() {
+                        if let Some(doc) = self.doc.as_mut() {
+                            doc.conflict = false;
+                        }
                     }
-                }
+                    if ui.add(Button::destructive("Reload").size(ButtonSize::Sm)).clicked() {
+                        cx.host.confirm(
+                            Confirm::new("Reload from disk?", "Reload", format!("{RELOAD_PREFIX}{tab}"))
+                                .message("Your unsaved changes in this tab will be lost.")
+                                .destructive(),
+                        );
+                    }
+                });
             });
         }
     }
@@ -600,16 +628,17 @@ impl EditorTab {
     }
 
     fn status_line(&self, ui: &mut Ui, theme: &Theme) {
-        ui.horizontal(|ui| {
+        kit::bar(ui, theme, Edge::Bottom, |ui| {
             let (line, column) = self.cursor;
-            let language = self.language.map_or("Plain Text", |l| l.name);
             let cursors = self.doc.as_ref().map_or(1, |d| d.sels().len());
             let extra = if cursors > 1 { format!("  \u{00b7}  {cursors} cursors") } else { String::new() };
-            ui.label(
-                Type::Caption
-                    .rich(format!("Ln {line}, Col {column}{extra}  \u{00b7}  {language}  \u{00b7}  UTF-8"))
-                    .color(theme.text_secondary),
-            );
+            ui.add_space(Space::XS);
+            ui.label(Type::MonoCaption.rich(format!("Ln {line}, Col {column}{extra}")).color(theme.text_secondary));
+            kit::bar_end(ui, |ui| {
+                ui.add_space(Space::XS);
+                let language = self.language.map_or("Plain Text", |l| l.name);
+                ui.label(Type::Caption.rich(format!("{language}  \u{00b7}  UTF-8")).color(theme.text_tertiary));
+            });
         });
     }
 }

@@ -1,5 +1,7 @@
 //! Loads image files into RGBA pixels, off the UI thread.
 
+mod svg;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -25,6 +27,9 @@ pub fn decode(path: &Path, max_side: usize) -> Result<Decoded, String> {
         return Err("This is a folder.".into());
     }
     let format = path.extension().map(|e| e.to_string_lossy().to_ascii_uppercase()).unwrap_or_default();
+    if format == "SVG" || format == "SVGZ" {
+        return svg::render(path, max_side, meta.len());
+    }
     let image = match open(path) {
         Ok(image) => image,
         Err(error) => match convert(path) {

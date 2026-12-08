@@ -6,7 +6,8 @@ use std::time::Instant;
 
 use boo_plugin::egui::{self, Event, FontId, Key, Sense, Ui, Vec2};
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Size, Space, Type, UiExt};
+use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, PluginContext, Theme};
 use boo_term::{TermSize, Terminal};
 
@@ -18,8 +19,6 @@ pub const SPEEDS: [f64; 6] = [0.25, 0.5, 1.0, 1.5, 2.0, 4.0];
 const MAX_FONT: f32 = 14.0;
 /// A unit-size font, measured to scale the screen to its pane.
 const MEASURE_FONT: f32 = 1.0;
-/// Room under the screen for the playback controls.
-const CONTROLS_HEIGHT: f32 = 34.0;
 /// The narrowest the seek slider gets.
 const SLIDER_MIN_WIDTH: f32 = 60.0;
 
@@ -197,13 +196,11 @@ impl CastTab {
             }
         }
         if let Some(error) = &self.error {
-            ui.add_space(Space::MD);
-            kit::error(ui, &theme, error);
+            kit::viewer_failed(ui, &theme, "Can't play this recording", error, |_| {});
             return;
         }
         let Some(player) = self.player.as_mut() else {
-            ui.add_space(Space::MD);
-            kit::empty(ui, &theme, "Loading…");
+            kit::viewer_loading(ui, &theme, "Loading recording…");
             return;
         };
         player.tick(Instant::now());
@@ -211,7 +208,7 @@ impl CastTab {
             ui.ctx().request_repaint();
         }
 
-        let space = ui.available_size() - Vec2::new(0.0, CONTROLS_HEIGHT);
+        let space = ui.available_size() - Vec2::new(0.0, kit::BAR_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(space.max(Vec2::ZERO), Sense::click());
         if response.clicked() {
             response.request_focus();
@@ -225,11 +222,12 @@ impl CastTab {
             let font = FontId::monospace(MEASURE_FONT);
             Vec2::new(f.glyph_width(&font, 'M'), f.row_height(&font))
         });
-        let font_size = screen::fit_font(rect.size(), size.cols, size.rows, unit, MAX_FONT);
+        let font_size = screen::fit_font(rect.shrink(Space::LG).size(), size.cols, size.rows, unit, MAX_FONT);
         let cell = unit * font_size;
         let grid = Vec2::new(cell.x * f32::from(size.cols), cell.y * f32::from(size.rows));
         let origin = rect.center() - grid / 2.0;
         let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, theme.background);
         screen::paint(&painter, &player.term, origin, cell, &FontId::monospace(font_size), &theme);
         controls(ui, player, &theme, cx, &self.path);
     }
@@ -271,42 +269,70 @@ fn keys(ui: &mut Ui, player: &mut Player) {
 
 fn controls(ui: &mut Ui, player: &mut Player, theme: &Theme, cx: &mut PluginContext, path: &Path) {
     let duration = player.cast.duration();
-    ui.horizontal(|ui| {
+    kit::bar(ui, theme, Edge::Bottom, |ui| {
         let icon = if player.playing { Icon::Pause } else { Icon::Play };
-        if kit::tool_button(ui, icon, "Play/pause (Space)").clicked() {
+        if ui.icon_button(icon, "Play/pause (Space)").clicked() {
             player.toggle();
         }
         if !player.cast.markers.is_empty() {
-            if kit::tool_button(ui, Icon::SkipBack, "Previous marker ([)").clicked() {
+            if ui.icon_button(Icon::SkipBack, "Previous marker ([)").clicked() {
                 player.run(Command::PreviousMarker);
             }
-            if kit::tool_button(ui, Icon::SkipForward, "Next marker (])").clicked() {
+            if ui.icon_button(Icon::SkipForward, "Next marker (])").clicked() {
                 player.run(Command::NextMarker);
             }
         }
+        ui.add_space(Space::XS);
         let label = format!("{} / {}", format_time(player.time()), format_time(duration));
-        ui.label(Type::MonoBody.rich(label).color(theme.text_secondary));
-        let speed_label = format!("{}\u{00d7}", player.speed());
-        if ui.add(Button::plain(speed_label).size(ButtonSize::Sm).tooltip("Speed (- / +)")).clicked() {
-            player.speed = (player.speed + 1) % SPEEDS.len();
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(Type::MonoCaption.rich(label).color(theme.text_secondary));
+        ui.add_space(Space::XS);
+        kit::bar_end(ui, |ui| {
             let path = path.to_string_lossy();
-            if kit::tool_button(ui, Icon::Copy, "Copy screen text").clicked() {
+            if ui.icon_button(Icon::Folder, "Reveal in file manager").clicked() {
+                cx.host.reveal(&path);
+            }
+            if ui.icon_button(Icon::Copy, "Copy screen text").clicked() {
                 cx.host.copy(&player.screen_text());
                 cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
             }
-            if kit::tool_button(ui, Icon::Folder, "Reveal in file manager").clicked() {
-                cx.host.reveal(&path);
+            let speed_label = format!("{}\u{00d7}", player.speed());
+            if ui.add(Button::plain(speed_label).size(ButtonSize::Sm).tooltip("Speed (- / +)")).clicked() {
+                player.speed = (player.speed + 1) % SPEEDS.len();
             }
-            let mut time = player.time;
-            ui.spacing_mut().slider_width = (ui.available_width() - Space::MD).max(SLIDER_MIN_WIDTH);
-            let slider = ui.add(egui::Slider::new(&mut time, 0.0..=duration.max(0.001)).show_value(false));
-            if slider.changed() {
+            kit::bar_divider(ui, theme);
+            let width = (ui.available_width() - Space::SM).max(SLIDER_MIN_WIDTH);
+            let markers: Vec<f64> = player.cast.markers.iter().map(|m| m.time).collect();
+            if let Some(time) = scrubber(ui, theme, width, player.time, duration, &markers) {
                 player.seek(time);
             }
         });
     });
+}
+
+/// A seek bar: a thin track, filled up to `time`, with a tick per marker
+/// and a knob under the pointer. The time to seek to while dragged.
+fn scrubber(ui: &mut Ui, theme: &Theme, width: f32, time: f64, duration: f64, markers: &[f64]) -> Option<f64> {
+    const TRACK: f32 = 4.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, Size::CONTROL_SM), Sense::click_and_drag());
+    let duration = duration.max(0.001);
+    let track = egui::Rect::from_center_size(rect.center(), Vec2::new(rect.width() - 2.0 * Space::SM, TRACK));
+    let at = |t: f64| track.left() + track.width() * (t / duration).clamp(0.0, 1.0) as f32;
+    let painter = ui.painter();
+    let round = egui::CornerRadius::same((TRACK / 2.0) as u8);
+    painter.rect_filled(track, round, theme.border);
+    let played = egui::Rect::from_min_max(track.min, egui::pos2(at(time), track.max.y));
+    painter.rect_filled(played, round, theme.accent);
+    for &marker in markers {
+        let x = at(marker);
+        painter.vline(x, track.y_range().expand(2.0), egui::Stroke::new(Size::HAIRLINE * 2.0, theme.text_tertiary));
+    }
+    let active = response.hovered() || response.dragged();
+    if active {
+        painter.circle_filled(egui::pos2(at(time), track.center().y), 6.0, theme.accent);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let pointer = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked())?;
+    Some(f64::from((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0) * duration)
 }
 
 #[cfg(test)]
