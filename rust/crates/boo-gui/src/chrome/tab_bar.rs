@@ -1,6 +1,6 @@
 //! A pane's tabs. [`HorizontalTabBar`] is the strip along the top of each
 //! pane; [`StandardTabBar`] switches to the vertical list when the
-//! `tabOverflowMode` setting asks for it, and shows a lone tab as a grip. Both
+//! `tabOverflowMode` setting asks for it, and shows a lone tab as a title. Both
 //! draw tab groups (a chip before each group's tabs) and start tab drags
 //! through [`super::tab_drag`].
 //!
@@ -29,11 +29,11 @@ use crate::actions;
 use crate::keys::Action;
 
 mod chip;
-mod grip;
 mod pill;
 mod strip;
 #[cfg(test)]
 mod tests;
+mod title;
 mod wrap;
 
 pub(crate) use chip::draw_chip;
@@ -308,7 +308,6 @@ impl TabBar for StandardTabBar {
 
     fn split_for(&self, ui: &egui::Ui, rect: egui::Rect, pane: &Pane, cx: &Cx) -> (egui::Rect, egui::Rect) {
         match tab_layout(cx) {
-            TabLayout::Strip | TabLayout::Wrap if grip::bare(pane) => grip::split(rect),
             TabLayout::Strip => self.horizontal.split(rect),
             TabLayout::Wrap => self.horizontal.split_wrapped(ui, rect, pane, cx),
             #[cfg(feature = "vertical-tabs")]
@@ -322,7 +321,7 @@ impl TabBar for StandardTabBar {
 
     fn show(&mut self, ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: bool, cx: &Cx) -> Vec<ChromeAction> {
         match tab_layout(cx) {
-            TabLayout::Strip | TabLayout::Wrap if grip::bare(pane) => grip::show(ui, bar, pane, cx),
+            TabLayout::Strip | TabLayout::Wrap if title::bare(pane) => title::show(ui, bar, pane, focused, cx),
             TabLayout::Strip => self.horizontal.show(ui, bar, pane, focused, cx),
             TabLayout::Wrap => self.horizontal.show_wrapped(ui, bar, pane, focused, cx),
             #[cfg(feature = "vertical-tabs")]
