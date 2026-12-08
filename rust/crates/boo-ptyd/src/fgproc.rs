@@ -36,6 +36,14 @@ pub fn identity(pid: i32) -> Option<Identity> {
     platform::identity(pid)
 }
 
+/// The foreground process group of the terminal `pid` runs on.
+pub fn foreground_group(pid: i32) -> Option<i32> {
+    if pid <= 0 {
+        return None;
+    }
+    platform::foreground_group(pid).filter(|group| *group > 0)
+}
+
 /// Joins argv with spaces, capped at [`MAX_CMD`] bytes on a char boundary.
 pub fn join_cmd(args: &[String]) -> String {
     let mut cmd = args.join(" ");
@@ -84,12 +92,23 @@ mod platform {
     use super::{join_cmd, parse_cmdline, Identity, ProcDesc};
     use std::os::unix::fs::MetadataExt;
 
-    pub fn identity(pid: i32) -> Option<Identity> {
+    /// The fields of `/proc/<pid>/stat` after the command's closing paren,
+    /// starting with `state` (field 3).
+    fn stat_field(pid: i32, index: usize) -> Option<String> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // Field 22, `starttime`, is the 20th after the command's closing paren.
-        let started = stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()?;
+        stat[stat.rfind(')')? + 1..].split_whitespace().nth(index).map(str::to_string)
+    }
+
+    pub fn identity(pid: i32) -> Option<Identity> {
+        // Field 22, `starttime`.
+        let started = stat_field(pid, 19)?.parse().ok()?;
         let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
         Some(Identity { started, uid })
+    }
+
+    pub fn foreground_group(pid: i32) -> Option<i32> {
+        // Field 8, `tpgid`.
+        stat_field(pid, 5)?.parse().ok()
     }
 
     pub fn describe(pid: i32) -> Option<ProcDesc> {
@@ -118,16 +137,22 @@ mod platform {
     }
 
     pub fn identity(pid: i32) -> Option<Identity> {
+        let info = bsd_info(pid)?;
+        Some(Identity { started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec, uid: info.pbi_uid })
+    }
+
+    pub fn foreground_group(pid: i32) -> Option<i32> {
+        i32::try_from(bsd_info(pid)?.e_tpgid).ok()
+    }
+
+    fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
         let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
         // SAFETY: `info` is a writable proc_bsdinfo of `size` bytes.
         let written = unsafe {
             libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
         };
-        if written != size {
-            return None;
-        }
-        Some(Identity { started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec, uid: info.pbi_uid })
+        (written == size).then_some(info)
     }
 
     fn args(pid: i32) -> Vec<String> {
@@ -153,6 +178,10 @@ mod platform {
     }
 
     pub fn identity(_pid: i32) -> Option<Identity> {
+        None
+    }
+
+    pub fn foreground_group(_pid: i32) -> Option<i32> {
         None
     }
 }

@@ -24,7 +24,7 @@ mod screen;
 #[cfg(all(test, unix))]
 mod tests;
 
-use process::foreground_group;
+use boo_ptyd::fgproc::foreground_group;
 #[cfg(unix)]
 use process::{orphans, REAP_GRACE};
 #[cfg(unix)]
