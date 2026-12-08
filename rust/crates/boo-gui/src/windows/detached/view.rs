@@ -6,8 +6,9 @@ use eframe::egui::{self, pos2, vec2, ViewportBuilder, ViewportCommand, ViewportI
 use crate::chrome::Tokens;
 use crate::core::GuiCore;
 use crate::keys::Action;
+use crate::native::window as native;
 use crate::term_view::{TabView, TermStyle};
-use crate::windows::view::{body, BodyEvent, Scroll, StripTab};
+use crate::windows::view::{body, BodyEvent, Scroll, StripTab, TitleBar};
 use crate::windows::WindowsAction;
 
 /// What happened in a detached pane's window.
@@ -65,15 +66,19 @@ pub fn show(
     let view = active_tab.and_then(|tab| sessions.get(&tab).cloned()).map(TabView::new);
     let title = tabs.get(active).map_or_else(|| "Boo".to_string(), |tab| format!("{} - Boo", tab.title));
 
+    let builder = ViewportBuilder::default().with_title(title).with_min_inner_size(vec2(320.0, 200.0));
     let builder = match frame {
-        Some([x, y, width, height]) => {
-            ViewportBuilder::default().with_title(title).with_position(pos2(x, y)).with_inner_size(vec2(width, height))
-        }
-        None => ViewportBuilder::default().with_title(title).with_inner_size(vec2(720.0, 460.0)),
+        Some([x, y, width, height]) => builder.with_position(pos2(x, y)).with_inner_size(vec2(width, height)),
+        None => builder.with_inner_size(vec2(720.0, 460.0)),
     };
+    // The main window's frame: on macOS the content runs under a transparent
+    // title bar, and the band below draws the tabs beside the window buttons.
+    let builder = native::frame(builder, crate::native::fonts::Os::current());
+    let title_bar = native::custom_title_bar()
+        .then_some(TitleBar { height: native::TITLE_BAR_HEIGHT, leading: native::TRAFFIC_LIGHT_INSET });
     let (events, mut close, now) = ctx.show_viewport_immediate(viewport_id(pane), builder, |ui, _| {
         let agent = active_tab.map(|tab| (tab, core));
-        let events = body(ui, &tabs, view.as_ref(), agent, style, tokens, mac, scroll);
+        let events = body(ui, &tabs, view.as_ref(), agent, title_bar, style, tokens, mac, scroll);
         let (close, outer, inner) = ui.ctx().input(|i| {
             let viewport = i.viewport();
             (viewport.close_requested(), viewport.outer_rect, viewport.inner_rect)

@@ -172,7 +172,7 @@ impl QuickTerminalWindow {
             if raise {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
-            let events = body(ui, &[], view.as_ref(), Some((tab, core)), style, tokens, mac, scroll);
+            let events = body(ui, &[], view.as_ref(), Some((tab, core)), None, style, tokens, mac, scroll);
             let (focused, close) = ctx.input(|i| (i.focused, i.viewport().close_requested()));
             if close {
                 // Hide instead of closing: the shell keeps running.

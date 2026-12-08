@@ -2,7 +2,7 @@
 //! then one terminal that gets the window's keys, text, paste and wheel.
 
 use boo_core::Id;
-use boo_plugin::style::{Radius, Space, Type};
+use boo_plugin::style::{Radius, Size, Space, Type};
 use eframe::egui::{self, Event, Key, MouseWheelUnit, Sense, Vec2};
 
 use super::{route, KeyRoute};
@@ -14,6 +14,8 @@ use crate::term_view::{paint, paint_message, TabView, TermStyle};
 
 const STRIP_HEIGHT: f32 = 26.0;
 const PADDING: f32 = 6.0;
+/// The widest a tab in the strip gets.
+const TAB_MAX_WIDTH: f32 = 200.0;
 
 /// What the user did in a window body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +37,8 @@ pub struct StripTab {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scroll(f32);
 
-/// Draws `tabs` (a strip when more than one) and `view`, the active tab's
-/// terminal, filling the viewport `ui` belongs to, and routes its input.
+/// Draws `title_bar` with `tabs` (or a strip when there are several) and
+/// `view`, the active tab's terminal, filling the viewport `ui` belongs to, and routes its input.
 /// `agent`: the terminal's tab and the core, for the Ask agent pill on a
 /// failed command (a detached pane); `None` shows no pill.
 #[allow(clippy::too_many_arguments)]
@@ -45,6 +47,7 @@ pub fn body(
     tabs: &[StripTab],
     view: Option<&TabView>,
     agent: Option<(Id, &crate::core::GuiCore)>,
+    title_bar: Option<TitleBar>,
     style: &TermStyle,
     tokens: &Tokens,
     mac: bool,
@@ -57,32 +60,13 @@ pub fn body(
     let mut events = Vec::new();
 
     let mut rest = full;
-    if tabs.len() > 1 {
-        let strip = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), STRIP_HEIGHT));
+    let band = title_bar.or_else(|| (tabs.len() > 1).then_some(TitleBar { height: STRIP_HEIGHT, leading: 0.0 }));
+    if let Some(band) = band {
+        let strip = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), band.height));
         rest.min.y = strip.max.y;
         painter.rect_filled(strip, 0.0, tokens.tab_strip);
-        let width = strip.width() / tabs.len() as f32;
-        for (index, tab) in tabs.iter().enumerate() {
-            let rect = egui::Rect::from_min_size(
-                strip.min + Vec2::new(width * index as f32, 0.0),
-                Vec2::new(width, STRIP_HEIGHT),
-            );
-            let response = ui.interact(rect, ui.scope_id().with(("window-tab", tab.id.to_string())), Sense::click());
-            let (fill, text) = if tab.active {
-                (tokens.tab_active, tokens.tab_active_text)
-            } else if response.hovered() {
-                (tokens.tab_hover, tokens.tab_inactive_text)
-            } else {
-                (tokens.tab_strip, tokens.tab_inactive_text)
-            };
-            painter.rect_filled(rect.shrink(1.0), Radius::SM, fill);
-            let label = painter.with_clip_rect(rect.shrink(Space::XS));
-            label.text(rect.center(), egui::Align2::CENTER_CENTER, &tab.title, Type::Body.font(), text);
-            if response.clicked() && !tab.active {
-                events.push(BodyEvent::Select(index));
-            }
-        }
-        painter.hline(strip.x_range(), strip.max.y, egui::Stroke::new(1.0, tokens.border));
+        painter.hline(strip.x_range(), strip.max.y - 0.5, egui::Stroke::new(1.0, tokens.border));
+        events.extend(strip_tabs(ui, &painter, strip, band.leading, tabs, tokens));
     }
 
     let inner = rest.shrink(PADDING);
@@ -109,6 +93,62 @@ pub fn body(
     // A context menu of this window, where no native one exists.
     boo_plugin::menu::popup::draw(&ctx);
     events
+}
+
+/// A title band the window draws itself, under a transparent title bar:
+/// `height` tall, its first `leading` points left to the window buttons.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TitleBar {
+    pub height: f32,
+    pub leading: f32,
+}
+
+/// The tabs in `strip`, after `leading`: one pill per tab, at most
+/// [`TAB_MAX_WIDTH`] wide. A single tab is the window's centred title.
+fn strip_tabs(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    strip: egui::Rect,
+    leading: f32,
+    tabs: &[StripTab],
+    tokens: &Tokens,
+) -> Option<BodyEvent> {
+    if let [tab] = tabs {
+        let room = strip.with_min_x(strip.left() + leading).shrink2(Vec2::new(Space::SM, 0.0));
+        let galley = painter.layout(tab.title.clone(), Type::Caption.font(), tokens.text_muted, room.width());
+        let at = egui::pos2(
+            (strip.center().x - galley.size().x / 2.0).max(room.left()),
+            strip.center().y - galley.size().y / 2.0,
+        );
+        painter.with_clip_rect(room).galley(at, galley, tokens.text_muted);
+        return None;
+    }
+    let room = strip.with_min_x(strip.left() + leading).shrink2(Vec2::new(Space::XS, 0.0));
+    let width = (room.width() / tabs.len().max(1) as f32).min(TAB_MAX_WIDTH);
+    let height = (strip.height() - 2.0 * Space::XS).min(Size::CONTROL_SM);
+    let mut picked = None;
+    for (index, tab) in tabs.iter().enumerate() {
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(room.left() + width * index as f32, strip.center().y - height / 2.0),
+            Vec2::new(width, height),
+        )
+        .shrink2(Vec2::new(Space::XXS / 2.0, 0.0));
+        let response = ui.interact(rect, ui.scope_id().with(("window-tab", tab.id.to_string())), Sense::click());
+        let (fill, text) = if tab.active {
+            (tokens.tab_active, tokens.tab_active_text)
+        } else if response.hovered() {
+            (tokens.tab_hover, tokens.tab_inactive_text)
+        } else {
+            (egui::Color32::TRANSPARENT, tokens.tab_inactive_text)
+        };
+        painter.rect_filled(rect, Radius::CONTROL, fill);
+        let label = painter.with_clip_rect(rect.shrink2(Vec2::new(Space::SM, 0.0)));
+        label.text(rect.center(), egui::Align2::CENTER_CENTER, &tab.title, Type::Caption.font(), text);
+        if response.clicked() && !tab.active {
+            picked = Some(BodyEvent::Select(index));
+        }
+    }
+    picked
 }
 
 /// Sends the viewport's input to `view`; shortcuts the window does not keep
