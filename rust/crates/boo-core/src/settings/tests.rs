@@ -115,7 +115,6 @@ fn defaults_when_unset() {
     assert_eq!(s.notify_min_command_seconds(), 10);
     assert_eq!(s.default_tab_type(), ContentType::Terminal);
     assert_eq!(s.default_profile(), None);
-    assert_eq!(s.agent_budget_per_task(), None);
     assert!(!s.show_hidden_files() && s.explorer_icons_enabled());
     assert_eq!(s.explorer_navigation_mode(), ExplorerNavigationMode::Browse);
 }
@@ -626,7 +625,6 @@ fn setters_write_the_settings_file() {
     assert_eq!(file["sidebarStateScope"], json!("tab"));
     assert_eq!(file["tmuxMode"], json!("ask"));
     assert_eq!(file["defaultProfile"], json!(""));
-    assert_eq!(file["agentBudgetPerDay"], json!(0));
     assert!(file.get("sshControlMasterApproved").is_none());
     assert!(file.get("customThemesV2").is_none());
     let keys: Vec<&String> = file.as_object().map(|m| m.keys().collect()).unwrap_or_default();

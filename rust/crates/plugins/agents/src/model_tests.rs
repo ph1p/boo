@@ -193,8 +193,6 @@ fn numbers_read_well() {
     assert_eq!(format_tokens(950), "950");
     assert_eq!(format_tokens(12_345), "12.3k");
     assert_eq!(format_tokens(1_200_000), "1.2M");
-    assert_eq!(format_cost(0.004, true), "<$0.01");
-    assert_eq!(format_cost(1.2, false), "~$1.20");
     assert_eq!(format_duration(8.2), "8s");
     assert_eq!(format_duration(245.0), "4m 05s");
     assert_eq!(format_duration(3720.0), "1h 02m");
@@ -204,9 +202,9 @@ fn numbers_read_well() {
     assert_eq!(short_model("claude-opus-4"), "opus-4");
 }
 
-fn turn(cost: f64, tools: Vec<Tool>) -> Turn {
+fn turn(id: usize, tools: Vec<Tool>) -> Turn {
     Turn {
-        id: 0,
+        id,
         kind: TurnKind::Prompt,
         prompt: "fix it".into(),
         start: Some(100.0),
@@ -215,7 +213,6 @@ fn turn(cost: f64, tools: Vec<Tool>) -> Turn {
         reply: Some("done".into()),
         usage: Usage { output: 2100, ..Usage::default() },
         context: 80_000,
-        cost,
         model: None,
         interrupted: false,
     }
@@ -231,13 +228,11 @@ fn timeline_rows_and_filters() {
         models: vec!["claude-opus-4".into()],
         branch: Some("boo/fix".into()),
         start: Some(0.0),
-        cost: 2.0,
-        cost_is_exact: true,
         usage: Usage { input: 1000, output: 500, cache_read: 9000, ..Usage::default() },
         turns: vec![
-            turn(0.5, vec![tool("Bash", 1, 0)]),
-            turn(1.0, vec![tool("Bash", 4, 0)]),
-            turn(0.25, vec![tool("Read", 1, 1)]),
+            turn(0, vec![tool("Bash", 1, 0)]),
+            turn(1, vec![tool("Bash", 4, 0)]),
+            turn(2, vec![tool("Read", 1, 1)]),
         ],
         ..AgentTimeline::default()
     };
@@ -245,15 +240,14 @@ fn timeline_rows_and_filters() {
         timeline_subtitle(&timeline, "Claude", 600.0),
         "Claude \u{00B7} opus-4 \u{00B7} boo/fix \u{00B7} started 10m ago"
     );
-    assert_eq!(timeline_totals(&timeline), "$2.00 \u{00B7} 10.0k in \u{00B7} 500 out");
+    assert_eq!(timeline_totals(&timeline), "10.0k in \u{00B7} 500 out");
     let first = &timeline.turns[0];
     assert_eq!(turn_meta(first), "1 tool \u{00B7} 1m 05s \u{00B7} 2.1k out \u{00B7} context 80.0k");
-    assert_eq!(cost_fraction(first, &timeline), 0.5);
     assert!(turn_has_loop(&timeline.turns[1]));
     assert_eq!(visible_turns(&timeline, false).len(), 3);
     let problems = visible_turns(&timeline, true);
     assert_eq!(problems.len(), 2);
-    assert_eq!(problems[0].cost, 0.25, "newest first");
+    assert_eq!(problems[0].id, 2, "newest first");
 }
 
 #[test]

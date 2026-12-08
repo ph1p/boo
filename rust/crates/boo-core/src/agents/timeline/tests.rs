@@ -53,9 +53,6 @@ fn turns_fold_repeated_tools_and_count_failures() {
     );
     assert_eq!(turn.context, 1000);
     assert_eq!(timeline.files, vec![("/repo/a.rs".to_string(), 1)]);
-    // Sonnet 4: $3/M input, output 5x.
-    assert!((timeline.cost - 4.0 * (1000.0 + 500.0) * 3.0 / 1e6).abs() < 1e-12);
-    assert!(!timeline.cost_is_exact);
     assert_eq!(timeline.loop_count(), 1);
     assert_eq!(timeline.tool_count(), 4);
 }
@@ -82,20 +79,6 @@ fn commands_pastes_interrupts_and_noise() {
             (TurnKind::Compacted, "Continued after compacting the context", false),
         ]
     );
-}
-
-#[test]
-fn exact_cost_scales_turns_until_new_requests() {
-    let mut text = user("one", "2026-01-01T10:00:00Z");
-    text += &assistant("m1", json!([]), "2026-01-01T10:00:01Z");
-    text += &line(json!({"type": "cost-state", "totalCostUSD": 1.5}));
-    let timeline = AgentTimeline::parse(&text);
-    assert!(timeline.cost_is_exact);
-    assert_eq!(timeline.cost, 1.5);
-    assert!((timeline.turns[0].cost - 1.5).abs() < 1e-12);
-    text += &assistant("m2", json!([]), "2026-01-01T10:00:02Z");
-    let timeline = AgentTimeline::parse(&text);
-    assert!(!timeline.cost_is_exact);
 }
 
 #[test]

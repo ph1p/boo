@@ -1,15 +1,13 @@
 //! Coding agents in Boo's tabs, without the UI: the inbox of their states
 //! (`inbox`), the crew of agents that start and message each other (`crew`),
-//! handing terminal text to an agent (`handoff`), their estimated cost
-//! (`cost_ledger`, `budget`) and what a Claude Code session did (`timeline`).
+//! handing terminal text to an agent (`handoff`) and what a Claude Code
+//! session did (`timeline`).
 //!
 //! What the macOS app reads from its windows and terminals comes in through
 //! the traits below ([`Terminals`], [`Processes`], [`Windows`], together
 //! [`AgentHost`]); the app crate implements them. Tabs are found in the
 //! [`Workspace`]s with [`TabLocation::find`].
 
-pub mod budget;
-pub mod cost_ledger;
 pub mod crew;
 pub mod handoff;
 pub mod inbox;
@@ -19,13 +17,11 @@ pub mod timeline;
 #[cfg(test)]
 mod fake;
 
-pub use budget::{AgentBudget, BudgetCrossings, BudgetLevel, BudgetNotice};
-pub use cost_ledger::{AgentCostRecord, AgentCostSummary, Usage};
 pub use crew::{AgentCrew, Delivery, Link, Message};
 pub use handoff::Source;
 pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};
 pub use kind::{AgentKind, AgentRunState};
-pub use timeline::{AgentTimeline, TimelineStore};
+pub use timeline::{AgentTimeline, TimelineStore, Usage};
 
 use crate::workspace::Workspace;
 use crate::Id;

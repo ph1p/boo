@@ -585,15 +585,6 @@ pub fn format_tokens(count: u64) -> String {
     }
 }
 
-/// "$0.42", "<$0.01", "~$1.20" when estimated.
-pub fn format_cost(cost: f64, exact: bool) -> String {
-    let prefix = if exact { "" } else { "~" };
-    if cost > 0.0 && cost < 0.01 {
-        return format!("<{prefix}$0.01");
-    }
-    format!("{prefix}${cost:.2}")
-}
-
 /// "8s", "4m 05s", "1h 02m".
 pub fn format_duration(seconds: f64) -> String {
     let total = seconds.max(0.0).round() as u64;
@@ -631,16 +622,11 @@ pub fn timeline_subtitle(timeline: &AgentTimeline, label: &str, now: f64) -> Str
     parts.join(" \u{00B7} ")
 }
 
-/// "$1.20 · 340k in · 12.3k out".
+/// "340k in · 12.3k out".
 pub fn timeline_totals(timeline: &AgentTimeline) -> String {
     let usage = &timeline.usage;
     let input = usage.input + usage.cache_read + usage.cache_write();
-    format!(
-        "{} \u{00B7} {} in \u{00B7} {} out",
-        format_cost(timeline.cost, timeline.cost_is_exact),
-        format_tokens(input),
-        format_tokens(usage.output)
-    )
+    format!("{} in \u{00B7} {} out", format_tokens(input), format_tokens(usage.output))
 }
 
 /// "3 tools · 1m 02s · 2.1k out · context 80.0k".
@@ -683,16 +669,6 @@ pub fn visible_turns(timeline: &AgentTimeline, problems_only: bool) -> Vec<&Turn
         .rev()
         .filter(|turn| !problems_only || turn_has_loop(turn) || turn_failures(turn) > 0)
         .collect()
-}
-
-/// A turn's cost relative to the most expensive one, 0...1.
-pub fn cost_fraction(turn: &Turn, timeline: &AgentTimeline) -> f32 {
-    let peak = timeline.turns.iter().map(|turn| turn.cost).fold(0.0, f64::max);
-    if peak <= 0.0 {
-        0.0
-    } else {
-        (turn.cost / peak).clamp(0.0, 1.0) as f32
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

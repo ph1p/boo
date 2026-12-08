@@ -1,6 +1,6 @@
 //! An agent's history: its backend events (state changes, tasks, merges)
 //! and the turns of its transcript, with the tools each turn ran, flagged
-//! loops and failures, and what each turn cost.
+//! loops and failures.
 //!
 //! A native window: the agents on a sidebar island, the picked agent's
 //! summary and its Events, Files and Turns as panels that fold.
@@ -16,8 +16,8 @@ use boo_plugin::{poll, ui, NativeFrame, NativeWindow, PluginContext, Poller, The
 
 use crate::fetch;
 use crate::model::{
-    self, cost_fraction, format_cost, relative_time, timeline_subtitle, timeline_totals, turn_failures, turn_has_loop,
-    turn_icon, turn_meta, visible_turns, AgentRow,
+    self, relative_time, timeline_subtitle, timeline_totals, turn_failures, turn_has_loop, turn_icon, turn_meta,
+    visible_turns, AgentRow,
 };
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row, badge, dim, now, state_color, tone_color};
@@ -32,8 +32,6 @@ const MIN_SIZE: [f32; 2] = [700.0, 460.0];
 const SIDEBAR_WIDTH: f32 = 260.0;
 /// The column of event times.
 const TIME_COLUMN: egui::Vec2 = vec2(64.0, 16.0);
-/// A turn's share of the cost, as a bar.
-const COST_BAR: egui::Vec2 = vec2(60.0, 4.0);
 /// How many files the Files panel lists before "+N more".
 const FILES_SHOWN: usize = 24;
 
@@ -119,10 +117,6 @@ impl TimelineWindow {
             if loops > 0 {
                 badge(ui, &format!("{loops} repeated call{}", if loops == 1 { "" } else { "s" }), theme.yellow);
             }
-            if timeline.subagent_cost > 0.0 {
-                let cost = format_cost(timeline.subagent_cost, timeline.cost_is_exact);
-                badge(ui, &format!("subagents {cost}"), theme.text_secondary);
-            }
         });
     }
 
@@ -184,11 +178,11 @@ impl TimelineWindow {
             ui::empty(ui, theme, text);
         }
         for turn in turns {
-            self.turn(ui, theme, timeline, turn);
+            self.turn(ui, theme, turn);
         }
     }
 
-    fn turn(&mut self, ui: &mut Ui, theme: &Theme, timeline: &AgentTimeline, turn: &Turn) {
+    fn turn(&mut self, ui: &mut Ui, theme: &Theme, turn: &Turn) {
         let looped = turn_has_loop(turn);
         let failures = turn_failures(turn);
         let fill = if looped { theme.yellow.gamma_multiply(0.08) } else { theme.raised };
@@ -217,15 +211,6 @@ impl TimelineWindow {
                 });
                 ui.horizontal(|ui| {
                     dim(ui, theme, &turn_meta(turn));
-                    if turn.cost > 0.0 {
-                        dim(ui, theme, &format!("\u{00B7} {}", format_cost(turn.cost, false)));
-                        let fraction = cost_fraction(turn, timeline);
-                        let (rect, _) = ui.allocate_exact_size(COST_BAR, egui::Sense::hover());
-                        ui.painter().rect_filled(rect, Space::XXS, theme.border);
-                        let mut bar = rect;
-                        bar.set_width(rect.width() * fraction);
-                        ui.painter().rect_filled(bar, Space::XXS, theme.accent);
-                    }
                     if turn.interrupted {
                         badge(ui, "interrupted", theme.red);
                     }

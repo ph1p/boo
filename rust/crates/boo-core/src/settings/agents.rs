@@ -1,15 +1,14 @@
 //! Agent, notification, scrollback and tmux settings.
 
 use super::{
-    json, keys, AgentRecoveryMode, AppIconStyle, AppSettings, DigitKeysSelect, ProgramResumeMode, SettingsStore,
-    TmuxMode, PALETTE_RECENT_LIMIT,
+    keys, AgentRecoveryMode, AppIconStyle, AppSettings, DigitKeysSelect, ProgramResumeMode, SettingsStore, TmuxMode,
+    PALETTE_RECENT_LIMIT,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 impl<S: SettingsStore> AppSettings<S> {
     bool_settings! {
-        agent_cost_tracking / set_agent_cost_tracking = "agentCostTracking", false;
         port_notifications_enabled / set_port_notifications_enabled = "portNotificationsEnabled", true;
         error_agent_button_enabled / set_error_agent_button_enabled = "errorAgentButtonEnabled", true;
         activity_notifications_enabled / set_activity_notifications_enabled = "activityNotificationsEnabled", true;
@@ -46,27 +45,6 @@ impl<S: SettingsStore> AppSettings<S> {
     int_settings! {
         notify_min_command_seconds / set_notify_min_command_seconds = "notifyMinCommandSeconds", 10;
         notification_expiry_minutes / set_notification_expiry_minutes = "notificationExpiryMinutes", 15;
-    }
-
-    fn positive_double(&self, key: &str) -> Option<f64> {
-        Some(self.double(key)).filter(|value| *value > 0.0)
-    }
-
-    /// None when unset or not positive.
-    pub fn agent_budget_per_task(&self) -> Option<f64> {
-        self.positive_double("agentBudgetPerTask")
-    }
-
-    pub fn set_agent_budget_per_task(&mut self, value: Option<f64>) {
-        self.put("agentBudgetPerTask", json::num(value.unwrap_or(0.0)));
-    }
-
-    pub fn agent_budget_per_day(&self) -> Option<f64> {
-        self.positive_double("agentBudgetPerDay")
-    }
-
-    pub fn set_agent_budget_per_day(&mut self, value: Option<f64>) {
-        self.put("agentBudgetPerDay", json::num(value.unwrap_or(0.0)));
     }
 
     str_choice_settings! {

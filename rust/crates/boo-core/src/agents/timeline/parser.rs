@@ -25,14 +25,13 @@ fn tag<'a>(name: &str, text: &'a str) -> Option<&'a str> {
 struct MessageUsage {
     turn: usize,
     usage: Usage,
-    model: Option<String>,
     order: usize,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Subagent {
-    /// Usage and model by API message id.
-    messages: HashMap<String, (Usage, Option<String>)>,
+    /// Usage by API message id.
+    messages: HashMap<String, Usage>,
     /// An unfinished last line.
     pending: Vec<u8>,
 }
@@ -48,8 +47,6 @@ pub struct TimelineParser {
     message_usage: HashMap<String, MessageUsage>,
     tool_index: HashMap<String, (usize, usize)>,
     file_edits: HashMap<String, usize>,
-    exact_cost: Option<f64>,
-    assistant_after_cost_state: bool,
     subagents: HashMap<String, Subagent>,
 }
 
@@ -80,8 +77,7 @@ impl TimelineParser {
     }
 
     fn read(&mut self, line: &[u8]) {
-        const WANTED: [&str; 4] =
-            ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"ai-title\"", "\"type\":\"cost-state\""];
+        const WANTED: [&str; 3] = ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"ai-title\""];
         // Most lines (request dumps, snapshots) are large and unused.
         let Ok(text) = std::str::from_utf8(line) else { return };
         if !WANTED.iter().any(|wanted| text.contains(wanted)) {
@@ -92,12 +88,6 @@ impl TimelineParser {
             Some("ai-title") => {
                 if let Some(title) = object.get("aiTitle").and_then(Value::as_str).filter(|title| !title.is_empty()) {
                     self.timeline.title = Some(title.to_string());
-                }
-            }
-            Some("cost-state") => {
-                if let Some(cost) = object.get("totalCostUSD").and_then(Value::as_f64) {
-                    self.exact_cost = Some(cost);
-                    self.assistant_after_cost_state = false;
                 }
             }
             Some(kind @ ("user" | "assistant")) => {
@@ -236,11 +226,9 @@ impl TimelineParser {
             let entry = MessageUsage {
                 turn: previous.map_or(turn, |previous| previous.turn),
                 usage: Usage::from_json(usage),
-                model: model.map(str::to_string),
                 order: previous.map_or(count, |previous| previous.order),
             };
             self.message_usage.insert(id.to_string(), entry);
-            self.assistant_after_cost_state = true;
         }
         let blocks = message.get("content").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         for block in blocks {
@@ -280,16 +268,11 @@ impl TimelineParser {
 
     fn summarize(&mut self) {
         let mut turn_usage: HashMap<usize, Usage> = HashMap::new();
-        let mut turn_cost: HashMap<usize, f64> = HashMap::new();
         let mut last: HashMap<usize, (usize, u64)> = HashMap::new();
         let mut total = Usage::default();
-        let mut estimate = 0.0;
         for entry in self.message_usage.values() {
             turn_usage.entry(entry.turn).or_default().add(&entry.usage);
-            let cost = estimated_cost(&entry.usage, entry.model.as_deref());
-            *turn_cost.entry(entry.turn).or_default() += cost;
             total.add(&entry.usage);
-            estimate += cost;
             // Context of a turn: its last request's input.
             if last.get(&entry.turn).is_none_or(|&(order, _)| entry.order >= order) {
                 last.insert(entry.turn, (entry.order, entry.usage.context()));
@@ -297,16 +280,8 @@ impl TimelineParser {
         }
         let timeline = &mut self.timeline;
         timeline.usage = total;
-        estimate += timeline.subagent_cost;
-        // Claude's figure covers the whole session once it ended; turns get
-        // their share of it by estimated cost.
-        let exact = if self.assistant_after_cost_state { None } else { self.exact_cost };
-        let scale = exact.map_or(1.0, |exact| if estimate > 0.0 { exact / estimate } else { 0.0 });
-        timeline.cost = exact.unwrap_or(estimate);
-        timeline.cost_is_exact = exact.is_some();
         for (index, turn) in timeline.turns.iter_mut().enumerate() {
             turn.usage = turn_usage.get(&index).copied().unwrap_or_default();
-            turn.cost = turn_cost.get(&index).copied().unwrap_or_default() * scale;
             turn.context = last.get(&index).map_or(0, |&(_, context)| context);
         }
         let mut files: Vec<(String, usize)> =
@@ -335,17 +310,13 @@ impl TimelineParser {
             else {
                 continue;
             };
-            let model = message.get("model").and_then(Value::as_str).map(str::to_string);
-            subagent.messages.insert(id.to_string(), (Usage::from_json(usage), model));
+            subagent.messages.insert(id.to_string(), Usage::from_json(usage));
         }
         let mut usage = Usage::default();
-        let mut cost = 0.0;
-        for (entry, model) in self.subagents.values().flat_map(|subagent| subagent.messages.values()) {
+        for entry in self.subagents.values().flat_map(|subagent| subagent.messages.values()) {
             usage.add(entry);
-            cost += estimated_cost(entry, model.as_deref());
         }
         self.timeline.subagent_usage = usage;
-        self.timeline.subagent_cost = cost;
         self.summarize();
     }
 

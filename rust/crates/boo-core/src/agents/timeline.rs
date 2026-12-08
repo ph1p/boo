@@ -1,13 +1,12 @@
 //! What a Claude Code session did, read from its transcript
 //! (`~/.claude/projects/<project>/<session>.jsonl`): one turn per prompt with
-//! the tools it ran, the files it changed, tokens and cost. Repeated tool
+//! the tools it ran, the files it changed and its tokens. Repeated tool
 //! calls fold into one row with a count, so loops stand out.
 
 mod parser;
+mod usage;
 
 pub use parser::*;
-
-use super::cost_ledger::{estimated_cost, parse_date, Usage};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -15,32 +14,10 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+pub use usage::{parse_date, Usage};
 
 /// Three or more identical calls in a row: likely stuck.
 pub const LOOP_THRESHOLD: usize = 3;
-
-impl Usage {
-    fn add(&mut self, other: &Usage) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write_5m += other.cache_write_5m;
-        self.cache_write_1h += other.cache_write_1h;
-    }
-
-    pub fn cache_write(&self) -> u64 {
-        self.cache_write_5m + self.cache_write_1h
-    }
-
-    pub fn total(&self) -> u64 {
-        self.input + self.output + self.cache_read + self.cache_write()
-    }
-
-    /// Tokens the model read for the request: the context size.
-    pub fn context(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write()
-    }
-}
 
 /// One tool row of a turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -131,7 +108,6 @@ pub struct Turn {
     pub usage: Usage,
     /// Context size of the turn's last request.
     pub context: u64,
-    pub cost: f64,
     pub model: Option<String>,
     pub interrupted: bool,
 }
@@ -148,7 +124,6 @@ impl Turn {
             reply: None,
             usage: Usage::default(),
             context: 0,
-            cost: 0.0,
             model: None,
             interrupted: false,
         }
@@ -176,13 +151,8 @@ pub struct AgentTimeline {
     /// Tokens of the main conversation; subagents count in `subagent_usage`.
     pub usage: Usage,
     pub subagent_usage: Usage,
-    pub subagent_cost: f64,
     /// Changed files with their number of edits, most edited first.
     pub files: Vec<(String, usize)>,
-    /// Total in USD: Claude's own figure once the session ended, else
-    /// estimated from token counts.
-    pub cost: f64,
-    pub cost_is_exact: bool,
 }
 
 impl AgentTimeline {
@@ -216,8 +186,6 @@ impl AgentTimeline {
         result.insert("prompts".into(), json!(self.turns.len()));
         result.insert("tool_calls".into(), json!(self.tool_count()));
         result.insert("loops".into(), json!(self.loop_count()));
-        result.insert("cost".into(), json!(round(self.cost, 10_000.0)));
-        result.insert("cost_exact".into(), json!(self.cost_is_exact));
         result.insert("models".into(), json!(self.models));
         result.insert("tokens".into(), tokens(&self.usage));
         result.insert("subagent_tokens".into(), tokens(&self.subagent_usage));
@@ -255,7 +223,6 @@ fn serialize_turn(turn: &Turn) -> Value {
     entry.insert("prompt".into(), json!(prefix(&turn.prompt, 500)));
     entry.insert("tool_calls".into(), json!(turn.tool_count()));
     entry.insert("failed".into(), json!(turn.tools.iter().map(|tool| tool.failures).sum::<usize>()));
-    entry.insert("cost".into(), json!(round(turn.cost, 10_000.0)));
     entry.insert("output_tokens".into(), json!(turn.usage.output));
     entry.insert("context".into(), json!(turn.context));
     entry.insert("interrupted".into(), json!(turn.interrupted));
