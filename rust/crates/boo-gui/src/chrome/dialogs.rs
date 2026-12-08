@@ -253,11 +253,11 @@ impl Part for SaveRecipePrompt {
             Prompted::Cancel => self.name = None,
             Prompted::Save(name) => {
                 self.name = None;
-                let text = match super::nav::save_recipe(cx.model, cx.core, &name) {
-                    Ok(path) => format!("Saved recipe {path}"),
-                    Err(error) => format!("Could not save the recipe: {error}"),
+                let (text, kind) = match super::nav::save_recipe(cx.model, cx.core, &name) {
+                    Ok(path) => (format!("Saved recipe {path}"), boo_plugin::ToastKind::Success),
+                    Err(error) => (format!("Could not save the recipe: {error}"), boo_plugin::ToastKind::Error),
                 };
-                plugins.toast(&text);
+                plugins.toast_kind(&text, kind);
             }
         }
         Vec::new()

@@ -1,6 +1,6 @@
-//! New Agent Task… (Swift's `promptForAgentTask`): a name, an optional first
-//! message and the agent, then `new_agent_task` starts the agent in a pane
-//! beside the terminal, in its folder. Branches and worktrees stay with the user.
+//! New Agent Task…: a name, an optional first message and the agent, then
+//! `new_agent_task` starts the agent in a pane beside the terminal, in its
+//! folder. Branches and worktrees stay with the user.
 
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;

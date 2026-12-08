@@ -115,8 +115,6 @@ fn wait_until(what: &str, condition: impl Fn() -> bool) {
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-// MARK: - End to end with the boo-ipc client
-
 #[test]
 fn client_round_trips_commands_through_the_handler() {
     let (server, _) = start();
@@ -165,8 +163,6 @@ fn several_requests_share_one_connection_in_order() {
     client.send_raw(b"ings\"}\n");
     assert_eq!(client.line().str("name"), Some("get_settings"));
 }
-
-// MARK: - Subscriptions
 
 #[test]
 fn subscribers_receive_only_their_events() {
@@ -239,8 +235,6 @@ fn failed_event_write_drops_the_subscriber() {
     wait_until("slow subscriber dropped", || !lock(&mock.closed).is_empty());
 }
 
-// MARK: - Malformed input
-
 #[test]
 fn malformed_lines_get_invalid_json_and_keep_the_connection() {
     let (server, _) = start();
@@ -273,8 +267,6 @@ fn debug_commands_follow_the_config() {
     let reply = request(&msg! {"cmd" => "debug_dump"}, server.path(), TIMEOUT).unwrap();
     assert_eq!(reply.str("debug"), Some("debug_dump"));
 }
-
-// MARK: - Limits and lifecycle
 
 #[test]
 fn connections_past_the_limit_are_closed() {
@@ -359,8 +351,6 @@ fn nothing_answers_after_stop() {
     let error = request(&msg! {"cmd" => "get_theme"}, &path, TIMEOUT).unwrap_err();
     assert!(error.0.starts_with("Boo is not running"), "{error}");
 }
-
-// MARK: - Command decoding
 
 fn decode(value: serde_json::Value) -> Result<Command, DecodeError> {
     Command::decode(value.as_object().unwrap())

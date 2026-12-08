@@ -110,7 +110,7 @@ impl StatusRegistry {
     }
 }
 
-/// Swift's `ProcessTree.isAlive`: signal 0 succeeds, or the process exists
+/// Whether `pid` is alive: signal 0 succeeds, or the process exists
 /// but belongs to someone else.
 #[cfg(unix)]
 pub fn is_alive(pid: i32) -> bool {

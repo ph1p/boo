@@ -1,4 +1,4 @@
-//! Per-workspace markdown notes in `~/.boo/notes/` (Swift's `NotesStore`).
+//! Per-workspace markdown notes in `~/.boo/notes/`.
 //! A note is keyed by the workspace id, not its folder: workspaces often
 //! share a folder and must still each have their own note. `scratch.md` is
 //! one global note shared by all workspaces. `titles.json` maps file names

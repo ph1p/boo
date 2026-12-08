@@ -1,4 +1,4 @@
-//! The theme colors plugins draw with (Swift's `ThemeSnapshot` plus the
+//! The theme colors plugins draw with (the theme snapshot plus the
 //! generated chrome tokens). The host fills every field from the selected
 //! theme; [`Theme::default`] is a dark theme for tests and headless use.
 

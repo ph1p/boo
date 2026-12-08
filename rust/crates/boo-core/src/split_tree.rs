@@ -1,4 +1,4 @@
-//! Port of `SplitTree` and `SplitTree+Layout`: the binary tree of panes in a
+//! The binary tree of panes in a
 //! workspace. Each leaf is a pane id; each split lays out two subtrees side by
 //! side (horizontal) or stacked (vertical), `first` taking `ratio` of the space.
 
@@ -332,8 +332,6 @@ impl SplitTree {
         }
     }
 
-    // MARK: - Layout
-
     /// Number of panes laid out side by side along `axis`: splits on that axis
     /// add up, splits across it take the larger side.
     pub fn weight(&self, axis: SplitDirection) -> usize {
@@ -509,8 +507,6 @@ impl SplitTree {
         Some(SplitTree::split(*direction, (**first).clone(), (**second).clone(), new_ratio))
     }
 }
-
-// MARK: - Codable
 
 impl Serialize for SplitTree {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

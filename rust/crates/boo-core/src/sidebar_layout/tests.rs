@@ -133,3 +133,44 @@ fn the_workspace_list_tops_the_stack_and_never_closes() {
     layout.show_workspaces(false);
     assert_eq!(layout.stack, vec![MAIN, SWITCHER]);
 }
+
+#[test]
+fn the_aside_holds_islands_once_and_apart_from_the_stack() {
+    let mut layout = SidebarLayout::default();
+    layout.insert("git", None);
+    assert!(layout.insert_aside("git", None), "out of the stack, into the aside");
+    assert_eq!(layout.stack, vec![MAIN, SWITCHER]);
+    assert!(layout.insert_aside("git/branches", Some(0)));
+    assert_eq!(layout.aside, vec!["git/branches", "git"]);
+    // Moved within it: the slot counts from before the move.
+    assert!(layout.insert_aside("git/branches", Some(2)));
+    assert_eq!(layout.aside, vec!["git", "git/branches"]);
+    assert!(!layout.insert_aside("git/branches", Some(2)), "already there");
+    assert!(!layout.insert_aside(MAIN, None) && !layout.insert_aside(WORKSPACES, None));
+    assert!(layout.contains("git") && layout.is_pinned("git"));
+    assert_eq!(layout.islands().collect::<Vec<_>>(), vec!["git", "git/branches"]);
+
+    // Back in the stack, it leaves the aside.
+    assert!(layout.insert("git", None));
+    assert_eq!(layout.aside, vec!["git/branches"]);
+    // The last one out closes it.
+    layout.set_height("git/branches", 300.0);
+    assert!(layout.remove("git/branches"));
+    assert!(layout.aside.is_empty() && !layout.heights.contains_key("git/branches"));
+    assert!(!layout.remove("git/branches"));
+}
+
+#[test]
+fn a_saved_aside_loads_without_the_stacks_entries() {
+    let value = serde_json::json!({
+        "stack": [MAIN, SWITCHER, "git"],
+        "aside": ["git", "", MAIN, "notes", "notes"],
+        "asideWidth": 320.0,
+    });
+    let layout = SidebarLayout::from_value(&value).unwrap();
+    assert_eq!(layout.aside, vec!["notes"]);
+    assert_eq!(layout.aside_width, Some(320.0));
+    // An empty aside is left out of what is saved.
+    let saved = SidebarLayout::default().to_value();
+    assert!(saved.get("aside").is_none() && saved.get("asideWidth").is_none());
+}

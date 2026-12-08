@@ -133,8 +133,6 @@ pub fn abbreviate(path: &str, home: Option<&str>) -> String {
     }
 }
 
-// MARK: - Model
-
 /// A linked worktree: where it is, the main checkout it hangs off, and its branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -146,8 +144,6 @@ pub struct Info {
 fn non_empty(result: Result<String, GitError>) -> Option<String> {
     result.ok().filter(|text| !text.is_empty())
 }
-
-// MARK: - Queries
 
 /// Top-level directory of the repository containing `path`.
 pub fn repo_root(path: &str) -> Option<String> {

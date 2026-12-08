@@ -1,6 +1,6 @@
 //! The agent jump hotkey (`agentJumpHotkey`): a system-wide shortcut that
 //! focuses the next agent waiting for the user, or beeps when none waits.
-//! Like Swift's `AgentJumpHotKey`, it is registered only while agents are on.
+//! It is registered only while agents are on.
 
 use eframe::egui;
 use serde_json::{json, Value};

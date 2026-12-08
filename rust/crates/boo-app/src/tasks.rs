@@ -1,8 +1,6 @@
 //! Agent tasks, recipes and the orchestrator's reads: `new_agent_task`,
 //! `run_recipe`, `list_recipes`, `get_view`, `agent_timeline` and
-//! `wait_for_events`, as Swift's `MainWindowController+AgentTasks`,
-//! `+Recipes` and `WindowManager+Orchestrator` answer them. Reply keys and
-//! error texts match Swift's.
+//! `wait_for_events`. Reply keys and error texts match Swift's.
 //!
 //! A new agent always opens beside its caller, in the caller's folder:
 //! branches, worktrees and merging stay with the user.
@@ -85,8 +83,6 @@ impl Tasks<'_> {
         }
     }
 
-    // MARK: Callers and handles
-
     /// The tab a command came from: its `token`'s tab, else the active tab
     /// of its `pane_id`. Unlike the agent commands, never the active tab:
     /// a plain `boo run` from outside Boo has no caller.
@@ -99,8 +95,7 @@ impl Tasks<'_> {
         self.state.windows[window].workspaces[workspace].pane(pane)?.active_tab().map(|tab| tab.id)
     }
 
-    /// A handle (`t3`, `parent`) in `tab_id` as the tab's id, as Swift's
-    /// `dispatchGated` resolves it.
+    /// A handle (`t3`, `parent`) in `tab_id` as the tab's id.
     fn resolve_handle(&self, message: &Message) -> Result<Message, Message> {
         let mut json = message.clone();
         if let Some(reference) = message.str("tab_id") {
@@ -136,8 +131,6 @@ impl Tasks<'_> {
         self.runtime.log.post(kind, event_data(data));
     }
 
-    // MARK: new_agent_task (MainWindowController+AgentTasks)
-
     /// `new_agent_task`: checks the arguments and opens the agent beside its
     /// caller. Boo leaves branches, worktrees and merging to the user.
     fn new_agent_task(&mut self, message: &Message) -> Reply {
@@ -153,7 +146,7 @@ impl Tasks<'_> {
         self.new_helper_agent(message, kind, name, prompt, caller)
     }
 
-    /// Swift's `ipcNewHelperAgent`: an agent beside the caller, in its folder.
+    /// An agent beside the caller, in its folder.
     fn new_helper_agent(
         &mut self,
         message: &Message,
@@ -232,8 +225,6 @@ impl Tasks<'_> {
         }
     }
 
-    // MARK: Recipes (MainWindowController+Recipes)
-
     fn run_recipe(&mut self, message: &Message) -> Reply {
         let home = self.home();
         let directory = self.state.paths.recipes_dir();
@@ -275,9 +266,7 @@ impl Tasks<'_> {
         reply
     }
 
-    // MARK: Orchestrator reads (WindowManager+Orchestrator)
-
-    /// Swift's `remoteGetView`. `known` maps a pane id to the `hash` the
+    /// `get_view`. `known` maps a pane id to the `hash` the
     /// client has: that pane's body is left out while unchanged. A pane in
     /// `streamed` (the client gets its output live) sends only its size. The
     /// body is `vt` when the frontend reads styled screens, else `text`; a
@@ -340,7 +329,7 @@ impl Tasks<'_> {
         entry.insert("hash".into(), json!(hash));
     }
 
-    /// Swift's `AgentInbox.timeline`: `{tab_id | session_id, turns?}`, what
+    /// `agent_timeline`: `{tab_id | session_id, turns?}`, what
     /// the session did, with its last `turns` (default 10) prompts. `open`
     /// (show it in a tab) has no timeline view here.
     fn agent_timeline(&mut self, message: &Message) -> Reply {
@@ -371,7 +360,7 @@ pub fn remote_agents(
     json!(runtime.agents.inbox.remote_items(&host))
 }
 
-/// Swift's `openHelperTab` on the model: a tab behind the shown one in
+/// A tab behind the shown one in
 /// `pane`, in `caller`'s crew. Falls back to a split when the pane is gone.
 fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str) -> Option<(Id, Id)> {
     let Some(pane) = workspace.pane_mut(pane_id) else {
@@ -392,7 +381,7 @@ fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str
     Some((pane_id, tab))
 }
 
-/// Swift's `splitHelperPane`: a pane to the right of `anchor`, unfocused.
+/// A pane to the right of `anchor`, unfocused.
 fn split_helper_pane(workspace: &mut Workspace, anchor: Id, cwd: &str) -> Option<(Id, Id)> {
     let pane = workspace.split_pane_toward(anchor, PaneDirection::Right, false, Some(cwd), false)?;
     let tab = workspace.pane(pane)?.active_tab()?.id;
@@ -428,7 +417,7 @@ fn view_hash(cols: u16, rows: u16, body: &str) -> String {
     format!("{:x}", hasher.finish())
 }
 
-/// Swift's `ipcTree` for `get_view`: `{id}` leaves, `{dir, ratio, a, b}` splits.
+/// The split tree for `get_view`: `{id}` leaves, `{dir, ratio, a, b}` splits.
 fn view_layout(tree: &SplitTree) -> Value {
     match tree {
         SplitTree::Leaf(id) => json!({ "id": id.to_string() }),

@@ -32,8 +32,6 @@ fn fired(events: &[RuleEvent]) -> Vec<&str> {
         .collect()
 }
 
-// MARK: - LineSplitter
-
 #[test]
 fn splits_on_newlines_and_strips_escapes() {
     assert_eq!(texts(b"one\r\ntwo\n\x1b[31mred\x1b[0m\n"), ["one", "two", "red"]);
@@ -120,8 +118,6 @@ fn split_across_feeds() {
     assert_eq!(lines, [OutputLine { text: "hello".into(), alt_screen: false }]);
 }
 
-// MARK: - OutputBuffer
-
 #[test]
 fn output_buffer_keeps_bytes_within_budget() {
     let mut buffer = OutputBuffer::default();
@@ -147,8 +143,6 @@ fn output_buffer_drops_through_the_next_newline() {
     buffer.push(b"next");
     assert_eq!(buffer.take(), (b"next".to_vec(), false));
 }
-
-// MARK: - Helpers
 
 #[test]
 fn expands_capture_templates() {
@@ -264,8 +258,6 @@ fn notification_defaults() {
     assert_eq!(context.notification(None, None).1, "");
 }
 
-// MARK: - Context rules
-
 const CONTEXT_RULES: &str = r#"{"rules": [
   {"id": "prod", "when": {"cwd": "/srv/**"}, "then": {"profile": "Production"}},
   {"id": "vim", "when": {"process": "vim"}, "then": [{"markTab": {}}]}
@@ -353,8 +345,6 @@ fn forget_tab_drops_its_state() {
     engine.forget_tab(tab);
     assert_eq!(engine.tabs().count(), 0);
 }
-
-// MARK: - Output rules
 
 const OUTPUT_RULES: &str = r#"{"rules": [
   {"id": "fail", "when": {"output": "FAIL (\\w+)"}, "then": [{"notify": {"title": "$1"}}]},

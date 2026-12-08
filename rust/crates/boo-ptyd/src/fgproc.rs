@@ -20,6 +20,22 @@ pub fn describe(pid: i32) -> Option<ProcDesc> {
     platform::describe(pid)
 }
 
+/// Who owns `pid` and when it started (an opaque, per-boot value), so a
+/// reused pid does not pass for the process that had it before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub started: u64,
+    pub uid: u32,
+}
+
+/// The identity of `pid`; `None` when it is gone or unreadable.
+pub fn identity(pid: i32) -> Option<Identity> {
+    if pid <= 0 {
+        return None;
+    }
+    platform::identity(pid)
+}
+
 /// Joins argv with spaces, capped at [`MAX_CMD`] bytes on a char boundary.
 pub fn join_cmd(args: &[String]) -> String {
     let mut cmd = args.join(" ");
@@ -65,7 +81,16 @@ pub fn parse_procargs2(raw: &[u8]) -> Vec<String> {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{join_cmd, parse_cmdline, ProcDesc};
+    use super::{join_cmd, parse_cmdline, Identity, ProcDesc};
+    use std::os::unix::fs::MetadataExt;
+
+    pub fn identity(pid: i32) -> Option<Identity> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // Field 22, `starttime`, is the 20th after the command's closing paren.
+        let started = stat[stat.rfind(')')? + 1..].split_whitespace().nth(19)?.parse().ok()?;
+        let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
+        Some(Identity { started, uid })
+    }
 
     pub fn describe(pid: i32) -> Option<ProcDesc> {
         let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
@@ -76,7 +101,7 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{join_cmd, parse_procargs2, ProcDesc};
+    use super::{join_cmd, parse_procargs2, Identity, ProcDesc};
 
     const CTL_KERN: libc::c_int = 1;
     const KERN_PROCARGS2: libc::c_int = 49;
@@ -90,6 +115,19 @@ mod platform {
         }
         let name = String::from_utf8_lossy(&name[..len as usize]).into_owned();
         Some(ProcDesc { name, cmd: join_cmd(&args(pid)) })
+    }
+
+    pub fn identity(pid: i32) -> Option<Identity> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a writable proc_bsdinfo of `size` bytes.
+        let written = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
+        };
+        if written != size {
+            return None;
+        }
+        Some(Identity { started: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec, uid: info.pbi_uid })
     }
 
     fn args(pid: i32) -> Vec<String> {
@@ -108,9 +146,13 @@ mod platform {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
-    use super::ProcDesc;
+    use super::{Identity, ProcDesc};
 
     pub fn describe(_pid: i32) -> Option<ProcDesc> {
+        None
+    }
+
+    pub fn identity(_pid: i32) -> Option<Identity> {
         None
     }
 }
@@ -147,5 +189,8 @@ mod tests {
         assert!(describe(0).is_none());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(!describe(std::process::id() as i32).unwrap().name.is_empty());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(identity(std::process::id() as i32).is_some());
+        assert!(identity(0).is_none());
     }
 }

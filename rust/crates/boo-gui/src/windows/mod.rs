@@ -374,7 +374,7 @@ impl Windows {
         }
     }
 
-    /// Shows, focuses or hides the quick terminal (Swift's toggle); does
+    /// Shows, focuses or hides the quick terminal; does
     /// nothing when the feature is not built.
     pub fn toggle_quick_terminal(&mut self, ctx: &eframe::egui::Context, core: &crate::core::GuiCore) {
         #[cfg(feature = "quick-terminal")]

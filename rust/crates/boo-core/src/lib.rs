@@ -12,6 +12,7 @@ pub mod orchestrator_events;
 pub mod pane;
 pub mod path;
 pub mod profile;
+pub mod program_resume;
 pub mod recipe;
 pub mod remote;
 pub mod review;

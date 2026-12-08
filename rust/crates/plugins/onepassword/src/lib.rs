@@ -1,7 +1,6 @@
 //! 1Password: search items through the `op` CLI and copy, type or insert
-//! their secrets (Swift's `OnePasswordPlugin`). Item lists carry no
-//! secrets; a value is read with `--reveal` only for the action that needs
-//! it, used once and dropped. Nothing here logs a value.
+//! their secrets. Item lists carry no secrets; a value is read with
+//! `--reveal` only for the action that needs it, used once and dropped. Nothing here logs a value.
 
 pub mod cli;
 pub mod model;
@@ -255,7 +254,7 @@ impl OnePasswordPlugin {
             return;
         }
         let Some(op) = self.runner() else {
-            cx.host.toast("op CLI not found");
+            cx.host.toast_kind("op CLI not found", boo_plugin::ToastKind::Error);
             return;
         };
         let account = Self::account(cx);
@@ -334,7 +333,7 @@ impl OnePasswordPlugin {
                         Ok(fields) => {
                             self.details.insert(id, fields.into_iter().filter(Field::is_shown).collect());
                         }
-                        Err(e) => cx.host.toast(&e),
+                        Err(e) => cx.host.toast_kind(&e, boo_plugin::ToastKind::Error),
                     }
                 }
                 None => i += 1,
@@ -348,7 +347,7 @@ impl OnePasswordPlugin {
                     match result {
                         // Revealed values live only for this call.
                         Ok(fields) => self.finish(&job, &fields, cx),
-                        Err(e) => cx.host.toast(&e),
+                        Err(e) => cx.host.toast_kind(&e, boo_plugin::ToastKind::Error),
                     }
                 }
                 None => i += 1,

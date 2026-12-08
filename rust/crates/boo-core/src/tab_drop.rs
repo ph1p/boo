@@ -1,7 +1,6 @@
 //! Dragging a tab: where a drop lands and what it does to the workspace.
 //!
-//! Mirrors `TabDragCoordinator.dropZone` and `MainWindowController+TabDrop`
-//! in the Swift app. The resolver is pure geometry, so a frontend only
+//! The resolver is pure geometry, so a frontend only
 //! reports the pane rects and tab slots it drew.
 
 use crate::pane::Tab;
@@ -199,8 +198,7 @@ fn workspace_edge(pane: &PaneGeometry, query: &DropQuery) -> Option<PaneDirectio
     None
 }
 
-/// What a tab leaving for another workspace leaves behind. Mirrors Swift's
-/// `handleCrossWorkspaceTabDrop` and `moveTabs`: an emptied pane closes
+/// What a tab leaving for another workspace leaves behind: an emptied pane closes
 /// (its split collapses); an emptied workspace closes too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Departure {

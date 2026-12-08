@@ -1,4 +1,4 @@
-//! Swift's `SessionRecorder`: a terminal's raw output saved as an asciicast v2
+//! Session recording: a terminal's raw output saved as an asciicast v2
 //! file (`*.cast`) that the recording player and `asciinema play` read.
 
 use std::fs::{self, File};

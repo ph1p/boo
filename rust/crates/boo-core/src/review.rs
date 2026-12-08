@@ -1,4 +1,4 @@
-//! What an agent folder changed (Swift `AgentReview`): `git diff` against the
+//! What an agent folder changed: `git diff` against the
 //! point a linked worktree's branch left the main checkout's branch (or
 //! against HEAD), untracked files included, parsed into files and hunks for
 //! the review window.

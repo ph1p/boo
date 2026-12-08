@@ -175,7 +175,7 @@ impl KubePlugin {
         self.actions.retain_mut(|action| match action.task.take() {
             Some(result) => {
                 if let Err(e) = result {
-                    host.toast(&e);
+                    host.toast_kind(&e, boo_plugin::ToastKind::Error);
                 }
                 reload |= action.reload_config;
                 changed = true;

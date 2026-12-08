@@ -102,7 +102,7 @@ fn color_items(menu: &mut Menu, current: Option<WorkspaceColor>, pick: impl Fn(W
     });
 }
 
-/// A workspace's menu: rename, colour, duplicate, move, its group (Swift's
+/// A workspace's menu: rename, colour, duplicate, move, its group (the
 /// "Group" submenu), close.
 pub fn workspace_items(
     menu: &mut Menu,

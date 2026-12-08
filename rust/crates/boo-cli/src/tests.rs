@@ -474,8 +474,6 @@ fn browser_usage_errors() {
     assert!(run(&["browser", "eval"]).1.is_empty());
 }
 
-// MARK: - boo recipe
-
 mod recipe_cmd {
     use super::*;
     use crate::recipes::{self, Sources};

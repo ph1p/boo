@@ -1,4 +1,4 @@
-//! The last run of each task (Swift's `TaskRunStore`), kept in
+//! The last run of each task, kept in
 //! `~/.boo/task-runs.json`: a compact JSON array, most recent first, with
 //! dates as seconds since 2001-01-01 (Foundation's reference date).
 

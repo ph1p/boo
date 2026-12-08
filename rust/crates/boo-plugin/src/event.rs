@@ -1,4 +1,4 @@
-//! Events the host sends to every enabled plugin (Swift's `PluginEvent`).
+//! Events the host sends to every enabled plugin.
 
 use boo_core::id::Id;
 use boo_core::remote::RemoteSessionType;

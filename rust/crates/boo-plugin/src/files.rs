@@ -1,4 +1,4 @@
-//! Which tab type a file opens in (Swift's `ContentType` file association).
+//! Which tab type a file opens in.
 
 use boo_core::content::ContentType;
 

@@ -1,5 +1,5 @@
 //! Pure layout rules for the status bar: which side each segment sits on and
-//! in what order. Ported from Swift's `StatusBarLayout`, free of any drawing
+//! in what order, free of any drawing
 //! so the rules can be tested.
 
 use std::collections::{HashMap, HashSet};

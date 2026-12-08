@@ -1,4 +1,5 @@
 use super::*;
+use crate::Size;
 
 fn workspace() -> Workspace {
     Workspace::new("/tmp", SidebarWorkspaceState::default())
@@ -152,8 +153,6 @@ fn tmux_layouts_refuse() {
     assert!(!ws.minimise_pane(b));
     assert!(!ws.float_pane(b));
 }
-
-// MARK: - Directional focus
 
 fn area() -> Size {
     Size::new(1000.0, 1000.0)

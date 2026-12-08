@@ -67,12 +67,14 @@ pub enum TerminalEvent {
         tab: Id,
         exit_code: Option<i32>,
     },
-    /// A program reported its agent state (OSC 7501).
-    AgentStatus {
+    /// The most urgent program status changed (OSC 7501); `None` when none is left.
+    ProgramStatus {
         tab: Id,
-        state: String,
-        app: Option<String>,
-        message: Option<String>,
+        status: Option<boo_term::ProgramStatus>,
+    },
+    /// A program's OSC 7577 resume record changed: the session is saved.
+    ProgramResumeChanged {
+        tab: Id,
     },
     /// Its program exited: the tab closes.
     Exited {
@@ -212,8 +214,7 @@ pub trait Frontend: Send {
         None
     }
 
-    /// The tab's visible screen as VT text with its colors and styles (Swift's
-    /// `readViewportStyled`), for the `vt` of `get_view` and `get_screen`.
+    /// The tab's visible screen as VT text with its colors and styles, for the `vt` of `get_view` and `get_screen`.
     fn read_styled(&self, _tab: Id) -> Option<String> {
         None
     }

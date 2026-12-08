@@ -294,7 +294,7 @@ fn controls(ui: &mut Ui, player: &mut Player, theme: &Theme, cx: &mut PluginCont
             let path = path.to_string_lossy();
             if kit::tool_button(ui, Icon::Copy, "Copy screen text").clicked() {
                 cx.host.copy(&player.screen_text());
-                cx.host.toast("Copied");
+                cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
             }
             if kit::tool_button(ui, Icon::Folder, "Reveal in file manager").clicked() {
                 cx.host.reveal(&path);

@@ -284,9 +284,11 @@ dependencies = [
 name = "boo-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "uuid",
 ]
 
@@ -580,6 +582,7 @@ name = "boo-term"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.22.1",
  "boo-ptyd",
  "libc",
  "portable-pty",

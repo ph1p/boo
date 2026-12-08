@@ -1,11 +1,11 @@
 use super::groups;
 use super::*;
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 fn workspace(folder: &str) -> Workspace {
     Workspace::new(folder, SidebarWorkspaceState::default())
 }
-
-// MARK: - Workspace (WorkspaceTests.swift)
 
 #[test]
 fn init() {
@@ -268,8 +268,6 @@ fn unique_pane_ids_across_workspaces() {
     first.stop_all();
 }
 
-// MARK: - WorkspaceSwitchTests.swift
-
 #[test]
 fn active_pane_switches_on_close() {
     let mut ws = workspace("/tmp");
@@ -348,8 +346,6 @@ fn focus_history_is_capped_and_unique() {
     assert_eq!(ws.focus_history().iter().filter(|id| **id == root).count(), 1);
     assert_eq!(ws.focus_history().last(), Some(&root));
 }
-
-// MARK: - Workspace settings (WorkspaceSettingsTests.swift)
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Position {
@@ -460,8 +456,6 @@ fn set_segment_and_surface_look() {
     other.font_size = Some(14.0);
     assert!(!settings.same_surface_look(&other));
 }
-
-// MARK: - Workspace groups (WorkspaceGroupTests.swift)
 
 fn members(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|id| id.to_string()).collect()

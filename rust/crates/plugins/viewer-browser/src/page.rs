@@ -1,5 +1,5 @@
 //! What the browser asks of its pages beyond loading them: find in page
-//! (Swift's `BrowserContentView+Find`) and the page's favicon. Both run as
+//! and the page's favicon. Both run as
 //! script in the page and report back over the web view's IPC channel; this
 //! module holds the scripts and reads their messages, so it needs no web view.
 

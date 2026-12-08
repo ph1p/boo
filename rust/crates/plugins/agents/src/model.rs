@@ -52,8 +52,6 @@ pub enum Tone {
     Success,
 }
 
-// MARK: - Inbox
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentState {
     Working,
@@ -134,7 +132,7 @@ impl InboxItem {
         AgentInbox::display_name(&self.agent)
     }
 
-    /// Swift's `AgentInbox.summary`: "Claude needs your input"; `short`
+    /// The inbox summary: "Claude needs your input"; `short`
     /// leaves out the agent's message.
     pub fn summary(&self, short: bool) -> String {
         let name = self.name();
@@ -185,7 +183,7 @@ impl Inbox {
         self.items.iter().find(|item| item.tab_id == tab_id)
     }
 
-    /// Swift's `AgentInboxSegment` label and color; None hides the segment.
+    /// The status segment label and color; None hides the segment.
     pub fn status_label(&self) -> Option<(String, Tone)> {
         if self.items.is_empty() {
             return None;
@@ -211,8 +209,6 @@ impl Inbox {
         })
     }
 }
-
-// MARK: - App layout
 
 /// The `agent` object Swift's app layout adds to an agent's tab.
 #[derive(Clone, Debug, PartialEq)]
@@ -293,7 +289,7 @@ pub struct AgentRow {
 }
 
 impl AgentRow {
-    /// Swift's drawer label: "workspace — summary".
+    /// The drawer label: "workspace — summary".
     pub fn label(&self) -> String {
         match &self.workspace {
             Some(workspace) => format!("{workspace} \u{2014} {}", self.item.summary(true)),
@@ -422,8 +418,6 @@ pub fn task_candidates(tabs: &[LayoutTab], inbox: &Inbox) -> Vec<TaskCandidate> 
     }
     out
 }
-
-// MARK: - Events
 
 /// One `wait_for_events` event.
 #[derive(Clone, Debug, PartialEq)]
@@ -577,8 +571,6 @@ impl EventLog {
     }
 }
 
-// MARK: - Timeline
-
 /// "opus-4" for "claude-opus-4".
 pub fn short_model(model: &str) -> &str {
     model.strip_prefix("claude-").unwrap_or(model)
@@ -702,8 +694,6 @@ pub fn cost_fraction(turn: &Turn, timeline: &AgentTimeline) -> f32 {
         (turn.cost / peak).clamp(0.0, 1.0) as f32
     }
 }
-
-// MARK: - Diff
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {

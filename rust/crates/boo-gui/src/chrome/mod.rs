@@ -17,6 +17,7 @@ use crate::keys::Action;
 use crate::plugin_host::PluginHost;
 
 pub mod agent_status;
+pub mod aside;
 pub mod ask_agent;
 pub mod cheatsheet;
 pub mod dialogs;
@@ -151,12 +152,11 @@ pub enum ChromeAction {
         slot: usize,
     },
     /// Close the panel tab `tab` and put its panel back among the sidebar
-    /// switcher's tabs; a drop on a window edge (`edge`) may move the
-    /// sidebar there too.
+    /// switcher's tabs, or into the aside across from the sidebar (`to`).
     TuckPanel {
         tab: Id,
         panel: String,
-        edge: Option<sidebar_edges::EdgeDrop>,
+        to: sidebar_edges::Tuck,
     },
     /// Keep the tab a confirmation asked about where it is.
     CancelTabMove,
@@ -289,6 +289,8 @@ impl Chrome {
         // out from under the macOS traffic lights and moves the window.
         parts.push(Box::<header::Header>::default());
         parts.push(Box::new(sidebar::Sidebar::new(sidebar::standard_panels())));
+        // After the sidebar: its island drag advances there first.
+        parts.push(Box::<aside::Aside>::default());
         #[cfg(feature = "find-bar")]
         parts.push(Box::new(find_bar::FindBar::default()));
         parts.push(Box::new(quick_switcher::QuickSwitcher::default()));

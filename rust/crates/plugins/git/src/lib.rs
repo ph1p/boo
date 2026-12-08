@@ -1,6 +1,6 @@
 //! Git: the branch and change count in the status bar, and a sidebar panel
 //! with the changed files (stage, unstage, discard, diff), commit, branches,
-//! stashes, push/pull/fetch and the recent log. Port of `Boo/Plugins/Git`.
+//! stashes, push/pull/fetch and the recent log.
 //!
 //! Layers: [`model`] parses git output (pure, unit-tested), [`fetch`] runs
 //! git off the UI thread, [`view`] draws a snapshot and returns intents.

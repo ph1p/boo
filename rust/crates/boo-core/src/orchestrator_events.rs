@@ -1,5 +1,4 @@
-//! What happened to agents, numbered, for `wait_for_events` (Swift
-//! `OrchestratorEvents`): an orchestrator passes the last `seq` it saw as
+//! What happened to agents, numbered, for `wait_for_events`: an orchestrator passes the last `seq` it saw as
 //! `since` and gets everything after it, or waits for the next event.
 
 use std::collections::VecDeque;

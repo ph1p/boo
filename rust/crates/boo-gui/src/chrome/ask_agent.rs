@@ -1,5 +1,4 @@
-//! The "Ask agent" pill on a failed command block (Swift's
-//! `FailedBlockButton`): hovering a block whose command failed shows it at
+//! The "Ask agent" pill on a failed command block: hovering a block whose command failed shows it at
 //! the pane's right edge, on the block's prompt line; a click hands the
 //! command and its output to the nearest coding agent (`agent_handoff`).
 //! Shown only while agents and `errorAgentButtonEnabled` are on.
@@ -24,7 +23,7 @@ use crate::term_view::{color, TabView, TermStyle};
 /// The pill's label (Swift: `failures?.summary ?? "Ask agent"`).
 const LABEL: &str = "Ask agent";
 const TOOLTIP: &str = "Send this failed command and its output to an agent";
-/// The pill's height, as Swift's `fittingSize`.
+/// The pill's height.
 const HEIGHT: f32 = 20.0;
 
 /// The block the pill belongs to and where it was, kept across frames so
@@ -198,7 +197,7 @@ fn parse_targets(reply: &serde_json::Map<String, Value>) -> Vec<Target> {
 /// Longest command shown in the menu's header.
 const HEADER_COMMAND: usize = 40;
 
-/// The menu (Swift's `failedBlockMenu`): a header, one item per agent, and
+/// The menu: a header, one item per agent, and
 /// the fix item when `fix` (a real tab whose command failed).
 fn menu(command: &str, targets: &[Target], fix: bool) -> ActionMenu<Choice> {
     let first = command.lines().next().unwrap_or_default().trim();

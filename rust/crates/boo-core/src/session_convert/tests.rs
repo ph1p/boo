@@ -779,3 +779,29 @@ fn panel_tabs_come_back() {
     assert_eq!(tab.state.content_state, ContentState::PluginView(state));
     assert_eq!(tab.title(), "Git");
 }
+
+#[test]
+fn program_resumes_round_trip() {
+    use crate::program_resume::{ProgramResume, ResumeRecord};
+    let mut ws = workspace("/tmp");
+    let tab = ws.pane_mut(ws.active_pane_id()).unwrap().tabs()[0].id;
+    let record = ResumeRecord {
+        pid: 42,
+        argv: vec!["nvim".into(), "notes.md".into()],
+        cwd: Some("/tmp".into()),
+        cwd_reported: true,
+        started: 1_700_000_000,
+        uid: 501,
+        exited: None,
+    };
+    let resume = ProgramResume { token: "t".repeat(32), record: Some(record) };
+    let resumes = HashMap::from([(tab, resume.clone())]);
+
+    let window = build_window(&mut [ws], Some(0), &TabExtras { resumes, ..TabExtras::default() });
+    let json = serde_json::to_string(&window).unwrap();
+    assert!(json.contains("\"programResume\":{\"token\":"), "{json}");
+    let window: SessionWindow = serde_json::from_str(&json).unwrap();
+    let restored = restore(&window);
+    let new_tab = active_pane(&restored.workspaces[0]).tabs()[0].id;
+    assert_eq!(restored.resumes, vec![(resume, new_tab)]);
+}

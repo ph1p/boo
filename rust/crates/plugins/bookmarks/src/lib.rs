@@ -1,5 +1,4 @@
-//! Bookmarks: saved folders per local or remote session (Swift's
-//! `BookmarksPlugin`). A click cds the terminal there.
+//! Bookmarks: saved folders per local or remote session. A click cds the terminal there.
 //!
 //! The list lives in this plugin's settings under [`STORE_KEY`]. On first
 //! use, when that is empty, the Swift app's `~/.boo/bookmarks.json` is read

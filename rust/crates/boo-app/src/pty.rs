@@ -10,12 +10,34 @@ use boo_core::sync::lock;
 use boo_core::Id;
 #[cfg(unix)]
 use boo_term::DaemonClient;
-use boo_term::{default_shell, CellView, Color, Flags, NamedColor, Session, SpawnOptions, TermEvent, TermSize};
+use boo_term::{default_shell, Session, SpawnOptions, TermEvent, TermSize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+mod process;
+mod registry;
+mod remote;
+mod screen;
+#[cfg(all(test, unix))]
+mod tests;
+
+use process::foreground_group;
+#[cfg(unix)]
+use process::{orphans, REAP_GRACE};
+#[cfg(unix)]
+use registry::remote_spec_of;
+use registry::terminal_id_of;
+pub(crate) use registry::{
+    forget_terminal, set_program_resume, set_remote_spec, set_terminal_id, with_resume, RemoteSpec,
+};
+pub use registry::{has_resume_record, program_resumes, remote_hosts, terminal_ids};
+use remote::lost_notice;
+#[cfg(unix)]
+use remote::{remote_foreground, RemoteAttempt};
+pub use screen::styled_screen;
 
 /// Runs on a session's reader thread after new output or its exit, e.g.
 /// to redraw a window.
@@ -23,72 +45,6 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// Lines of scrollback each terminal keeps.
 pub const SCROLLBACK: usize = 10_000;
-
-/// What the process-wide registry knows of one tab's terminal.
-#[derive(Default)]
-struct TabTerm {
-    /// The `boo-ptyd` terminal the tab runs in.
-    terminal_id: Option<String>,
-    /// Where the terminal runs when it is on another machine.
-    remote: Option<RemoteSpec>,
-}
-
-/// Which `boo-ptyd` terminal and which host each tab runs on. A process-wide
-/// registry because the session file is written by the model, which holds no
-/// frontend.
-fn registry() -> &'static Mutex<HashMap<Id, TabTerm>> {
-    static REGISTRY: OnceLock<Mutex<HashMap<Id, TabTerm>>> = OnceLock::new();
-    REGISTRY.get_or_init(Mutex::default)
-}
-
-/// Runs `update` on the registry entry of `tab`, created when missing.
-fn update_tab<R>(tab: Id, update: impl FnOnce(&mut TabTerm) -> R) -> R {
-    update(lock(registry()).entry(tab).or_default())
-}
-
-/// The daemon terminal id of every tab that has one, for the session file.
-pub fn terminal_ids() -> HashMap<Id, String> {
-    lock(registry()).iter().filter_map(|(tab, entry)| Some((*tab, entry.terminal_id.clone()?))).collect()
-}
-
-#[cfg_attr(not(unix), allow(dead_code))]
-fn terminal_id_of(tab: Id) -> Option<String> {
-    lock(registry()).get(&tab)?.terminal_id.clone()
-}
-
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn set_terminal_id(tab: Id, id: String) {
-    update_tab(tab, |entry| entry.terminal_id = Some(id));
-}
-
-pub(crate) fn forget_terminal(tab: Id) {
-    lock(registry()).remove(&tab);
-}
-
-/// Where a tab's terminal runs when it is on another machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RemoteSpec {
-    /// The SSH destination, as `remote_attach` got it.
-    pub host: String,
-    /// The directory a new remote shell starts in; the host's default when none.
-    pub cwd: Option<String>,
-}
-
-/// Marks `tab` as running on another machine (pair it with [`set_terminal_id`]
-/// when its daemon terminal is known).
-pub(crate) fn set_remote_spec(tab: Id, spec: RemoteSpec) {
-    update_tab(tab, |entry| entry.remote = Some(spec));
-}
-
-/// The host of every tab that runs on another machine, for the session file.
-pub fn remote_hosts() -> HashMap<Id, String> {
-    lock(registry()).iter().filter_map(|(tab, entry)| Some((*tab, entry.remote.as_ref()?.host.clone()))).collect()
-}
-
-#[cfg_attr(not(unix), allow(dead_code))]
-fn remote_spec_of(tab: Id) -> Option<RemoteSpec> {
-    lock(registry()).get(&tab)?.remote.clone()
-}
 
 /// The daemon socket that goes with a control socket, so a dev build and an
 /// installed Boo keep separate daemons: `boo.sock` gives `ptyd.sock`,
@@ -106,10 +62,17 @@ fn wake_with(waker: Option<Waker>) -> impl Fn() + Send + 'static {
     }
 }
 
-/// Variables a terminal must not inherit from the process that started Boo
-/// (Swift's `TerminalEnvironment`): Boo sets its own.
-pub const STRIPPED_ENV: &[&str] =
-    &["BOO_SHELL_INTEGRATION", "BOO_TERM", "BOO_PANE_ID", "BOO_TAB_ID", "BOO_TOKEN", "BOO_AGENT"];
+/// Variables a terminal must not inherit from the process that started Boo:
+/// Boo sets its own.
+pub const STRIPPED_ENV: &[&str] = &[
+    "BOO_SHELL_INTEGRATION",
+    "BOO_TERM",
+    "BOO_PANE_ID",
+    "BOO_TAB_ID",
+    "BOO_TOKEN",
+    "BOO_AGENT",
+    boo_core::program_resume::TOKEN_ENV,
+];
 
 /// A remote terminal's host and the connection its session uses.
 #[cfg(unix)]
@@ -167,24 +130,6 @@ impl LostTab {
     }
 }
 
-/// A remote terminal a worker thread opened, ready to become a [`Terminal`].
-#[cfg(unix)]
-struct RemoteOpened {
-    session: Session,
-    token: String,
-    host: String,
-    client: DaemonClient,
-    /// Attached to a terminal the host still ran, rather than spawned anew.
-    reattached: bool,
-}
-
-/// What an attach worker sends back; `opened` is `None` after a failure.
-#[cfg(unix)]
-struct RemoteAttempt {
-    tab: Id,
-    opened: Option<RemoteOpened>,
-}
-
 /// Terminals as pseudo-terminal sessions, read through their emulated screen.
 pub struct PtyFrontend {
     terminals: HashMap<Id, Terminal>,
@@ -203,6 +148,8 @@ pub struct PtyFrontend {
     retention: Duration,
     /// Tabs recorded for Undo Close; only these are retired on close.
     undoable: HashSet<Id>,
+    /// OSC 7577 bookkeeping.
+    resumes: crate::program_resume::Resumes,
     /// Remote tabs whose connection dropped (or is not up yet);
     /// [`Frontend::poll`] reattaches them once the host is back, on a worker
     /// thread with a backoff between failed attempts.
@@ -230,6 +177,7 @@ impl PtyFrontend {
             retired: HashMap::new(),
             retention: Duration::ZERO,
             undoable: HashSet::new(),
+            resumes: Default::default(),
             lost: HashMap::new(),
             #[cfg(unix)]
             attempts: std::sync::mpsc::channel(),
@@ -311,12 +259,15 @@ impl PtyFrontend {
         });
     }
 
-    fn environment(&self, tab: Id, pane: Option<Id>, token: &str) -> Vec<(String, String)> {
+    fn environment(&self, tab: Id, pane: Option<Id>, token: &str, resume: Option<&str>) -> Vec<(String, String)> {
         let mut env = vec![
             ("BOO_TERM".to_string(), "1".to_string()),
             ("BOO_TAB_ID".to_string(), tab.to_string()),
             ("BOO_TOKEN".to_string(), token.to_string()),
         ];
+        if let Some(resume) = resume {
+            env.push((boo_core::program_resume::TOKEN_ENV.to_string(), resume.to_string()));
+        }
         if let Some(pane) = pane {
             env.push(("BOO_PANE_ID".to_string(), pane.to_string()));
         }
@@ -330,7 +281,7 @@ impl PtyFrontend {
     /// through `env -u … NAME=VALUE … shell`, so inherited Boo variables are
     /// gone before Boo's own are set (`env` execs the shell, so the pid stays
     /// the shell's). A profile's `program` runs through `/bin/sh -c` instead
-    /// of the shell, like Swift's `LaunchSpec.program`.
+    /// of the shell.
     fn program(
         &self,
         env: Vec<(String, String)>,
@@ -376,10 +327,11 @@ impl PtyFrontend {
         let mut env: Vec<(String, String)> = launch
             .env
             .iter()
-            .filter(|(name, _)| !name.starts_with("BOO_"))
+            .filter(|(name, _)| !name.starts_with("BOO_") && name.as_str() != boo_core::program_resume::TOKEN_ENV)
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        env.extend(self.environment(tab, pane, &token));
+        let resume_token = crate::program_resume::token();
+        env.extend(self.environment(tab, pane, &token, resume_token.as_deref()));
         let (program, args, env) = self.program(env, launch.program.as_deref());
         let cwd = launch.cwd.as_deref().filter(|cwd| !cwd.is_empty()).unwrap_or(cwd);
         let cwd = Some(cwd.to_string()).filter(|cwd| std::path::Path::new(cwd).is_dir());
@@ -388,12 +340,17 @@ impl PtyFrontend {
             Some(opened) => opened,
             None => return false,
         };
-        // Typed like Swift's `ShellCommand.hidden`: the space keeps it out of history.
+        // The leading space keeps it out of history.
         // A profile's command only runs when the caller asked for none.
         let typed = command.map(str::to_string).or(launch.command.filter(|command| !command.is_empty()));
+        let write = |text: &str| {
+            let _ = session.write(text.as_bytes());
+        };
+        let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
+        self.resumes.started(tab, resume_token, reattached, resumable.then_some(&write as &dyn Fn(&str)));
         // A reattached shell already ran its command.
         if let (Some(command), false) = (typed, reattached) {
-            let _ = session.write(format!(" {command}\n").as_bytes());
+            write(&format!(" {command}\n"));
         }
         self.register(tab, pane, session, token, None);
         true
@@ -444,88 +401,6 @@ impl PtyFrontend {
             None => Session::spawn(options, SCROLLBACK),
         };
         spawned.ok().map(|session| (session, token, false))
-    }
-
-    /// Starts the terminal of a tab that runs on another machine: reattaches
-    /// to its terminal on the host's `boo-ptyd`, or spawns a login shell there
-    /// when it has none. The daemon round trips run on a worker thread, so this
-    /// returns at once and [`Frontend::poll`] registers the terminal when it is
-    /// ready. While the tunnel is down the tab waits in `lost`; nothing is
-    /// spawned without a connection.
-    #[cfg(unix)]
-    fn start_remote(&mut self, tab: Id, pane: Option<Id>, spec: &RemoteSpec, command: Option<&str>) -> bool {
-        // Idempotent: also brings the tunnel up for a restored session.
-        if let Err(error) = crate::remote_hosts::attach(&spec.host) {
-            eprintln!("boo: {error}");
-            self.lost.remove(&tab);
-            return false;
-        }
-        self.lost.entry(tab).or_insert_with(|| LostTab::new(pane, command.map(str::to_string)));
-        self.reattach_lost();
-        true
-    }
-
-    /// Registers the terminals the workers opened, then starts a worker for
-    /// each waiting remote tab whose host is back and whose backoff is over.
-    /// Never blocks: the daemon calls happen on the workers.
-    #[cfg(unix)]
-    fn reattach_lost(&mut self) {
-        while let Ok(attempt) = self.attempts.1.try_recv() {
-            self.finish_attempt(attempt);
-        }
-        let now = Instant::now();
-        let due: Vec<Id> =
-            self.lost.iter().filter(|(_, lost)| !lost.in_flight && now >= lost.retry_at).map(|(tab, _)| *tab).collect();
-        for tab in due {
-            let Some(spec) = remote_spec_of(tab) else {
-                self.lost.remove(&tab);
-                continue;
-            };
-            let Some(client) = crate::remote_hosts::client(&spec.host) else { continue };
-            let (known, size, waker, results) =
-                (terminal_id_of(tab), self.size, self.waker.clone(), self.attempts.0.clone());
-            let worker = std::thread::Builder::new().name("boo-remote-attach".to_string()).spawn(move || {
-                let opened = connect_remote(&spec, client, known, size, waker.clone());
-                let _ = results.send(RemoteAttempt { tab, opened });
-                if let Some(waker) = waker {
-                    waker();
-                }
-            });
-            if let Some(lost) = self.lost.get_mut(&tab) {
-                match worker {
-                    Ok(_) => lost.in_flight = true,
-                    Err(_) => lost.retry_at = now + crate::remote_hosts::backoff(lost.failures),
-                }
-            }
-        }
-    }
-
-    /// Takes a worker's outcome: registers the terminal, or schedules a retry.
-    #[cfg(unix)]
-    fn finish_attempt(&mut self, attempt: RemoteAttempt) {
-        let RemoteAttempt { tab, opened } = attempt;
-        let Some(lost) = self.lost.get_mut(&tab) else {
-            // The tab closed meanwhile: a shell spawned for it must not outlive it.
-            if let Some(opened) = opened.filter(|opened| !opened.reattached) {
-                opened.session.terminate();
-            }
-            return;
-        };
-        let Some(opened) = opened else {
-            lost.in_flight = false;
-            lost.retry_at = Instant::now() + crate::remote_hosts::backoff(lost.failures);
-            lost.failures = lost.failures.saturating_add(1);
-            return;
-        };
-        let (pane, command) = (lost.pane, lost.command.take());
-        let RemoteOpened { session, token, host, client, reattached } = opened;
-        if !reattached {
-            set_terminal_id(tab, token.clone());
-            if let Some(command) = command {
-                let _ = session.write(format!(" {command}\n").as_bytes());
-            }
-        }
-        self.register(tab, pane, session, token, Some((host, client)));
     }
 
     /// Ends a terminal for good: its program stops and the daemon forgets it.
@@ -782,8 +657,10 @@ impl Frontend for PtyFrontend {
                     TermEvent::CommandEnd(exit_code) => {
                         events.push(TerminalEvent::CommandEnded { tab: *tab, exit_code })
                     }
-                    TermEvent::AgentStatus { state, app, message } => {
-                        events.push(TerminalEvent::AgentStatus { tab: *tab, state, app, message })
+                    TermEvent::ProgramStatus(status) => events.push(TerminalEvent::ProgramStatus { tab: *tab, status }),
+                    // Only local shells get a token, so a remote report never verifies.
+                    TermEvent::ProgramResume(body) if self.resumes.report(*tab, &body) => {
+                        events.push(TerminalEvent::ProgramResumeChanged { tab: *tab })
                     }
                     _ => {}
                 }
@@ -812,474 +689,23 @@ impl Frontend for PtyFrontend {
             }
             events.push(TerminalEvent::Exited { tab });
         }
+        if self.resumes.due() {
+            let running: Vec<crate::program_resume::Running> = self
+                .terminals
+                .keys()
+                .map(|tab| crate::program_resume::Running {
+                    tab: *tab,
+                    program: self
+                        .resumes
+                        .adopting(*tab)
+                        .then(|| self.foreground_pid(*tab).filter(|pid| Some(*pid) != self.shell_pid(*tab)))
+                        .flatten(),
+                })
+                .collect();
+            for tab in self.resumes.tick(&running) {
+                events.push(TerminalEvent::ProgramResumeChanged { tab });
+            }
+        }
         events
-    }
-}
-
-/// The dim line written into a remote tab's screen when its connection drops.
-/// It goes to the emulator only; the remote shell never sees it.
-fn lost_notice(host: &str) -> String {
-    format!("\r\n\x1b[2m[boo: lost the connection to {host}; reconnecting...]\x1b[0m\r\n")
-}
-
-/// The ids of terminals to kill: alive, attached by nobody (`clients` is
-/// known and zero) and not in `referenced`.
-#[cfg(unix)]
-fn orphans(entries: &[boo_ptyd::proto::Entry], referenced: &HashSet<String>) -> Vec<String> {
-    entries
-        .iter()
-        .filter(|entry| entry.alive && entry.clients == 0 && !referenced.contains(&entry.id))
-        .map(|entry| entry.id.clone())
-        .collect()
-}
-
-/// How long [`PtyFrontend::reap_orphans`] waits between its two looks, so a
-/// terminal spawned and about to be attached is not taken for an orphan.
-#[cfg(unix)]
-const REAP_GRACE: Duration = Duration::from_secs(2);
-
-/// Opens the terminal of a remote tab on `client`: reattaches to `known` when
-/// the host still has it, else spawns a login shell there. Blocks on daemon
-/// round trips, so it runs on a worker thread. `None` on a failure to retry.
-#[cfg(unix)]
-fn connect_remote(
-    spec: &RemoteSpec,
-    client: DaemonClient,
-    known: Option<String>,
-    size: TermSize,
-    waker: Option<Waker>,
-) -> Option<RemoteOpened> {
-    let host = spec.host.clone();
-    if let Some(id) = known {
-        match Session::attach_daemon(&client, &id, size, SCROLLBACK, wake_with(waker.clone())) {
-            Ok(session) => return Some(RemoteOpened { session, token: id, host, client, reattached: true }),
-            // A transient failure must not orphan a shell that may still run.
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return None,
-            Err(_) => {}
-        }
-    }
-    let id = Id::new().to_string();
-    let options = remote_spawn_options(spec, size);
-    match Session::spawn_in_remote_daemon(&client, &id, options, SCROLLBACK, wake_with(waker)) {
-        Ok(session) => Some(RemoteOpened { session, token: id, host, client, reattached: false }),
-        Err(error) => {
-            eprintln!("boo: cannot start a shell on {}: {error}", spec.host);
-            None
-        }
-    }
-}
-
-/// The login shell a remote terminal starts: the host's own `$SHELL`, which its
-/// `boo-ptyd` inherited from the SSH session.
-#[cfg(unix)]
-const REMOTE_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
-
-/// How a shell starts on another machine: nothing of this machine's
-/// environment goes along, only what marks it as a Boo terminal.
-#[cfg(unix)]
-fn remote_spawn_options(spec: &RemoteSpec, size: TermSize) -> SpawnOptions {
-    SpawnOptions {
-        program: Some("/bin/sh".to_string()),
-        args: vec!["-c".to_string(), REMOTE_SHELL.to_string()],
-        cwd: spec.cwd.clone().filter(|cwd| !cwd.is_empty()),
-        env: vec![("BOO_TERM".to_string(), "1".to_string())],
-        size,
-    }
-}
-
-/// A remote tab's foreground program from the host listing; the remote pid is
-/// left out because it names nothing on this machine.
-#[cfg(unix)]
-fn remote_foreground(
-    id: &str,
-    lookup: impl FnOnce(&str) -> Option<crate::remote_hosts::Foreground>,
-) -> Option<ForegroundProcess> {
-    let foreground = lookup(id)?;
-    Some(ForegroundProcess { name: foreground.name, cmd: foreground.cmd, pid: None })
-}
-
-/// The foreground process group of the terminal `pid` runs on.
-#[cfg(target_os = "linux")]
-fn foreground_group(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // Fields after the command's closing paren: state ppid pgrp session tty_nr tpgid.
-    let rest = &stat[stat.rfind(')')? + 1..];
-    rest.split_whitespace().nth(5)?.parse().ok().filter(|group: &i32| *group > 0)
-}
-
-#[cfg(target_os = "macos")]
-fn foreground_group(pid: i32) -> Option<i32> {
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: `info` is a writable proc_bsdinfo of `size` bytes.
-    let written = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
-    };
-    if written != size {
-        return None;
-    }
-    i32::try_from(info.e_tpgid).ok().filter(|group| *group > 0)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn foreground_group(_pid: i32) -> Option<i32> {
-    None
-}
-
-/// The visible screen as VT text: rows joined by CR LF, an SGR sequence
-/// wherever the colors or styles change, trailing blanks and blank rows
-/// dropped, and a reset at the end.
-pub fn styled_screen(cells: impl Iterator<Item = CellView>) -> String {
-    let mut rows: Vec<Vec<CellView>> = Vec::new();
-    for cell in cells {
-        if cell.row >= rows.len() {
-            rows.resize_with(cell.row + 1, Vec::new);
-        }
-        rows[cell.row].push(cell);
-    }
-    let blank = |cell: &CellView| cell.c == ' ' && sgr(cell) == sgr_default();
-    for row in &mut rows {
-        while row.last().is_some_and(blank) {
-            row.pop();
-        }
-    }
-    while rows.last().is_some_and(Vec::is_empty) {
-        rows.pop();
-    }
-    let mut out = String::new();
-    let mut current = sgr_default();
-    for (index, row) in rows.iter().enumerate() {
-        if index > 0 {
-            out.push_str("\r\n");
-        }
-        for cell in row {
-            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            let style = sgr(cell);
-            if style != current {
-                out.push_str(&format!("\x1b[{style}m"));
-                current = style;
-            }
-            out.push(cell.c);
-            out.extend(&cell.zerowidth);
-        }
-    }
-    out.push_str("\x1b[0m");
-    out
-}
-
-fn sgr_default() -> String {
-    "0".to_string()
-}
-
-/// The SGR parameters that draw `cell`, from a reset.
-fn sgr(cell: &CellView) -> String {
-    let mut parts = vec!["0".to_string()];
-    for (flag, code) in [
-        (Flags::BOLD, "1"),
-        (Flags::DIM, "2"),
-        (Flags::ITALIC, "3"),
-        (Flags::UNDERLINE, "4"),
-        (Flags::INVERSE, "7"),
-        (Flags::HIDDEN, "8"),
-        (Flags::STRIKEOUT, "9"),
-    ] {
-        if cell.flags.contains(flag) {
-            parts.push(code.to_string());
-        }
-    }
-    parts.extend(sgr_color(cell.fg, 30));
-    parts.extend(sgr_color(cell.bg, 40));
-    parts.join(";")
-}
-
-/// `base` 30 sets the foreground, 40 the background; default colors set nothing.
-fn sgr_color(color: Color, base: u16) -> Option<String> {
-    match color {
-        Color::Named(named) => {
-            let index = named as usize;
-            match index {
-                0..=7 => Some((base + index as u16).to_string()),
-                8..=15 => Some((base + 60 + index as u16 - 8).to_string()),
-                _ => dim_base(named).map(|index| (base + index).to_string()),
-            }
-        }
-        Color::Indexed(index) => Some(format!("{};5;{index}", base + 8)),
-        Color::Spec(rgb) => Some(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
-    }
-}
-
-/// The normal color a dim named color darkens.
-fn dim_base(named: NamedColor) -> Option<u16> {
-    let index = match named {
-        NamedColor::DimBlack => 0,
-        NamedColor::DimRed => 1,
-        NamedColor::DimGreen => 2,
-        NamedColor::DimYellow => 3,
-        NamedColor::DimBlue => 4,
-        NamedColor::DimMagenta => 5,
-        NamedColor::DimCyan => 6,
-        NamedColor::DimWhite => 7,
-        _ => return None,
-    };
-    Some(index)
-}
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    fn wait_for(frontend: &PtyFrontend, tab: Id, pred: impl Fn(&str) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if frontend.read_screen(tab, None).is_some_and(|screen| pred(&screen)) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
-    }
-
-    fn entry(id: &str, alive: bool, clients: u16) -> boo_ptyd::proto::Entry {
-        boo_ptyd::proto::Entry {
-            id: id.into(),
-            pid: 1,
-            cwd: None,
-            alive,
-            cols: 80,
-            rows: 24,
-            exit_code: None,
-            clients,
-            fg_pid: 0,
-            fg_name: String::new(),
-            fg_cmd: String::new(),
-        }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_remote_foreground_has_a_name_and_no_local_pid() {
-        use crate::remote_hosts::Foreground;
-        let found = remote_foreground("t1", |id| {
-            assert_eq!(id, "t1");
-            Some(Foreground { shell_pid: 10, pid: 77, name: "claude".into(), cmd: "claude --resume".into() })
-        })
-        .unwrap();
-        assert_eq!(found.pid, None);
-        assert_eq!(found.name, "claude");
-        assert_eq!(found.agent_kind(), Some(boo_core::agents::kind::AgentKind::ClaudeCode));
-        assert_eq!(remote_foreground("gone", |_| None), None);
-    }
-
-    #[test]
-    fn only_alive_unreferenced_unattached_terminals_are_orphans() {
-        let entries = [
-            entry("orphan", true, 0),
-            entry("used", true, 0),
-            entry("attached", true, 1),
-            entry("dead", false, 0),
-            entry("old-daemon", true, boo_ptyd::proto::CLIENTS_UNKNOWN),
-        ];
-        let referenced: HashSet<String> = ["used".to_string()].into();
-        assert_eq!(orphans(&entries, &referenced), vec!["orphan".to_string()]);
-    }
-
-    #[test]
-    fn the_lost_notice_is_dim_and_names_the_host() {
-        let notice = lost_notice("devbox");
-        assert!(notice.contains("devbox"));
-        assert!(notice.contains("\x1b[2m") && notice.ends_with("\x1b[0m\r\n"));
-    }
-
-    #[test]
-    fn command_output_shows_on_screen() {
-        let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
-        let tab = Id::new();
-        assert!(frontend.open_terminal_in(tab, Id::new(), "/tmp", Some("printf 'h%s\\n' i")));
-        assert!(frontend.has_terminal(tab));
-        let shown = wait_for(&frontend, tab, |screen| {
-            // A prompt drawn late can share the line (root gets "# hi" on Linux).
-            screen.lines().any(|line| line.trim_end().ends_with("hi"))
-        });
-        assert!(shown, "screen: {:?}", frontend.read_screen(tab, None));
-        assert!(frontend.shell_pid(tab).is_some());
-        frontend.close_terminal(tab);
-        assert!(!frontend.has_terminal(tab));
-    }
-
-    #[test]
-    fn terminals_get_boo_variables() {
-        let mut frontend = PtyFrontend::new(Some("/tmp/boo-test.sock".into())).with_shell("/bin/sh");
-        let tab = Id::new();
-        let pane = Id::new();
-        frontend.open_terminal_in(tab, pane, "/tmp", None);
-        frontend.send_text(tab, "echo \"[$BOO_TERM|$BOO_TAB_ID|$BOO_PANE_ID|$BOO_SOCK]\"", true);
-        let expected = format!("[1|{tab}|{pane}|/tmp/boo-test.sock]");
-        // The line is longer than the 80 columns, so it wraps.
-        let shown = wait_for(&frontend, tab, |screen| screen.replace('\n', "").contains(&expected));
-        assert!(shown, "screen: {:?}", frontend.read_screen(tab, None));
-        let token = frontend.terminals[&tab].token.clone();
-        assert_eq!(frontend.tab_for_token(&token), Some(tab));
-        assert_eq!(frontend.spawn_pane(tab), Some(pane));
-    }
-
-    #[test]
-    fn shell_integration_reports_commands_not_titles() {
-        let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
-        let tab = Id::new();
-        let script = r"printf '\033]2;BOO_CMD:cmd_start;make\007\033]2;BOO_CMD:cmd_end;1\007'; exit 0";
-        frontend.open_terminal_in(tab, Id::new(), "/tmp", Some(script));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut events = Vec::new();
-        while Instant::now() < deadline && !events.contains(&TerminalEvent::Exited { tab }) {
-            events.extend(frontend.poll());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let started = TerminalEvent::CommandStarted { tab, command: "make".into() };
-        let ended = TerminalEvent::CommandEnded { tab, exit_code: Some(1) };
-        assert!(events.contains(&started) && events.contains(&ended), "{events:?}");
-        assert!(!events.iter().any(|event| matches!(event, TerminalEvent::Title { .. })));
-    }
-
-    #[test]
-    fn an_exited_shell_is_reported_once() {
-        let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
-        let tab = Id::new();
-        frontend.open_terminal_in(tab, Id::new(), "/tmp", Some("exit 0"));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut events = Vec::new();
-        while Instant::now() < deadline && !events.contains(&TerminalEvent::Exited { tab }) {
-            events.extend(frontend.poll());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(events.contains(&TerminalEvent::Exited { tab }));
-        assert!(!frontend.has_terminal(tab));
-        assert!(frontend.poll().is_empty());
-    }
-
-    #[test]
-    fn a_closed_terminal_lives_on_until_revived_or_reaped() {
-        let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
-        frontend.set_close_retention(Duration::from_secs(60));
-        let (kept, expired) = (Id::new(), Id::new());
-        assert!(frontend.open_terminal_in(kept, Id::new(), "/tmp", Some("printf kept")));
-        assert!(frontend.open_terminal_in(expired, Id::new(), "/tmp", None));
-        let pid = frontend.shell_pid(kept).unwrap();
-        frontend.keep_for_undo(&[kept, expired]);
-        frontend.close_terminal(kept);
-        // Retired: hidden from every lookup, so a sync does not close it again.
-        assert!(!frontend.has_terminal(kept));
-        assert!(!frontend.terminals().contains(&kept));
-        assert!(frontend.session(kept).is_none());
-        assert!(frontend.poll().is_empty());
-        assert!(frontend.revive_terminal(kept));
-        assert_eq!(frontend.shell_pid(kept), Some(pid), "the same process");
-        assert!(wait_for(&frontend, kept, |screen| screen.contains("kept")));
-        assert!(!frontend.revive_terminal(Id::new()));
-
-        // A zero window drops the terminal at once; an elapsed one reaps it.
-        frontend.set_close_retention(Duration::from_millis(1));
-        frontend.close_terminal(expired);
-        std::thread::sleep(Duration::from_millis(20));
-        frontend.poll();
-        assert!(!frontend.revive_terminal(expired));
-        frontend.set_close_retention(Duration::ZERO);
-        frontend.keep_for_undo(&[kept]);
-        frontend.close_terminal(kept);
-        assert!(!frontend.revive_terminal(kept));
-    }
-
-    #[test]
-    fn discarding_retired_terminals_forgets_them() {
-        let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
-        frontend.set_close_retention(Duration::from_secs(60));
-        let tab = Id::new();
-        assert!(frontend.open_terminal_in(tab, Id::new(), "/tmp", None));
-        frontend.keep_for_undo(&[tab]);
-        frontend.close_terminal(tab);
-        frontend.discard_retired();
-        assert!(!frontend.revive_terminal(tab));
-    }
-
-    fn cell(row: usize, col: usize, c: char, fg: Color, flags: Flags) -> CellView {
-        CellView {
-            row,
-            col,
-            c,
-            fg,
-            bg: Color::Named(NamedColor::Background),
-            flags,
-            zerowidth: Vec::new(),
-            selected: false,
-        }
-    }
-
-    #[test]
-    fn styled_screen_writes_sgr_on_style_changes() {
-        let plain = Color::Named(NamedColor::Foreground);
-        let cells = vec![
-            cell(0, 0, 'a', plain, Flags::empty()),
-            cell(0, 1, 'b', Color::Named(NamedColor::Red), Flags::BOLD),
-            cell(0, 2, ' ', plain, Flags::empty()),
-            cell(1, 0, 'c', Color::Spec(boo_term::Rgb { r: 1, g: 2, b: 3 }), Flags::empty()),
-            cell(1, 1, 'd', Color::Indexed(200), Flags::empty()),
-            cell(2, 0, ' ', plain, Flags::empty()),
-        ];
-        assert_eq!(styled_screen(cells.into_iter()), "a\x1b[0;1;31mb\r\n\x1b[0;38;2;1;2;3mc\x1b[0;38;5;200md\x1b[0m");
-    }
-
-    #[test]
-    fn daemon_socket_follows_the_control_socket() {
-        if std::env::var_os("BOO_PTYD_SOCK").is_some() {
-            return;
-        }
-        let derive = |path: &str| daemon_socket_for(std::path::Path::new(path));
-        assert_eq!(derive("/h/.boo/run/boo.sock"), PathBuf::from("/h/.boo/run/ptyd.sock"));
-        assert_eq!(derive("/h/.boo/run/boo-dev.sock"), PathBuf::from("/h/.boo/run/ptyd-dev.sock"));
-        assert_eq!(derive("/tmp/x.sock"), PathBuf::from("/tmp/ptyd-x.sock"));
-    }
-
-    /// Terminals in the daemon outlive the frontend: a new one reattaches by the saved id and a
-    /// closed tab ends its terminal.
-    #[cfg(unix)]
-    #[test]
-    fn persistent_terminals_survive_the_frontend_and_end_on_close() {
-        use boo_ptyd::server::{Config, Server};
-        let dir = std::env::temp_dir().join(format!("ba-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let socket = dir.join("s");
-        let server = Server::bind(Config::new(&socket)).unwrap();
-        let handle = std::thread::spawn(move || server.run().unwrap());
-        let client = DaemonClient::connect(&socket).unwrap();
-
-        let tab = Id::new();
-        let mut first = PtyFrontend::new(None).with_shell("/bin/sh");
-        first.daemon = Some(client.clone());
-        assert!(first.open_terminal(tab, "/tmp", None));
-        assert!(first.send_text(tab, "echo persisted-mark", true));
-        assert!(wait_for(&first, tab, |screen| screen.contains("persisted-mark")));
-        let id = terminal_ids().get(&tab).cloned().expect("tab registered");
-        let token = first.terminals.get(&tab).unwrap().token.clone();
-        assert_eq!(token, id, "the id doubles as the token");
-        drop(first);
-        assert!(client.list().unwrap().iter().any(|entry| entry.id == id && entry.alive));
-
-        let mut second = PtyFrontend::new(None).with_shell("/bin/sh");
-        second.daemon = Some(client.clone());
-        assert!(second.open_terminal(tab, "/tmp", None));
-        assert!(wait_for(&second, tab, |screen| screen.contains("persisted-mark")));
-        assert_eq!(second.tab_for_token(&id), Some(tab));
-
-        second.close_terminal(tab);
-        assert!(!terminal_ids().contains_key(&tab));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !client.list().unwrap().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(client.list().unwrap().is_empty());
-        client.shutdown().unwrap();
-        handle.join().unwrap();
     }
 }

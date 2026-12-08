@@ -23,7 +23,7 @@ pub fn file(home: &Path) -> PathBuf {
 pub const CURSORS: &[(&str, &str)] =
     &[("block", "Block"), ("beam", "Bar"), ("underline", "Underline"), ("outline", "Hollow Block")];
 
-/// One line for the list, as Swift's `ProfilesSettingsView.summary`.
+/// One line for the list.
 pub fn summary(p: &Profile) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(v) = &p.based_on {

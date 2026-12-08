@@ -4,6 +4,10 @@
 //! A plugin whose main island (its id, like `git`) is in the stack is
 //! "pinned": it stays open and its icon leaves the switcher. A workspace may
 //! carry its own layout; one without uses the global one in the settings.
+//!
+//! The aside is a second column on the window edge across from the sidebar:
+//! islands only, dropped there one by one. A panel shows in one place, the
+//! stack or the aside.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,6 +52,13 @@ pub struct SidebarLayout {
     /// Island heights; the main panel takes what is left.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub heights: BTreeMap<String, f64>,
+    /// The islands of the column across the window, top to bottom; none
+    /// hides it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<String>,
+    /// The aside's width once resized, in points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside_width: Option<f64>,
 }
 
 fn default_stack() -> Vec<String> {
@@ -56,7 +67,13 @@ fn default_stack() -> Vec<String> {
 
 impl Default for SidebarLayout {
     fn default() -> Self {
-        Self { switcher: SwitcherPlace::Stack, stack: default_stack(), heights: BTreeMap::new() }
+        Self {
+            switcher: SwitcherPlace::Stack,
+            stack: default_stack(),
+            heights: BTreeMap::new(),
+            aside: Vec::new(),
+            aside_width: None,
+        }
     }
 }
 
@@ -92,9 +109,11 @@ impl SidebarLayout {
     }
 
     /// Every entry once (the first), with [`MAIN`] and [`SWITCHER`] present.
+    /// The aside holds islands only, none of the stack's.
     pub fn normalized(mut self) -> Self {
         let mut seen = std::collections::HashSet::new();
         self.stack.retain(|id| !id.is_empty() && seen.insert(id.clone()));
+        self.aside.retain(|id| !id.is_empty() && !is_fixed(id) && id != WORKSPACES && seen.insert(id.clone()));
         if !self.stack.iter().any(|id| id == MAIN) {
             self.stack.insert(0, MAIN.to_string());
         }
@@ -110,14 +129,16 @@ impl SidebarLayout {
         self.stack.iter().position(|entry| entry == id)
     }
 
+    /// Whether `id` shows in the stack or the aside.
     pub fn contains(&self, id: &str) -> bool {
-        self.index(id).is_some()
+        self.index(id).is_some() || self.aside.iter().any(|entry| entry == id)
     }
 
-    /// The plugin islands in the stack, without the fixed entries or the
-    /// workspace list.
+    /// The plugin islands in the stack and the aside, without the fixed
+    /// entries or the workspace list.
     pub fn islands(&self) -> impl Iterator<Item = &str> {
-        self.stack.iter().map(String::as_str).filter(|id| !is_fixed(id) && *id != WORKSPACES)
+        let stack = self.stack.iter().map(String::as_str).filter(|id| !is_fixed(id) && *id != WORKSPACES);
+        stack.chain(self.aside.iter().map(String::as_str))
     }
 
     /// Puts the workspace list in the stack, at the top unless it has a
@@ -156,9 +177,10 @@ impl SidebarLayout {
 
     /// Puts `id` at `slot` (a stack index counted before it moves), or at
     /// [`Self::default_slot`]. An entry shows once: one already there
-    /// moves. Returns whether anything changed.
+    /// moves, out of the aside too. Returns whether anything changed.
     pub fn insert(&mut self, id: &str, slot: Option<usize>) -> bool {
-        let before = self.stack.clone();
+        let before = (self.stack.clone(), self.aside.len());
+        self.aside.retain(|entry| entry != id);
         let mut slot = slot.unwrap_or_else(|| self.default_slot());
         if let Some(at) = self.index(id) {
             self.stack.remove(at);
@@ -167,7 +189,26 @@ impl SidebarLayout {
             }
         }
         self.stack.insert(slot.min(self.stack.len()), id.to_string());
-        self.stack != before
+        (self.stack.clone(), self.aside.len()) != before
+    }
+
+    /// Puts island `id` in the aside at `slot` (an index counted before it
+    /// moves), or last, out of the stack. Returns whether anything changed.
+    pub fn insert_aside(&mut self, id: &str, slot: Option<usize>) -> bool {
+        if is_fixed(id) || id == WORKSPACES {
+            return false;
+        }
+        let before = (self.stack.len(), self.aside.clone());
+        self.stack.retain(|entry| entry != id);
+        let mut slot = slot.unwrap_or(self.aside.len());
+        if let Some(at) = self.aside.iter().position(|entry| entry == id) {
+            self.aside.remove(at);
+            if at < slot {
+                slot -= 1;
+            }
+        }
+        self.aside.insert(slot.min(self.aside.len()), id.to_string());
+        (self.stack.len(), self.aside.clone()) != before
     }
 
     /// Takes island `id` out of the column. The fixed entries and the
@@ -176,8 +217,15 @@ impl SidebarLayout {
         if is_fixed(id) || id == WORKSPACES {
             return false;
         }
-        let Some(at) = self.index(id) else { return false };
-        self.stack.remove(at);
+        let aside = self.aside.len();
+        self.aside.retain(|entry| entry != id);
+        match self.index(id) {
+            Some(at) => {
+                self.stack.remove(at);
+            }
+            None if self.aside.len() == aside => return false,
+            None => {}
+        }
         self.heights.remove(id);
         true
     }
@@ -185,8 +233,9 @@ impl SidebarLayout {
     /// Removes the islands `keep` rejects (a plugin that went away).
     pub fn retain_islands(&mut self, keep: impl Fn(&str) -> bool) {
         self.stack.retain(|id| is_fixed(id) || id == WORKSPACES || keep(id));
-        let stack = &self.stack;
-        self.heights.retain(|id, _| stack.contains(id));
+        self.aside.retain(|id| keep(id));
+        let (stack, aside) = (&self.stack, &self.aside);
+        self.heights.retain(|id, _| stack.contains(id) || aside.contains(id));
     }
 
     pub fn height(&self, id: &str) -> f64 {

@@ -1,6 +1,5 @@
-//! Running commands in a remote session (Swift's `RemoteExplorer`
-//! command execution): ssh over an existing ControlMaster socket, or the
-//! container tool's exec. The argv builders are pure; [`run`] and the
+//! Running commands in a remote session: ssh over an existing ControlMaster
+//! socket, or the container tool's exec. The argv builders are pure; [`run`] and the
 //! socket and binary lookups touch the system. Everything here blocks:
 //! call it from a background task.
 
@@ -143,8 +142,6 @@ pub fn stream_invocation(
     }
 }
 
-// MARK: - Control sockets
-
 /// Whether `term` stands in a socket file name as a whole word: no letter,
 /// digit or `.` on either side, case-insensitive. A plain substring test let
 /// `db1` match `cm-deploy@db10:22`, and commands ran on the other host.
@@ -172,7 +169,7 @@ pub fn socket_terms(host: &str) -> Vec<String> {
 }
 
 /// The file name of the ControlMaster socket Boo's own SSH manager makes
-/// for `alias` (Swift's `SSHControlManager.socketFileName`).
+/// for `alias`.
 pub fn managed_socket_name(alias: &str) -> String {
     let prefix: String = alias.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).take(32).collect();
     let hash: String = sha256(alias.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
@@ -233,8 +230,6 @@ pub fn session_socket(session: &RemoteSessionType) -> Option<String> {
     ssh_target(session).and_then(find_socket)
 }
 
-// MARK: - Running
-
 /// Runs `command` in the session; `None` when the session is unreachable
 /// (spawn failure, timeout or a non-zero exit).
 pub fn run(session: &RemoteSessionType, command: &str, timeout: Duration) -> Option<String> {
@@ -249,8 +244,6 @@ pub fn run(session: &RemoteSessionType, command: &str, timeout: Duration) -> Opt
 pub fn run_script(session: &RemoteSessionType, script: &str) -> Option<String> {
     run(session, &format!("sh -c {}", shell_escape(script)), COMMAND_TIMEOUT)
 }
-
-// MARK: - SHA-256
 
 /// SHA-256 of `data`; only for the managed socket name, so no crate.
 pub fn sha256(data: &[u8]) -> [u8; 32] {

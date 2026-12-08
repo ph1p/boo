@@ -1,5 +1,5 @@
 //! Fades the ends of a scrolled strip to nothing, as an `NSScrollView` with a
-//! gradient mask does in Swift: whatever the strip painted turns into
+//! gradient mask does: whatever the strip painted turns into
 //! triangles whose colors drop to transparent across the faded band.
 //!
 //! egui has no masks, so [`EdgeFade::apply`] post-processes the shapes the

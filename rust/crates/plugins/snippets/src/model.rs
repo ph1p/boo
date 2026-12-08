@@ -1,5 +1,5 @@
-//! The snippet list and its file, `~/.boo/snippets.json` (Swift's
-//! `SnippetService`): a pretty-printed JSON array with sorted keys.
+//! The snippet list and its file, `~/.boo/snippets.json`: a
+//! pretty-printed JSON array with sorted keys.
 
 use std::fs;
 use std::io;

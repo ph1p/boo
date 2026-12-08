@@ -1,6 +1,12 @@
 use super::*;
+use crate::content::ContentType;
+use crate::pane::WorkspaceColor;
+use crate::status_layout;
+use crate::workspace::{EffectiveSettings, Rgb, WorkspaceSettings};
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{fs, io};
 
 fn memory() -> AppSettings<MemoryStore> {
     AppSettings::new(MemoryStore::new(), None, "/Users/me")
@@ -42,8 +48,6 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-// MARK: Enums
-
 #[test]
 fn int_enums_round_trip_raw_values() {
     assert_eq!(SidebarPosition::try_from(1), Ok(SidebarPosition::Right));
@@ -77,8 +81,6 @@ fn cursor_style_profile_values() {
     assert_eq!(CursorStyle::from_profile_value("BEAM"), Some(CursorStyle::Beam));
     assert_eq!(CursorStyle::from_profile_value("bar"), None);
 }
-
-// MARK: Coercion and defaults
 
 #[test]
 fn coercion_follows_user_defaults() {
@@ -157,8 +159,6 @@ fn one_font_everywhere_overrides_names() {
     assert_eq!(s.effective_sidebar_font_name(), "Menlo");
     assert_eq!(s.effective_app_font_name(), "Menlo");
 }
-
-// MARK: Layout (SettingsLayoutTests)
 
 #[test]
 fn layout_positions_default_and_round_trip() {
@@ -265,8 +265,6 @@ fn vertical_tabs_take_the_workspace_side_over_the_global_one() {
     assert_eq!(s.effective_vertical_tab_side(Some(&unknown)), VerticalTabSide::Right);
 }
 
-// MARK: Status bar
-
 #[test]
 fn status_bar_segments_route_to_their_toggle() {
     let mut s = memory();
@@ -344,8 +342,6 @@ fn status_bar_layout_is_not_written_for_default_settings() {
     assert_eq!(s.status_bar_layout(), status_layout::Layout::default());
     assert_eq!(s.effective_object(keys::STATUS_BAR_LAYOUT), Some(status_layout::Layout::default().to_value()));
 }
-
-// MARK: Plugins
 
 #[test]
 fn plugin_enablement() {
@@ -481,8 +477,6 @@ fn ssh_approval_is_tristate() {
     assert!(file_json(&dir).get("sshControlMasterApproved").is_none());
 }
 
-// MARK: Themes
-
 #[test]
 fn unique_theme_names() {
     let mut s = memory();
@@ -565,8 +559,6 @@ fn the_default_auto_theme_survives_the_settings_file() {
     assert!(reopened.auto_theme());
 }
 
-// MARK: Workspace groups (WorkspaceGroupTests)
-
 #[test]
 fn workspace_group_create_assign_delete() {
     let mut s = memory();
@@ -610,8 +602,6 @@ fn unreadable_group_list_reads_empty() {
     s.put(keys::WORKSPACE_GROUPS, json!([{"id": "x"}, 3]));
     assert!(s.workspace_groups().is_empty());
 }
-
-// MARK: Persistence (SettingsPersistenceTests)
 
 #[test]
 fn setters_write_the_settings_file() {

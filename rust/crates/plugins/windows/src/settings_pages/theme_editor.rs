@@ -300,7 +300,7 @@ impl Editor {
         match result {
             Ok((list, name)) => {
                 host.set_app_setting("customThemesV2", Value::Array(list));
-                host.toast(&format!("Imported \u{201c}{name}\u{201d}."));
+                host.toast_kind(&format!("Imported \u{201c}{name}\u{201d}."), boo_plugin::ToastKind::Success);
             }
             Err(error) => self.error = Some(error),
         }

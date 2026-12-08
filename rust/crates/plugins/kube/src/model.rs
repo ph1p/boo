@@ -664,7 +664,7 @@ pub fn manual_job_name(cron_job: &str, unix: u64) -> String {
 }
 
 /// Whether an enabled rule in `rules_json` (`~/.boo/rules.json`) switches to a
-/// profile for `context` (a red prod theme, say): Swift's `isGuardedContext`.
+/// profile for `context` (a red prod theme, say).
 pub fn is_guarded(rules_json: &str, context: &str) -> bool {
     let Ok((rules, _)) = RuleSet::parse(rules_json) else { return false };
     rules.rules.iter().any(|rule| {

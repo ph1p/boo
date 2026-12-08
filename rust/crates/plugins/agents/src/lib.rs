@@ -137,7 +137,7 @@ impl Plugin for AgentsPlugin {
             INBOX => cx.host.open_window(ORCHESTRATOR_WINDOW),
             SHOW_TIMELINE => match cx.terminal.tab {
                 Some(tab) => show_timeline(&self.shared, cx, &tab.to_string()),
-                None => cx.host.toast("No tab to show"),
+                None => cx.host.toast_kind("No tab to show", boo_plugin::ToastKind::Warning),
             },
             JUMP_NEXT => {
                 if let Err(error) = self.shared.borrow_mut().jump(cx.host, None) {
@@ -146,7 +146,7 @@ impl Plugin for AgentsPlugin {
             }
             REVIEW_CHANGES => match cx.terminal.workspace_id {
                 Some(workspace) => show_review(&self.shared, cx, &workspace.to_string()),
-                None => cx.host.toast("No workspace to review"),
+                None => cx.host.toast_kind("No workspace to review", boo_plugin::ToastKind::Warning),
             },
             SEND_TO_AGENT => send_to_agent(cx),
             _ => return false,
@@ -162,19 +162,19 @@ fn running_here<'a>(agents: &'a Agents, cx: &PluginContext) -> Option<&'a model:
 }
 
 /// Send to Agent: the selection, or the last command's output, typed into
-/// the prompt of the nearest coding agent (Swift's `sendToAgent`).
+/// the prompt of the nearest coding agent.
 fn send_to_agent(cx: &mut PluginContext) {
     let Some(tab) = cx.terminal.tab else { return };
     let Some(capture) = cx.host.capture(tab) else {
-        cx.host.toast("Nothing to send: select text or run a command first");
+        cx.host.toast_kind("Nothing to send: select text or run a command first", boo_plugin::ToastKind::Warning);
         return;
     };
     let reply = cx.host.control(HANDOFF, capture.handoff_args(Some(tab), &cx.terminal.cwd));
     match model::reply_error(&reply) {
-        Some(error) => cx.host.toast(&error),
+        Some(error) => cx.host.toast_kind(&error, boo_plugin::ToastKind::Error),
         None => {
             let to = reply.get("to").and_then(boo_plugin::serde_json::Value::as_str).unwrap_or("the agent");
-            cx.host.toast(&format!("Sent to {to}"));
+            cx.host.toast_kind(&format!("Sent to {to}"), boo_plugin::ToastKind::Success);
         }
     }
 }

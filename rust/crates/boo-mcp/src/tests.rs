@@ -357,8 +357,6 @@ fn pretty_matches_foundation() {
     );
 }
 
-// MARK: - Dispatcher
-
 /// Collects written lines as parsed JSON.
 #[derive(Clone, Default)]
 struct Output(Arc<Mutex<Vec<Message>>>);

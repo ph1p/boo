@@ -147,8 +147,6 @@ fn unknown_profiles_are_reported() {
     );
 }
 
-// MARK: Matching
-
 #[test]
 fn context_matching_is_and() {
     let cond = RuleCondition { host: Some("*.prod".into()), cwd: Some("~/work/**".into()), ..Default::default() };
@@ -252,8 +250,6 @@ fn unknown_condition_warns_and_bad_time_skips() {
     assert!(problems[2].contains("no conditions"));
 }
 
-// MARK: Glob
-
 #[test]
 fn glob_plain() {
     assert!(glob_matches("*.prod.example.com", "db.prod.example.com", false));
@@ -282,8 +278,6 @@ fn glob_regex_source() {
     assert_eq!(glob_to_regex("~x*?", false, "/h"), "^~x.*.$");
     assert_eq!(glob_to_regex("a.b", false, ""), "^a\\.b$");
 }
-
-// MARK: Document
 
 const SOURCE: &str = r#"{
   "version": 2,

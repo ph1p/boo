@@ -2,12 +2,14 @@
 //! `alacritty_terminal` emulator ([`Terminal`]) and a [`Session`] tying both.
 
 mod backend;
+mod program_status;
 mod pty;
 mod session;
 mod terminal;
 
 #[cfg(unix)]
 pub use backend::{connect_or_start, DaemonClient};
+pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
 pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{

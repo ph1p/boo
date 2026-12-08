@@ -407,7 +407,7 @@ impl Remote {
 }
 
 /// Updates `files` at once for a git command the panel runs, so the list
-/// reacts before git returns (Swift's `applyOptimisticGitAction`).
+/// reacts before git returns.
 pub fn apply_optimistic(files: &mut Vec<FileChange>, args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {

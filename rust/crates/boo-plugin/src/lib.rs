@@ -51,7 +51,7 @@ pub use context::{PluginContext, TerminalContext};
 pub use dialog::FilePick;
 pub use egui;
 pub use event::PluginEvent;
-pub use host::{Capture, Confirm, ConfirmInput};
+pub use host::{Capture, Confirm, ConfirmInput, ToastKind};
 pub use host::{Host, RecordingHost};
 pub use plugin::{Command, IslandSpec, Manifest, MenuItem, Plugin, StatusItem, StatusSide, Tone};
 pub use poll::{Poller, Task};

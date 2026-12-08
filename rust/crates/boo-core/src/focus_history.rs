@@ -1,5 +1,4 @@
-//! Focus Back / Forward: the places focus went, like a browser's history
-//! (Swift's `FocusHistory`).
+//! Focus Back / Forward: the places focus went, like a browser's history.
 
 /// How many places the history keeps (Swift: 50).
 pub const LIMIT: usize = 50;

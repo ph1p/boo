@@ -131,7 +131,7 @@ fn data<const N: usize>(pairs: [(&str, Value); N]) -> Message {
     pairs.into_iter().map(|(key, value)| (key.to_string(), value)).collect()
 }
 
-/// Swift's `serializeRemoteSession`.
+/// A remote session as its event JSON object.
 pub fn serialize_remote_session(session: &RemoteSessionType) -> Message {
     match session {
         RemoteSessionType::Ssh { host, alias } => {

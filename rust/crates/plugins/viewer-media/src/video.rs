@@ -58,7 +58,7 @@ impl VideoTab {
             }
             if kit::tool_button(ui, Icon::Copy, "Copy path").clicked() {
                 cx.host.copy(&path);
-                cx.host.toast("Copied");
+                cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
             }
         });
         ui.separator();

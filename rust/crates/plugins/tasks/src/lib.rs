@@ -1,7 +1,7 @@
 //! Tasks: the package.json scripts, make targets, just recipes and cargo /
-//! SwiftPM commands of the focused terminal's project (Swift's
-//! `TasksPlugin`). The scan runs off the UI thread; a click runs the task in
-//! a new tab and the panel shows how its last run ended.
+//! SwiftPM commands of the focused terminal's project. The scan runs off
+//! the UI thread; a click runs the task in a new tab and the panel shows
+//! how its last run ended.
 
 pub mod runs;
 pub mod scan;

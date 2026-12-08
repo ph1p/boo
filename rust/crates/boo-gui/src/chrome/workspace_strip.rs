@@ -1,5 +1,5 @@
 //! Where every pill, group tray and group header of the workspace bar goes:
-//! one pure pass (Swift's `WorkspaceStripLayout`) that drawing, hit-testing
+//! one pure pass that drawing, hit-testing
 //! and drop targets all read. Positions run from 0 along the bar; the caller
 //! measures the text and shifts the result into place.
 
@@ -11,7 +11,7 @@ use eframe::egui;
 use super::workspace_drop::{self as rules, Hover, Member, Segment};
 pub use super::workspace_drop::{valid_drop_index, Drop};
 
-/// Swift's toolbar metrics for the strip.
+/// The toolbar metrics for the strip.
 pub mod metrics {
     use boo_plugin::style::{IconSize, Radius, Size, Space};
 
@@ -216,7 +216,7 @@ impl StripLayout {
         })
     }
 
-    /// The tray whose header is under `x`, with Swift's 2pt slop.
+    /// The tray whose header is under `x`, with a 2pt slop.
     pub fn chip_at(&self, x: f32) -> Option<usize> {
         self.trays.iter().position(|tray| x >= tray.chip_x - 2.0 && x <= tray.chip_x + tray.chip_width + 2.0)
     }
@@ -247,7 +247,7 @@ impl StripLayout {
         })
     }
 
-    /// What dropping pill `source` at `x` does (Swift's order: a header, then
+    /// What dropping pill `source` at `x` does (in order: a header, then
     /// another pill's middle, then a reorder). `items` as given to `new`;
     /// None for a drop that changes nothing.
     pub fn drop_at(&self, x: f32, source: usize, items: &[Item]) -> Option<Drop> {

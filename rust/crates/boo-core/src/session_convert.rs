@@ -1,5 +1,4 @@
-//! Port of the snapshot conversion in `SessionStore.swift`: live workspaces
-//! to a `SessionWindow` and back.
+//! The snapshot conversion: live workspaces to a `SessionWindow` and back.
 //!
 //! Swift's side effects on restore (`ScrollbackStore.schedule`,
 //! `CrashRecovery.scheduleResume`) come back as data in `Restored`; the file
@@ -7,6 +6,7 @@
 
 use crate::content::{ContentState, ContentType, TerminalContentState};
 use crate::pane::{Pane, TabGroup, WorkspaceColor};
+use crate::program_resume::ProgramResume;
 use crate::session::{
     SessionAxis, SessionFloatRect, SessionFloatingPane, SessionMinimisedPane, SessionPane, SessionSlot,
     SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace,
@@ -64,6 +64,8 @@ pub struct TabExtras {
     pub terminals: HashMap<Id, String>,
     /// The SSH host whose daemon runs the tab, for a tab on another machine.
     pub remotes: HashMap<Id, String>,
+    /// The OSC 7577 token and resume command of the tab's shell.
+    pub resumes: HashMap<Id, ProgramResume>,
 }
 
 fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
@@ -89,6 +91,7 @@ fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
                 profile_override: if terminal { state.profile_override.clone() } else { None },
                 terminal_id: if terminal { extras.terminals.get(&tab.id).cloned() } else { None },
                 remote_host: if terminal { extras.remotes.get(&tab.id).cloned() } else { None },
+                program_resume: if terminal { extras.resumes.get(&tab.id).cloned() } else { None },
                 sidebar_visible: state.sidebar_visible,
                 sidebar_width: state.sidebar_width,
                 extra: Map::new(),
@@ -194,8 +197,8 @@ pub fn build_snapshot(
 pub struct RestoreOptions<'a> {
     /// Whether a file or folder exists.
     pub exists: &'a dyn Fn(&str) -> bool,
-    /// Swift's `Workspace.defaultSidebarState()`: used where a workspace
-    /// saved no sidebar state.
+    /// The default sidebar state, used where a workspace saved no sidebar
+    /// state.
     pub default_sidebar: SidebarWorkspaceState,
 }
 
@@ -211,6 +214,8 @@ pub struct Restored {
     pub terminals: Vec<(String, Id)>,
     /// (SSH host, terminal id on its daemon, new tab id): tabs to reattach through a tunnel.
     pub remotes: Vec<(String, String, Id)>,
+    /// (resume token and command, new tab id): commands to run again in a terminal.
+    pub resumes: Vec<(ProgramResume, Id)>,
 }
 
 /// The first window's workspaces.
@@ -372,6 +377,9 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
             }
             (Some(id), _, true) => restored.terminals.push((id.clone(), tab_id)),
             _ => {}
+        }
+        if let (Some(resume), true) = (&tab.program_resume, terminal) {
+            restored.resumes.push((resume.clone(), tab_id));
         }
         if let (Some(agent), true) = (&tab.agent, terminal) {
             restored.agents.push((agent.clone(), tab_id));

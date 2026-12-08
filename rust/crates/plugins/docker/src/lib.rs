@@ -2,7 +2,7 @@
 //! panel with containers (grouped by compose project), images, networks and
 //! volumes. Start, stop, restart, pause and remove go through the Engine API
 //! on the daemon socket; logs, exec and inspect open a new tab; compose
-//! up/down/restart/stop run the docker CLI. Port of `Boo/Plugins/Docker`.
+//! up/down/restart/stop run the docker CLI.
 //!
 //! Layers: [`model`] parses API JSON and groups compose projects (pure,
 //! unit-tested), [`fetch`] talks to the daemon off the UI thread, [`view`]

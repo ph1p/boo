@@ -163,8 +163,6 @@ impl Document {
         }
     }
 
-    // ----- reading -----
-
     pub fn rope(&self) -> &Rope {
         &self.rope
     }
@@ -251,8 +249,6 @@ impl Document {
         (self.line_of(head) + 1, self.column_of(head) + 1)
     }
 
-    // ----- selections -----
-
     /// Replaces the selections; `primary` indexes `sels`.
     pub fn set_sels(&mut self, mut sels: Vec<Sel>, primary: usize) {
         if sels.is_empty() {
@@ -280,8 +276,6 @@ impl Document {
             group.kind = EditKind::Other;
         }
     }
-
-    // ----- editing -----
 
     pub fn is_editable(&self) -> bool {
         self.blocked.is_none()
@@ -370,8 +364,6 @@ impl Document {
         self.undo.push(group);
         true
     }
-
-    // ----- file -----
 
     pub fn dirty(&self) -> bool {
         self.blocked.is_none() && self.saved_depth != Some(self.undo.len())

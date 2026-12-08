@@ -1,0 +1,195 @@
+use super::*;
+
+/// `text` laid out in one line of `kind`, cut short at `max`.
+pub(super) fn line(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    text: &str,
+    kind: Type,
+    color: Color32,
+    max: f32,
+) -> Arc<Galley> {
+    let font = kind.font();
+    let mut job = egui::text::LayoutJob::simple_singleline(drawable(ctx, &font, text).into_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max.max(0.0));
+    painter.layout_job(job)
+}
+
+/// The room for a name `width` wide: more while it is `edited`, for the
+/// cursor and for an emptied name.
+pub(super) fn name_room(width: f32, edited: bool) -> f32 {
+    if edited {
+        (width + CURSOR).max(RENAME_MIN)
+    } else {
+        width
+    }
+}
+
+/// A shortcut chip's width for its label.
+pub(super) fn kbd_width(label: &Galley) -> f32 {
+    (label.size().x + 2.0 * KBD_PAD).max(KBD_HEIGHT).ceil()
+}
+
+/// Paints a shortcut chip with `label`, its left edge at `left`.
+pub(super) fn paint_kbd(painter: &egui::Painter, left: f32, mid: f32, label: Arc<Galley>, tokens: &Tokens) {
+    let rect = Rect::from_min_size(pos2(left, mid - KBD_HEIGHT / 2.0), vec2(kbd_width(&label), KBD_HEIGHT));
+    painter.rect_stroke(rect, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+    let at = pos2(rect.center().x - label.size().x / 2.0, cap_top(&label, Type::Caption.size(), mid));
+    painter.galley(at, label, tokens.text_muted);
+}
+
+/// `rect` moved by how far the pointer has travelled since the press.
+pub(super) fn follow(ctx: &egui::Context, rect: Rect) -> Rect {
+    let press = ctx.input(|i| i.pointer.press_origin());
+    match (press, ctx.pointer_interact_pos()) {
+        (Some(press), Some(pointer)) => rect.translate(pointer - press),
+        _ => rect,
+    }
+}
+
+/// Paints the shape that marks where a drag lands: the dragged pill or
+/// tray, faint, sliding to the room the strip makes for it.
+/// A tray's wash and hairline: its group colour, or a neutral grey for an
+/// uncoloured group, a step stronger than any loose pill's fill. Translucent
+/// materials wash out fills, so they get the bar's boost.
+/// A pill's width around a name `name` wide, with `extra` beside it.
+pub(super) fn pill_width(name: f32, extra: f32) -> f32 {
+    (PAD_LEFT + GLYPH + GLYPH_GAP + name + extra + PAD_RIGHT).ceil()
+}
+
+pub(super) fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
+    let tokens = frame.cx.tokens;
+    let boost = if tokens.material.island_alpha() < 1.0 { PILL_FILL_BOOST as f32 } else { 1.0 };
+    let (base, fill, edge) = match group_tint(&frame.groups[g]) {
+        Some(tint) => (tint, 0.14, 0.4),
+        None => (tokens.text_muted, 0.1, 0.25),
+    };
+    (base.gamma_multiply(fill * boost), base.gamma_multiply(edge))
+}
+
+pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
+    let Some(fill) = &gap.fill else { return };
+    let ctx = &frame.ctx;
+    let tokens = frame.cx.tokens;
+    let id = egui::Id::unique(("boo.workspace_row.fill", fill.key));
+    let left = ctx.animate_value_with_time(id, fill.left, Motion::secs(ctx, SLIDE_SECS));
+    let height = if matches!(fill.what, Filler::Tray(_)) { TRAY_HEIGHT } else { HEIGHT };
+    let rect = Rect::from_min_size(pos2(left, frame.mid - height / 2.0), vec2(fill.width, height));
+    let mut ink = frame.painter.clone();
+    ink.multiply_opacity(FILL_INK);
+    match &fill.what {
+        Filler::Tray(g) => {
+            let (fill, edge) = tray_colors(frame, *g);
+            frame.painter.rect_filled(rect, Radius::ISLAND, fill.gamma_multiply(FILL_INK));
+            frame.painter.rect_stroke(rect, Radius::ISLAND, Stroke::new(1.0, edge), StrokeKind::Inside);
+        }
+        Filler::Pill(index, chip) => {
+            frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
+            frame.paint_pill(&ink, rect, *index, *chip, 0.0, 0.0, 0.0);
+        }
+        Filler::Incoming(name) => {
+            frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
+            let name = name.clone();
+            let at = pos2(rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP, cap_top(&name, Type::Control.size(), frame.mid));
+            ink.galley(at, name, tokens.text);
+        }
+    }
+}
+
+impl Frame<'_> {
+    /// A pill's width: padding, glyph, name and, when `chip`, the active
+    /// one's branch.
+    pub(super) fn pill_width(&self, index: usize, chip: bool) -> f32 {
+        let branch = match (&self.branch, chip && self.active == Some(index)) {
+            (Some(branch), true) => BRANCH_GAP + branch.size().x + 2.0 * BRANCH_PAD,
+            _ => 0.0,
+        };
+        pill_width(self.name_width(index), branch)
+    }
+
+    /// The room for a pill's name: the name, or the typed text and the
+    /// cursor while it is edited.
+    fn name_width(&self, index: usize) -> f32 {
+        name_room(self.names[index].size().x, self.renaming == Some(index))
+    }
+
+    /// The type style and ink of a pill's name.
+    pub(super) fn name_look(&self, index: usize, hover: f32) -> (Type, Color32) {
+        let tokens = self.cx.tokens;
+        if self.active == Some(index) {
+            (Type::ControlStrong, tokens.tab_active_text)
+        } else {
+            (Type::Control, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
+        }
+    }
+
+    /// Where a pill's name sits in `rect`: the label's box, which the
+    /// rename field takes so the text stays in place.
+    pub(super) fn name_rect(&self, rect: Rect, index: usize) -> Rect {
+        let (kind, _) = self.name_look(index, 0.0);
+        let name = &self.names[index];
+        let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
+        let top = cap_top(name, kind.size(), rect.center().y);
+        Rect::from_min_size(pos2(left, top), vec2(self.name_width(index), name.size().y))
+    }
+
+    /// Paints the glyph of workspace `index` centred at `center`: its
+    /// status, or a pin for an idle pinned one.
+    pub(super) fn glyph(&self, painter: &egui::Painter, index: usize, center: egui::Pos2) {
+        let ws = &self.cx.model.workspaces[index];
+        let status = self.statuses[index];
+        let color = ws.color.map(rgb);
+        if ws.pinned && status == Status::Idle {
+            paint_icon(painter, center, Icon::Pin, IconSize::INLINE, color.unwrap_or(self.cx.tokens.text_muted));
+        } else {
+            let id = egui::Id::unique(("boo.workspace_status", ws.id));
+            agent_status::paint(&self.ctx, painter, id, center, status, color, self.cx.tokens);
+        }
+    }
+
+    /// Paints a pill's face in `rect`: fill, glyph, name, branch. As
+    /// `close` goes from 0 to 1 the glyph gives way to the close X.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_pill(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        index: usize,
+        chip: bool,
+        hover: f32,
+        on: f32,
+        close: f32,
+    ) {
+        let tokens = self.cx.tokens;
+        if on > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.tab_active.gamma_multiply(on));
+        }
+        if hover > 0.0 {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
+        }
+        let mid = rect.center().y;
+        let glyph = pos2(rect.left() + PAD_LEFT + GLYPH / 2.0, mid);
+        if close < 1.0 {
+            let mut faded = painter.clone();
+            faded.multiply_opacity(1.0 - close);
+            self.glyph(&faded, index, glyph);
+        }
+        let is_active = self.active == Some(index);
+        let (_, ink) = self.name_look(index, hover);
+        if close > 0.0 {
+            paint_icon(painter, glyph, Icon::X, IconSize::INLINE, ink.gamma_multiply(close));
+        }
+        let name = self.name_rect(rect, index);
+        if self.renaming != Some(index) {
+            painter.galley(name.min, self.names[index].clone(), ink);
+        }
+        if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
+            let x = name.right() + BRANCH_GAP;
+            let width = branch.size().x + 2.0 * BRANCH_PAD;
+            let chip = Rect::from_min_size(pos2(x, mid - BRANCH_HEIGHT / 2.0), vec2(width, BRANCH_HEIGHT));
+            painter.rect_stroke(chip, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+            let at = pos2(x + BRANCH_PAD, cap_top(branch, Type::MonoCaption.size(), mid));
+            painter.galley(at, branch.clone(), tokens.text_faint);
+        }
+    }
+}

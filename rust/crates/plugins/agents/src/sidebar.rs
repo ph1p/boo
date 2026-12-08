@@ -1,8 +1,7 @@
-//! The Agents sidebar tab (Swift's `AgentsPlugin+Sidebar`), the one agents
-//! panel under the robot icon: every agent in every window with its state
-//! and project (or an empty state that starts one), then two sections that
-//! fold: the linked worktrees of the terminal's project and the config files
-//! agents read there. New agents start from the header's New Task button.
+//! The Agents sidebar tab, the one agents panel under the robot icon: every
+//! agent in every window with its state and project (or an empty state that
+//! starts one), then two sections that fold: the linked worktrees of the
+//! terminal's project and the config files agents read there. New agents start from the header's New Task button.
 //!
 //! The crew comes from the shared state the other windows use. Config and
 //! worktrees come from a background [`scan`](crate::scan::scan), keyed by
@@ -163,7 +162,7 @@ impl Sidebar {
         match intent {
             Intent::Jump(tab) => {
                 if let Err(error) = self.shared.borrow_mut().jump(cx.host, Some(&tab)) {
-                    cx.host.toast(&error);
+                    cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
                 }
             }
             Intent::Timeline(tab) => show_timeline(&self.shared, cx, &tab),

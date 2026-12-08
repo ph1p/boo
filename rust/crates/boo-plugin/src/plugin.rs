@@ -1,4 +1,4 @@
-//! The plugin trait (Swift's `BooPluginProtocol`). Every method but
+//! The plugin trait. Every method but
 //! `manifest` has a default, so a plugin implements only what it shows.
 
 use egui::Ui;
@@ -189,7 +189,7 @@ impl StatusItem {
     }
 }
 
-/// A command for the palette and the menus (Swift's menu contributions).
+/// A command for the palette and the menus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
     /// Unique over all plugins: prefix it with the plugin id (`git.refresh`).
@@ -251,7 +251,7 @@ impl IslandSpec {
 pub trait Plugin {
     fn manifest(&self) -> Manifest;
 
-    /// Whether the plugin applies to this terminal (Swift's `whenClause`):
+    /// Whether the plugin applies to this terminal:
     /// hidden from the sidebar and the status bar when not.
     fn is_available(&self, _terminal: &TerminalContext) -> bool {
         true

@@ -1,0 +1,151 @@
+use super::*;
+use boo_core::session::{QuickTerminalSession, SessionDetachedPane};
+use boo_core::workspace::WorkspaceGroup;
+use serde_json::json;
+
+/// A tab whose daemon terminal still runs reattaches and is not resumed again; the other resumes.
+#[test]
+fn adopted_terminals_skip_the_agent_resume() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let mut workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let pane = workspace.pane_mut(workspace.active_pane_id()).unwrap();
+    pane.add_tab(&folder, None);
+    let (kept, lost) = (pane.tabs()[0].id, pane.tabs()[1].id);
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    let agent = |id: &str| json!({ "kind": "claude", "sessionID": id });
+    state.set_agent_sessions(HashMap::from([(kept, agent("a")), (lost, agent("b"))]));
+    crate::pty::set_terminal_id(kept, "term-kept".into());
+    crate::pty::set_terminal_id(lost, "term-lost".into());
+    let saved = state.snapshot();
+    crate::pty::forget_terminal(kept);
+    crate::pty::forget_terminal(lost);
+
+    let mut restored = AppState::new(BooPaths::new(std::env::temp_dir()));
+    restored.restore(&saved, &|_| true);
+    let alive = std::collections::HashSet::from(["term-kept".to_string()]);
+    let adopted = restored.adopt_terminals(&alive);
+    assert_eq!(adopted.len(), 1);
+    assert_eq!(adopted[0].1, "term-kept");
+    let resumes = restored.take_pending_resumes();
+    assert_eq!(resumes.len(), 1);
+    assert_eq!(resumes[0].0["sessionID"], "b");
+    assert_ne!(resumes[0].1, adopted[0].0);
+    assert!(restored.adopt_terminals(&alive).is_empty(), "matches are taken once");
+}
+
+/// An older session that splits a group loads in the one top-level
+/// order: each group together, a pinned workspace where it was.
+#[test]
+fn restore_migrates_a_split_group_into_one_run() {
+    let base = std::env::temp_dir().to_string_lossy().into_owned();
+    let named = |name: &str, pinned: bool| {
+        let mut ws = Workspace::new(format!("{base}/{name}"), SidebarWorkspaceState::default());
+        ws.is_pinned = pinned;
+        ws
+    };
+    let list = vec![named("a1", false), named("x", false), named("a2", false), named("p", true)];
+    let group = WorkspaceGroup::new("A", vec![list[0].id.to_string(), list[2].id.to_string()]);
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    state.settings.set_workspace_groups(&[group]);
+    state.windows = vec![Window::new(list, Some(1))];
+    let saved = state.snapshot();
+
+    state.restore(&saved, &|_| true);
+    let names: Vec<&str> =
+        state.windows[0].workspaces.iter().map(|ws| ws.folder_path.rsplit('/').next().unwrap()).collect();
+    assert_eq!(names, ["a1", "a2", "x", "p"]);
+    assert_eq!(state.windows[0].active_workspace, Some(2), "the shown workspace stays shown");
+}
+
+#[test]
+fn side_windows_go_from_load_to_save() {
+    let side = SideWindows {
+        quick_terminal: Some(QuickTerminalSession { tabs: vec!["/tmp".into()], ..Default::default() }),
+        detached_panes: vec![SessionDetachedPane {
+            pane_id: Id::new(),
+            workspace_id: Id::new(),
+            frame: None,
+            extra: Default::default(),
+        }],
+    };
+    let mut saved = SessionSnapshot::new(0, Vec::new());
+    saved.set_side_windows(&side);
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    state.restore(&saved, &|_| true);
+    assert_eq!(state.side_windows, side);
+    assert_eq!(state.snapshot().side_windows(), side);
+
+    state.side_windows = SideWindows::default();
+    let snapshot = state.snapshot();
+    assert_eq!((snapshot.quick_terminal, snapshot.detached_panes), (None, None));
+}
+
+#[test]
+fn recently_closed_items_go_from_load_to_save_unless_expired() {
+    use boo_core::closed::ClosedItem;
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    // The setting is pinned on this state's own in-memory settings.
+    state.settings.set_keep_closed_minutes(10);
+    let ws = Workspace::new("/w", SidebarWorkspaceState::default());
+    let tab = ws.pane(ws.active_pane_id()).unwrap().tabs()[0].id;
+    let item = ClosedItem::closing_tab(&ws, tab).unwrap();
+    let now = closed::now();
+    state.closed.push_at(item.clone(), now - 3_600);
+    state.closed.push_at(item, now);
+
+    let saved = state.snapshot();
+    assert_eq!(saved.recently_closed.as_ref().and_then(Value::as_array).map(Vec::len), Some(1), "the old one expired");
+    let mut loaded = AppState::new(BooPaths::new(std::env::temp_dir()));
+    loaded.settings.set_keep_closed_minutes(10);
+    loaded.restore(&saved, &|_| true);
+    assert_eq!(loaded.closed.len(), 1);
+
+    loaded.settings.set_keep_closed_minutes(0);
+    assert_eq!(loaded.snapshot().recently_closed, None, "until quit is not saved");
+    loaded.restore(&saved, &|_| true);
+    assert!(loaded.closed.is_empty(), "nor loaded");
+}
+
+#[test]
+fn every_window_keeps_its_frame_and_the_key_window() {
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let workspace = || Workspace::new(&folder, SidebarWorkspaceState::default());
+    let mut first = Window::new(vec![workspace()], Some(0));
+    first.frame = Some([10.0, 20.0, 800.0, 600.0]);
+    let mut second = Window::new(vec![workspace(), workspace()], Some(1));
+    second.frame = Some([400.0, 300.0, 1000.0, 700.0]);
+    second.full_screen = true;
+    state.windows = vec![first, second];
+    state.active_window = 1;
+
+    let saved = state.snapshot();
+    let mut restored = AppState::new(BooPaths::new(std::env::temp_dir()));
+    restored.restore(&saved, &|_| true);
+    assert_eq!(restored.windows.len(), 2);
+    assert_eq!(restored.active_window, 1);
+    assert_eq!(restored.windows[0].frame, Some([10.0, 20.0, 800.0, 600.0]));
+    assert_eq!(restored.windows[1].frame, Some([400.0, 300.0, 1000.0, 700.0]));
+    assert!(restored.windows[1].full_screen && !restored.windows[0].full_screen);
+    assert_eq!((restored.windows[1].workspaces.len(), restored.windows[1].active_workspace), (2, Some(1)));
+    assert_ne!(restored.windows[0].id, restored.windows[1].id);
+}
+
+#[test]
+fn closing_a_window_keeps_the_key_window_and_never_the_last() {
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let window = || Window::new(vec![Workspace::new(&folder, SidebarWorkspaceState::default())], Some(0));
+    state.windows = vec![window(), window(), window()];
+    let ids: Vec<Id> = state.windows.iter().map(|window| window.id).collect();
+    state.active_window = 2;
+    assert!(state.close_window(ids[0]));
+    assert_eq!((state.windows.len(), state.active_window), (2, 1));
+    assert_eq!(state.window().map(|window| window.id), Some(ids[2]));
+    assert!(state.close_window(ids[2]));
+    assert_eq!((state.windows.len(), state.active_window), (1, 0));
+    assert!(!state.close_window(ids[1]), "the last window quits instead");
+    assert!(!state.close_window(Id::new()));
+    assert_eq!(state.windows.len(), 1);
+}

@@ -1,4 +1,4 @@
-//! What the URL bar does with typed text, ported from the Swift browser.
+//! What the URL bar does with typed text.
 
 /// Turns URL bar input into a URL: a port (":3000") opens localhost, a path
 /// a file URL, a host name a web address, and anything else a search.

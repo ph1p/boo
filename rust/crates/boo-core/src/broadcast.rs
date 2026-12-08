@@ -1,5 +1,5 @@
 //! Broadcast Input: the panes of one workspace that receive each other's
-//! typing (Swift's `BroadcastGroup`, "All Panes" mode).
+//! typing ("All Panes" mode).
 
 use crate::content::ContentType;
 use crate::workspace::Workspace;

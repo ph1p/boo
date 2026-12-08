@@ -1,5 +1,4 @@
-//! Remote Control from the window (Swift's `MainWindowController+RemoteControl`
-//! and `RemoteControlSegment`): the Terminal menu's Start/Stop and Copy URL,
+//! Remote Control from the window: the Terminal menu's Start/Stop and Copy URL,
 //! the "Remote Control Server Running" alert and the "◉ Remote" status item
 //! while the server runs. The server itself is `boo_app::remote_control`,
 //! owned by [`crate::core::GuiCore`] behind the `remote_control` command.
@@ -45,7 +44,7 @@ pub fn warning(url: &str) -> String {
 fn toggle(cx: &mut PluginContext) {
     let reply = cx.host.control(REMOTE_CONTROL, json!({"action": "toggle"}));
     if let Some(error) = reply.get("error").and_then(Value::as_str) {
-        cx.host.toast(&format!("Remote Control: {error}. The port may be in use."));
+        cx.host.toast_kind(&format!("Remote Control: {error}. The port may be in use."), boo_plugin::ToastKind::Error);
         return;
     }
     match url_of(&reply) {
@@ -58,9 +57,9 @@ fn copy_url(host: &mut dyn Host) {
     match status(host) {
         Some(url) => {
             host.copy(&url);
-            host.toast("Remote Control URL copied");
+            host.toast_kind("Remote Control URL copied", boo_plugin::ToastKind::Success);
         }
-        None => host.toast("Remote Control server is not running"),
+        None => host.toast_kind("Remote Control server is not running", boo_plugin::ToastKind::Warning),
     }
 }
 

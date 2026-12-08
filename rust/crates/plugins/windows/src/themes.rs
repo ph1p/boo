@@ -29,7 +29,7 @@ pub const BUILT_IN: &[(&str, bool)] = &[
     ("GitHub Light", false),
 ];
 
-/// The themes Welcome offers first (Swift's `WelcomeWindow.starterThemes`).
+/// The themes Welcome offers first.
 pub const STARTERS: &[&str] = &[
     "Boo Dark",
     "GitHub Dark",

@@ -14,7 +14,7 @@ install = ["dep:tar", "dep:flate2", "dep:zip"]
 
 [dependencies]
 serde_json.workspace = true
-sha2 = { version = "0.11", default-features = false }
+sha2.workspace = true
 # ureq 3.6 bundles aws-lc (C, cmake) under "rustls"; ring keeps the
 # static release builds plain Rust.
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }

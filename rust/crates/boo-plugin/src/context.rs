@@ -19,7 +19,7 @@ pub struct TerminalContext {
     /// session once known, the local one otherwise.
     pub cwd: String,
     /// The remote working directory during a remote session, once the shell
-    /// reported it (Swift's `remoteCwd`).
+    /// reported it.
     pub remote_cwd: Option<String>,
     /// The local working directory, even during a remote session.
     pub local_cwd: String,

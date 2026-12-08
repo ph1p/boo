@@ -9,8 +9,8 @@
 //! Workspaces are targets too: the sidebar rows and the strip's pills
 //! publish themselves ([`publish_workspace`]). Dropping a tab on one moves
 //! it to that workspace; resting on one for [`drag::HOVER_SWITCH_SECS`]
-//! shows it, so the tab can land in its panes (Swift's
-//! `onWorkspaceHover`). A drop outside every target, or Escape, cancels and
+//! shows it, so the tab can land in its panes. A drop outside every target,
+//! or Escape, cancels and
 //! the tab slides back. Boo has no tab windows to tear a tab off into.
 
 use boo_core::tab_drop::{resolve_drop, DropQuery, DropTarget, DropZone, PaneGeometry, TabSlot};
@@ -264,14 +264,15 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         swap,
     };
     let panel = panel_of(cx, dragged.tab);
-    // A plugin's main panel can go back into the sidebar's switcher: on
-    // the column's main card or a window-edge band, which beat the panes'
-    // edge splits under them.
-    let tuck = panel
+    // A plugin's main panel can go back into the sidebar's switcher (the
+    // column's main card or the sidebar's edge band); any panel into the
+    // aside across from it. Both beat the panes' edge splits under them.
+    let mover = panel
         .as_deref()
-        .filter(|id| !id.contains('/') && *id != boo_core::sidebar_layout::WORKSPACES)
-        .filter(|_| over_workspace.is_none())
-        .and_then(|_| super::sidebar_edges::target(&ctx, true, pointer));
+        .filter(|id| *id != boo_core::sidebar_layout::WORKSPACES)
+        .map(|id| super::sidebar_edges::Mover::of(id, true));
+    let tuck =
+        mover.filter(|_| over_workspace.is_none()).and_then(|mover| super::sidebar_edges::target(&ctx, mover, pointer));
     let target = if over_workspace.is_some() || tuck.is_some() { None } else { resolve_drop(&query) };
     // Terminals and panels do not share a pane: a drop into the other kind
     // slides back (a split beside it is fine).
@@ -306,12 +307,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             actions.extend(workspace_drop(&dragged, index, holds(index)));
         } else if let Some(target) = target {
             actions.push(drop_action(&dragged, target));
-        } else if let Some(tuck) = tuck {
-            let edge = match tuck {
-                super::sidebar_edges::Tuck::Edge(drop) => Some(drop),
-                super::sidebar_edges::Tuck::Main => None,
-            };
-            actions.push(ChromeAction::TuckPanel { tab: dragged.tab, panel: panel.unwrap_or_default(), edge });
+        } else if let Some(to) = tuck {
+            actions.push(ChromeAction::TuckPanel { tab: dragged.tab, panel: panel.unwrap_or_default(), to });
         } else if let Some((island, slot)) = island {
             actions.push(ChromeAction::PinIsland { tab: dragged.tab, island, slot });
         } else if titlebar.is_some() {
@@ -349,8 +346,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         painter.rect_filled(rect.shrink(Space::XS), Radius::ISLAND, accent.gamma_multiply(0.12));
         painter.rect_stroke(rect.shrink(Space::XS), Radius::ISLAND, Stroke::new(2.0, accent), egui::StrokeKind::Inside);
     }
-    if panel.as_deref().is_some_and(|id| !id.contains('/') && id != boo_core::sidebar_layout::WORKSPACES) {
-        super::sidebar_edges::paint(&ctx, &cx.tokens.theme, true, Some(pointer));
+    if let Some(mover) = mover {
+        super::sidebar_edges::paint(&ctx, &cx.tokens.theme, mover, Some(pointer));
     }
     paint_ghost(&ctx, cx, &dragged, ghost);
 

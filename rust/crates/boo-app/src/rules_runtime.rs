@@ -1,4 +1,4 @@
-//! Runs the rules (Swift's `RuleEngine` service): feeds the pure
+//! Runs the rules: feeds the pure
 //! [`RuleEngine`] each terminal tab's context and new output, switches tab
 //! profiles, and performs the actions. What needs a window (notifications,
 //! links, the `sendText` approval) comes out as [`RuleEffect`]s.
@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// How often the rules look at the tabs (Swift's handler tick).
+/// How often the rules look at the tabs.
 pub const TICK: Duration = Duration::from_millis(200);
 /// How long a folder's git branch is reused before it is read again.
 const BRANCH_TTL: f64 = 2.0;

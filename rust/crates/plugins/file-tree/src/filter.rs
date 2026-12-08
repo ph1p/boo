@@ -1,5 +1,5 @@
 //! The filter bar's search: an index of every file under the root and a
-//! fuzzy ranking over it (Swift's `FileTreeIndex` and `FileTreeFuzzy`). Pure.
+//! fuzzy ranking over it. Pure.
 
 use std::collections::HashSet;
 

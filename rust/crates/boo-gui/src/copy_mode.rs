@@ -1,5 +1,5 @@
 //! Copy mode: a vi-style keyboard cursor over the whole scrollback that
-//! selects and copies text without the mouse (Swift: `CopyMode.swift`).
+//! selects and copies text without the mouse.
 //!
 //! Positions are screen rows (0 = the oldest history line, see
 //! `boo_term::Terminal::screen_rows`), so the cursor stays on its text while

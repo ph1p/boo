@@ -1,7 +1,6 @@
-//! Snippets: saved terminal commands (Swift's `SnippetsPlugin`). A click
-//! runs one in the focused terminal; the context menu pastes it without
-//! running, edits or removes it. Stored in `~/.boo/snippets.json`, shared
-//! with the Swift app.
+//! Snippets: saved terminal commands. A click runs one in the focused
+//! terminal; the context menu pastes it without running, edits or removes
+//! it. Stored in `~/.boo/snippets.json`, shared with the Swift app.
 
 pub mod model;
 

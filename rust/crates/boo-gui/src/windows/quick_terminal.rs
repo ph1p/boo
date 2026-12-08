@@ -1,4 +1,4 @@
-//! The quick terminal (Swift's `QuickTerminalController`): a borderless
+//! The quick terminal: a borderless
 //! window on top of everything, hanging from the top of the screen, with one
 //! shell that keeps running while it is hidden. A shortcut shows it, focuses
 //! it or hides it; with `quickTerminalHideOnResign` it also hides when it
@@ -18,7 +18,7 @@ use boo_core::session::QuickTerminalSession;
 pub mod hotkey;
 pub mod view;
 
-/// Swift's quick terminal settings.
+/// The quick terminal settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// `quickTerminalEnabled`: the shortcut and the hotkey do nothing when off.

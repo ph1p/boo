@@ -1,6 +1,6 @@
 //! Updater: checks GitHub Releases for a newer Boo, installs it on yes and
-//! offers a relaunch (Swift Boo's Sparkle updater). The update logic lives in
-//! the `boo-update` crate; this plugin is the UI and the schedule.
+//! offers a relaunch. The update logic lives in the `boo-update` crate; this
+//! plugin is the UI and the schedule.
 //!
 //! - **Boo → Check for Updates...** checks now and reports the result.
 //! - Automatic checks run in the background once per interval, only in
@@ -167,18 +167,21 @@ impl UpdaterPlugin {
             Ok(CheckResult::UpToDate) => {
                 self.last_error = None;
                 if manual {
-                    cx.host.toast(&format!("Boo {} is up to date", self.current));
+                    cx.host.toast_kind(&format!("Boo {} is up to date", self.current), boo_plugin::ToastKind::Success);
                 }
             }
             Ok(CheckResult::NoBuildForTarget(version)) => {
                 self.last_error = None;
                 if manual {
-                    cx.host.toast(&format!("Boo {version} is out, but has no build for {} yet", boo_update::TARGET));
+                    cx.host.toast_kind(
+                        &format!("Boo {version} is out, but has no build for {} yet", boo_update::TARGET),
+                        boo_plugin::ToastKind::Warning,
+                    );
                 }
             }
             Err(e) => {
                 if manual {
-                    cx.host.toast(&format!("Update check failed: {e}"));
+                    cx.host.toast_kind(&format!("Update check failed: {e}"), boo_plugin::ToastKind::Error);
                 }
                 self.last_error = Some(e);
             }
@@ -214,7 +217,9 @@ impl UpdaterPlugin {
             }
             Phase::Installing { update, .. } => cx.host.toast(&format!("Installing Boo {}...", update.version)),
             Phase::Checking { .. } => cx.host.toast("Checking for updates..."),
-            Phase::Idle => cx.host.toast(&format!("Boo {} is up to date", self.current)),
+            Phase::Idle => {
+                cx.host.toast_kind(&format!("Boo {} is up to date", self.current), boo_plugin::ToastKind::Success)
+            }
         }
     }
 
@@ -237,7 +242,7 @@ impl UpdaterPlugin {
                 self.prompt(cx);
             }
             Err(e) => {
-                cx.host.toast(&format!("Update failed: {e}"));
+                cx.host.toast_kind(&format!("Update failed: {e}"), boo_plugin::ToastKind::Error);
                 self.last_error = Some(e);
                 // Offer it again: the failure may be passing (network).
                 self.phase = Phase::Available(update);

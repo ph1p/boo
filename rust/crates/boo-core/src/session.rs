@@ -1,5 +1,4 @@
-//! Port of the session snapshot types in `SessionStore.swift`: the shape of
-//! `~/.boo/session.json`.
+//! The session snapshot types: the shape of `~/.boo/session.json`.
 //!
 //! Fields Swift keeps optional are `Option` here and left out when `None`, as
 //! Swift's synthesized `Codable` does. Parts whose Swift types are not ported
@@ -7,6 +6,7 @@
 //! quick terminal, window placement) stay raw JSON, and keys this port does not
 //! know are kept in `extra`, so a load and save loses nothing.
 
+use crate::program_resume::ProgramResume;
 use crate::{Id, SplitTree};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -47,6 +47,9 @@ pub struct SessionTab {
     /// The SSH host whose `boo-ptyd` runs the tab (`terminalID` is a terminal of that server).
     #[serde(rename = "remoteHost", default, skip_serializing_if = "Option::is_none")]
     pub remote_host: Option<String>,
+    /// The OSC 7577 token of the tab's shell and the command it asked to resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_resume: Option<ProgramResume>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_visible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -406,10 +409,20 @@ pub fn save(snapshot: &SessionSnapshot, path: &Path) -> std::io::Result<()> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(format!(".{}.tmp", std::process::id()));
     let temporary = PathBuf::from(temporary);
-    std::fs::write(&temporary, data)?;
+    write_private(&temporary, &data)?;
     std::fs::rename(&temporary, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temporary);
     })
+}
+
+/// Writes `data` readable by the owner only: the session holds resume commands.
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(data)
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ pub fn attention_counts(workspaces: &[WorkspaceInfo], rows: &[AgentRow]) -> Vec<
     workspaces.iter().map(|ws| rows.iter().filter(|row| row.attention && ws.tabs.contains(&row.tab)).count()).collect()
 }
 
-/// The workspace Ctrl/Cmd+`digit` shows: 1..8 by position, 9 the last (Swift's Cmd+9).
+/// The workspace Ctrl/Cmd+`digit` shows: 1..8 by position, 9 the last.
 pub fn workspace_for_digit(digit: u8, count: usize) -> Option<usize> {
     match digit {
         9 => count.checked_sub(1),

@@ -238,8 +238,8 @@ impl ProfileFile {
         (result, resolver.problems)
     }
 
-    /// Parses the file and fills every profile from its `basedOn` chain
-    /// (Swift's `ProfileStore.reload`): what new tabs use.
+    /// Parses the file and fills every profile from its `basedOn` chain:
+    /// what new tabs use.
     pub fn load(text: &str) -> Result<(Vec<Profile>, Vec<String>), String> {
         let (profiles, mut problems) = Self::parse(text)?;
         let (resolved, more) = Self::resolve(&profiles);

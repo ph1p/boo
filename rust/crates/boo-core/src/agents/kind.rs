@@ -260,7 +260,7 @@ impl AgentKind {
     }
 
     /// The shell command that starts this agent with `prompt` as its first
-    /// message (Swift's `agentLaunch`). The prompt is quoted inline: a
+    /// message. The prompt is quoted inline: a
     /// terminal here takes a command, not an environment. `Custom` starts
     /// Claude Code.
     pub fn start_command(self, model: Option<&str>, prompt: &str, syntax: ShellSyntax) -> String {

@@ -1,5 +1,5 @@
-//! What the `op` CLI prints, parsed (Swift's `OnePasswordModels`). Item
-//! lists carry no secrets; field values only come from `op item get`.
+//! What the `op` CLI prints, parsed. Item lists carry no secrets; field values
+//! only come from `op item get`.
 
 use boo_plugin::serde_json::{self, Value};
 use boo_plugin::style::Icon;
@@ -309,7 +309,7 @@ pub fn needs_sign_in(message: &str) -> bool {
         .any(|s| text.contains(s))
 }
 
-/// Single-quotes `text` when it holds a shell-special char (Swift's `shellEscape`).
+/// Single-quotes `text` when it holds a shell-special char.
 pub fn shell_escape(text: &str) -> String {
     const SPECIAL: &str = " '\"\\$`!#&|;(){}[]<>*?~\t\n";
     if text.chars().any(|c| SPECIAL.contains(c)) {

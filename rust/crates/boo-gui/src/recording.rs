@@ -1,4 +1,4 @@
-//! Session recording (Swift's `MainWindowController+Recording`): a terminal's
+//! Session recording: a terminal's
 //! output saved as an asciicast file (`boo_app::recording`), started and
 //! stopped from the Terminal menu, the palette and the status bar item.
 
@@ -312,7 +312,7 @@ fn mark(core: &GuiCore, tab: Id, on: bool) {
     });
 }
 
-/// Swift's recording frame: an `error` ring around a pane whose front tab
+/// The recording frame: an `error` ring around a pane whose front tab
 /// records, unless `highlightRecordingPane` is off.
 pub fn paint_frame(painter: &egui::Painter, body: egui::Rect, recording: bool, core: &GuiCore, error: egui::Color32) {
     if recording && core.read_settings(|s| s.highlight_recording_pane()) {

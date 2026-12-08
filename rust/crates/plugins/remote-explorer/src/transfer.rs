@@ -1,8 +1,8 @@
 //! Copies files between this machine and a remote session by piping a tar
-//! archive through the same channel the explorer lists over (Swift's
-//! `RemoteFileTransfer`). tar instead of scp/`docker cp`: one code path for
-//! every session type, folders and many items in one round-trip, and nothing
-//! to install remotely beyond `tar`. Blocking: call from a background task.
+//! archive through the same channel the explorer lists over. tar instead of
+//! scp/`docker cp`: one code path for every session type, folders and many
+//! items in one round-trip, and nothing to install remotely beyond `tar`.
+//! Blocking: call from a background task.
 
 use std::io::Read;
 use std::process::{Child, ChildStderr, Command, Stdio};

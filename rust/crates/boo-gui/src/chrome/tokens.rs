@@ -51,7 +51,7 @@ pub struct Tokens {
     pub selected: Color32,
     /// Separator lines.
     pub border: Color32,
-    /// A pane island's hairline (Swift's `borderPane`).
+    /// A pane island's hairline.
     pub border_pane: Color32,
     /// The focused pane island's hairline: the accent at 0.45.
     pub focus_border: Color32,
@@ -72,7 +72,7 @@ pub struct Tokens {
     pub accent_emphasis: Color32,
     /// Text on an `accent` fill.
     pub on_accent: Color32,
-    /// Needs attention (Swift's orange).
+    /// Needs attention (orange).
     pub warning: Color32,
     /// Text on a `warning` fill.
     pub on_warning: Color32,
@@ -140,8 +140,7 @@ impl Tokens {
         }
     }
 
-    /// A tab group's or workspace's tint; `None` falls back to the accent,
-    /// as Swift's `groupTint` does.
+    /// A tab group's or workspace's tint; `None` falls back to the accent.
     pub fn group_color(&self, color: boo_core::pane::WorkspaceColor) -> Color32 {
         color.rgb().map_or(self.accent, |(r, g, b)| Color32::from_rgb(r, g, b))
     }
@@ -159,7 +158,7 @@ impl Tokens {
 
 impl Tokens {
     /// These tokens over `material`: the window background, sidebar and bars
-    /// let the desktop through (Swift's `backdropFill` and `islandFill`),
+    /// let the desktop through,
     /// and terminal panes too when `translucentTerminals` is on.
     pub fn with_material(mut self, material: Material) -> Self {
         let island = material.island_alpha();

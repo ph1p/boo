@@ -1,6 +1,4 @@
-//! Workspace order and group membership in one window, as Swift's
-//! `AppState.moveWorkspace` and `MainWindowController+WorkspaceGroups` keep
-//! them: drag reorder, stacking one pill onto another, joining a group from
+//! Workspace order and group membership in one window: drag reorder, stacking one pill onto another, joining a group from
 //! its header, moving a whole group, and keeping each group contiguous.
 //! Loose workspaces and groups share one top-level order (see
 //! `boo_core::workspace::top_level`): any mix of the two is valid.
@@ -32,8 +30,8 @@ pub fn group_ids(window: &Window, list: &[WorkspaceGroup]) -> Vec<Option<String>
         .collect()
 }
 
-/// Moves workspace `from` to insertion index `to` of the pre-move list
-/// (Swift's `moveWorkspace(from:to:)`); the shown workspace stays shown.
+/// Moves workspace `from` to insertion index `to` of the pre-move list;
+/// the shown workspace stays shown.
 /// Pinned workspaces never move. Returns whether the order changed.
 pub fn move_workspace(window: &mut Window, from: usize, to: usize) -> bool {
     let count = window.workspaces.len();

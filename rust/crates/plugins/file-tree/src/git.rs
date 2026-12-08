@@ -1,5 +1,5 @@
 //! Git status decorations: parses `git status --porcelain=v1 -z` and answers
-//! "what status does this path show" (Swift's `FileTreeGitStatus`). Pure.
+//! "what status does this path show". Pure.
 
 use std::collections::HashMap;
 

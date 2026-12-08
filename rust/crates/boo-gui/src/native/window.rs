@@ -1,8 +1,7 @@
 //! The window frame each OS expects.
 //!
-//! macOS follows the Swift app (`MainWindowController.applyWindowChrome`):
-//! the content fills the whole window, the title bar is transparent and the
-//! title hidden. The top bar draws under the traffic lights, leaves them
+//! On macOS the content fills the whole window, the title bar is transparent
+//! and the title hidden. The top bar draws under the traffic lights, leaves them
 //! [`TRAFFIC_LIGHT_INSET`] on its left, and moves the window: a drag on its
 //! empty space moves it, a double click zooms (or minimizes, per the
 //! system's "double-click a window's title bar" setting).
@@ -10,7 +9,7 @@
 //! Windows and Linux keep the native title bar and borders.
 //!
 //! With the `vibrancy` feature the main window gets a surface with an alpha
-//! channel, so Swift's window material can show through the chrome; see
+//! channel, so the window material can show through the chrome; see
 //! [`super::vibrancy`]. Without it the window stays opaque on every OS.
 
 use std::sync::OnceLock;
@@ -22,14 +21,14 @@ use crate::chrome::{ChromeAction, Cx, Part, Slot};
 use crate::plugin_host::PluginHost;
 
 /// Room left of the top bar's content for the close, minimize and zoom
-/// buttons (Swift's `ToolbarView.trafficLightMinWidth`).
+/// buttons.
 pub const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 /// A standard macOS title bar's height; the traffic lights center in it.
 pub const TITLE_BAR_HEIGHT: f32 = 28.0;
 /// Height of the title band of a plugin window (Settings, Agents, Review):
 /// taller than the main window's bar, with the traffic lights centered in it.
 pub const NATIVE_TITLE_BAR_HEIGHT: f32 = 40.0;
-/// Swift's main window: 1000 x 700 at first, no smaller than 600 x 400.
+/// The main window: 1000 x 700 at first, no smaller than 600 x 400.
 pub const START_SIZE: [f32; 2] = [1000.0, 700.0];
 pub const MIN_SIZE: [f32; 2] = [600.0, 400.0];
 
@@ -75,8 +74,8 @@ pub fn frame(builder: ViewportBuilder, os: Os) -> ViewportBuilder {
     }
 }
 
-/// Keeps AppKit from moving the main window on its own, as Swift's
-/// `isMovable = false`. Under a transparent title bar with full-size content,
+/// Keeps AppKit from moving the main window on its own
+/// (`isMovable = false`). Under a transparent title bar with full-size content,
 /// AppKit treats a press in the title bar band (the top 28pt) as a window
 /// drag whenever the view under it does not refuse `mouseDownCanMoveWindow`,
 /// and winit's view does not: dragging a workspace pill moved the window
@@ -132,7 +131,7 @@ fn header(ctx: &egui::Context, viewport: egui::ViewportId) -> Option<Rect> {
 }
 
 /// Where the close button's top-left goes for a top bar `header` (points
-/// from the content's top-left), as Swift's `TrafficLightPositioner`:
+/// from the content's top-left):
 /// centered on the bar's height and inset from its left edge by the same
 /// margin. `button` is the button's size.
 pub fn traffic_light_origin(header: Rect, button: egui::Vec2) -> egui::Pos2 {

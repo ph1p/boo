@@ -1,6 +1,6 @@
-//! Talks to the Docker daemon over its unix socket (the Engine API, as the
-//! Swift plugin does) and runs the docker CLI for compose. Every function
-//! here blocks: call it from a `Poller` or `Task` thread.
+//! Talks to the Docker daemon over its unix socket (the Engine API) and runs
+//! the docker CLI for compose. Every function here blocks: call it from a
+//! `Poller` or `Task` thread.
 
 use std::path::Path;
 use std::time::Duration;

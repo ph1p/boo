@@ -12,8 +12,7 @@ use boo_core::agents::AgentKind;
 use boo_core::worktree;
 use boo_plugin::style::Icon;
 
-/// Markers of a project's root, walked up from the folder (Swift's
-/// `projectMarkers`).
+/// Markers of a project's root, walked up from the folder.
 const PROJECT_MARKERS: [&str; 4] = [".git", ".claude", "AGENTS.md", "CLAUDE.md"];
 /// How many parents the root search climbs.
 const ROOT_DEPTH: usize = 20;
@@ -219,9 +218,7 @@ pub fn scan(cwd: &str, home: Option<&str>) -> Scan {
     }
 }
 
-// MARK: - Running agent labels
-
-/// Swift's `formatAgentRuntime`: "<1m", "4m", "1h 2m".
+/// A running time as a short label: "<1m", "4m", "1h 2m".
 pub fn runtime_label(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
     let (hours, minutes) = (total / 3600, total % 3600 / 60);

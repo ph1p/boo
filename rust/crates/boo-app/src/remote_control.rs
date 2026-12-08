@@ -1,4 +1,4 @@
-//! Remote Control (Swift's `RemoteControlServer`): a small HTTP server on
+//! Remote Control: a small HTTP server on
 //! `remoteControlPort` that serves the web UI and answers `POST /api/cmd`
 //! from a phone or another computer on the LAN.
 //!

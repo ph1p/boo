@@ -23,7 +23,7 @@ pub use budget::{AgentBudget, BudgetCrossings, BudgetLevel, BudgetNotice};
 pub use cost_ledger::{AgentCostRecord, AgentCostSummary, Usage};
 pub use crew::{AgentCrew, Delivery, Link, Message};
 pub use handoff::Source;
-pub use inbox::{AgentInbox, Event, Item, Presence, Response, State};
+pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};
 pub use kind::{AgentKind, AgentRunState};
 pub use timeline::{AgentTimeline, TimelineStore};
 

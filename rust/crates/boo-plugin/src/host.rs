@@ -1,6 +1,5 @@
-//! What plugins may ask of the app (Swift's `PluginActions` and settings
-//! reader). The terminal actions default to the Boo control protocol, so a
-//! host only implements `control`, the clipboard, files and settings.
+//! What plugins may ask of the app. The terminal actions default to the Boo
+//! control protocol, so a host only implements `control`, the clipboard, files and settings.
 
 use std::collections::HashMap;
 
@@ -12,6 +11,20 @@ use boo_core::id::Id;
 
 use crate::files;
 use crate::plugin::{Command, Manifest};
+
+/// What a toast reports, which sets its icon and color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ToastKind {
+    /// Neutral news: "Opened in a new tab".
+    #[default]
+    Info,
+    /// Something finished: "Copied", "Saved".
+    Success,
+    /// Nothing went wrong, but nothing happened either: "Nothing to send".
+    Warning,
+    /// Something failed: "Push failed: ...".
+    Error,
+}
 
 pub trait Host {
     /// One Boo control command, as the `boo` socket serves it (`send_text`,
@@ -90,9 +103,15 @@ pub trait Host {
         None
     }
 
-    /// A short message shown over the window for a few seconds (Swift's
-    /// toast): "Copied path", "Push failed: ...". Hosts without one ignore it.
+    /// A short message shown over the window for a few seconds:
+    /// "Copied path", "Push failed: ...". Hosts without one ignore it.
     fn toast(&mut self, _text: &str) {}
+
+    /// [`Host::toast`] of a [`ToastKind`]: an error stays up longer and
+    /// shows red. Hosts without kinds show a plain toast.
+    fn toast_kind(&mut self, text: &str, _kind: ToastKind) {
+        self.toast(text);
+    }
 
     /// Stores `state` as tab `tab`'s content (a viewer's zoom, page, cursor,
     /// title, url, ...), so it is saved with the session and the tab title

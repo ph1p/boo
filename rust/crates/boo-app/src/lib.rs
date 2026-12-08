@@ -13,6 +13,7 @@ pub mod handler;
 pub mod hooks;
 pub mod launch;
 pub mod paths;
+pub mod program_resume;
 pub mod pty;
 pub mod recording;
 pub mod remote_control;

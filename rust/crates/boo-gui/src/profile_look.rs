@@ -1,6 +1,6 @@
 //! A terminal tab's profile look: the theme colors, cursor shape, font and
-//! padding of the profile the rules or the user picked for it (Swift's
-//! `applyProfile`). The profile list comes from the core once a pass;
+//! padding of the profile the rules or the user picked for it.
+//! The profile list comes from the core once a pass;
 //! palettes are built once per theme name and font metrics once per font.
 
 use std::collections::HashMap;

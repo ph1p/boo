@@ -1,4 +1,4 @@
-//! Swift's `BooPaths`: everything lives under `~/.boo/`.
+//! Boo's file locations: everything lives under `~/.boo/`.
 
 use std::path::{Path, PathBuf};
 

@@ -396,7 +396,7 @@ impl BrowserTab {
                     ui.spacing_mut().item_spacing.x = Space::BAR_GAP;
                     if kit::tool_button(ui, Icon::Copy, "Copy URL").clicked() && !self.url.is_empty() {
                         cx.host.copy(&self.url);
-                        cx.host.toast("Copied");
+                        cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
                     }
                     if embedded {
                         if kit::tool_button(ui, Icon::ExternalLink, "Open in system browser").clicked()

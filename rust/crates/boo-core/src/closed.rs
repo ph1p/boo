@@ -1,6 +1,5 @@
 //! Recently closed: the tabs, panes and workspaces closed last, newest
-//! first, and how to bring one back (Swift's `ClosedItemStore` and its
-//! fresh reopen).
+//! first, and how to bring one back.
 //!
 //! A closed item keeps what the tab showed: a terminal's folder, a file or
 //! page tab's content, and its id. Reopening restores the same tab id, so a

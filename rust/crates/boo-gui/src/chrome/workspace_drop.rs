@@ -64,7 +64,7 @@ pub struct Hover {
     pub insertion: usize,
 }
 
-/// What dropping workspace `source` at `hover` does (Swift's order: a group
+/// What dropping workspace `source` at `hover` does (in order: a group
 /// header, then another workspace's middle, then a reorder). None for a drop
 /// that changes nothing.
 pub fn resolve<M: Member>(hover: Hover, source: usize, items: &[M]) -> Option<Drop> {
@@ -86,7 +86,7 @@ pub fn resolve<M: Member>(hover: Hover, source: usize, items: &[M]) -> Option<Dr
 }
 
 /// None when moving `source` to insertion index `raw` changes nothing or
-/// crosses a pinned workspace (Swift's `validWorkspaceDropIndex`).
+/// crosses a pinned workspace.
 pub fn valid_drop_index<M: Member>(raw: usize, source: usize, items: &[M]) -> Option<usize> {
     if items.get(source).is_none_or(|item| item.pinned()) || raw == source || raw == source + 1 {
         return None;

@@ -127,8 +127,6 @@ impl AgentCrew {
         !self.unstarted.is_empty()
     }
 
-    // MARK: - Handles
-
     /// `t3`; issued on first use and never reused in this app session.
     pub fn handle(&mut self, tab: Id) -> String {
         let number = match self.handles.get(&tab) {
@@ -166,8 +164,6 @@ impl AgentCrew {
         let number: u32 = digits.parse().ok()?;
         self.handles.iter().find(|(_, handle)| **handle == number).map(|(tab, _)| *tab)
     }
-
-    // MARK: - Links
 
     pub fn link(&mut self, child: Id, parent: Id, name: &str, inbox: &AgentInbox) {
         self.handle(parent);
@@ -241,8 +237,6 @@ impl AgentCrew {
         fields.insert("parent".into(), json!(parent));
         fields
     }
-
-    // MARK: - Messages
 
     /// The text typed into the receiver's prompt.
     pub fn envelope(messages: &[Message]) -> String {
@@ -360,8 +354,6 @@ impl AgentCrew {
         }
         messages
     }
-
-    // MARK: - Reports
 
     /// Reports helpers' state changes to their parents and flushes outboxes
     /// of agents that just finished a turn. Call after every inbox change.
@@ -489,8 +481,6 @@ impl AgentCrew {
         self.changed();
     }
 
-    // MARK: - Start check
-
     /// A helper whose agent ended before it ever reported to the inbox (it
     /// crashed at launch, a bad flag, a missing binary) sends no hook event,
     /// so it never ends in the inbox. Once its shell is back in the
@@ -558,8 +548,6 @@ impl AgentCrew {
             None => text.to_string(),
         }
     }
-
-    // MARK: - Socket
 
     /// `agent_send {tab_id, text}`, `agent_messages`, `agent_collected
     /// {tab_id}` and `agent_close {tab_id}`; None for other commands.

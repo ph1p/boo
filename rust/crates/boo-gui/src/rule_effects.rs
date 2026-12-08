@@ -1,6 +1,6 @@
 //! What the rules engine asks of the window: desktop notifications, links to
-//! open, approvals for `sendText` and paused rules (Swift's `RuleEngine`
-//! toasts). The engine itself runs in `boo_app::rules_runtime`.
+//! open, approvals for `sendText` and paused rules.
+//! The engine itself runs in `boo_app::rules_runtime`.
 
 use std::path::Path;
 

@@ -10,11 +10,11 @@ use crate::state::AppState;
 use crate::status;
 use boo_core::agents::kind::AgentKind;
 use boo_core::agents::{
-    handoff, AgentCrew, AgentHost, AgentInbox, Agents, Processes, Response, State, TabLocation, Terminals,
-    TimelineStore, Windows,
+    handoff, AgentCrew, AgentHost, AgentInbox, Agents, Processes, ProgramReport, ProgramState, Response, State,
+    TabLocation, Terminals, TimelineStore, Windows,
 };
 use boo_core::orchestrator_events::EventLog;
-use boo_core::settings::AgentRecoveryMode;
+use boo_core::settings::{AgentRecoveryMode, ProgramResumeMode};
 use boo_core::Id;
 use boo_ipc::server::{error_reply, ok_reply};
 use boo_ipc::{Message, MessageExt};
@@ -107,7 +107,7 @@ impl AgentRuntime {
 
     /// Answers an `agent_*` command; None for other commands. Handles like
     /// `t3` and `parent` in `tab_id` (or `to` for `agent_send`) resolve
-    /// first, as Swift's `dispatchGated` does.
+    /// first.
     pub fn dispatch(
         &mut self,
         state: &mut AppState,
@@ -217,9 +217,11 @@ impl AgentRuntime {
     /// are due, then [`settle`](Self::settle)s. True when a terminal reported
     /// something or a tab closed, so a UI knows to redraw.
     pub fn tick(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events) -> bool {
+        crate::program_resume::set_mode(state.settings.program_resume());
         self.queue_resumes(state);
         let reports = frontend.poll();
         let reported = !reports.is_empty();
+        let mut resumes_changed = false;
         for event in reports {
             match event {
                 TerminalEvent::Title { tab, title } => {
@@ -239,17 +241,13 @@ impl AgentRuntime {
                 }
                 // Only a GUI keeps the clipboard; its frontend takes these out of `poll`.
                 TerminalEvent::Clipboard { .. } => {}
-                TerminalEvent::AgentStatus { tab, state: status, app, message } => {
+                TerminalEvent::ProgramStatus { tab, status } => {
                     let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
-                    self.agents.inbox.handle_terminal_status(
-                        tab,
-                        &status,
-                        app.as_deref(),
-                        message.as_deref(),
-                        &mut host,
-                    );
+                    let report = status.as_ref().map(program_report);
+                    self.agents.inbox.handle_program_status(tab, report, &mut host);
                     self.agents.sync(&mut host);
                 }
+                TerminalEvent::ProgramResumeChanged { .. } => resumes_changed = true,
                 TerminalEvent::Exited { tab } => {
                     frontend.close_terminal(tab);
                     if state.tab_ids() == [tab] && frontend.last_tab_exited(tab) {
@@ -257,6 +255,12 @@ impl AgentRuntime {
                     }
                     state.close_tab(tab);
                 }
+            }
+        }
+        // One save however many records changed in this poll.
+        if resumes_changed {
+            if let Err(error) = state.save() {
+                eprintln!("boo: could not save the session: {error}");
             }
         }
         let now = Instant::now();
@@ -296,6 +300,10 @@ impl AgentRuntime {
                 .zip(session)
                 .and_then(|(kind, session)| kind.resume_command(session));
             self.carried.insert(tab, agent);
+            // The program resumes itself through OSC 7577 there.
+            if crate::pty::has_resume_record(tab) && crate::program_resume::mode() != ProgramResumeMode::Off {
+                continue;
+            }
             if let Some(command) = command {
                 self.resuming.push(PendingResume { tab, command, queued, ready_at: None });
             }
@@ -374,7 +382,7 @@ impl AgentRuntime {
         closed
     }
 
-    /// Swift's `OrchestratorEvents.inboxChanged`: `state_changed` into the
+    /// An inbox change: `state_changed` into the
     /// event log and `agent_state_changed` to subscribers, plus
     /// `task_finished` for an owned agent that stopped. Without an
     /// orchestrator tab, `owned` means started by `new_agent_task`.
@@ -565,5 +573,28 @@ impl AgentHost for Host<'_> {
         if let Value::Object(map) = payload {
             self.events.emit(name, map);
         }
+    }
+}
+
+/// What the inbox needs of an OSC 7501 status: blocked without a message
+/// says what it waits for.
+fn program_report(status: &boo_term::ProgramStatus) -> ProgramReport<'_> {
+    let waits_for = match status.kind {
+        Some(boo_term::BlockedKind::Permission) => Some("Needs permission"),
+        Some(boo_term::BlockedKind::Question) => Some("Has a question"),
+        Some(boo_term::BlockedKind::Auth) => Some("Needs to sign in"),
+        None => None,
+    };
+    let state = match status.state {
+        boo_term::ProgramState::Idle => ProgramState::Idle,
+        boo_term::ProgramState::Done => ProgramState::Done,
+        boo_term::ProgramState::Working => ProgramState::Working,
+        boo_term::ProgramState::Error => ProgramState::Error,
+        boo_term::ProgramState::Blocked => ProgramState::Blocked,
+    };
+    ProgramReport {
+        state,
+        app: status.app.as_deref(),
+        message: status.msg.as_deref().or(status.title.as_deref()).or(waits_for),
     }
 }

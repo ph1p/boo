@@ -1,6 +1,5 @@
 //! Quick select: labels every URL, path, hash, IP and UUID in view so one can
-//! be copied (or typed into the prompt) with a key or two, without the mouse
-//! (Swift: `QuickSelect.swift`).
+//! be copied (or typed into the prompt) with a key or two, without the mouse.
 //!
 //! This file is the pure logic: finding matches in the view's rows, giving
 //! them labels and turning typed letters into a pick. [`view`] ties it to a

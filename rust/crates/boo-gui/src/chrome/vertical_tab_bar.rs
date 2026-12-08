@@ -1,4 +1,4 @@
-//! Tabs as a list down the left (or right) of each pane, Swift's vertical tab mode
+//! Tabs as a list down the left (or right) of each pane, the vertical tab mode
 //! (`tabOverflowMode` = Vertical). It speaks the horizontal strip's
 //! language: rows are pills on the pane's own fill (the active one filled
 //! and outlined), a group gets a header pill, and a "New Tab" row follows

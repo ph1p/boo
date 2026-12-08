@@ -250,7 +250,7 @@ impl PdfTab {
                 }
                 if kit::tool_button(ui, Icon::Copy, "Copy path").clicked() {
                     cx.host.copy(&path);
-                    cx.host.toast("Copied");
+                    cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
                 }
                 if kit::tool_button(ui, Icon::Folder, "Reveal in file manager").clicked() {
                     cx.host.reveal(&path);

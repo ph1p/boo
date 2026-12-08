@@ -115,8 +115,8 @@ pub fn to_core(rect: egui::Rect) -> boo_core::Rect {
     boo_core::Rect::new(rect.left() as f64, rect.top() as f64, rect.width() as f64, rect.height() as f64)
 }
 
-/// The resize grip on a hovered or dragged divider (Swift's
-/// `ThemedSplitView.drawDivider`): a rounded bar centred in the gap, 6pt in
+/// The resize grip on a hovered or dragged divider: a rounded bar centred
+/// in the gap, 6pt in
 /// from both ends: [`boo_plugin::ui::resize_grip`], as every resizable edge.
 pub fn paint_divider_grip(ctx: &egui::Context, divider: &Divider, dragging: bool, color: egui::Color32) {
     let span = to_egui(divider.span);
@@ -141,8 +141,6 @@ pub fn divider_cursor(ctx: &egui::Context, direction: Option<SplitDirection>) {
         None => {}
     }
 }
-
-// MARK: - Floating and minimised panes
 
 /// Height of the grip strip across the top of a floating pane.
 pub const STRIP_HEIGHT: f32 = Space::LG;

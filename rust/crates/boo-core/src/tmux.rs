@@ -1,6 +1,6 @@
 //! The pure parts of tmux support: control-mode (`tmux -CC`) notification
 //! lines, the window layout grammar, octal unescaping, the bridge framing
-//! (Swift's `TmuxProtocol`) and the session list (Swift's `TmuxSessions`).
+//! and the session list.
 //! No I/O except [`local_sessions`], which runs `tmux list-sessions`.
 
 use crate::{Id, SplitDirection, SplitTree};
@@ -18,8 +18,6 @@ impl CellSize {
         Self { columns, rows }
     }
 }
-
-// MARK: - Lines
 
 /// One control-mode notification line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,8 +241,6 @@ impl NameSequenceFilter {
     }
 }
 
-// MARK: - Layout
-
 /// A window layout such as `b25d,80x24,0,0{40x24,0,0,0,39x24,41,0,1}`:
 /// `{}` lays children side by side, `[]` top to bottom.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -393,8 +389,6 @@ pub fn client_size(tree: &SplitTree, sizes: &HashMap<Id, CellSize>) -> Option<Ce
     }
 }
 
-// MARK: - Commands
-
 /// `list-windows -F` format; the name goes last, as it may hold spaces.
 pub const WINDOW_FORMAT: &str =
     "#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}";
@@ -513,8 +507,6 @@ pub fn redraw(lines: &[Vec<u8>], cursor: Option<&str>) -> Vec<u8> {
     out
 }
 
-// MARK: - Bridge framing
-
 /// A frame from a bridge process: `[kind u8][length u32 BE][payload]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BridgeFrame {
@@ -570,8 +562,6 @@ pub fn decode(buffer: &[u8]) -> Decoded {
         _ => Decoded::Malformed,
     }
 }
-
-// MARK: - Sessions (Swift's `TmuxSessions`)
 
 /// A tmux session Boo can attach to.
 #[derive(Clone, Debug, PartialEq, Eq)]

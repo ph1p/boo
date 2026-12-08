@@ -1,6 +1,6 @@
 //! The grip a hovered or dragged resizable edge shows. Pane dividers, the
 //! sidebar's edges and the sections of a split panel all draw this one, so
-//! every resize looks the same (Swift's `ThemedSplitView.drawDivider`).
+//! every resize looks the same.
 
 use egui::{pos2, Color32, Painter, Rect};
 

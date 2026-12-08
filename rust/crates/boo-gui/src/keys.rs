@@ -180,17 +180,17 @@ pub enum Action {
     FontReset,
     NewWorkspace,
     ToggleSidebar,
-    /// Pick a folder and open it as a new workspace (Swift: Open Folder…).
+    /// Pick a folder and open it as a new workspace.
     OpenFolder,
-    /// Search the focused terminal's output (Swift: Find…).
+    /// Search the focused terminal's output.
     Find,
     /// Show the workspace for Ctrl/Cmd+digit `1..=9` (see `workspaces::workspace_for_digit`).
     SwitchWorkspace(u8),
     /// Show the workspace shown before this one; again toggles back.
     WorkspaceBack,
-    /// Move a cursor over the output with vi keys, select and yank (Swift: Copy Mode).
+    /// Move a cursor over the output with vi keys, select and yank.
     CopyMode,
-    /// Label the URLs, paths, hashes, IPs and UUIDs in view to copy one (Swift: Quick Select).
+    /// Label the URLs, paths, hashes, IPs and UUIDs in view to copy one.
     QuickSelect,
     /// Move the focused pane into a window of its own (`detached-panes`).
     DetachPane,
@@ -259,7 +259,7 @@ pub enum Action {
     CycleWindows {
         back: bool,
     },
-    /// Reopen the tab or pane closed last (Swift: Undo Close Tab).
+    /// Reopen the tab or pane closed last.
     UndoClose,
     /// Type into every plain terminal pane of the workspace at once.
     ToggleBroadcast,

@@ -1,5 +1,5 @@
-//! Which way a file opens, from the plugin's open settings (Swift's
-//! `LocalFileTreePlugin.openFile`). Pure: the caller carries out the action.
+//! Which way a file opens, from the plugin's open settings. Pure: the caller
+//! carries out the action.
 
 use boo_plugin::files;
 use boo_plugin::ContentType;

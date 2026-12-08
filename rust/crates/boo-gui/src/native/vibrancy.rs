@@ -1,4 +1,4 @@
-//! The window material: Swift's `WindowMaterial` and `WindowMaterialStyler`.
+//! The window material: the translucent window background and its styling.
 //!
 //! With `windowMaterial` set to Vibrancy the desktop shows through the
 //! window background, the sidebar and the bars. Terminals keep the theme's
@@ -94,7 +94,7 @@ impl Material {
         Self::resolve(settings.window_material(), settings.translucent_terminals(), Backend::current())
     }
 
-    /// Opacity of the theme backdrop behind everything (Swift's `backdropTint`).
+    /// Opacity of the theme backdrop behind everything.
     pub fn backdrop_alpha(self) -> f32 {
         match (self.translucent, self.blur) {
             (false, _) => 1.0,
@@ -104,7 +104,7 @@ impl Material {
     }
 
     /// Opacity of the sidebar's and the bars' own fill, stacked on the
-    /// backdrop (Swift's `sidebarTint`).
+    /// backdrop.
     pub fn island_alpha(self) -> f32 {
         if self.translucent {
             material::SIDEBAR_TINT as f32
@@ -113,7 +113,7 @@ impl Material {
         }
     }
 
-    /// Opacity of a terminal's default background (Swift's `terminalOpacity`).
+    /// Opacity of a terminal's default background.
     pub fn terminal_alpha(self) -> f32 {
         if self.terminals {
             material::TERMINAL_OPACITY as f32
@@ -225,9 +225,9 @@ pub fn sync_viewport<W>(_ctx: &egui::Context, _viewport: egui::ViewportId, _wind
 
 #[cfg(all(feature = "vibrancy", target_os = "macos"))]
 mod platform {
-    //! An `NSVisualEffectView` behind the window's content view, as Swift's
-    //! `WindowMaterialStyler.installEffect` adds it. Swift puts it inside the
-    //! content view, under the other subviews; here the content view is
+    //! An `NSVisualEffectView` behind the window's content view. The usual
+    //! place is inside the content view, under the other subviews; here the
+    //! content view is
     //! winit's view, which draws its own (Metal) layer, and a subview of it would
     //! cover egui's output. So the blur is the content view's sibling, below
     //! it in the window's frame view.

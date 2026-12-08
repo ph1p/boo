@@ -292,7 +292,7 @@ impl MarkdownTab {
             match action {
                 Action::Copy(text) => {
                     cx.host.copy(&text);
-                    cx.host.toast("Copied");
+                    cx.host.toast_kind("Copied", boo_plugin::ToastKind::Success);
                 }
                 Action::Link(href) => match resolve_link(&href, &self.path) {
                     Link::Anchor(anchor) => self.goto_anchor = Some(anchor),

@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How often dead registered processes are dropped (Swift's `statusSweepTimer`).
+/// How often dead registered processes are dropped.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How often each terminal's foreground process is read.

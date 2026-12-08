@@ -291,21 +291,29 @@ impl Nav {
                 core.select_tab(pane, index);
             }
             Action::SaveAsRecipe => {
-                let text = match save_recipe(model, core, &suggested_recipe_name(model)) {
-                    Ok(path) => format!("Saved recipe {path}"),
-                    Err(error) => format!("Could not save the recipe: {error}"),
+                let (text, kind) = match save_recipe(model, core, &suggested_recipe_name(model)) {
+                    Ok(path) => (format!("Saved recipe {path}"), boo_plugin::ToastKind::Success),
+                    Err(error) => (format!("Could not save the recipe: {error}"), boo_plugin::ToastKind::Error),
                 };
-                plugins.toast(&text);
+                plugins.toast_kind(&text, kind);
                 return false;
             }
             Action::SaveLayout { global } => {
                 let reply = core.control("save_layout", json!({ "global": global }));
-                let text = match reply.str("path") {
-                    Some(_) if global => "New workspaces open with this layout".to_string(),
-                    Some(_) => "New workspaces in this folder open with this layout".to_string(),
-                    None => format!("Could not save the layout: {}", reply.str("error").unwrap_or_default()),
+                let (text, kind) = match reply.str("path") {
+                    Some(_) if global => {
+                        ("New workspaces open with this layout".to_string(), boo_plugin::ToastKind::Success)
+                    }
+                    Some(_) => (
+                        "New workspaces in this folder open with this layout".to_string(),
+                        boo_plugin::ToastKind::Success,
+                    ),
+                    None => {
+                        let error = reply.str("error").unwrap_or_default();
+                        (format!("Could not save the layout: {error}"), boo_plugin::ToastKind::Error)
+                    }
                 };
-                plugins.toast(&text);
+                plugins.toast_kind(&text, kind);
                 return false;
             }
             Action::ForgetLayout { global } => {

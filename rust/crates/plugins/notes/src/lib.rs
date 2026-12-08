@@ -1,5 +1,5 @@
-//! Notes: one markdown note per workspace plus a global scratch note
-//! (Swift's `NotesPlugin`), edited in the sidebar and saved as you type.
+//! Notes: one markdown note per workspace plus a global scratch note,
+//! edited in the sidebar and saved as you type.
 //! Files live in `~/.boo/notes/`, shared with the Swift app.
 
 pub mod editor;
@@ -233,12 +233,11 @@ impl NotesPlugin {
     }
 
     /// Appends the focused terminal's selection, or else its last command
-    /// and output, to the active workspace's note (Swift's
-    /// `appendSelectionToNoteAction`).
+    /// and output, to the active workspace's note.
     pub fn append_selection(&mut self, cx: &mut PluginContext) {
         let (Some(tab), Some(workspace)) = (cx.terminal.tab, Workspace::of(cx.terminal)) else { return };
         let Some(capture) = cx.host.capture(tab) else {
-            cx.host.toast("Nothing to append: select text or run a command first");
+            cx.host.toast_kind("Nothing to append: select text or run a command first", boo_plugin::ToastKind::Warning);
             return;
         };
         let path = store::path(&self.dir, &workspace.id);
@@ -254,7 +253,7 @@ impl NotesPlugin {
             &self.home,
         );
         if store::append(&path, &block).is_err() {
-            cx.host.toast("Could not write the note");
+            cx.host.toast_kind("Could not write the note", boo_plugin::ToastKind::Error);
             return;
         }
         if open {
@@ -266,7 +265,7 @@ impl NotesPlugin {
             let _ = store::remember_titles(std::slice::from_ref(&title));
         }
         let name = if title.1.is_empty() { "the workspace" } else { &title.1 };
-        cx.host.toast(&format!("Appended to {name} note"));
+        cx.host.toast_kind(&format!("Appended to {name} note"), boo_plugin::ToastKind::Success);
     }
 
     pub fn save(&mut self) {

@@ -52,8 +52,6 @@ fn zone(layout: &Layout, point: (f64, f64), source: Option<(Id, usize)>) -> Opti
     drop_at(layout, point, source, false).map(|target| target.zone)
 }
 
-// MARK: Drop-target resolution
-
 #[test]
 fn nothing_outside_every_pane() {
     let layout = two_panes();
@@ -211,8 +209,6 @@ fn reorder_index_accounts_for_the_leaving_source() {
     assert_eq!(reorder_index(1, 1), 1);
 }
 
-// MARK: Workspace operations
-
 fn workspace_with(tabs: &[&str]) -> (Workspace, Id) {
     let mut ws = Workspace::new("/tmp", SidebarWorkspaceState::default());
     let pane = ws.active_pane_id();
@@ -351,8 +347,6 @@ fn swap_panes_trades_places() {
     assert!(!ws.swap_panes(left, left));
     assert!(!ws.swap_panes(left, Id::new()));
 }
-
-// MARK: The last tab of a pane or workspace
 
 #[test]
 fn the_only_tab_of_the_only_pane_dropped_on_itself_is_a_no_op() {

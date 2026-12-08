@@ -1,5 +1,4 @@
-//! The rules at run time (Swift's `RuleEngine`, `OutputRuleMatcher`,
-//! `OutputLineSplitter` and `CaptureTemplate`): which context rules a tab
+//! The rules at run time: which context rules a tab
 //! entered, which output lines matched, cooldowns, the loop guard and the
 //! `sendText` approvals. Pure: the caller passes the time and the bytes, and
 //! performs the [`Firing`]s it gets back.
@@ -31,8 +30,6 @@ pub const RUN_TIMEOUT_SECS: u64 = 30;
 pub const RUN_LOG_LIMIT: usize = 4096;
 /// Programs `sendText` never types into: they read passwords or open sessions.
 pub const SEND_TEXT_BLOCKLIST: [&str; 7] = ["sudo", "su", "doas", "ssh", "gpg", "passwd", "pinentry"];
-
-// MARK: - Output lines
 
 /// What [`LineSplitter::feed`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,8 +251,6 @@ impl OutputBuffer {
     }
 }
 
-// MARK: - Templates and helpers
-
 /// `$0`…`$9` in `template` become the regex captures (`""` when missing),
 /// `$$` a `$`; any other `$` stays as written.
 pub fn expand(template: &str, captures: &[String]) -> String {
@@ -362,7 +357,7 @@ pub struct WorkspaceInfo<'a> {
     pub folder: &'a str,
 }
 
-/// The context of a running tab (Swift's `RuleEngine.context(of:)`): the
+/// The context of a running tab: the
 /// remote host or container, the remote folder in a remote tab, the
 /// foreground process, and the git branch only in a local tab.
 pub fn tab_context(tab: &TabState, workspace: Option<WorkspaceInfo<'_>>, ambient: &Ambient) -> RuleContext {
@@ -395,7 +390,7 @@ pub fn tab_context(tab: &TabState, workspace: Option<WorkspaceInfo<'_>>, ambient
 }
 
 /// The context a new tab's profile is picked in before its shell starts
-/// (Swift's `launchProfile`): no process yet, the local user. A tab already
+/// no process yet, the local user. A tab already
 /// in a remote session gets its full context without the process.
 pub fn launch_context(
     cwd: &str,
@@ -438,8 +433,6 @@ impl FileStamp {
     }
 }
 
-// MARK: - Approvals
-
 /// Rules (by fingerprint) allowed to type into terminals. A rule asks on its
 /// first `sendText`; editing it changes its fingerprint, so it asks again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -479,8 +472,6 @@ impl Approvals {
         self.fingerprints.is_empty()
     }
 }
-
-// MARK: - Engine
 
 /// A rule that fired in a tab: its actions are due.
 #[derive(Clone, Debug, PartialEq)]

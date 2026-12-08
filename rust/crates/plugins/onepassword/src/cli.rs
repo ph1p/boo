@@ -1,6 +1,5 @@
-//! Runs the 1Password CLI (`op`) off the UI thread (Swift's
-//! `OnePasswordStore` loading). Secrets read here are returned to the caller
-//! once and never logged or kept.
+//! Runs the 1Password CLI (`op`) off the UI thread. Secrets read here are
+//! returned to the caller once and never logged or kept.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

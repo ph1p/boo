@@ -174,8 +174,6 @@ pub fn cpu_usage(previous: Option<Ticks>, current: Option<Ticks>, fallback: f64)
     }
 }
 
-// MARK: - Linux parsers
-
 /// The `cpu` line of `/proc/stat`: busy = user + nice + system + irq +
 /// softirq + steal, total = busy + idle + iowait.
 pub fn parse_proc_stat(text: &str) -> Option<Ticks> {
@@ -236,8 +234,6 @@ pub fn linux_battery(capacity: &str, status: &str) -> Option<Battery> {
     })
 }
 
-// MARK: - macOS parser
-
 /// `pmset -g batt`:
 ///
 /// ```text
@@ -250,8 +246,6 @@ pub fn parse_pmset(text: &str) -> Option<Battery> {
     let state = line.split(';').nth(1).map(str::trim).unwrap_or("");
     Some(Battery { level: percent / 100.0, charging: state == "charging", plugged_in: text.contains("'AC Power'") })
 }
-
-// MARK: - Formatting
 
 pub fn percent(ratio: f64) -> String {
     format!("{}%", (ratio.clamp(0.0, 1.0) * 100.0).round() as i64)

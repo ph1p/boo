@@ -404,10 +404,10 @@ pub fn name_target(input: &str, allow_nesting: bool) -> Option<NameTarget> {
     Some(NameTarget { path: parts.join("/"), forces_directory: trimmed.ends_with('/') })
 }
 
-/// Where one terminal's explorer is browsing, apart from the shell's cwd
-/// (Swift's `FileTreeBrowseState`). Attached it shows the terminal's cwd;
-/// browsing elsewhere detaches it until re-linked, or, with "follow
-/// terminal" on, until the shell changes directory.
+/// Where one terminal's explorer is browsing, apart from the shell's cwd.
+/// Attached it shows the terminal's cwd; browsing elsewhere detaches it
+/// until re-linked, or, with "follow terminal" on, until the shell changes
+/// directory.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowseState {
     detached: Option<String>,

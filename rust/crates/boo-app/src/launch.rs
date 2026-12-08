@@ -1,4 +1,4 @@
-//! Profiles for new terminals (Swift's `launchProfile`): before a tab's shell
+//! Profiles for new terminals: before a tab's shell
 //! starts, the rules, the workspace default and the global default pick its
 //! profile, and the profile's shell, folder and variables shape the launch.
 

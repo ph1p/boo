@@ -29,10 +29,8 @@ impl Entry {
     }
 }
 
-// MARK: - Quoting
-
-/// `value` quoted for a POSIX shell when it holds a special character
-/// (Swift's `shellEscape`). `~` counts as special, so a name never expands.
+/// `value` quoted for a POSIX shell when it holds a special character.
+/// `~` counts as special, so a name never expands.
 pub fn shell_escape(value: &str) -> String {
     const SPECIAL: &str = " '\"\\$`!#&|;(){}[]<>*?~\t\n";
     if value.is_empty() {
@@ -59,8 +57,6 @@ pub fn shell_esc_path(path: &str) -> String {
     }
     shell_escape(path)
 }
-
-// MARK: - Paths
 
 pub fn child_path(dir: &str, name: &str) -> String {
     if dir == "/" {
@@ -182,7 +178,7 @@ pub fn group_by_parent(paths: &[String]) -> Vec<(String, Vec<String>)> {
     groups
 }
 
-/// A typed name, cleaned (Swift's `FileTreeNaming.target`). With
+/// A typed name, cleaned. With
 /// `allow_nesting`, `a/b/c.txt` is a path; `None` for empty input, `.`/`..`
 /// components or a `/` without nesting.
 pub fn clean_name(input: &str, allow_nesting: bool) -> Option<String> {
@@ -196,8 +192,6 @@ pub fn clean_name(input: &str, allow_nesting: bool) -> Option<String> {
     }
     Some(parts.join("/"))
 }
-
-// MARK: - Scripts
 
 pub const HOME_SCRIPT: &str = "echo ~";
 
@@ -281,8 +275,6 @@ pub fn upload_script(dest: &str) -> String {
     format!("cd {} && exec tar -xf -", shell_esc_path(dest))
 }
 
-// MARK: - Parsing
-
 /// Directories first, then by name, case-insensitive.
 pub fn sort_entries(entries: &mut [Entry]) {
     entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -340,8 +332,6 @@ pub fn parse_home(output: &str) -> Option<String> {
 pub fn parse_names(output: &str) -> Vec<String> {
     output.split('\n').filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
-
-// MARK: - Editor files
 
 /// Extensions and names that open in an editor: Swift's built-in
 /// `builtInEditorFilePatterns`. The `*` patterns are name prefixes.
@@ -465,10 +455,7 @@ pub fn is_editor_file(name: &str) -> bool {
         || EDITOR_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-// MARK: - Retry
-
-/// When to retry a listing that failed at the transport level (Swift's
-/// `RemoteListingRetryPolicy` without a managed SSH master state): SSH
+/// When to retry a listing that failed at the transport level: SSH
 /// targets poll a while for the connection to come up, others get a short
 /// fixed budget.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,11 +481,8 @@ impl RetryPolicy {
     }
 }
 
-// MARK: - Browsing
-
-/// Where one terminal's explorer browses, independent of the shell's cwd
-/// (Swift's `FileTreeBrowseState`). Attached (`detached == None`) it shows
-/// the cwd; browsing elsewhere detaches it.
+/// Where one terminal's explorer browses, independent of the shell's cwd.
+/// Attached (`detached == None`) it shows the cwd; browsing elsewhere detaches it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowseState {
     detached: Option<String>,

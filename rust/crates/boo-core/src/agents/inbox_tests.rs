@@ -1,5 +1,6 @@
 use super::*;
 use crate::agents::fake::FakeHost;
+use serde_json::{json, Map, Value};
 
 fn object(value: Value) -> Map<String, Value> {
     match value {
@@ -261,8 +262,6 @@ fn prune_drops_closed_tabs() {
     assert!(inbox.items[&open].seen, "a jump marks the agent seen");
 }
 
-// MARK: - Reliability
-
 /// Hooks are separate processes: a report sent before the last one but
 /// handled after it is dropped.
 #[test]
@@ -362,8 +361,6 @@ fn remote_presence_follows_the_shell_prompt() {
     host.remote = false;
     assert_eq!(inbox.presence(tab, &host), Presence::Foreground, "a local tab without a pid is not judged");
 }
-
-// MARK: - Background work
 
 /// A turn that ends while background commands run is not done: the agent
 /// stays working until they end, then finishes with that turn's reply.
@@ -572,8 +569,6 @@ fn a_watcher_is_waited_out_once() {
     );
 }
 
-// MARK: - Remote control
-
 /// An agent at a permission prompt in an open tab; its tab and `updated_at`.
 fn waiting(inbox: &mut AgentInbox, host: &mut FakeHost) -> (Id, f64) {
     let tab = host.tab();
@@ -695,53 +690,57 @@ fn preview_keeps_the_end_without_trailing_blanks() {
     assert_eq!(AgentInbox::preview("\n\n", AgentInbox::PREVIEW_LINES), "");
 }
 
+fn report<'a>(state: ProgramState, app: Option<&'a str>, message: Option<&'a str>) -> Option<ProgramReport<'a>> {
+    Some(ProgramReport { state, app, message })
+}
+
 #[test]
-fn terminal_status_maps_osc_7501_states() {
+fn program_status_maps_osc_7501_states() {
     let mut host = FakeHost::new();
     let mut inbox = AgentInbox::new();
     let tab = host.tab();
 
-    inbox.handle_terminal_status(tab, "working", Some("my-agent"), None, &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Working, Some("my-agent"), None), &mut host);
     assert_eq!(state(&inbox, tab), Some(State::Working));
     assert_eq!(inbox.items[&tab].agent, "my-agent");
     assert!(host.signals.is_empty());
 
-    inbox.handle_terminal_status(tab, "blocked", None, Some("pick one"), &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Blocked, None, Some("pick one")), &mut host);
     assert_eq!(state(&inbox, tab), Some(State::NeedsInput));
     assert_eq!(inbox.items[&tab].agent, "my-agent", "no app keeps the known agent");
     assert_eq!(inbox.items[&tab].message.as_deref(), Some("pick one"));
     assert_eq!(host.signals.len(), 1);
 
-    inbox.handle_terminal_status(tab, "blocked", None, None, &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Blocked, None, None), &mut host);
     assert_eq!(host.signals.len(), 1, "a repeat does not signal twice");
 
-    inbox.handle_terminal_status(tab, "done", None, None, &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Done, None, None), &mut host);
     assert_eq!(state(&inbox, tab), Some(State::Done));
     assert!(inbox.items[&tab].needs_attention());
     assert_eq!(host.signals.len(), 2);
 
-    inbox.handle_terminal_status(tab, "idle", None, None, &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Idle, None, None), &mut host);
     assert_eq!(state(&inbox, tab), Some(State::Done));
     assert!(!inbox.items[&tab].needs_attention(), "idle is done and seen");
 
-    inbox.handle_terminal_status(tab, "error", None, Some("boom"), &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Error, None, Some("boom")), &mut host);
     assert_eq!(state(&inbox, tab), Some(State::Error));
     assert_eq!(host.signals.len(), 3);
 
-    inbox.handle_terminal_status(tab, "bogus", None, None, &mut host);
-    assert_eq!(state(&inbox, tab), Some(State::Error), "unknown states are dropped");
+    inbox.handle_program_status(tab, None, &mut host);
+    assert_eq!(state(&inbox, tab), None, "clearing the last record drops the row");
 
     host.enabled = false;
-    inbox.handle_terminal_status(tab, "working", None, None, &mut host);
-    assert_eq!(state(&inbox, tab), Some(State::Error), "agents off ignores reports");
+    inbox.handle_program_status(tab, report(ProgramState::Working, None, None), &mut host);
+    assert_eq!(state(&inbox, tab), None, "agents off ignores reports");
 }
 
 #[test]
-fn terminal_status_without_app_or_row_is_a_generic_agent() {
+fn program_status_without_app_or_row_is_a_generic_agent() {
     let mut host = FakeHost::new();
     let mut inbox = AgentInbox::new();
     let tab = host.tab();
-    inbox.handle_terminal_status(tab, "idle", None, None, &mut host);
+    inbox.handle_program_status(tab, report(ProgramState::Idle, None, None), &mut host);
     assert_eq!(inbox.items[&tab].agent, "agent");
     assert!(!inbox.items[&tab].needs_attention());
 }

@@ -262,7 +262,7 @@ impl Space {
     pub const ICON_GAP: f32 = Self::SM;
     /// Inside an island, around its content.
     pub const CONTENT_INSET: f32 = Self::MD;
-    /// Island metrics (Swift's `IslandMetrics`): between islands.
+    /// Island metrics: between islands.
     pub const GAP: f32 = Self::MD;
     /// Between a bar and the panes.
     pub const BAR_GAP: f32 = Self::XS;

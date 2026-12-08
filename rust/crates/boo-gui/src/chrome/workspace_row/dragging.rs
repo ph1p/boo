@@ -1,0 +1,198 @@
+use super::*;
+
+impl Row {
+    /// Finishes a drag: a ghost under the pointer and what the drop would
+    /// do. The strip makes room where it lands among the top level or in a
+    /// tray, and the dragged shape slides there; a wash marks a tray that
+    /// it joins over the head, a ring a pill it stacks onto. On release,
+    /// the move.
+    pub(super) fn drop(&mut self, frame: &Frame, drag: Drag, actions: &mut Vec<ChromeAction>) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        self.gap = Gap::at_rest(frame.rest);
+        let Some(pointer) = ctx.pointer_interact_pos() else { return };
+        if !drag.released {
+            self.ghost(frame, drag.what);
+            self.gap.fill = self.lift(frame, drag.what);
+        }
+        if !frame.clip.expand(Space::MD).contains(pointer) {
+            // Far from the row: onto another window, or into one of its own.
+            if let (true, Dragged::Pill(index, _)) = (drag.released, drag.what) {
+                actions.extend(crate::chrome::drag::drop_away(ctx, pointer, index, frame.clip));
+            }
+            return;
+        }
+        let entries: Vec<Entry> = frame
+            .cx
+            .model
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, ws)| Entry { pinned: ws.pinned, group: frame.group_of[i], ..Entry::default() })
+            .collect();
+        let top_only = matches!(drag.what, Dragged::Group(_));
+        let Some((hover, nearest)) = rules::aim(&self.laid, pointer.x, GAP, top_only) else { return };
+        let runs: Vec<Range<usize>> = self.runs.iter().map(|(_, run)| run.clone()).collect();
+        let (op, shown) = match drag.what {
+            Dragged::Pill(from, _) => match rules::resolve(hover, from, &entries) {
+                Some(Drop::JoinGroup(run)) => {
+                    let Some((g, _)) = self.runs.get(run) else { return };
+                    (WorkspaceOp::JoinGroup { from, group: frame.groups[*g].id.clone() }, Shown::Tray(run))
+                }
+                Some(Drop::Stack(onto)) => (WorkspaceOp::Stack { from, onto }, Shown::Ring(onto)),
+                Some(Drop::Reorder(to)) => (WorkspaceOp::Reorder { from, to }, Shown::Line(nearest.pos)),
+                None => return,
+            },
+            Dragged::Group(g) => {
+                let Some((_, moving)) = self.runs.iter().find(|(rg, _)| *rg == g) else { return };
+                let Some(to) = rules::group_drop_index(hover.insertion, moving.clone(), &runs, &entries) else {
+                    return;
+                };
+                // The snapped index may differ from the nearest boundary.
+                let line = rules::boundaries(&self.laid, GAP, true)
+                    .into_iter()
+                    .find(|b| b.at == to)
+                    .map_or(nearest.pos, |b| b.pos);
+                (WorkspaceOp::MoveGroup { group: frame.groups[g].id.clone(), to }, Shown::Line(line))
+            }
+        };
+        if drag.released {
+            actions.push(ChromeAction::Workspace(op));
+            return;
+        }
+        let painter = &frame.painter;
+        match shown {
+            Shown::Tray(run) => {
+                let tray = self.laid.iter().find_map(|item| match item {
+                    Laid::Group { run: r, span, .. } if *r == run => Some(span.clone()),
+                    _ => None,
+                });
+                if let Some(span) = tray {
+                    let rect = Rect::from_x_y_ranges(
+                        span.start..=span.end,
+                        frame.mid - TRAY_HEIGHT / 2.0..=frame.mid + TRAY_HEIGHT / 2.0,
+                    );
+                    painter.rect_filled(rect, Radius::ISLAND, tokens.accent.gamma_multiply(WASH));
+                    let ring = Stroke::new(1.0, tokens.focus_border);
+                    painter.rect_stroke(rect, Radius::ISLAND, ring, StrokeKind::Inside);
+                }
+            }
+            Shown::Ring(onto) => {
+                if let Some(pill) = self.pills.iter().find(|p| p.index == onto) {
+                    painter.rect_filled(pill.rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
+                    let ring = Stroke::new(1.0, tokens.focus_border);
+                    painter.rect_stroke(pill.rect, Radius::CONTROL, ring, StrokeKind::Inside);
+                }
+            }
+            Shown::Line(x) => self.gap.open_at(&self.laid, x),
+        }
+    }
+
+    /// The fill for what is dragged, resting where it was lifted from.
+    fn lift(&self, frame: &Frame, what: Dragged) -> Option<Fill> {
+        let ctx = &frame.ctx;
+        let press = ctx.input(|i| i.pointer.press_start_time()).unwrap_or_default();
+        let (what, rest, gap, id) = match what {
+            Dragged::Pill(from, zone) => {
+                let rest = self.pills.iter().find(|p| p.index == from)?.rect;
+                let tray = matches!(zone, Zone::Tray(_));
+                let gap = if tray { TRAY_GAP } else { GAP };
+                (Filler::Pill(from, !tray), rest.x_range(), gap, egui::Id::unique(("pill", from)))
+            }
+            Dragged::Group(g) => {
+                let span = self.laid.iter().find_map(|item| match item {
+                    Laid::Group { group, span, .. } if *group == g => Some(span.clone()),
+                    _ => None,
+                })?;
+                (Filler::Tray(g), egui::Rangef::new(span.start, span.end), GAP, egui::Id::unique(("tray", g)))
+            }
+        };
+        let width = rest.span();
+        Some(Fill {
+            what,
+            left: rest.min,
+            width,
+            lifted: Some((rest.min, width + gap)),
+            key: id.with(press.to_bits()).value(),
+        })
+    }
+
+    /// The room a workspace dragged in another window opens over this
+    /// strip, among the top level after the pinned; offered to the drag, so
+    /// a release here lands it there.
+    pub(super) fn incoming(&self, frame: &Frame) -> Gap {
+        let ctx = &frame.ctx;
+        let mut gap = Gap::at_rest(frame.rest);
+        let incoming =
+            crate::chrome::drag::incoming(ctx).filter(|incoming| frame.clip.expand(Space::MD).contains(incoming.at));
+        let lead = frame.cx.model.workspaces.iter().take_while(|ws| ws.pinned).count();
+        let boundary = incoming.as_ref().and_then(|incoming| {
+            rules::boundaries(&self.laid, GAP, true)
+                .into_iter()
+                .filter(|b| b.at >= lead)
+                .min_by(|a, b| (a.pos - incoming.at.x).abs().total_cmp(&(b.pos - incoming.at.x).abs()))
+        });
+        crate::chrome::drag::offer(ctx, boundary.map(|b| b.at));
+        let (Some(incoming), Some(boundary)) = (incoming, boundary) else { return gap };
+        let name = line(&frame.painter, ctx, &incoming.name, Type::Control, Color32::PLACEHOLDER, NAME_MAX);
+        gap.fill = Some(Fill {
+            width: pill_width(name.size().x, 0.0),
+            what: Filler::Incoming(name),
+            left: boundary.pos,
+            lifted: None,
+            key: egui::Id::unique("boo.workspace_row.incoming").value(),
+        });
+        gap.open_at(&self.laid, boundary.pos);
+        ctx.request_repaint();
+        gap
+    }
+
+    /// The ghost of what is dragged, under the pointer.
+    pub(super) fn ghost(&self, frame: &Frame, what: Dragged) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        match what {
+            Dragged::Pill(from, zone) => {
+                let Some(origin) = self.pills.iter().find(|p| p.index == from) else { return };
+                let ghost = follow(ctx, origin.rect);
+                let chip = !matches!(zone, Zone::Tray(_));
+                // Far from the row, a release opens a window: the ghost shows one.
+                if let Some(pointer) = ctx.pointer_interact_pos() {
+                    let name = &frame.cx.model.workspaces[from].name;
+                    let t = crate::chrome::drag::follow_away(ctx, pointer, frame.clip, name);
+                    if t > 0.0 {
+                        let away = (pointer, t);
+                        return crate::chrome::drag::paint_window_ghost(
+                            ctx,
+                            "workspace_pill",
+                            away,
+                            ghost,
+                            Radius::CONTROL,
+                            name,
+                            tokens,
+                        );
+                    }
+                }
+                crate::chrome::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
+                    painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0, 0.0);
+                });
+            }
+            Dragged::Group(g) => {
+                let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
+                let ghost = follow(ctx, head);
+                let group = &frame.groups[g];
+                let name = line(&frame.painter, ctx, &group.name, Type::ControlStrong, tokens.text, NAME_MAX);
+                crate::chrome::drag::paint_ghost(ctx, "workspace_group", ghost, Radius::CONTROL, |painter| {
+                    painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                    let mid = ghost.center().y;
+                    let chevron = pos2(ghost.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
+                    let ink = group_tint(group).unwrap_or(tokens.text_muted);
+                    agent_status::paint_chevron(painter, chevron, CHEVRON, 1.0, ink);
+                    let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
+                    painter.galley(pos2(left, cap_top(&name, Type::ControlStrong.size(), mid)), name, tokens.text);
+                });
+            }
+        }
+    }
+}

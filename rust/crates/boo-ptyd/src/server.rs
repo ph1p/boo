@@ -313,12 +313,12 @@ impl Term {
 }
 
 #[cfg(target_os = "linux")]
-fn process_cwd(pid: i32) -> Option<String> {
+pub fn process_cwd(pid: i32) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.to_string_lossy().into_owned())
 }
 
 #[cfg(target_os = "macos")]
-fn process_cwd(pid: i32) -> Option<String> {
+pub fn process_cwd(pid: i32) -> Option<String> {
     let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
     // SAFETY: `info` is a writable proc_vnodepathinfo of `size` bytes.
@@ -340,7 +340,7 @@ fn process_cwd(pid: i32) -> Option<String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn process_cwd(_pid: i32) -> Option<String> {
+pub fn process_cwd(_pid: i32) -> Option<String> {
     None
 }
 

@@ -1,5 +1,5 @@
-//! Finds the tasks of the project around a working directory (Swift's
-//! `ProjectTaskScanner`): package.json scripts, make targets, just recipes
+//! Finds the tasks of the project around a working directory:
+//! package.json scripts, make targets, just recipes
 //! and the standard cargo and SwiftPM commands.
 
 use std::fs;
@@ -301,7 +301,7 @@ pub fn standardized(path: &str, home: &str) -> String {
     }
 }
 
-/// Swift's `shellEscape`: single quotes only when the text has a shell
+/// Single quotes only when the text has a shell
 /// special character.
 pub fn shell_escape(text: &str) -> String {
     const SPECIAL: &str = " '\"\\$`!#&|;(){}[]<>*?~\t\n";

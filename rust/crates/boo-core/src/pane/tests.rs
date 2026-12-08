@@ -1,4 +1,6 @@
 use super::*;
+use std::collections::HashSet;
+use std::time::{Duration, SystemTime};
 
 /// `n` terminal tabs in `/tmp/a`, `/tmp/b`, …; the first is active.
 fn pane(n: usize) -> Pane {
@@ -22,8 +24,6 @@ fn add_helper(pane: &mut Pane, name: &str) -> Id {
     let index = pane.add_tab(&format!("/tmp/{name}"), None);
     pane.tabs()[index].id
 }
-
-// MARK: Pane basics
 
 #[test]
 fn add_tab_makes_it_active() {
@@ -137,8 +137,6 @@ fn profile_changes_report() {
     assert!(!pane.set_profile(0, None, Some("Dark".into()), Some(ProfileSource::Rule("r1".into()))));
 }
 
-// MARK: Extract and insert
-
 #[test]
 fn extract_tab_returns_it() {
     let mut pane = pane(3);
@@ -188,8 +186,6 @@ fn insert_tab_clamps_and_activates() {
     assert_eq!(pane.active_tab_index(), Some(4));
     assert_eq!(dirs(&pane), ["c", "b", "a", "a", "d"]);
 }
-
-// MARK: Groups
 
 #[test]
 fn dropping_onto_a_tab_groups_with_it() {
@@ -375,8 +371,6 @@ fn extract_and_insert_group() {
     assert_eq!(pane.active_tab_index(), Some(2));
 }
 
-// MARK: Crews
-
 #[test]
 fn helpers_form_after_parent() {
     let mut pane = pane(3);
@@ -440,8 +434,6 @@ fn parent_in_plain_group_keeps_it() {
     assert!(!pane.group(Some(gid)).unwrap().is_crew());
 }
 
-// MARK: Colors
-
 #[test]
 fn auto_color_is_stable_and_spread() {
     let root = std::env::temp_dir().join(format!("boo-color-{}", std::process::id()));
@@ -467,8 +459,6 @@ fn color_raw_and_label() {
     }
     assert_eq!(WorkspaceColor::Purple.label(), "Purple");
 }
-
-// MARK: Progress
 
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)

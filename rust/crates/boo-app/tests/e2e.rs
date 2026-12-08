@@ -130,8 +130,6 @@ impl Client {
     }
 }
 
-// MARK: Status registry
-
 #[test]
 fn set_and_list_status() {
     let app = App::start(LoadOptions::default());
@@ -191,8 +189,6 @@ fn statusbar_segments_leave_with_their_client() {
     panic!("segment outlived its client");
 }
 
-// MARK: Context, theme, settings
-
 #[test]
 fn get_context_reports_the_focused_terminal() {
     let app = App::fixture();
@@ -230,8 +226,6 @@ fn theme_settings_and_tmux_mode() {
     assert_eq!(error(&app.call(json!({"cmd": "tmux_mode", "mode": "bogus"}))), "mode is always, ask or never");
 }
 
-// MARK: Events
-
 #[test]
 fn subscribers_get_focus_workspace_and_theme_events() {
     let app = App::fixture();
@@ -260,8 +254,6 @@ fn subscribers_get_focus_workspace_and_theme_events() {
     assert_eq!(second.str("event"), Some("theme_changed"));
     assert_eq!(second.object("data").unwrap().str("name"), Some(other.as_str()));
 }
-
-// MARK: Control commands
 
 #[test]
 fn session_fixture_loads_and_skips_missing_folders() {
@@ -376,8 +368,6 @@ fn workspaces_windows_and_unknown_commands() {
     assert_eq!(error(&app.control("agent_close", json!({}))), "missing tab_id (a handle like t3)");
 }
 
-// MARK: Session files
-
 #[test]
 fn read_only_never_writes_and_save_round_trips() {
     let dir = TempDir::new();
@@ -405,8 +395,6 @@ fn read_only_never_writes_and_save_round_trips() {
     let reloaded = AppState::load(paths, &options);
     assert_eq!(reloaded.windows[0].workspaces.len(), 3);
 }
-
-// MARK: Agents
 
 /// The active tab of a fixture pane.
 #[test]
@@ -595,8 +583,6 @@ fn agent_state_changes_reach_subscribers_and_closed_tabs_leave() {
     assert_eq!(data.str("previous"), Some("working"));
     assert!(app.control("agent_inbox", json!({})).objects("items").unwrap().is_empty());
 }
-
-// MARK: Agent helpers, recipes and the orchestrator's reads
 
 /// A new agent always opens beside its caller, in the folder it names; Boo
 /// keeps no task commands for branches, worktrees or merging.
