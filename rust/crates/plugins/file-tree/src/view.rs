@@ -712,12 +712,19 @@ impl FileTreePlugin {
             pos2(x + IconSize::STANDARD + Space::ICON_GAP, rect.top() + Space::XXS),
             pos2(rect.right() - Space::SM, rect.bottom() - Space::XXS),
         );
+        // The look of the workspace rename field: a backdrop with an accent
+        // ring, the text centred in it.
+        let visuals = ui.visuals();
+        let ring = egui::Stroke::new(1.0, visuals.text_cursor.stroke.color);
+        ui.painter().rect(field, Radius::CONTROL, visuals.extreme_bg_color, ring, egui::StrokeKind::Inside);
         let response = ui.put(
             field,
             egui::TextEdit::singleline(&mut edit.text)
                 .hint_text(Type::Body.rich(hint))
                 .font(Type::Body.font())
-                .margin(Space::margin_xy(Space::XS, 0.0)),
+                .frame(egui::Frame::NONE.inner_margin(egui::vec2(Space::XS, 0.0)))
+                .desired_width(field.width())
+                .align(egui::Align2::LEFT_CENTER),
         );
         if !edit.focused {
             response.request_focus();
