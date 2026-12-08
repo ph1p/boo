@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use boo_plugin::egui::{self, Event, Key, Modifiers, Sense};
 use boo_plugin::serde_json::{Map, Value};
-use boo_plugin::style::{Radius, Space, Type};
+use boo_plugin::style::{Radius, Size, Space, Type};
 use boo_plugin::{Command, Host, Shortcut, Theme};
 
 /// The app setting that holds the overrides.
@@ -429,25 +429,18 @@ pub fn record_cell(ui: &mut egui::Ui, theme: &Theme, key: &str, label: &str, rul
     let recording = is_recording(key);
     let shown = if recording { "Press shortcut\u{2026}" } else { label };
     let unset = !recording && label == NOT_SET;
-    let font = Type::MonoBody.font();
-    let color = if recording {
-        theme.accent
-    } else if unset {
-        theme.text_tertiary
-    } else {
-        theme.foreground
-    };
-    let galley = ui.painter().layout_no_wrap(shown.to_string(), font, color);
-    let pad = egui::vec2(Space::SM, Space::XXS);
-    let min_width = 84.0;
-    let size = egui::vec2((galley.size().x + 2.0 * pad.x).max(min_width), galley.size().y + 2.0 * pad.y);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let color = if recording || unset { theme.text_tertiary } else { theme.foreground };
+    let galley = ui.painter().layout_no_wrap(shown.to_string(), Type::Body.font(), color);
+    let width = (galley.size().x + 2.0 * Space::MD).max(120.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, Size::CONTROL_SM), Sense::click());
     if ui.is_rect_visible(rect) {
-        let stroke_color = if recording { theme.accent } else { theme.border };
-        let fill = if response.hovered() && !recording { theme.hover_fill } else { theme.highlight };
-        let radius = Radius::corners(Radius::SM);
+        // The settings text fields' look; the focus ring while it records.
+        let radius = Radius::corners(Radius::CONTROL);
+        let fill = if response.hovered() && !recording { theme.hover_fill } else { theme.surface };
+        let stroke =
+            if recording { egui::Stroke::new(1.5, theme.focus_ring) } else { egui::Stroke::new(1.0, theme.border) };
         ui.painter().rect_filled(rect, radius, fill);
-        ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, stroke_color), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
         ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
     }
     if response.hovered() {
