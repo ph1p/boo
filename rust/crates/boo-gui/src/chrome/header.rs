@@ -115,7 +115,10 @@ fn show_row(
     let start = leading(ui.ctx(), rect);
     // A grip in the gap before the strip lifts the whole list.
     let handle = Rect::from_x_y_ranges(start - Space::LG..=start - Space::XS, rect.y_range());
-    let grip = workspace_dock::Grip { handle, bar: Some(handle.center()), vertical: true, near: rect, id: "title-bar" };
+    // Shown only near its own handle: across the whole bar it reads as a
+    // stray divider beside the traffic lights.
+    let near = handle.expand2(egui::vec2(Space::LG, 0.0));
+    let grip = workspace_dock::Grip { handle, bar: Some(handle.center()), vertical: true, near, id: "title-bar" };
     grip.show(ui, cx, actions);
     occupied.push(handle);
     let span = start..rect.right() - Space::SM;

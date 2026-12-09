@@ -170,17 +170,22 @@ impl Row {
         } else {
             painter.galley(name, look.name.clone(), ink);
         }
-        left += room + GLYPH_GAP;
-        let badge = Rect::from_min_size(
-            pos2(left, mid - COUNT_HEIGHT / 2.0),
-            vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
-        );
-        painter.rect_filled(badge, COUNT_HEIGHT / 2.0, tokens.hover_strong);
-        let at =
-            pos2(badge.center().x - look.count.size().x / 2.0, cap_top(look.count, Type::CaptionStrong.size(), mid));
-        painter.galley(at, look.count.clone(), tokens.text_muted);
+        left += room;
+        if look.collapsed {
+            let badge = Rect::from_min_size(
+                pos2(left + GLYPH_GAP, mid - COUNT_HEIGHT / 2.0),
+                vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
+            );
+            painter.rect_filled(badge, COUNT_HEIGHT / 2.0, tokens.hover_strong);
+            let at = pos2(
+                badge.center().x - look.count.size().x / 2.0,
+                cap_top(look.count, Type::CaptionStrong.size(), mid),
+            );
+            painter.galley(at, look.count.clone(), tokens.text_muted);
+            left = badge.right();
+        }
         if look.aggregate != Status::Idle {
-            let center = pos2(badge.right() + GLYPH_GAP + GLYPH / 2.0, mid);
+            let center = pos2(left + GLYPH_GAP + GLYPH / 2.0, mid);
             agent_status::paint(ctx, painter, id.with("status"), center, look.aggregate, None, tokens);
         }
 
@@ -245,15 +250,17 @@ impl Row {
         }
         let mid = rect.center().y;
         let ink = if open { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
-        let left = rect.left() + MORE_PAD_LEFT;
+        let mut left = rect.left() + MORE_PAD_LEFT;
+        // The most urgent hidden status leads the label as a dot. A corner
+        // badge sat on the chevron.
+        let urgent = Status::most_urgent(hidden.iter().map(|&i| frame.statuses[i]).filter(|s| s.badges()));
+        if urgent.badges() {
+            painter.circle_filled(pos2(left + BADGE / 2.0, mid), BADGE / 2.0 - 1.0, urgent.color(tokens));
+            left += BADGE + GLYPH_GAP;
+        }
         painter.galley(pos2(left, cap_top(&label, Type::Control.size(), mid)), label.clone(), ink);
         let chevron = pos2(left + label.size().x + Space::XXS + CHEVRON / 2.0, mid);
         paint_icon(painter, chevron, Icon::ChevronDown, IconSize::INLINE, ink);
-        let urgent = Status::most_urgent(hidden.iter().map(|&i| frame.statuses[i]).filter(|s| s.badges()));
-        if urgent.badges() {
-            let center = agent_status::corner(rect, BADGE, BADGE_INSET);
-            agent_status::paint_badge(painter, center, BADGE, urgent, tokens.window, tokens);
-        }
         if response.clicked() {
             self.popover = if open { None } else { Some(Popover { opened: now, focus: true, ..Popover::default() }) };
         }

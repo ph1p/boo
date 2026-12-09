@@ -61,8 +61,10 @@ pub(super) fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
     let tokens = frame.cx.tokens;
     let boost = if tokens.material.island_alpha() < 1.0 { PILL_FILL_BOOST as f32 } else { 1.0 };
     let (base, fill, edge) = match group_tint(&frame.groups[g]) {
-        Some(tint) => (tint, 0.14, 0.4),
-        None => (tokens.text_muted, 0.1, 0.25),
+        // A faint edge: the wash already sets the tray apart, and a strong
+        // ring makes the strip read as a row of boxes.
+        Some(tint) => (tint, 0.14, 0.22),
+        None => (tokens.text_muted, 0.1, 0.12),
     };
     (base.gamma_multiply(fill * boost), base.gamma_multiply(edge))
 }
@@ -101,7 +103,7 @@ impl Frame<'_> {
     /// one's branch.
     pub(super) fn pill_width(&self, index: usize, chip: bool) -> f32 {
         let branch = match (&self.branch, chip && self.active == Some(index)) {
-            (Some(branch), true) => BRANCH_GAP + branch.size().x + 2.0 * BRANCH_PAD,
+            (Some(branch), true) => BRANCH_GAP + branch.size().x,
             _ => 0.0,
         };
         pill_width(self.name_width(index), branch)
@@ -141,6 +143,10 @@ impl Frame<'_> {
         let color = ws.color.map(rgb);
         if ws.pinned && status == Status::Idle {
             paint_icon(painter, center, Icon::Pin, IconSize::INLINE, color.unwrap_or(self.cx.tokens.text_muted));
+        } else if status == Status::Idle {
+            // A solid dot, as the sidebar list draws it: a hollow ring reads
+            // as an empty radio or a stalled spinner.
+            painter.circle_filled(center, Size::DOT / 2.0, color.unwrap_or(self.cx.tokens.neutral));
         } else {
             let id = egui::Id::unique(("boo.workspace_status", ws.id));
             agent_status::paint(&self.ctx, painter, id, center, status, color, self.cx.tokens);
@@ -184,11 +190,8 @@ impl Frame<'_> {
             painter.galley(name.min, self.names[index].clone(), ink);
         }
         if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
-            let x = name.right() + BRANCH_GAP;
-            let width = branch.size().x + 2.0 * BRANCH_PAD;
-            let chip = Rect::from_min_size(pos2(x, mid - BRANCH_HEIGHT / 2.0), vec2(width, BRANCH_HEIGHT));
-            painter.rect_stroke(chip, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
-            let at = pos2(x + BRANCH_PAD, cap_top(branch, Type::MonoCaption.size(), mid));
+            // Plain faint text: a boxed chip outweighs the name beside it.
+            let at = pos2(name.right() + BRANCH_GAP, cap_top(branch, Type::MonoCaption.size(), mid));
             painter.galley(at, branch.clone(), tokens.text_faint);
         }
     }

@@ -31,6 +31,13 @@ use super::workspace_strip::Slide;
 use super::{ChromeAction, Cx};
 use crate::workspaces::attention_counts;
 
+/// The widest the rows get: a wide pane centres them at this width.
+const LIST_MAX: f32 = 420.0;
+/// Between two folder islands that follow each other.
+const ISLAND_GAP: f32 = Space::XS;
+/// From a folder island's right edge to its members' fills.
+const ISLAND_INSET: f32 = Space::XXS;
+
 /// What a drag in the section carries.
 #[derive(Clone, Debug, PartialEq)]
 enum Dragging {
@@ -70,10 +77,11 @@ struct Frame<'a> {
 
 impl Frame<'_> {
     fn row_rect(&self, top: f32, nested: bool) -> Rect {
-        let indent = if nested { Space::XL } else { 0.0 };
+        // A nested row sits inside its folder's island: kept off its edge.
+        let (indent, inset) = if nested { (Space::XL, ISLAND_INSET) } else { (0.0, 0.0) };
         Rect::from_min_max(
             pos2(self.view.left() + indent, self.origin + top),
-            pos2(self.view.right(), self.origin + top + Size::ROW),
+            pos2(self.view.right() - inset, self.origin + top + Size::ROW),
         )
     }
 }
@@ -137,7 +145,10 @@ impl WorkspaceSection {
             .collect();
 
         let section = rect;
+        // In a wide pane the rows keep a readable width, centred, so a
+        // status stays beside its name instead of across the pane.
         let view = section.shrink2(vec2(Space::SM, Space::XS));
+        let view = Rect::from_center_size(view.center(), vec2(view.width().min(LIST_MAX), view.height()));
         let hovered = ui.rect_contains_pointer(section);
         if hovered {
             self.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
@@ -264,9 +275,10 @@ impl WorkspaceSection {
         // An open folder and its members sit on one soft island.
         let mut island: Option<(f32, f32, f32)> = None;
         let paint_island = |(top, bottom, ink): (f32, f32, f32)| {
+            // Kept apart from a neighbouring island by a small gap.
             let rect = Rect::from_min_max(
-                pos2(frame.view.left(), frame.origin + top),
-                pos2(frame.view.right(), frame.origin + bottom),
+                pos2(frame.view.left(), frame.origin + top + ISLAND_GAP / 2.0),
+                pos2(frame.view.right(), frame.origin + bottom - ISLAND_GAP / 2.0),
             );
             if rect.intersects(clip) {
                 painter.rect_filled(rect, Radius::CONTROL, tokens.theme.subtle_fill.gamma_multiply(ink));
@@ -348,7 +360,12 @@ impl WorkspaceSection {
         let tokens = frame.cx.tokens;
         let text = match heading {
             Heading::Pinned => "Pinned",
-            Heading::Workspaces => "Workspaces",
+            Heading::Workspaces => {
+                let y = rect.top() + Size::ROW * list::RULE_SHARE / 2.0;
+                let x = rect.left() + Space::XS..=rect.right() - Space::XS;
+                painter.hline(x, y, Stroke::new(1.0, tokens.border));
+                return;
+            }
         };
         let job = egui::text::LayoutJob::single_section(text.to_string(), Type::Section.format(tokens.text_muted));
         let galley = painter.layout_job(job);
@@ -394,13 +411,17 @@ impl WorkspaceSection {
         paint_icon(painter, icon, Icon::Folder, IconSize::STANDARD, group_tint(group).unwrap_or(tokens.text_muted));
         x += IconSize::LARGE + Space::SM;
 
-        // Count (and a badge for a hidden member that needs the user) on the right.
-        let font = Type::Caption.font();
-        let count = painter.layout_no_wrap(folder.count.to_string(), font, tokens.text_faint);
+        // While folded, its count (and a badge for a hidden member that needs
+        // the user) on the right. An open folder shows its members instead,
+        // as the titlebar tray does.
         let mut right = rect.right() - Space::SM;
-        let count_at = pos2(right - count.size().x, cap_top(&count, Type::Caption.size(), mid));
-        right = count_at.x - Space::SM;
-        painter.galley(count_at, count, tokens.text_faint);
+        if folder.collapsed {
+            let font = Type::Caption.font();
+            let count = painter.layout_no_wrap(folder.count.to_string(), font, tokens.text_faint);
+            let count_at = pos2(right - count.size().x, cap_top(&count, Type::Caption.size(), mid));
+            right = count_at.x - Space::SM;
+            painter.galley(count_at, count, tokens.text_faint);
+        }
         if hidden_attention {
             painter.circle_filled(pos2(right - Size::DOT / 2.0, mid), Size::DOT / 2.0, tokens.warning);
             right -= Size::DOT + Space::SM;
@@ -762,5 +783,110 @@ pub fn new_button(ui: &mut egui::Ui, row: Rect, actions: &mut Vec<ChromeAction>)
     ui.set_clip_rect(row);
     if boo_plugin::ui::action(&mut ui, Icon::Plus, "New Workspace").clicked() {
         actions.push(ChromeAction::NewWorkspace);
+    }
+}
+
+/// Pictures of the list as a card in a pane; `#[ignore]`d (they need a
+/// GPU), see [`super::snapshot`].
+#[cfg(test)]
+mod snapshots {
+    use boo_core::agents::State;
+    use boo_core::pane::WorkspaceColor;
+    use boo_core::workspace::WorkspaceGroup;
+    use boo_core::Id;
+    use boo_plugin::style::{Radius, Space, Type};
+    use eframe::egui::{pos2, vec2, Align2, Rect, Stroke, StrokeKind};
+
+    use super::super::snapshot::{self, Shot};
+    use super::*;
+    use crate::workspaces::{AgentRow, WorkspaceInfo};
+
+    fn workspace(name: &str, color: Option<[u8; 3]>, branch: Option<&str>, pinned: bool) -> WorkspaceInfo {
+        WorkspaceInfo {
+            id: Id::new(),
+            name: name.into(),
+            color,
+            pinned,
+            branch: branch.map(Into::into),
+            panes: 1,
+            tabs: vec![Id::new()],
+            folder: "/tmp".into(),
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn snapshot_workspaces_card() {
+        let roster = vec![
+            workspace("boo", Some([0x4c, 0x8d, 0xf6]), Some("main"), true),
+            workspace("api", None, Some("feat/auth"), false),
+            workspace("docs", Some([0xe0, 0x6c, 0x75]), None, false),
+            workspace("web", Some([0x98, 0xc3, 0x79]), None, false),
+            workspace("design-system", Some([0xc6, 0x78, 0xdd]), None, false),
+            workspace("infra", None, None, false),
+            workspace("release", Some([0xe5, 0xc0, 0x7b]), Some("release/1.78"), false),
+        ];
+        let group = |id: &str, name: &str, members: &[usize]| WorkspaceGroup {
+            id: id.into(),
+            name: name.into(),
+            is_collapsed: false,
+            members: members.iter().map(|&i| roster[i].id.to_string()).collect(),
+            color: WorkspaceColor::None,
+            custom_color_hex: None,
+        };
+        let groups = [group("g1", "frontend", &[3, 4]), group("g2", "ops", &[5, 6])];
+        // "ops" folded: its count and the badge for its failed member show.
+        let folded = [groups[0].clone(), WorkspaceGroup { is_collapsed: true, ..groups[1].clone() }];
+        // (case, size, groups, active)
+        for (case, size, shown, active) in [
+            ("wide", vec2(560.0, 420.0), &groups[..], 1),
+            ("narrow", vec2(240.0, 420.0), &groups[..], 1),
+            ("nested-active", vec2(300.0, 420.0), &groups[..], 3),
+            ("collapsed", vec2(300.0, 360.0), &folded[..], 1),
+            ("flat", vec2(320.0, 300.0), &[][..], 1),
+        ] {
+            snapshot::core().write_settings(|s| s.set_workspace_groups(shown));
+            for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+                let mut model = snapshot::model();
+                model.workspaces = roster.clone();
+                model.active = Some(active);
+                let states = [(1, State::Working), (2, State::NeedsInput), (5, State::Error), (4, State::Done)];
+                model.agents = states
+                    .iter()
+                    .map(|&(i, state)| AgentRow {
+                        tab: model.workspaces[i].tabs[0],
+                        handle: String::new(),
+                        name: String::new(),
+                        state,
+                        attention: false,
+                        detail: String::new(),
+                    })
+                    .collect::<Vec<_>>()
+                    .into();
+                let name = format!("ws-card-{case}-{suffix}");
+                let shot = Shot { name: &name, theme, size, pointer: None };
+                let mut section = WorkspaceSection::default();
+                let path = shot.render(&model, |ui, cx| {
+                    let painter = ui.painter().clone();
+                    let card = Rect::from_min_size(pos2(8.0, 8.0), size - vec2(16.0, 16.0));
+                    painter.rect_filled(card, Radius::ISLAND, cx.tokens.pane);
+                    painter.rect_stroke(card, Radius::ISLAND, Stroke::new(1.0, cx.tokens.border), StrokeKind::Inside);
+                    let head = Rect::from_min_size(card.min, vec2(card.width(), 32.0));
+                    painter.text(
+                        pos2(head.left() + Space::MD, head.center().y),
+                        Align2::LEFT_CENTER,
+                        "Workspaces",
+                        Type::Body.font(),
+                        cx.tokens.text_muted,
+                    );
+                    painter.hline(head.x_range(), head.bottom(), Stroke::new(1.0, cx.tokens.border));
+                    let body = Rect::from_min_max(pos2(card.left(), head.bottom()), card.max);
+                    let mut actions = Vec::new();
+                    section.show(ui, body, cx, &mut actions);
+                });
+                eprintln!("{}", path.display());
+            }
+        }
+        snapshot::core().write_settings(|s| s.set_workspace_groups(&[]));
     }
 }

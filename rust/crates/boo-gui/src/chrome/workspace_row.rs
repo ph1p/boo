@@ -76,10 +76,8 @@ const NAME_MAX: f32 = 160.0;
 /// least room, so an emptied name still gives a place to type.
 const CURSOR: f32 = 2.0;
 const RENAME_MIN: f32 = 24.0;
-/// The active pill's branch chip.
+/// The active pill's branch, in faint text after its name.
 const BRANCH_MAX: f32 = 140.0;
-const BRANCH_HEIGHT: f32 = 20.0;
-const BRANCH_PAD: f32 = 6.0;
 const BRANCH_GAP: f32 = 8.0;
 /// How many loose workspaces the strip keeps as recents at the least; more
 /// when the room holds them (see `Row::fits`).
@@ -99,11 +97,10 @@ const HEAD_PAD_LEFT: f32 = 4.0;
 const HEAD_PAD_RIGHT: f32 = 8.0;
 const CHEVRON: f32 = 14.0;
 const COUNT_HEIGHT: f32 = 16.0;
-/// "N more": padding, and its badge's size and inset.
+/// "N more": padding, and its attention dot's size.
 const MORE_PAD_LEFT: f32 = 10.0;
 const MORE_PAD_RIGHT: f32 = 6.0;
 const BADGE: f32 = 10.0;
-const BADGE_INSET: f32 = 2.0;
 /// The jump button's padding.
 const JUMP_PAD_LEFT: f32 = 6.0;
 const JUMP_PAD_RIGHT: f32 = 5.0;

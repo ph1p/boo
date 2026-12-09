@@ -14,6 +14,9 @@ use boo_plugin::style::Size;
 
 use super::workspace_drop::{self as rules, Hover, Member, Segment};
 
+/// The rule between the pinned and the rest: this share of a row tall.
+pub const RULE_SHARE: f32 = 0.5;
+
 /// One workspace as the list sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -109,10 +112,10 @@ impl ListLayout {
                 push(&mut layout.rows, RowKind::Workspace { index, nested: false }, 1.0);
             }
         }
-        // The panel's own header names the list: a heading of its own only
-        // parts the rest from the pinned.
+        // The panel's own header names the list, so the rest is parted
+        // from the pinned by a half-row rule, not a second "Workspaces".
         if pinned > 0 {
-            push(&mut layout.rows, RowKind::Heading(Heading::Workspaces), 1.0);
+            push(&mut layout.rows, RowKind::Heading(Heading::Workspaces), RULE_SHARE);
         }
         for segment in rules::segments(items, collapsed.len()) {
             match segment {
@@ -261,8 +264,9 @@ mod tests {
             ]
         );
         assert_eq!(layout.runs, vec![1..3]);
-        assert_eq!(layout.height(), 7.0 * Size::ROW);
-        assert_eq!(layout.rows[4].top, 4.0 * Size::ROW);
+        // The rule before the rest is a half row.
+        assert_eq!(layout.height(), (6.0 + RULE_SHARE) * Size::ROW);
+        assert_eq!(layout.rows[4].top, (3.0 + RULE_SHARE) * Size::ROW);
     }
 
     #[test]

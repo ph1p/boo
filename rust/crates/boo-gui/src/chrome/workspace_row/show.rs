@@ -102,7 +102,7 @@ impl Row {
         let renaming = renaming.map(|(index, _)| index);
         let branch = active
             .and_then(|a| workspaces[a].branch.as_deref())
-            .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX - 2.0 * BRANCH_PAD));
+            .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX));
         let statuses = Status::each(workspaces, &model.agents);
         let mut frame = Frame {
             ctx: ctx.clone(),
@@ -141,23 +141,32 @@ impl Row {
             .collect();
         let aggregate: Vec<Status> =
             members.iter().map(|m| Status::most_urgent(m.iter().map(|&i| frame.statuses[i]))).collect();
-        let head_width = |g: usize| {
+        // The count only while collapsed: an open tray shows its members.
+        let head_width = |g: usize, collapsed: bool| {
             let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
-            let badge = (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT);
-            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + GLYPH_GAP + badge + glyph + HEAD_PAD_RIGHT).ceil()
+            let badge =
+                if collapsed { GLYPH_GAP + (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT) } else { 0.0 };
+            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + badge + glyph + HEAD_PAD_RIGHT).ceil()
         };
         let tray_members = |g: usize, collapsed: bool| -> Vec<usize> {
             members[g].iter().copied().filter(|&i| !collapsed || active == Some(i)).collect()
         };
         let tray_width = |frame: &Frame, g: usize, collapsed: bool| {
             let pills: f32 = tray_members(g, collapsed).iter().map(|&i| TRAY_GAP + frame.pill_width(i, false)).sum();
-            TRAY_PAD + head_width(g) + pills + TRAY_PAD
+            TRAY_PAD + head_width(g, collapsed) + pills + TRAY_PAD
         };
         let more_label = |frame: &Frame, n: usize| {
             frame.painter.layout_no_wrap(format!("{n} more"), Type::Control.font(), tokens.text_muted)
         };
-        let more_width =
-            |label: &Galley| (MORE_PAD_LEFT + label.size().x + Space::XXS + CHEVRON + MORE_PAD_RIGHT).ceil();
+        // Room for an attention dot before the label when a hidden
+        // workspace needs the user.
+        let more_width = |label: &Galley, dot: bool| {
+            let dot = if dot { BADGE + GLYPH_GAP } else { 0.0 };
+            (MORE_PAD_LEFT + dot + label.size().x + Space::XXS + CHEVRON + MORE_PAD_RIGHT).ceil()
+        };
+        // Measured before the fit knows which are hidden: any loose badge
+        // reserves the dot, so the button never outgrows its slot.
+        let more_dot = loose.iter().any(|&i| frame.statuses[i].badges());
         let jump_key = key_hints::action_label(Action::QuickSwitcher, model.mac)
             .map(|key| frame.painter.layout_no_wrap(key, Type::Caption.font(), tokens.text_muted));
         let jump_width = (JUMP_PAD_LEFT
@@ -184,7 +193,7 @@ impl Row {
                 })
                 .collect(),
             hidden: loose.len() - recents.len(),
-            more: more_width(&more_label(&frame, count)),
+            more: more_width(&more_label(&frame, count), more_dot),
             jump: jump_width,
             jump_compact: HEIGHT,
         };
@@ -368,8 +377,10 @@ impl Row {
                     frame.painter.rect_filled(shown, Radius::ISLAND, fill);
                     frame.painter.rect_stroke(shown, Radius::ISLAND, Stroke::new(1.0, edge), StrokeKind::Inside);
                     occupied.push(shown);
-                    let head =
-                        Rect::from_min_size(pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
+                    let head = Rect::from_min_size(
+                        pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0),
+                        vec2(head_width(g, collapsed), HEIGHT),
+                    );
                     let look = HeadLook {
                         name: &head_names[g],
                         count: &counts[g],
@@ -413,7 +424,8 @@ impl Row {
         paint_fill(&frame, &gap);
         let more = (!hidden.is_empty()).then(|| {
             let label = more_label(&frame, hidden.len());
-            let button = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(more_width(&label), HEIGHT));
+            let dot = hidden.iter().any(|&i| frame.statuses[i].badges());
+            let button = Rect::from_min_size(pos2(x, mid - HEIGHT / 2.0), vec2(more_width(&label, dot), HEIGHT));
             let button = button.translate(vec2(gap.shift(&ctx, "more", button.left()), 0.0));
             self.more(ui, &frame, button, label, &hidden, now, occupied);
             button
