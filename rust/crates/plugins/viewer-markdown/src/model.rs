@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
     pub bold: bool,
@@ -74,22 +72,46 @@ struct Builder {
     quote: usize,
     heading: Option<u8>,
     code: Option<(String, String)>,
-    image: Option<(String, String)>,
     table: Option<(Row, Vec<Row>)>,
     row: Row,
     anchors: Vec<String>,
+    /// Inside `<script>` or `<style>`, whose text is not shown.
+    hidden: bool,
 }
 
 impl Builder {
     fn text(&mut self, text: &str) {
-        if let Some((_, alt)) = self.image.as_mut() {
-            alt.push_str(text);
+        if self.hidden {
             return;
         }
         if let Some((_, code)) = self.code.as_mut() {
             code.push_str(text);
             return;
         }
+        // A line starts without the newline that ended the last one, and a
+        // soft line break inside a paragraph reads as a space.
+        let line_start = self.spans.last().is_none_or(|s| s.text.ends_with('\n'));
+        let text = if line_start { text.trim_start() } else { text };
+        let text = text.replace('\n', " ");
+        let text = text.as_str();
+        if text.is_empty() {
+            return;
+        }
+        let style = self.style;
+        match self.spans.last_mut() {
+            Some(last) if last.style == style && last.link == self.link => last.text.push_str(text),
+            _ => self.spans.push(Span { text: text.to_string(), style, link: self.link.clone() }),
+        }
+    }
+
+    fn line_break(&mut self) {
+        if !self.spans.is_empty() {
+            self.text_raw("\n");
+        }
+    }
+
+    /// Appends `text` without turning its newlines into spaces.
+    fn text_raw(&mut self, text: &str) {
         let style = self.style;
         match self.spans.last_mut() {
             Some(last) if last.style == style && last.link == self.link => last.text.push_str(text),
@@ -103,7 +125,11 @@ impl Builder {
             self.spans.clear();
             return;
         }
-        let spans = std::mem::take(&mut self.spans);
+        let mut spans = std::mem::take(&mut self.spans);
+        if let Some(last) = spans.last_mut() {
+            let len = last.text.trim_end().len();
+            last.text.truncate(len);
+        }
         let block = if !self.lists.is_empty() {
             let marker = self.item.take().unwrap_or(Marker::Continued);
             Block::Item { depth: self.lists.len() - 1, marker, spans }
@@ -113,6 +139,19 @@ impl Builder {
             Block::Paragraph(spans)
         };
         self.blocks.push(block);
+    }
+
+    /// Cell or heading text, trimmed at its end.
+    fn take_spans(&mut self) -> Vec<Span> {
+        let mut spans = std::mem::take(&mut self.spans);
+        if let Some(last) = spans.last_mut() {
+            let len = last.text.trim_end().len();
+            last.text.truncate(len);
+            if last.text.is_empty() {
+                spans.pop();
+            }
+        }
+        spans
     }
 
     fn anchor(&mut self, text: &str) -> String {
@@ -127,30 +166,37 @@ impl Builder {
         anchor
     }
 
-    fn start(&mut self, tag: Tag) {
-        match tag {
-            Tag::Paragraph => {}
-            Tag::Heading { level, .. } => {
+    fn start(&mut self, tag: &Tag) {
+        match tag.name.as_str() {
+            "p" | "div" => self.flush(),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush();
-                self.heading = Some(heading_level(level));
+                self.heading = Some(tag.name.as_bytes()[1] - b'0');
             }
-            Tag::BlockQuote(_) => {
+            "blockquote" => {
                 self.flush();
                 self.quote += 1;
             }
-            Tag::CodeBlock(kind) => {
+            "pre" => {
                 self.flush();
-                let lang = match kind {
-                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or("").to_string(),
-                    CodeBlockKind::Indented => String::new(),
-                };
-                self.code = Some((lang, String::new()));
+                self.code = Some((String::new(), String::new()));
             }
-            Tag::List(start) => {
+            "code" => match self.code.as_mut() {
+                Some((lang, _)) => {
+                    *lang = tag.attr("class").and_then(|c| c.strip_prefix("language-")).unwrap_or("").to_string();
+                }
+                None => self.style.code = true,
+            },
+            "ul" => {
                 self.flush();
-                self.lists.push(start);
+                self.lists.push(None);
             }
-            Tag::Item => {
+            "ol" => {
+                self.flush();
+                let start = tag.attr("start").and_then(|s| s.parse().ok()).unwrap_or(1);
+                self.lists.push(Some(start));
+            }
+            "li" => {
                 self.flush();
                 let marker = match self.lists.last_mut() {
                     Some(Some(n)) => {
@@ -161,35 +207,57 @@ impl Builder {
                 };
                 self.item = Some(marker);
             }
-            Tag::Table(_) => {
+            "input" if tag.attr("type") == Some("checkbox") => {
+                if self.item.is_some() {
+                    self.item = Some(Marker::Task(tag.attr("checked").is_some()));
+                }
+            }
+            "table" => {
                 self.flush();
                 self.table = Some((Vec::new(), Vec::new()));
             }
-            Tag::TableHead | Tag::TableRow => self.row.clear(),
-            Tag::TableCell => self.spans.clear(),
-            Tag::Emphasis => self.style.italic = true,
-            Tag::Strong => self.style.bold = true,
-            Tag::Strikethrough => self.style.strike = true,
-            Tag::Link { dest_url, .. } => self.link = Some(dest_url.to_string()),
-            Tag::Image { dest_url, .. } => self.image = Some((dest_url.to_string(), String::new())),
+            "tr" => self.row.clear(),
+            "th" | "td" => self.spans.clear(),
+            "em" => self.style.italic = true,
+            "strong" => self.style.bold = true,
+            "del" | "s" => self.style.strike = true,
+            "a" => self.link = tag.attr("href").map(str::to_string),
+            "img" => {
+                let src = tag.attr("src").unwrap_or("").to_string();
+                let alt = tag.attr("alt").unwrap_or("").to_string();
+                // A linked image keeps its text run apart from the picture.
+                // An item's marker survives an empty run, so the text after
+                // the image still belongs to the item.
+                if !self.spans.iter().all(|s| s.text.trim().is_empty()) {
+                    self.flush();
+                }
+                self.spans.clear();
+                self.blocks.push(Block::Image { src, alt });
+            }
+            "br" => self.line_break(),
+            "hr" => {
+                self.flush();
+                self.blocks.push(Block::Rule);
+            }
+            "script" | "style" => self.hidden = true,
             _ => {}
         }
     }
 
-    fn end(&mut self, tag: TagEnd) {
-        match tag {
-            TagEnd::Paragraph => self.flush(),
-            TagEnd::Heading(_) => {
-                let spans = std::mem::take(&mut self.spans);
+    fn end(&mut self, name: &str) {
+        match name {
+            "p" | "div" => self.flush(),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                let spans = self.take_spans();
                 let level = self.heading.take().unwrap_or(1);
                 let anchor = self.anchor(&plain(&spans));
                 self.blocks.push(Block::Heading { level, spans, anchor });
             }
-            TagEnd::BlockQuote(_) => {
+            "blockquote" => {
                 self.flush();
                 self.quote = self.quote.saturating_sub(1);
             }
-            TagEnd::CodeBlock => {
+            "pre" => {
                 if let Some((lang, mut text)) = self.code.take() {
                     if text.ends_with('\n') {
                         text.pop();
@@ -197,103 +265,226 @@ impl Builder {
                     self.blocks.push(Block::Code { lang, text });
                 }
             }
-            TagEnd::List(_) => {
+            "code" => self.style.code = false,
+            "ul" | "ol" => {
                 self.flush();
                 self.lists.pop();
             }
-            TagEnd::Item => {
+            "li" => {
                 self.flush();
                 self.item = None;
             }
-            TagEnd::TableCell => {
-                let cell = std::mem::take(&mut self.spans);
+            "th" | "td" => {
+                let cell = self.take_spans();
                 self.row.push(cell);
             }
-            TagEnd::TableHead => {
-                if let Some((header, _)) = self.table.as_mut() {
-                    *header = std::mem::take(&mut self.row);
+            "tr" => {
+                if let Some((header, rows)) = self.table.as_mut() {
+                    let row = std::mem::take(&mut self.row);
+                    if header.is_empty() {
+                        *header = row;
+                    } else {
+                        rows.push(row);
+                    }
                 }
             }
-            TagEnd::TableRow => {
-                if let Some((_, rows)) = self.table.as_mut() {
-                    rows.push(std::mem::take(&mut self.row));
-                }
-            }
-            TagEnd::Table => {
+            "table" => {
                 if let Some((header, rows)) = self.table.take() {
                     self.blocks.push(Block::Table { header, rows });
                 }
             }
-            TagEnd::Emphasis => self.style.italic = false,
-            TagEnd::Strong => self.style.bold = false,
-            TagEnd::Strikethrough => self.style.strike = false,
-            TagEnd::Link => self.link = None,
-            TagEnd::Image => {
-                if let Some((src, alt)) = self.image.take() {
-                    // A linked image keeps its text run apart from the picture.
-                    self.flush_keeping_item();
-                    self.blocks.push(Block::Image { src, alt });
-                }
-            }
+            "em" => self.style.italic = false,
+            "strong" => self.style.bold = false,
+            "del" | "s" => self.style.strike = false,
+            "a" => self.link = None,
+            "script" | "style" => self.hidden = false,
             _ => {}
         }
     }
+}
 
-    /// Like `flush`, but an item's marker survives an empty run so the
-    /// text after an image still belongs to the item.
-    fn flush_keeping_item(&mut self) {
-        if !self.spans.iter().all(|s| s.text.trim().is_empty()) {
-            self.flush();
+/// An opening HTML tag: its lower-case name and raw attribute text.
+struct Tag {
+    name: String,
+    attrs: String,
+}
+
+impl Tag {
+    /// The decoded value of attribute `key`; `Some("")` for a bare one.
+    fn attr(&self, key: &str) -> Option<&str> {
+        let mut rest = self.attrs.as_str();
+        loop {
+            rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+            if rest.is_empty() {
+                return None;
+            }
+            let end = rest.find(|c: char| c == '=' || c.is_whitespace() || c == '/').unwrap_or(rest.len());
+            let name = &rest[..end];
+            rest = &rest[end..];
+            let value = if let Some(after) = rest.strip_prefix('=') {
+                let (value, next) = match after.chars().next() {
+                    Some(q @ ('"' | '\'')) => {
+                        let close = after[1..].find(q).map_or(after.len(), |i| i + 1);
+                        (&after[1..close], after.get(close + 1..).unwrap_or(""))
+                    }
+                    _ => {
+                        let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                        (&after[..end], &after[end..])
+                    }
+                };
+                rest = next;
+                value
+            } else {
+                ""
+            };
+            if name.eq_ignore_ascii_case(key) {
+                return Some(value);
+            }
         }
     }
 }
 
-fn heading_level(level: HeadingLevel) -> u8 {
-    match level {
-        HeadingLevel::H1 => 1,
-        HeadingLevel::H2 => 2,
-        HeadingLevel::H3 => 3,
-        HeadingLevel::H4 => 4,
-        HeadingLevel::H5 => 5,
-        HeadingLevel::H6 => 6,
-    }
+enum Token {
+    Start(Tag),
+    End(String),
+    Text(String),
 }
 
-/// Parses CommonMark with tables, strikethrough and task lists.
+/// Tags whose surrounding newlines are layout, not text.
+fn is_block(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "pre"
+            | "ul"
+            | "ol"
+            | "li"
+            | "table"
+            | "thead"
+            | "tbody"
+            | "tr"
+            | "th"
+            | "td"
+            | "hr"
+            | "div"
+            | "br"
+    )
+}
+
+/// Splits ironmark's HTML into tags and decoded text.
+fn tokens(html: &str) -> Vec<Token> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            out.push(Token::Text(decode(rest)));
+            break;
+        };
+        if lt > 0 {
+            out.push(Token::Text(decode(&rest[..lt])));
+        }
+        rest = &rest[lt..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            rest = comment.find("-->").map_or("", |i| &comment[i + 3..]);
+            continue;
+        }
+        let Some(gt) = rest.find('>') else {
+            out.push(Token::Text(decode(rest)));
+            break;
+        };
+        let inner = &rest[1..gt];
+        rest = &rest[gt + 1..];
+        if let Some(name) = inner.strip_prefix('/') {
+            out.push(Token::End(name.trim().to_ascii_lowercase()));
+            continue;
+        }
+        let end = inner.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(inner.len());
+        let name = inner[..end].to_ascii_lowercase();
+        if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let attrs = decode(&inner[end..]);
+        out.push(Token::Start(Tag { name, attrs }));
+    }
+    out
+}
+
+/// Decodes the character references ironmark writes.
+fn decode(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let semi = rest.find(';').filter(|&i| i <= 10);
+        let decoded = semi.and_then(|i| {
+            let entity = &rest[1..i];
+            let c = match entity {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "nbsp" => '\u{a0}',
+                _ => {
+                    let num = entity.strip_prefix('#')?;
+                    let code = match num.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => num.parse().ok()?,
+                    };
+                    char::from_u32(code)?
+                }
+            };
+            Some((c, i + 1))
+        });
+        match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Parses CommonMark with ironmark's extensions: tables, strikethrough,
+/// task lists and autolinks.
 pub fn parse(source: &str) -> Vec<Block> {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = ironmark::ParseOptions { hard_breaks: false, ..Default::default() };
+    let html = ironmark::render_html(source, &options);
+    let tokens = tokens(&html);
+    let block_at = |i: usize| match tokens.get(i) {
+        Some(Token::Start(tag)) => is_block(&tag.name),
+        Some(Token::End(name)) => is_block(name),
+        _ => true,
+    };
     let mut b = Builder::default();
-    for event in Parser::new_ext(source, options) {
-        match event {
-            Event::Start(tag) => b.start(tag),
-            Event::End(tag) => b.end(tag),
-            Event::Text(text) => b.text(&text),
-            Event::Code(code) => {
-                let saved = b.style;
-                b.style.code = true;
-                b.text(&code);
-                b.style = saved;
-            }
-            Event::SoftBreak => b.text(" "),
-            Event::HardBreak => b.text("\n"),
-            Event::Rule => {
-                b.flush();
-                b.blocks.push(Block::Rule);
-            }
-            Event::TaskListMarker(done) => {
-                if b.item.is_some() {
-                    b.item = Some(Marker::Task(done));
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Start(tag) => b.start(tag),
+            Token::End(name) => b.end(name),
+            Token::Text(text) => {
+                // Newlines between block tags are layout.
+                let layout = text.trim().is_empty() && (i == 0 || block_at(i - 1) || block_at(i + 1));
+                if b.code.is_none() && layout {
+                    continue;
                 }
+                b.text(text);
             }
-            Event::Html(html) | Event::InlineHtml(html) => {
-                let tag = html.trim().to_ascii_lowercase();
-                if tag.starts_with("<br") {
-                    b.text("\n");
-                } else if !tag.starts_with("<!--") && !tag.starts_with('<') {
-                    b.text(&html);
-                }
-            }
-            _ => {}
         }
     }
     b.flush();
@@ -456,5 +647,28 @@ mod tests {
         assert_eq!(local_path("img/a.png?raw=1", doc), Some("/docs/guide/img/a.png".into()));
         assert_eq!(local_path("https://x/a.png", doc), None);
         assert_eq!(slug("Hello, World! v2"), "hello-world-v2");
+    }
+
+    #[test]
+    fn breaks_loose_items_html_and_entities() {
+        let blocks = parse("a *b*\n*c* &amp; d  \ne\n\n- one\n\n  two\n- [ ] todo\n\n<div>\nkept <!-- gone --> text\n</div>\n\n**[x](u)** ![i](p.png) after\n");
+        let Block::Paragraph(spans) = &blocks[0] else { panic!("{:?}", blocks[0]) };
+        assert_eq!(plain(spans), "a b c & d\ne");
+        let texts: Vec<String> = blocks[1..4]
+            .iter()
+            .map(|b| match b {
+                Block::Item { marker, spans, .. } => format!("{marker:?} {}", plain(spans)),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(texts, ["Bullet one", "Continued two", "Task(false) todo"]);
+        let Block::Paragraph(spans) = &blocks[4] else { panic!("{:?}", blocks[4]) };
+        assert_eq!(plain(spans), "kept  text");
+        let Block::Paragraph(spans) = &blocks[5] else { panic!("{:?}", blocks[5]) };
+        assert_eq!(plain(spans), "x");
+        assert!(spans[0].style.bold && spans[0].link.as_deref() == Some("u"));
+        assert_eq!(blocks[6], Block::Image { src: "p.png".into(), alt: "i".into() });
+        let Block::Paragraph(spans) = &blocks[7] else { panic!("{:?}", blocks[7]) };
+        assert_eq!(plain(spans), "after");
     }
 }

@@ -1,4 +1,5 @@
-//! Markdown preview content viewer.
+//! Markdown preview content viewer. Its Edit mode is the code editor, and
+//! the preview follows the edits before they are saved.
 
 mod model;
 
@@ -11,10 +12,13 @@ use boo_plugin::poll::{waker, Task};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Segmented, Space, Type, UiExt};
 use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
+use boo_plugin_viewer_editor::EditorTab;
 
 pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link, Marker, Row, Span, Style};
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
+/// Command prefix of a confirmed reload in Edit mode; the tab id follows.
+const RELOAD_PREFIX: &str = "markdown.reload:";
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 2048;
 const SCROLL_SETTLE: Duration = Duration::from_millis(400);
@@ -83,13 +87,33 @@ impl ContentViewer for MarkdownViewer {
         }
     }
 
+    fn is_dirty(&self, tab: Id) -> bool {
+        self.tabs.get(&tab).and_then(|t| t.editor.as_ref()).is_some_and(EditorTab::dirty)
+    }
+
+    fn save(&mut self, tab: Id, _cx: &mut PluginContext) -> Result<(), String> {
+        match self.tabs.get_mut(&tab).and_then(|t| t.editor.as_mut()) {
+            Some(editor) => editor.save(),
+            None => Ok(()),
+        }
+    }
+
+    fn run_command(&mut self, id: &str, _cx: &mut PluginContext) -> bool {
+        let Some(tab) = id.strip_prefix(RELOAD_PREFIX).and_then(|t| t.parse::<Id>().ok()) else {
+            return false;
+        };
+        if let Some(editor) = self.tabs.get_mut(&tab).and_then(|t| t.editor.as_mut()) {
+            editor.reload();
+        }
+        true
+    }
+
     fn closed(&mut self, tab: Id) {
         self.tabs.remove(&tab);
     }
 }
 
 struct Loaded {
-    source: String,
     blocks: Vec<Block>,
     modified: Option<SystemTime>,
 }
@@ -100,9 +124,8 @@ fn load(path: &Path) -> Result<Loaded, String> {
         return Err(format!("This file is too large to preview ({}).", kit::human_bytes(meta.len())));
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let source = String::from_utf8_lossy(&bytes).into_owned();
-    let blocks = parse(&source);
-    Ok(Loaded { source, blocks, modified: meta.modified().ok() })
+    let blocks = parse(&String::from_utf8_lossy(&bytes));
+    Ok(Loaded { blocks, modified: meta.modified().ok() })
 }
 
 fn decode_image(path: &Path) -> Result<ColorImage, String> {
@@ -143,6 +166,11 @@ struct MarkdownTab {
     /// The scroll offset shown, and when it last moved.
     scroll: f32,
     scrolled_at: Option<Instant>,
+    /// The editor of Edit mode, made the first time it is shown.
+    editor: Option<EditorTab>,
+    /// The editor text version the preview was parsed from; `None` while the
+    /// preview shows the file as read from disk.
+    synced: Option<u64>,
 }
 
 /// What a click in the document asked for.
@@ -166,6 +194,8 @@ impl MarkdownTab {
             goto_anchor: None,
             scroll,
             scrolled_at: None,
+            editor: None,
+            synced: None,
         }
     }
 
@@ -183,6 +213,7 @@ impl MarkdownTab {
             match result {
                 Ok(doc) => {
                     self.doc = Some(doc);
+                    self.synced = None;
                     self.error = None;
                     // Pictures may have changed with the text; decode them again.
                     self.pictures.clear();
@@ -240,6 +271,13 @@ impl MarkdownTab {
         self.poll(ui.ctx());
         let theme = cx.theme.clone();
         self.toolbar(ui, &theme, cx);
+        if self.shows_source {
+            let path = self.path.clone();
+            let editor = self.editor.get_or_insert_with(|| EditorTab::new(Some(path), (1, 1)).embedded(RELOAD_PREFIX));
+            editor.show(ui, tab, cx);
+            return;
+        }
+        self.sync_from_editor();
         if let Some(error) = self.error.clone() {
             let path = self.path.to_string_lossy().to_string();
             kit::viewer_failed(ui, &theme, "Can't show this document", &error, |ui| {
@@ -254,20 +292,12 @@ impl MarkdownTab {
             return;
         };
 
-        let mut area = egui::ScrollArea::vertical()
-            .id_salt(("boo-markdown", tab.0, self.shows_source))
-            .auto_shrink([false, false]);
+        let mut area = egui::ScrollArea::vertical().id_salt(("boo-markdown", tab.0)).auto_shrink([false, false]);
         if let Some(y) = self.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
         }
         let mut actions = Vec::new();
-        let offset = if self.shows_source {
-            let source = doc.source.as_str();
-            let output = area.show(ui, |ui| {
-                ui.add(egui::Label::new(Type::MonoBody.rich(source).color(theme.foreground)).selectable(true));
-            });
-            output.state.clamped_offset().y
-        } else {
+        let offset = {
             let mut cx_view = View {
                 theme: &theme,
                 document: &self.path,
@@ -308,14 +338,31 @@ impl MarkdownTab {
         }
     }
 
+    /// Parses the editor's text into the preview when it holds edits the
+    /// preview has not seen. A clean editor leaves the disk copy in place.
+    fn sync_from_editor(&mut self) {
+        let Some(editor) = self.editor.as_ref() else { return };
+        let Some(version) = editor.version() else { return };
+        if self.synced == Some(version) || (self.synced.is_none() && !editor.dirty()) {
+            return;
+        }
+        let Some(source) = editor.text() else { return };
+        let modified = self.doc.as_ref().and_then(|d| d.modified);
+        self.doc = Some(Loaded { blocks: parse(&source), modified });
+        self.error = None;
+        self.pictures.clear();
+        self.synced = Some(version);
+    }
+
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
         let path = self.path.to_string_lossy().to_string();
         kit::bar(ui, theme, Edge::Top, |ui| {
-            ui.add(Segmented::new(&mut self.shows_source).option(false, "Preview").option(true, "Source"));
-            kit::bar_divider(ui, theme);
-            if ui.icon_button(Icon::Pencil, "Edit in Boo").clicked() {
-                cx.host.open_in_editor(&path);
+            ui.add(Segmented::new(&mut self.shows_source).option(false, "Preview").option(true, "Edit"));
+            if self.editor.as_ref().is_some_and(EditorTab::dirty) {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(Space::MD), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, theme.text_secondary);
             }
+            kit::bar_divider(ui, theme);
             kit::file_actions(ui, cx.host, &path);
             if ui.icon_button(Icon::RefreshCw, "Reload").clicked() {
                 self.error = None;
