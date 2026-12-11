@@ -55,6 +55,10 @@ pub(super) fn handle_key(
             let down = key == Key::ArrowDown;
             if command && m.alt {
                 doc.add_cursor_vertical(down);
+            } else if m.alt && m.shift {
+                doc.duplicate_lines(down, now);
+            } else if m.alt {
+                doc.move_lines(down, now);
             } else if line {
                 doc.move_cursors(if down { Move::DocEnd } else { Move::DocStart }, m.shift);
             } else {
@@ -97,6 +101,9 @@ pub(super) fn handle_key(
             }
         }
         Key::A if command => doc.select_all(),
+        Key::K if command && m.shift => doc.delete_lines(now),
+        // Shift is how some layouts (QWERTZ: Shift+7) type the slash.
+        Key::Slash if command => requests.comment = true,
         Key::D if command => doc.select_next_occurrence(),
         Key::L if command && m.shift => doc.select_all_occurrences(),
         Key::Z if command && m.shift => {

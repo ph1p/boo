@@ -63,27 +63,54 @@ pub struct Language {
     extensions: &'static [&'static str],
     /// Whole file names (no extension) that belong to it.
     files: &'static [&'static str],
+    /// What starts a line comment; empty when the language has none.
+    pub comment: &'static str,
 }
 
 static LANGUAGES: &[Language] = &[
-    Language { name: "Rust", lang: Lang::Rust, extensions: &["rs"], files: &[] },
-    Language { name: "JavaScript", lang: Lang::JavaScript, extensions: &["js", "mjs", "cjs", "jsx"], files: &[] },
-    Language { name: "TypeScript", lang: Lang::TypeScript, extensions: &["ts", "mts", "cts"], files: &[] },
-    Language { name: "TSX", lang: Lang::Tsx, extensions: &["tsx"], files: &[] },
-    Language { name: "Python", lang: Lang::Python, extensions: &["py", "pyi", "pyw"], files: &[] },
-    Language { name: "JSON", lang: Lang::Json, extensions: &["json", "jsonc", "webmanifest"], files: &[] },
-    Language { name: "TOML", lang: Lang::Toml, extensions: &["toml"], files: &["Cargo.lock"] },
-    Language { name: "Markdown", lang: Lang::Markdown, extensions: &["md", "markdown", "mdx"], files: &[] },
+    Language { name: "Rust", lang: Lang::Rust, extensions: &["rs"], files: &[], comment: "//" },
+    Language {
+        name: "JavaScript",
+        lang: Lang::JavaScript,
+        extensions: &["js", "mjs", "cjs", "jsx"],
+        files: &[],
+        comment: "//",
+    },
+    Language {
+        name: "TypeScript",
+        lang: Lang::TypeScript,
+        extensions: &["ts", "mts", "cts"],
+        files: &[],
+        comment: "//",
+    },
+    Language { name: "TSX", lang: Lang::Tsx, extensions: &["tsx"], files: &[], comment: "//" },
+    Language { name: "Python", lang: Lang::Python, extensions: &["py", "pyi", "pyw"], files: &[], comment: "#" },
+    Language {
+        name: "JSON",
+        lang: Lang::Json,
+        extensions: &["json", "jsonc", "webmanifest"],
+        files: &[],
+        comment: "//",
+    },
+    Language { name: "TOML", lang: Lang::Toml, extensions: &["toml"], files: &["Cargo.lock"], comment: "#" },
+    Language {
+        name: "Markdown",
+        lang: Lang::Markdown,
+        extensions: &["md", "markdown", "mdx"],
+        files: &[],
+        comment: "",
+    },
     Language {
         name: "Shell",
         lang: Lang::Bash,
         extensions: &["sh", "bash", "zsh"],
         files: &[".bashrc", ".zshrc", ".bash_profile", ".zprofile", ".profile"],
+        comment: "#",
     },
-    Language { name: "Go", lang: Lang::Go, extensions: &["go"], files: &[] },
-    Language { name: "CSS", lang: Lang::Css, extensions: &["css"], files: &[] },
-    Language { name: "HTML", lang: Lang::Html, extensions: &["html", "htm"], files: &[] },
-    Language { name: "YAML", lang: Lang::Yaml, extensions: &["yml", "yaml"], files: &[] },
+    Language { name: "Go", lang: Lang::Go, extensions: &["go"], files: &[], comment: "//" },
+    Language { name: "CSS", lang: Lang::Css, extensions: &["css"], files: &[], comment: "" },
+    Language { name: "HTML", lang: Lang::Html, extensions: &["html", "htm"], files: &[], comment: "" },
+    Language { name: "YAML", lang: Lang::Yaml, extensions: &["yml", "yaml"], files: &[], comment: "#" },
 ];
 
 /// The language of the file at `path`, by extension or file name.

@@ -64,6 +64,25 @@ fn closer_of(open: char) -> Option<char> {
     }
 }
 
+/// The closer typing `c` adds after the cursor, if any: brackets when the
+/// cursor stands before blank space or a closer, quotes also only off a word,
+/// so an apostrophe in "don't" stays single.
+fn auto_close(c: char, prev: Option<char>, next: Option<char>) -> Option<char> {
+    let open_after = next.is_none_or(|n| n.is_whitespace() || matches!(n, ')' | ']' | '}' | ',' | ';' | ':'));
+    if !open_after {
+        return None;
+    }
+    match c {
+        '"' | '\'' | '`' => prev.is_none_or(|p| class(p) != Class::Word && p != c).then_some(c),
+        _ => closer_of(c),
+    }
+}
+
+/// Whether `c` is a character the editor closes on its own.
+fn is_auto_closer(c: char) -> bool {
+    matches!(c, ')' | ']' | '}' | '"' | '\'' | '`')
+}
+
 impl Document {
     /// Types `text` over every selection.
     pub fn type_text(&mut self, text: &str, now: Instant) {
@@ -72,10 +91,24 @@ impl Document {
         }
         let closing = matches!(text, "}" | ")" | "]");
         let unit = self.indent.chars().count();
+        let mut chars = text.chars();
+        let single = chars.next().filter(|_| chars.next().is_none());
         let repls = self
             .sels()
             .iter()
             .map(|sel| {
+                if let Some(c) = single.filter(|_| sel.is_empty()) {
+                    let at = sel.head;
+                    let next = self.char_at(at);
+                    // Typing the closer that is already there steps over it.
+                    if is_auto_closer(c) && next == Some(c) {
+                        return Repl { range: at..at + 1, text: text.to_string(), caret: 1 };
+                    }
+                    let prev = at.checked_sub(1).and_then(|p| self.char_at(p));
+                    if let Some(close) = auto_close(c, prev, next) {
+                        return Repl { range: at..at, text: format!("{c}{close}"), caret: 1 };
+                    }
+                }
                 let mut start = sel.start();
                 if closing && sel.is_empty() {
                     // A closer typed on a line of indent only steps back one level.
@@ -178,6 +211,12 @@ impl Document {
                 let pos = sel.head;
                 if pos == 0 {
                     return 0..0;
+                }
+                // An empty pair goes as one.
+                if let (Some(open), Some(close)) = (doc.char_at(pos - 1), doc.char_at(pos)) {
+                    if auto_close(open, None, None) == Some(close) {
+                        return pos - 1..pos + 1;
+                    }
                 }
                 let line_start = doc.line_start(doc.line_of(pos));
                 let col = pos - line_start;
@@ -295,16 +334,7 @@ impl Document {
     }
 
     fn shift_lines(&mut self, outdent: bool, now: Instant) {
-        let mut lines: Vec<usize> = Vec::new();
-        for sel in self.sels() {
-            let first = self.line_of(sel.start());
-            let mut last = self.line_of(sel.end());
-            if last > first && sel.end() == self.line_start(last) {
-                last -= 1;
-            }
-            lines.extend(first..=last);
-        }
-        lines.dedup();
+        let lines = self.selected_lines();
         let width = self.indent.chars().count();
         let mut edits = Vec::new();
         for line in lines {
@@ -619,6 +649,8 @@ impl Document {
 fn occurrences(hay: &str, needle: &str) -> Vec<Range<usize>> {
     crate::document::find_matches(hay, needle, true)
 }
+
+mod lines;
 
 #[cfg(test)]
 mod tests;

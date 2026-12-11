@@ -305,3 +305,70 @@ fn undo_restores_the_cursors_of_a_multi_cursor_burst() {
     assert_eq!(d.text(), "a\nb");
     assert_eq!(d.sels().iter().map(|s| s.head).collect::<Vec<_>>(), vec![1, 3]);
 }
+
+#[test]
+fn comments_toggle_on_the_shared_indent() {
+    let mut d = doc("fn a() {\n    x();\n\n  y();\n}");
+    d.set_sels(vec![Sel::new(9, d.len_chars() - 2)], 0);
+    d.toggle_comment("//", now());
+    assert_eq!(d.text(), "fn a() {\n  //   x();\n\n  // y();\n}");
+    d.toggle_comment("//", now());
+    assert_eq!(d.text(), "fn a() {\n    x();\n\n  y();\n}");
+    d.toggle_comment("", now());
+    assert_eq!(d.text(), "fn a() {\n    x();\n\n  y();\n}");
+}
+
+#[test]
+fn lines_move_and_take_the_cursor_along() {
+    let mut d = doc("a\nbb\nc");
+    at(&mut d, &[3]);
+    d.move_lines(true, now());
+    assert_eq!(d.text(), "a\nc\nbb");
+    assert_eq!(d.primary(), Sel::cursor(5));
+    d.move_lines(true, now());
+    assert_eq!(d.text(), "a\nc\nbb");
+    d.move_lines(false, now());
+    d.move_lines(false, now());
+    assert_eq!(d.text(), "bb\na\nc");
+    assert_eq!(d.primary(), Sel::cursor(1));
+}
+
+#[test]
+fn lines_duplicate_and_delete() {
+    let mut d = doc("a\nb");
+    at(&mut d, &[0]);
+    d.duplicate_lines(true, now());
+    assert_eq!(d.text(), "a\na\nb");
+    assert_eq!(d.primary(), Sel::cursor(2));
+    d.delete_lines(now());
+    assert_eq!(d.text(), "a\nb");
+    assert_eq!(d.primary(), Sel::cursor(2));
+    d.delete_lines(now());
+    assert_eq!(d.text(), "a");
+    assert_eq!(d.primary(), Sel::cursor(0));
+}
+
+#[test]
+fn brackets_and_quotes_close_themselves() {
+    let mut d = doc("");
+    d.type_text("(", now());
+    assert_eq!(d.text(), "()");
+    d.type_text("\"", now());
+    assert_eq!(d.text(), "(\"\")");
+    d.type_text("\"", now());
+    d.type_text(")", now());
+    assert_eq!(d.text(), "(\"\")");
+    assert_eq!(d.primary(), Sel::cursor(4));
+    let mut d = doc("don");
+    at(&mut d, &[3]);
+    d.type_text("'", now());
+    assert_eq!(d.text(), "don'");
+    let mut d = doc("x");
+    at(&mut d, &[0]);
+    d.type_text("[", now());
+    assert_eq!(d.text(), "[x");
+    let mut d = doc("");
+    d.type_text("{", now());
+    d.backspace(now());
+    assert_eq!(d.text(), "");
+}

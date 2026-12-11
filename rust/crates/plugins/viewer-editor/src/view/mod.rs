@@ -98,6 +98,8 @@ struct Requests {
     find: bool,
     replace: bool,
     escape: bool,
+    /// Toggle line comments, which needs the language.
+    comment: bool,
 }
 
 pub struct EditorTab {
@@ -121,6 +123,10 @@ pub struct EditorTab {
     drag: Option<usize>,
     /// The longest line, in chars, for the text version it was counted for.
     widest: (u64, usize),
+    /// Drawn inside another viewer, which shows the file name itself.
+    embedded: bool,
+    /// Command prefix of a confirmed reload, routed to the viewer that owns the tab.
+    reload_prefix: &'static str,
 }
 
 impl EditorTab {
@@ -148,7 +154,27 @@ impl EditorTab {
             reveal: Reveal::None,
             drag: None,
             widest: (u64::MAX, 0),
+            embedded: false,
+            reload_prefix: RELOAD_PREFIX,
         }
+    }
+
+    /// An editor inside another viewer: no file name bar, and a confirmed
+    /// reload comes back as `reload_prefix` plus the tab id.
+    pub fn embedded(mut self, reload_prefix: &'static str) -> Self {
+        self.embedded = true;
+        self.reload_prefix = reload_prefix;
+        self
+    }
+
+    /// The version of the loaded text; it changes with every edit.
+    pub fn version(&self) -> Option<u64> {
+        self.doc.as_ref().map(Document::version)
+    }
+
+    /// The text of the buffer, edits included, once loaded.
+    pub fn text(&self) -> Option<String> {
+        self.doc.as_ref().map(Document::text)
     }
 
     /// Moves the cursor to one-based `line` and `column`, now or once loaded.
@@ -337,25 +363,27 @@ impl EditorTab {
 
     fn header(&mut self, ui: &mut Ui, tab: Id, theme: &Theme, cx: &mut PluginContext) {
         let dirty = self.dirty();
-        kit::bar(ui, theme, Edge::Top, |ui| {
-            ui.add_space(Space::XS);
-            let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-            ui.label(Type::BodyStrong.rich(name.as_deref().unwrap_or("Untitled")).color(theme.text));
-            if dirty {
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(Space::MD), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.0, theme.text_secondary);
-            }
-            if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
+        if !self.embedded {
+            kit::bar(ui, theme, Edge::Top, |ui| {
                 ui.add_space(Space::XS);
-                let dir = dir.display().to_string();
-                ui.add(egui::Label::new(Type::Caption.rich(dir).color(theme.text_tertiary)).truncate());
-            }
-            if let Some(error) = &self.error {
-                kit::bar_end(ui, |ui| {
-                    ui.add(egui::Label::new(Type::Caption.rich(error).color(theme.red)).truncate());
-                });
-            }
-        });
+                let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+                ui.label(Type::BodyStrong.rich(name.as_deref().unwrap_or("Untitled")).color(theme.text));
+                if dirty {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(Space::MD), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.0, theme.text_secondary);
+                }
+                if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
+                    ui.add_space(Space::XS);
+                    let dir = dir.display().to_string();
+                    ui.add(egui::Label::new(Type::Caption.rich(dir).color(theme.text_tertiary)).truncate());
+                }
+                if let Some(error) = &self.error {
+                    kit::bar_end(ui, |ui| {
+                        ui.add(egui::Label::new(Type::Caption.rich(error).color(theme.red)).truncate());
+                    });
+                }
+            });
+        }
         let conflict = self.doc.as_ref().is_some_and(|d| d.conflict);
         if conflict {
             kit::bar(ui, theme, Edge::Top, |ui| {
@@ -380,7 +408,7 @@ impl EditorTab {
                     }
                     if ui.add(Button::destructive("Reload").size(ButtonSize::Sm)).clicked() {
                         cx.host.confirm(
-                            Confirm::new("Reload from disk?", "Reload", format!("{RELOAD_PREFIX}{tab}"))
+                            Confirm::new("Reload from disk?", "Reload", format!("{}{tab}", self.reload_prefix))
                                 .message("Your unsaved changes in this tab will be lost.")
                                 .destructive(),
                         );
@@ -416,6 +444,9 @@ impl EditorTab {
             let events = ui.input(|i| i.events.clone());
             let page = ((ui.available_height() / row_height) as usize).max(2) - 1;
             requests = handle_events(doc, &events, page, Instant::now());
+            if std::mem::take(&mut requests.comment) {
+                doc.toggle_comment(self.language.map_or("", |l| l.comment), Instant::now());
+            }
             if let Some(text) = copied(doc, &events) {
                 ui.ctx().copy_text(text);
             }
@@ -504,6 +535,20 @@ impl EditorTab {
                 }
                 if response.dragged() {
                     if let (Some(anchor), Some(p)) = (*drag, pointer) {
+                        // Past the top or bottom edge the view scrolls along,
+                        // faster the further out the pointer is.
+                        let shown = viewport.translate(origin.to_vec2());
+                        let beyond = if p.y < shown.top() {
+                            shown.top() - p.y
+                        } else if p.y > shown.bottom() {
+                            shown.bottom() - p.y
+                        } else {
+                            0.0
+                        };
+                        if beyond != 0.0 {
+                            ui.scroll_with_delta(Vec2::new(0.0, beyond.clamp(-row_height * 3.0, row_height * 3.0)));
+                            ui.ctx().request_repaint();
+                        }
                         let mut sels = doc.sels().to_vec();
                         let index = doc.primary_index();
                         sels[index] = Sel::new(anchor, pos_at(doc, p));

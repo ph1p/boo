@@ -15,6 +15,7 @@ use boo_plugin::{ContentState, ContentType, ContentViewer, Id, PluginContext, Re
 
 pub use document::{find_all, line_column, load, Document, Loaded, MAX_EDIT_BYTES};
 pub use highlight::{highlight, language_for, Kind, Language, Span};
+pub use view::EditorTab;
 /// Adds this crate's contributions to `registry`.
 pub fn register(registry: &mut Registry) {
     registry.add_viewer(EditorViewer::default());
