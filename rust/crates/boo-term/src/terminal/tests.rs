@@ -567,12 +567,20 @@ fn bench_feed_and_cells() {
         n += t.cells().count();
     }
     let cells = start.elapsed();
+    // A line of output per frame: the screen scrolls, every row redraws.
+    let start = Instant::now();
+    for i in 0..200 {
+        t.feed(format!("\x1b[1mframe {i}\x1b[0m {}\r\n", "日本語 text ".repeat(10)).as_bytes());
+        n += t.cells().count();
+    }
+    let scrolled = start.elapsed();
     eprintln!(
-        "feed: {} MB in {feed:?} ({:.0} MB/s); cells: 200 frames x {} in {cells:?} ({:?}/frame)",
+        "feed: {} MB in {feed:?} ({:.0} MB/s); cells: 200 frames x {} in {cells:?} ({:?}/frame); line + cells: {:?}/frame",
         bytes / 1_000_000,
         bytes as f64 / 1e6 / feed.as_secs_f64(),
-        n / 200,
-        cells / 200
+        n / 400,
+        cells / 200,
+        scrolled / 200
     );
 }
 

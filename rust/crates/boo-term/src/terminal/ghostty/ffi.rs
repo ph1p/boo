@@ -202,6 +202,7 @@ pub const CELL_COLOR_PALETTE: i32 = 10;
 /// [`ColorRgb`], for a `CONTENT_BG_COLOR_RGB` cell.
 pub const CELL_COLOR_RGB: i32 = 11;
 
+pub const CONTENT_CODEPOINT: i32 = 0;
 pub const CONTENT_CODEPOINT_GRAPHEME: i32 = 1;
 pub const CONTENT_BG_COLOR_PALETTE: i32 = 2;
 pub const CONTENT_BG_COLOR_RGB: i32 = 3;
@@ -306,9 +307,53 @@ pub struct ClipboardWrite {
     pub reply: Option<unsafe extern "C" fn(*const ClipboardWrite, *const ClipboardWriteReply)>,
 }
 
-// Render state: the frame a renderer draws; Boo reads only the cursor.
+// Render state: the viewport rows as of its last update, with what changed.
+pub type RowIterator = *mut c_void;
+pub type RowCells = *mut c_void;
+
+/// `GhosttyRenderStateDirty`
+pub const RENDER_DIRTY_FALSE: i32 = 0;
+pub const RENDER_DIRTY_PARTIAL: i32 = 1;
+pub const RENDER_DIRTY_FULL: i32 = 2;
+
+/// Option of `ghostty_render_state_set`: i32, one of the `RENDER_DIRTY_*`
+pub const RENDER_OPT_DIRTY: i32 = 1;
+
+/// i32, one of the `RENDER_DIRTY_*`
+pub const RENDER_DIRTY: i32 = 3;
+/// [`RowIterator`], filled for the rows of the last update
+pub const RENDER_ROW_ITERATOR: i32 = 4;
 pub const RENDER_CURSOR_VISUAL_STYLE: i32 = 10;
 pub const RENDER_CURSOR_BLINKING: i32 = 12;
+
+/// [`Row`]
+pub const RENDER_ROW_RAW: i32 = 2;
+/// [`RowCells`], filled for the current row
+pub const RENDER_ROW_CELLS: i32 = 3;
+/// [`CellsView`]: the row's raw cells, valid until the next update
+pub const RENDER_ROW_CELLS_RAW: i32 = 5;
+
+/// A borrowed run of raw cells (`GhosttyCellsView`).
+#[repr(C)]
+pub struct CellsView {
+    pub ptr: *const Cell,
+    pub len: usize,
+}
+
+/// [`Cell`]
+pub const RENDER_CELL_RAW: i32 = 1;
+/// [`Style`]
+pub const RENDER_CELL_STYLE: i32 = 2;
+/// [`CodepointBuffer`]
+pub const RENDER_CELL_GRAPHEMES: i32 = 4;
+
+#[repr(C)]
+pub struct CodepointBuffer {
+    pub ptr: *mut u32,
+    pub cap: usize,
+    /// Set to every codepoint of the cell, whether or not they fit.
+    pub len: usize,
+}
 
 pub const CURSOR_BAR: i32 = 0;
 pub const CURSOR_BLOCK: i32 = 1;
@@ -343,4 +388,17 @@ extern "C" {
     pub fn ghostty_render_state_free(state: RenderState);
     pub fn ghostty_render_state_update(state: RenderState, t: Terminal) -> Result;
     pub fn ghostty_render_state_get(state: RenderState, data: i32, out: *mut c_void) -> Result;
+    pub fn ghostty_render_state_clean(state: RenderState) -> Result;
+    pub fn ghostty_render_state_set(state: RenderState, option: i32, value: *const c_void) -> Result;
+
+    pub fn ghostty_render_state_row_iterator_new(alloc: *const c_void, out: *mut RowIterator) -> Result;
+    pub fn ghostty_render_state_row_iterator_free(it: RowIterator);
+    pub fn ghostty_render_state_row_iterator_next_dirty(it: RowIterator, y: *mut u16) -> bool;
+    pub fn ghostty_render_state_row_get(it: RowIterator, data: i32, out: *mut c_void) -> Result;
+
+    pub fn ghostty_render_state_row_cells_new(alloc: *const c_void, out: *mut RowCells) -> Result;
+    pub fn ghostty_render_state_row_cells_free(cells: RowCells);
+    pub fn ghostty_render_state_row_cells_next(cells: RowCells) -> bool;
+    pub fn ghostty_render_state_row_cells_select(cells: RowCells, x: u16) -> Result;
+    pub fn ghostty_render_state_row_cells_get(cells: RowCells, data: i32, out: *mut c_void) -> Result;
 }

@@ -131,7 +131,6 @@ pub enum SelectionKind {
 enum Damage {
     Full,
     /// These viewport rows.
-    #[cfg_attr(feature = "ghostty", allow(dead_code))]
     Rows(Vec<usize>),
 }
 

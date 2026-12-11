@@ -9,14 +9,16 @@
 //! asked for. The rows past the `scrollback` limit stay hidden: screen row
 //! `r` here is Ghostty's screen row `hidden() + r`.
 //!
-//! Known gaps of this first version:
-//! - Damage is always full: every row redraws after a feed.
-//! - Cells are read one FFI call at a time, through a grid ref copied with
-//!   another column (`GridRef::x`): Ghostty's refs are opaque in C, but a
-//!   row's cells share one page node.
-//! - OSC 52 reads are not answered (Ghostty reads the clipboard
-//!   synchronously; Boo answers asynchronously).
-//! - The cursor style is read from a render state, updated on each call.
+//! The viewport is drawn from a render state: [`Grid::take_damage`] moves
+//! Ghostty's viewport onto the view's, updates the render state, reads only
+//! the rows it reports dirty into [`Grid::frame`] and returns them as the
+//! damage. Rows outside that frame (history text, selection, search) are read
+//! through grid refs, one cell at a time, copied with another column
+//! (`GridRef::x`): Ghostty's refs are opaque in C, but a row's cells share
+//! one page node.
+//!
+//! Known gap: OSC 52 reads are not answered (Boo answers them on neither
+//! core).
 
 mod ffi;
 
@@ -96,6 +98,16 @@ const SEMANTIC_ESCAPES: &str = ",│`|:\"' ()[]{}<>\t";
 pub(super) struct Grid {
     t: ffi::Terminal,
     render: ffi::RenderState,
+    /// Reused handles for reading the render state's rows and their cells.
+    row_iter: ffi::RowIterator,
+    row_cells: ffi::RowCells,
+    /// The viewport rows as of the last [`Grid::take_damage`], selection
+    /// left out.
+    frame: Vec<Vec<CellView>>,
+    /// The screen row of the frame's top; `None` while the grid has changed
+    /// since the frame was read, or the frame could not follow the view.
+    frame_top: Option<usize>,
+    cursor_style: Option<CursorStyle>,
     shared: Box<Shared>,
     /// History lines kept at most.
     scrollback: usize,
@@ -112,6 +124,8 @@ unsafe impl Send for Grid {}
 impl Drop for Grid {
     fn drop(&mut self) {
         unsafe {
+            ffi::ghostty_render_state_row_cells_free(self.row_cells);
+            ffi::ghostty_render_state_row_iterator_free(self.row_iter);
             ffi::ghostty_render_state_free(self.render);
             ffi::ghostty_terminal_free(self.t);
         }
@@ -194,12 +208,18 @@ impl Grid {
         let rows = size.rows.max(1);
         let mut t: ffi::Terminal = std::ptr::null_mut();
         let mut render: ffi::RenderState = std::ptr::null_mut();
+        let mut row_iter: ffi::RowIterator = std::ptr::null_mut();
+        let mut row_cells: ffi::RowCells = std::ptr::null_mut();
         let shared = Box::new(Shared { events: Vec::new(), size, cell_px: (0, 0) });
         unsafe {
             let result = ffi::ghostty_terminal_new(std::ptr::null(), &mut t, cols, rows);
             assert!(result == ffi::SUCCESS && !t.is_null(), "ghostty_terminal_new failed: {result}");
             let result = ffi::ghostty_render_state_new(std::ptr::null(), &mut render);
             assert!(result == ffi::SUCCESS && !render.is_null(), "ghostty_render_state_new failed: {result}");
+            let result = ffi::ghostty_render_state_row_iterator_new(std::ptr::null(), &mut row_iter);
+            assert!(result == ffi::SUCCESS && !row_iter.is_null(), "row iterator failed: {result}");
+            let result = ffi::ghostty_render_state_row_cells_new(std::ptr::null(), &mut row_cells);
+            assert!(result == ffi::SUCCESS && !row_cells.is_null(), "row cells failed: {result}");
             let set = |option: i32, value: *const c_void| ffi::ghostty_terminal_set(t, option, value);
             set(ffi::OPT_USERDATA, &*shared as *const Shared as *const c_void);
             set(ffi::OPT_WRITE_PTY, on_write_pty as ffi::WritePtyFn as *const c_void);
@@ -216,7 +236,20 @@ impl Grid {
             let clusters = ffi::ModeConfig { mode: 2027, value: true };
             set(ffi::OPT_MODE_DEFAULT, &clusters as *const ffi::ModeConfig as *const c_void);
         }
-        Grid { t, render, shared, scrollback, offset: 0, dropped: 0, selection: None }
+        Grid {
+            t,
+            render,
+            row_iter,
+            row_cells,
+            frame: Vec::new(),
+            frame_top: None,
+            cursor_style: None,
+            shared,
+            scrollback,
+            offset: 0,
+            dropped: 0,
+            selection: None,
+        }
     }
 
     /// # Safety
@@ -285,11 +318,13 @@ impl Grid {
     }
 
     pub(super) fn cursor_style(&self) -> Option<CursorStyle> {
+        self.cursor_style
+    }
+
+    /// The cursor style of the render state's last update.
+    fn read_cursor_style(&self) -> Option<CursorStyle> {
         let (mut style, mut blinking) = (ffi::CURSOR_BLOCK, false);
         unsafe {
-            if ffi::ghostty_render_state_update(self.render, self.t) != ffi::SUCCESS {
-                return None;
-            }
             ffi::ghostty_render_state_get(
                 self.render,
                 ffi::RENDER_CURSOR_VISUAL_STYLE,
@@ -338,6 +373,7 @@ impl Grid {
 
     pub(super) fn resize(&mut self, size: TermSize) {
         self.shared.size = size;
+        self.frame_top = None;
         let (w, h) = self.shared.cell_px;
         unsafe {
             ffi::ghostty_terminal_resize(self.t, size.cols.max(1), size.rows.max(1), u32::from(w), u32::from(h));
@@ -352,8 +388,108 @@ impl Grid {
         std::mem::take(&mut self.shared.events)
     }
 
+    /// The viewport rows changed since the last call, read into the frame.
     pub(super) fn take_damage(&mut self) -> Damage {
-        Damage::Full
+        let rows = self.rows();
+        let top = self.history() - self.display_offset();
+        let follows = self.sync_viewport(top);
+        if unsafe { ffi::ghostty_render_state_update(self.render, self.t) } != ffi::SUCCESS {
+            self.frame_top = None;
+            return Damage::Full;
+        }
+        self.cursor_style = self.read_cursor_style();
+        if self.frame.len() != rows {
+            self.frame = vec![Vec::new(); rows];
+            let full = ffi::RENDER_DIRTY_FULL;
+            unsafe {
+                ffi::ghostty_render_state_set(self.render, ffi::RENDER_OPT_DIRTY, &full as *const i32 as *const c_void)
+            };
+        }
+        let mut dirty = ffi::RENDER_DIRTY_FULL;
+        unsafe { ffi::ghostty_render_state_get(self.render, ffi::RENDER_DIRTY, &mut dirty as *mut i32 as *mut c_void) };
+        let changed = self.read_frame();
+        unsafe { ffi::ghostty_render_state_clean(self.render) };
+        self.frame_top = follows.then_some(top);
+        match dirty {
+            ffi::RENDER_DIRTY_FULL => Damage::Full,
+            _ if !follows => Damage::Full,
+            _ => Damage::Rows(changed),
+        }
+    }
+
+    /// Scrolls Ghostty's viewport so its top is screen row `top`; false when
+    /// it cannot get there.
+    fn sync_viewport(&mut self, top: usize) -> bool {
+        let target = (self.hidden() + top) as i64;
+        let offset = || unsafe { self.get(ffi::DATA_SCROLLBAR, ffi::Scrollbar::default()) }.map(|s| s.offset as i64);
+        let Some(now) = offset() else { return false };
+        if now != target {
+            let scroll = ffi::ScrollViewport::new(ffi::SCROLL_DELTA, (target - now) as isize);
+            unsafe { ffi::ghostty_terminal_scroll_viewport(self.t, scroll) };
+        }
+        offset() == Some(target)
+    }
+
+    /// Reads the rows the render state reports dirty into the frame;
+    /// returns their viewport rows.
+    fn read_frame(&mut self) -> Vec<usize> {
+        let mut changed = Vec::new();
+        let mut it = self.row_iter;
+        let got = unsafe {
+            ffi::ghostty_render_state_get(self.render, ffi::RENDER_ROW_ITERATOR, &mut it as *mut _ as *mut c_void)
+        };
+        if got != ffi::SUCCESS {
+            return changed;
+        }
+        let mut y = 0u16;
+        while unsafe { ffi::ghostty_render_state_row_iterator_next_dirty(it, &mut y) } {
+            let row = usize::from(y);
+            if row >= self.frame.len() {
+                break;
+            }
+            // The raw cells in one call, decoded here; the row cells handle
+            // is selected only for a cell's style or graphemes.
+            let mut cells = self.row_cells;
+            let mut raws = ffi::CellsView { ptr: std::ptr::null(), len: 0 };
+            let got = unsafe {
+                ffi::ghostty_render_state_row_get(it, ffi::RENDER_ROW_CELLS, &mut cells as *mut _ as *mut c_void)
+                    == ffi::SUCCESS
+                    && ffi::ghostty_render_state_row_get(
+                        it,
+                        ffi::RENDER_ROW_CELLS_RAW,
+                        &mut raws as *mut _ as *mut c_void,
+                    ) == ffi::SUCCESS
+            };
+            let mut line = std::mem::take(&mut self.frame[row]);
+            line.clear();
+            if got && !raws.ptr.is_null() {
+                // Valid until the next render state update.
+                let raws = unsafe { std::slice::from_raw_parts(raws.ptr, raws.len) };
+                // A row's cells share one page, so a style id names one
+                // style throughout: most cells repeat their neighbour's.
+                let mut last_style: Option<(u16, Option<ffi::Style>)> = None;
+                for (col, &raw) in raws.iter().enumerate() {
+                    let select =
+                        || unsafe { ffi::ghostty_render_state_row_cells_select(cells, col as u16) } == ffi::SUCCESS;
+                    let style = || {
+                        let id = cell_style_id(raw);
+                        match last_style {
+                            Some((last, style)) if last == id => style,
+                            _ => {
+                                let style = if select() { render_style(cells) } else { None };
+                                last_style = Some((id, style));
+                                style
+                            }
+                        }
+                    };
+                    let marks = || if select() { render_marks(cells) } else { Vec::new() };
+                    line.push(cell_view(raw, row, col, style, marks));
+                }
+            }
+            self.frame[row] = line;
+            changed.push(row);
+        }
+        changed
     }
 
     /// Parses `bytes`; returns the lines gone from the top of the history.
@@ -362,6 +498,7 @@ impl Grid {
     /// leave the history within one (see the alacritty backend), and a
     /// tracked ref on that row tells how far lines moved.
     pub(super) fn advance(&mut self, bytes: &[u8]) -> u64 {
+        self.frame_top = None;
         let mut gone = 0;
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -435,24 +572,10 @@ impl Grid {
         cell
     }
 
-    /// # Safety
-    /// `data` must name a value of type `T`.
-    unsafe fn cell_get<T: Copy>(cell: ffi::Cell, data: i32, init: T) -> T {
-        let mut value = init;
-        ffi::ghostty_cell_get(cell, data, &mut value as *mut T as *mut c_void);
-        value
-    }
-
     fn glyph(r: &ffi::GridRef) -> Glyph {
         let cell = Self::cell_of(r);
-        let (cp, tag, wide) = unsafe {
-            (
-                Self::cell_get(cell, ffi::CELL_CODEPOINT, 0u32),
-                Self::cell_get(cell, ffi::CELL_CONTENT_TAG, 0i32),
-                Self::cell_get(cell, ffi::CELL_WIDE, 0i32),
-            )
-        };
-        let c = char::from_u32(cp).filter(|&c| c != '\0').unwrap_or(' ');
+        let (tag, wide) = (cell_tag(cell), cell_wide(cell));
+        let c = char::from_u32(cell_codepoint(cell)).filter(|&c| c != '\0').unwrap_or(' ');
         let marks = if tag == ffi::CONTENT_CODEPOINT_GRAPHEME { Self::graphemes(r) } else { Vec::new() };
         Glyph { c, wide, marks }
     }
@@ -518,62 +641,35 @@ impl Grid {
 
     /// The cells of screen row `row`, drawn on viewport row `view_row`.
     pub(super) fn row_cells(&self, row: usize, view_row: usize, with_selection: bool) -> Vec<CellView> {
-        let cols = self.cols();
-        let Some(base) = self.row_ref(row) else { return Vec::new() };
         let range = if with_selection { self.range() } else { None };
-        (0..cols)
-            .map(|col| {
-                let r = Self::at_col(&base, col);
-                let glyph = Self::glyph(&r);
-                let cell = Self::cell_of(&r);
-                let (mut fg, mut bg, mut flags) = (Color::Foreground, Color::Background, Flags::empty());
-                let style_id = unsafe { Self::cell_get(cell, ffi::CELL_STYLE_ID, 0u16) };
-                if style_id != 0 {
-                    if let Some(style) = Self::style(&r) {
-                        fg = style_color(style.fg_color).unwrap_or(Color::Foreground);
-                        bg = style_color(style.bg_color).unwrap_or(Color::Background);
-                        flags = style_flags(style.flags);
-                    }
-                }
-                match unsafe { Self::cell_get(cell, ffi::CELL_CONTENT_TAG, 0i32) } {
-                    ffi::CONTENT_BG_COLOR_PALETTE => {
-                        bg = Color::Indexed(unsafe { Self::cell_get(cell, ffi::CELL_COLOR_PALETTE, 0u8) });
-                    }
-                    ffi::CONTENT_BG_COLOR_RGB => {
-                        let c = unsafe { Self::cell_get(cell, ffi::CELL_COLOR_RGB, ffi::ColorRgb::default()) };
-                        bg = Color::Rgb(Rgb { r: c.r, g: c.g, b: c.b });
-                    }
-                    _ => {}
-                }
-                match glyph.wide {
-                    ffi::WIDE_WIDE => flags.insert(Flags::WIDE_CHAR),
-                    ffi::WIDE_SPACER_TAIL => flags.insert(Flags::WIDE_CHAR_SPACER),
-                    ffi::WIDE_SPACER_HEAD => flags.insert(Flags::LEADING_WIDE_CHAR_SPACER),
-                    _ => {}
-                }
-                CellView {
-                    row: view_row,
-                    col,
-                    c: glyph.c,
-                    fg,
-                    bg,
-                    flags,
-                    zerowidth: glyph.marks,
-                    selected: range.is_some_and(|range| range.contains((row, col))),
-                }
-            })
-            .collect()
+        let framed = self.frame_top.and_then(|top| self.frame.get(row.checked_sub(top)?));
+        let mut cells = match framed {
+            Some(line) => line.clone(),
+            None => {
+                let Some(base) = self.row_ref(row) else { return Vec::new() };
+                (0..self.cols())
+                    .map(|col| {
+                        let r = Self::at_col(&base, col);
+                        cell_view(Self::cell_of(&r), view_row, col, || Self::style(&r), || Self::graphemes(&r))
+                    })
+                    .collect()
+            }
+        };
+        for cell in &mut cells {
+            cell.row = view_row;
+            cell.selected = range.is_some_and(|range| range.contains((row, cell.col)));
+        }
+        cells
     }
 
     fn style(r: &ffi::GridRef) -> Option<ffi::Style> {
-        let none = ffi::StyleColor { tag: ffi::STYLE_COLOR_NONE, value: ffi::StyleColorValue { palette: 0 } };
-        let mut style = ffi::Style { fg_color: none, bg_color: none, underline_color: none, flags: 0, reserved: 0 };
+        let mut style = blank_style();
         (unsafe { ffi::ghostty_grid_ref_style(r, &mut style) } == ffi::SUCCESS).then_some(style)
     }
 
     fn hyperlink(r: &ffi::GridRef) -> Option<String> {
         let cell = Self::cell_of(r);
-        if !unsafe { Self::cell_get(cell, ffi::CELL_HAS_HYPERLINK, false) } {
+        if !unsafe { cell_get(cell, ffi::CELL_HAS_HYPERLINK, false) } {
             return None;
         }
         let mut buf = vec![0u8; 256];
@@ -956,6 +1052,7 @@ impl Grid {
     /// Scrolls the screen `shift` lines up, moves the cursor with it and
     /// clears the history: what was above the screen's new top is gone.
     pub(super) fn clear_history(&mut self, shift: usize) {
+        self.frame_top = None;
         self.dropped += (self.history() + shift) as u64;
         let mut bytes = String::new();
         if shift > 0 {
@@ -965,6 +1062,128 @@ impl Grid {
         unsafe { ffi::ghostty_terminal_vt_write(self.t, bytes.as_ptr(), bytes.len()) };
         self.offset = 0;
     }
+}
+
+fn blank_style() -> ffi::Style {
+    let none = ffi::StyleColor { tag: ffi::STYLE_COLOR_NONE, value: ffi::StyleColorValue { palette: 0 } };
+    ffi::Style { fg_color: none, bg_color: none, underline_color: none, flags: 0, reserved: 0 }
+}
+
+/// # Safety
+/// `data` must name a value of type `T`.
+unsafe fn cell_get<T: Copy>(cell: ffi::Cell, data: i32, init: T) -> T {
+    let mut value = init;
+    ffi::ghostty_cell_get(cell, data, &mut value as *mut T as *mut c_void);
+    value
+}
+
+/// The cell drawn from raw cell `cell`; `style` and `marks` (its codepoints
+/// after the first) are read only when the cell has them.
+fn cell_view(
+    cell: ffi::Cell,
+    row: usize,
+    col: usize,
+    style: impl FnOnce() -> Option<ffi::Style>,
+    marks: impl FnOnce() -> Vec<char>,
+) -> CellView {
+    let (tag, wide) = (cell_tag(cell), cell_wide(cell));
+    let (mut fg, mut bg, mut flags) = (Color::Foreground, Color::Background, Flags::empty());
+    if cell_style_id(cell) != 0 {
+        if let Some(style) = style() {
+            fg = style_color(style.fg_color).unwrap_or(Color::Foreground);
+            bg = style_color(style.bg_color).unwrap_or(Color::Background);
+            flags = style_flags(style.flags);
+        }
+    }
+    match tag {
+        ffi::CONTENT_BG_COLOR_PALETTE => bg = Color::Indexed(cell_content(cell) as u8),
+        ffi::CONTENT_BG_COLOR_RGB => {
+            let [r, g, b, _] = cell_content(cell).to_le_bytes();
+            bg = Color::Rgb(Rgb { r, g, b });
+        }
+        _ => {}
+    }
+    match wide {
+        ffi::WIDE_WIDE => flags.insert(Flags::WIDE_CHAR),
+        ffi::WIDE_SPACER_TAIL => flags.insert(Flags::WIDE_CHAR_SPACER),
+        ffi::WIDE_SPACER_HEAD => flags.insert(Flags::LEADING_WIDE_CHAR_SPACER),
+        _ => {}
+    }
+    let c = char::from_u32(cell_codepoint(cell)).filter(|&c| c != '\0').unwrap_or(' ');
+    let zerowidth = if tag == ffi::CONTENT_CODEPOINT_GRAPHEME { marks() } else { Vec::new() };
+    CellView { row, col, c, fg, bg, flags, zerowidth, selected: false }
+}
+
+// Raw cells are decoded here rather than with `ghostty_cell_get`: a frame
+// reads every cell, and a call per field cost more than the rest of the
+// frame. The layout is Ghostty's packed `page.Cell`, LSB first: content
+// tag u2, content u24, style id u16, wide u2. The C API does not promise
+// it, so `decoded_cells_match_cell_get` checks it against the pinned
+// sources.
+
+fn cell_tag(cell: ffi::Cell) -> i32 {
+    (cell & 0b11) as i32
+}
+
+/// The cell's content: a codepoint, palette index or RGB bytes, as its
+/// tag says.
+fn cell_content(cell: ffi::Cell) -> u32 {
+    ((cell >> 2) & 0xff_ffff) as u32
+}
+
+/// The cell's codepoint, 0 for a cell holding only a background color.
+fn cell_codepoint(cell: ffi::Cell) -> u32 {
+    match cell_tag(cell) {
+        ffi::CONTENT_CODEPOINT | ffi::CONTENT_CODEPOINT_GRAPHEME => cell_content(cell) & 0x1f_ffff,
+        _ => 0,
+    }
+}
+
+fn cell_style_id(cell: ffi::Cell) -> u16 {
+    (cell >> 26) as u16
+}
+
+fn cell_wide(cell: ffi::Cell) -> i32 {
+    ((cell >> 42) & 0b11) as i32
+}
+
+/// The style of the render-state cell `cells` is on.
+fn render_style(cells: ffi::RowCells) -> Option<ffi::Style> {
+    let mut style = blank_style();
+    let got = unsafe {
+        ffi::ghostty_render_state_row_cells_get(cells, ffi::RENDER_CELL_STYLE, &mut style as *mut _ as *mut c_void)
+    };
+    (got == ffi::SUCCESS).then_some(style)
+}
+
+/// The codepoints after the first of the render-state cell `cells` is on.
+fn render_marks(cells: ffi::RowCells) -> Vec<char> {
+    let mut buf = [0u32; 8];
+    let read = |buf: &mut [u32]| {
+        let mut out = ffi::CodepointBuffer { ptr: buf.as_mut_ptr(), cap: buf.len(), len: 0 };
+        let got = unsafe {
+            ffi::ghostty_render_state_row_cells_get(
+                cells,
+                ffi::RENDER_CELL_GRAPHEMES,
+                &mut out as *mut _ as *mut c_void,
+            )
+        };
+        (got, out.len)
+    };
+    let (got, len) = read(&mut buf);
+    let mut heap;
+    let codepoints: &[u32] = if got == ffi::OUT_OF_SPACE {
+        heap = vec![0u32; len];
+        match read(&mut heap) {
+            (ffi::SUCCESS, len) => &heap[..len.min(heap.len())],
+            _ => return Vec::new(),
+        }
+    } else if got == ffi::SUCCESS {
+        &buf[..len.min(buf.len())]
+    } else {
+        return Vec::new();
+    };
+    codepoints.iter().skip(1).filter_map(|&cp| char::from_u32(cp)).collect()
 }
 
 fn style_color(color: ffi::StyleColor) -> Option<Color> {
@@ -1002,4 +1221,114 @@ fn style_flags(bits: u16) -> Flags {
         _ => {}
     }
     flags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The viewport rows through grid refs, as the frame should hold them.
+    fn by_refs(grid: &mut Grid) -> Vec<Vec<CellView>> {
+        let top = grid.history() - grid.display_offset();
+        let frame_top = grid.frame_top.take();
+        let rows = (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect();
+        grid.frame_top = frame_top;
+        rows
+    }
+
+    fn by_frame(grid: &Grid) -> Vec<Vec<CellView>> {
+        let top = grid.history() - grid.display_offset();
+        assert_eq!(grid.frame_top, Some(top), "frame does not follow the view");
+        (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect()
+    }
+
+    #[test]
+    fn frame_matches_grid_refs() {
+        let mut grid = Grid::new(TermSize::new(20, 6), 50);
+        let steps: [&dyn Fn(&mut Grid); 9] = [
+            &|g| {
+                g.advance(b"\x1b[1;31mred\x1b[0m \xe4\xb8\xad\xe6\x96\x87 e\xcc\x81\r\n");
+            },
+            &|g| {
+                for i in 0..40 {
+                    g.advance(format!("line {i} \x1b[42mbg\x1b[0m\r\n").as_bytes());
+                }
+            },
+            &|g| g.scroll(7),
+            &|g| {
+                g.advance(b"more\r\n");
+            },
+            &|g| g.scroll(100),
+            &|g| g.scroll(-3),
+            &|g| {
+                g.advance(b"\x1b[2;5Hx\x1b[44m\x1b[K\x1b[0m");
+            },
+            &|g| g.scroll_bottom(),
+            &|g| g.resize(TermSize::new(14, 4)),
+        ];
+        for (i, step) in steps.iter().enumerate() {
+            step(&mut grid);
+            grid.take_damage();
+            assert_eq!(by_frame(&grid), by_refs(&mut grid), "after step {i}");
+        }
+    }
+
+    /// The Rust decoding of raw cells agrees with `ghostty_cell_get`, for
+    /// every content kind and width.
+    #[test]
+    fn decoded_cells_match_cell_get() {
+        let mut grid = Grid::new(TermSize::new(12, 6), 0);
+        grid.advance(b"\x1b[1;38;5;196ma\x1b[0m e\xcc\x81 \xe4\xb8\xad\r\n");
+        grid.advance(b"\x1b[48;5;33m\x1b[K\r\n\x1b[48;2;10;200;30m\x1b[K\x1b[0m\r\n");
+        // A wide char that cannot fit leaves a spacer head at the line end.
+        grid.advance(b"0123456789a\xe4\xb8\xad");
+        let mut kinds = std::collections::HashSet::new();
+        for row in 0..grid.rows() {
+            let base = grid.row_ref(row).expect("row ref");
+            for col in 0..grid.cols() {
+                let cell = Grid::cell_of(&Grid::at_col(&base, col));
+                let (tag, wide) =
+                    unsafe { (cell_get(cell, ffi::CELL_CONTENT_TAG, 0i32), cell_get(cell, ffi::CELL_WIDE, 0i32)) };
+                assert_eq!(cell_tag(cell), tag, "tag at {row},{col}");
+                assert_eq!(cell_wide(cell), wide, "wide at {row},{col}");
+                assert_eq!(cell_style_id(cell), unsafe { cell_get(cell, ffi::CELL_STYLE_ID, 0u16) });
+                match tag {
+                    ffi::CONTENT_BG_COLOR_PALETTE => {
+                        assert_eq!(cell_content(cell) as u8, unsafe { cell_get(cell, ffi::CELL_COLOR_PALETTE, 0u8) })
+                    }
+                    ffi::CONTENT_BG_COLOR_RGB => {
+                        let c = unsafe { cell_get(cell, ffi::CELL_COLOR_RGB, ffi::ColorRgb::default()) };
+                        assert_eq!(cell_content(cell).to_le_bytes()[..3], [c.r, c.g, c.b]);
+                    }
+                    _ => assert_eq!(cell_codepoint(cell), unsafe { cell_get(cell, ffi::CELL_CODEPOINT, 0u32) }),
+                }
+                kinds.insert((tag, wide));
+            }
+        }
+        for kind in [
+            (ffi::CONTENT_CODEPOINT, 0),
+            (ffi::CONTENT_CODEPOINT_GRAPHEME, 0),
+            (ffi::CONTENT_BG_COLOR_PALETTE, 0),
+            (ffi::CONTENT_BG_COLOR_RGB, 0),
+            (ffi::CONTENT_CODEPOINT, ffi::WIDE_WIDE),
+            (ffi::CONTENT_CODEPOINT, ffi::WIDE_SPACER_TAIL),
+            (ffi::CONTENT_CODEPOINT, ffi::WIDE_SPACER_HEAD),
+        ] {
+            assert!(kinds.contains(&kind), "no cell of kind {kind:?}");
+        }
+        // A styled cell has a non-zero style id.
+        let first = Grid::cell_of(&grid.row_ref(0).expect("row ref"));
+        assert_ne!(cell_style_id(first), 0);
+    }
+
+    #[test]
+    fn damage_names_changed_rows() {
+        let mut grid = Grid::new(TermSize::new(20, 6), 50);
+        grid.advance(b"one\r\ntwo");
+        assert!(matches!(grid.take_damage(), Damage::Full));
+        assert!(matches!(grid.take_damage(), Damage::Rows(r) if r == Vec::new()));
+        grid.advance(b"\x1b[4;1Hfour");
+        // The row the cursor left is dirty too.
+        assert!(matches!(grid.take_damage(), Damage::Rows(r) if r == vec![1, 3]));
+    }
 }

@@ -46,18 +46,20 @@
       `title_reset`. `boo-gui --features boo-term/ghostty` runs: colors,
       wide and clustered graphemes (mode 2027 on, as in Ghostty), alt
       screen, wrap and input checked live.
-      Release bench (200x50, 16 MB SGR + CJK): feed 181 MB/s vs 117 MB/s;
-      reading a frame of cells 275 µs vs 57 µs (one FFI call per cell).
+- [x] Frames from the render state: damage from its dirty rows, one
+      `CELLS_RAW` read per row, raw cells decoded in Rust (layout checked
+      by a test against `ghostty_cell_get`), style read once per style run.
+      Release bench (200x50, 16 MB SGR + CJK), ghostty vs alacritty: feed
+      154-177 MB/s vs 100-114 MB/s; a frame of cells 31 µs vs 57 µs; one
+      line fed and the full frame redrawn 96 µs vs 60 µs (was 262 µs).
+- [x] Zig 0.17.1 in CI: the `rust-ghostty` job builds and tests the core
+      on Linux, macOS and Windows (MSVC links `ghostty-vt-static.lib`).
+- [x] Title stack (CSI 22/23 t) stays unsupported, as in Ghostty itself.
 - [ ] Ghostty core gaps before it can be default:
-      - Title stack (CSI 22/23 t) is a no-op in libghostty-vt.
-      - No damage: every frame redraws all rows (use render-state dirty rows).
-      - Cells read one by one through `GridRef` (x set by hand); use the
-        render state's row iterator instead.
       - Scrollback is capped in whole pages; boo clamps history in Rust.
       - Selection and search live in Rust (the C API has neither).
       - OSC 52 read: vt has `OPT_CLIPBOARD_READ` (sync reply); boo serves
         reads on neither core yet (`pty.rs` drops `ClipboardLoad`).
-      - Decide on Zig in CI/Windows.
 
 ## Performance
 
