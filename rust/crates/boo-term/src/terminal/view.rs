@@ -212,3 +212,20 @@ impl Terminal {
         true
     }
 }
+
+/// Appends to `runs` the `(row, first column, end column)` runs of the
+/// columns of `row` for which `same` yields true.
+pub(super) fn push_runs(row: usize, same: impl Iterator<Item = bool>, runs: &mut Vec<(usize, usize, usize)>) {
+    let mut start = None;
+    // The trailing `false` closes a run that reaches the last column.
+    for (col, same) in same.chain([false]).enumerate() {
+        match (same, start) {
+            (true, None) => start = Some(col),
+            (false, Some(first)) => {
+                runs.push((row, first, col));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+}

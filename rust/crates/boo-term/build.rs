@@ -30,7 +30,7 @@ fn main() {
 
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let prefix = out.join("ghostty");
-    let optimize = env::var("BOO_GHOSTTY_OPTIMIZE").unwrap_or_else(|_| optimize_mode());
+    let optimize = env::var("BOO_GHOSTTY_OPTIMIZE").unwrap_or_else(|_| optimize_mode().into());
 
     let mut zig = Command::new("zig");
     zig.current_dir(&source)
@@ -72,21 +72,21 @@ fn main() {
 /// ReleaseSmall for size-optimized builds, else ReleaseFast: even debug
 /// builds of Boo get a fast emulator (set `BOO_GHOSTTY_OPTIMIZE=Debug` for
 /// zig's safety checks).
-fn optimize_mode() -> String {
+fn optimize_mode() -> &'static str {
     match env::var("OPT_LEVEL").as_deref() {
-        Ok("s" | "z") => "ReleaseSmall".into(),
-        _ => "ReleaseFast".into(),
+        Ok("s" | "z") => "ReleaseSmall",
+        _ => "ReleaseFast",
     }
 }
 
 /// The zig name of a Rust target triple, for the few Boo builds for.
-fn zig_target(target: &str) -> String {
+fn zig_target(target: &str) -> &'static str {
     match target {
-        "aarch64-apple-darwin" => "aarch64-macos".into(),
-        "x86_64-apple-darwin" => "x86_64-macos".into(),
-        "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu".into(),
-        "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu".into(),
-        "x86_64-pc-windows-msvc" => "x86_64-windows-msvc".into(),
+        "aarch64-apple-darwin" => "aarch64-macos",
+        "x86_64-apple-darwin" => "x86_64-macos",
+        "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu",
+        "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu",
+        "x86_64-pc-windows-msvc" => "x86_64-windows-msvc",
         other => panic!("no zig target known for {other}"),
     }
 }

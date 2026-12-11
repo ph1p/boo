@@ -22,11 +22,13 @@
 
 mod ffi;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
+use super::view::push_runs;
 use super::{CellView, Clipboard, Damage, SelectionKind, TermEvent, WIDE_SPACER};
-use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
+use crate::style::{slot, Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
 use crate::TermSize;
 
 /// A screen point: screen row and column, ordered row first.
@@ -116,6 +118,9 @@ pub(super) struct Grid {
     /// Lines gone from the top of the visible history, as the terminal counts them.
     dropped: u64,
     selection: Option<Selection>,
+    /// The colors OSC 4/10/11/12 set, by color table slot; read on first
+    /// use after bytes came in.
+    overrides: RefCell<Option<Box<[Option<Rgb>]>>>,
 }
 
 // The terminal is owned by this grid alone; Ghostty keeps no thread state.
@@ -198,10 +203,6 @@ unsafe extern "C" fn on_clipboard_write(_t: ffi::Terminal, userdata: *mut c_void
     }
 }
 
-fn mode(value: u16) -> ffi::Mode {
-    value
-}
-
 impl Grid {
     pub(super) fn new(size: TermSize, scrollback: usize) -> Self {
         let cols = size.cols.max(1);
@@ -249,6 +250,7 @@ impl Grid {
             offset: 0,
             dropped: 0,
             selection: None,
+            overrides: RefCell::default(),
         }
     }
 
@@ -260,7 +262,7 @@ impl Grid {
     }
 
     fn mode_set(&self, value: u16) -> bool {
-        let config = ffi::ModeConfig { mode: mode(value), value: false };
+        let config = ffi::ModeConfig { mode: value, value: false };
         unsafe { self.get(ffi::DATA_MODE, config) }.is_some_and(|c| c.value)
     }
 
@@ -349,26 +351,30 @@ impl Grid {
     }
 
     pub(super) fn color_override(&self, index: usize) -> Option<Rgb> {
-        let rgb = |c: ffi::ColorRgb| Rgb { r: c.r, g: c.g, b: c.b };
-        let (set, default) = match index {
-            0..=255 => {
-                let blank = [ffi::ColorRgb::default(); 256];
-                let set = unsafe { self.get(ffi::DATA_COLOR_PALETTE, blank) }?[index];
-                let default = unsafe { self.get(ffi::DATA_COLOR_PALETTE_DEFAULT, blank) }.map(|p| p[index]);
-                (set, default)
-            }
-            256..=258 => {
-                let (data, default) = [
-                    (ffi::DATA_COLOR_FOREGROUND, ffi::DATA_COLOR_FOREGROUND_DEFAULT),
-                    (ffi::DATA_COLOR_BACKGROUND, ffi::DATA_COLOR_BACKGROUND_DEFAULT),
-                    (ffi::DATA_COLOR_CURSOR, ffi::DATA_COLOR_CURSOR_DEFAULT),
-                ][index - 256];
-                let set = unsafe { self.get(data, ffi::ColorRgb::default()) }?;
-                (set, unsafe { self.get(default, ffi::ColorRgb::default()) })
-            }
-            _ => return None,
-        };
-        (default != Some(set)).then(|| rgb(set))
+        let mut overrides = self.overrides.borrow_mut();
+        overrides.get_or_insert_with(|| self.read_overrides()).get(index).copied().flatten()
+    }
+
+    /// Every color table slot set apart from its default. The paint asks for
+    /// each slot, and one palette read costs as much as one slot.
+    fn read_overrides(&self) -> Box<[Option<Rgb>]> {
+        let changed = |set: Option<ffi::ColorRgb>, default| set.filter(|&set| Some(set) != default).map(rgb);
+        let blank = [ffi::ColorRgb::default(); 256];
+        let palette = unsafe { self.get(ffi::DATA_COLOR_PALETTE, blank) };
+        let defaults = unsafe { self.get(ffi::DATA_COLOR_PALETTE_DEFAULT, blank) };
+        let mut overrides: Vec<_> =
+            (0..slot::FOREGROUND).map(|i| changed(palette.map(|p| p[i]), defaults.map(|p| p[i]))).collect();
+        // In slot order: FOREGROUND, BACKGROUND, CURSOR.
+        for (set, default) in [
+            (ffi::DATA_COLOR_FOREGROUND, ffi::DATA_COLOR_FOREGROUND_DEFAULT),
+            (ffi::DATA_COLOR_BACKGROUND, ffi::DATA_COLOR_BACKGROUND_DEFAULT),
+            (ffi::DATA_COLOR_CURSOR, ffi::DATA_COLOR_CURSOR_DEFAULT),
+        ] {
+            let get = |data| unsafe { self.get(data, ffi::ColorRgb::default()) };
+            overrides.push(changed(get(set), get(default)));
+        }
+        debug_assert_eq!(overrides.len(), slot::CURSOR + 1);
+        overrides.into()
     }
 
     pub(super) fn resize(&mut self, size: TermSize) {
@@ -391,7 +397,7 @@ impl Grid {
     /// The viewport rows changed since the last call, read into the frame.
     pub(super) fn take_damage(&mut self) -> Damage {
         let rows = self.rows();
-        let top = self.history() - self.display_offset();
+        let top = self.view_top();
         let follows = self.sync_viewport(top);
         if unsafe { ffi::ghostty_render_state_update(self.render, self.t) } != ffi::SUCCESS {
             self.frame_top = None;
@@ -410,10 +416,10 @@ impl Grid {
         let changed = self.read_frame();
         unsafe { ffi::ghostty_render_state_clean(self.render) };
         self.frame_top = follows.then_some(top);
-        match dirty {
-            ffi::RENDER_DIRTY_FULL => Damage::Full,
-            _ if !follows => Damage::Full,
-            _ => Damage::Rows(changed),
+        if dirty == ffi::RENDER_DIRTY_FULL || !follows {
+            Damage::Full
+        } else {
+            Damage::Rows(changed)
         }
     }
 
@@ -499,6 +505,7 @@ impl Grid {
     /// tracked ref on that row tells how far lines moved.
     pub(super) fn advance(&mut self, bytes: &[u8]) -> u64 {
         self.frame_top = None;
+        self.overrides.take();
         let mut gone = 0;
         let mut rest = bytes;
         while !rest.is_empty() {
@@ -575,28 +582,19 @@ impl Grid {
     fn glyph(r: &ffi::GridRef) -> Glyph {
         let cell = Self::cell_of(r);
         let (tag, wide) = (cell_tag(cell), cell_wide(cell));
-        let c = char::from_u32(cell_codepoint(cell)).filter(|&c| c != '\0').unwrap_or(' ');
+        let c = cell_char(cell);
         let marks = if tag == ffi::CONTENT_CODEPOINT_GRAPHEME { Self::graphemes(r) } else { Vec::new() };
         Glyph { c, wide, marks }
     }
 
     /// The combining codepoints of the cell (its base char left out).
     fn graphemes(r: &ffi::GridRef) -> Vec<char> {
-        let mut buf = [0u32; 8];
-        let mut written = 0usize;
-        let mut result = unsafe { ffi::ghostty_grid_ref_graphemes(r, buf.as_mut_ptr(), buf.len(), &mut written) };
-        let mut heap;
-        let codepoints: &[u32] = if result == ffi::OUT_OF_SPACE {
-            heap = vec![0u32; written];
-            result = unsafe { ffi::ghostty_grid_ref_graphemes(r, heap.as_mut_ptr(), heap.len(), &mut written) };
-            &heap[..written.min(heap.len())]
-        } else {
-            &buf[..written.min(buf.len())]
-        };
-        if result != ffi::SUCCESS {
-            return Vec::new();
-        }
-        codepoints.iter().skip(1).filter_map(|&cp| char::from_u32(cp)).collect()
+        let codepoints = read_grown(8, |buf: &mut [u32]| {
+            let mut written = 0usize;
+            let got = unsafe { ffi::ghostty_grid_ref_graphemes(r, buf.as_mut_ptr(), buf.len(), &mut written) };
+            (got, written)
+        });
+        marks_of(&codepoints.unwrap_or_default())
     }
 
     fn glyphs(&self, row: usize) -> Vec<Glyph> {
@@ -669,21 +667,24 @@ impl Grid {
 
     fn hyperlink(r: &ffi::GridRef) -> Option<String> {
         let cell = Self::cell_of(r);
-        if !unsafe { cell_get(cell, ffi::CELL_HAS_HYPERLINK, false) } {
+        if !cell_has_hyperlink(cell) {
             return None;
         }
-        let mut buf = vec![0u8; 256];
-        let mut written = 0usize;
-        let mut result = unsafe { ffi::ghostty_grid_ref_hyperlink_uri(r, buf.as_mut_ptr(), buf.len(), &mut written) };
-        if result == ffi::OUT_OF_SPACE {
-            buf.resize(written, 0);
-            result = unsafe { ffi::ghostty_grid_ref_hyperlink_uri(r, buf.as_mut_ptr(), buf.len(), &mut written) };
-        }
-        (result == ffi::SUCCESS).then(|| String::from_utf8_lossy(&buf[..written.min(buf.len())]).into_owned())
+        let uri = read_grown(256, |buf: &mut [u8]| {
+            let mut written = 0usize;
+            let got = unsafe { ffi::ghostty_grid_ref_hyperlink_uri(r, buf.as_mut_ptr(), buf.len(), &mut written) };
+            (got, written)
+        })?;
+        Some(String::from_utf8_lossy(&uri).into_owned())
+    }
+
+    /// The screen row at the top of the view.
+    fn view_top(&self) -> usize {
+        self.history() - self.display_offset()
     }
 
     fn view_row(&self, row: usize) -> usize {
-        self.history() - self.display_offset() + row
+        self.view_top() + row
     }
 
     pub(super) fn hyperlink_at(&self, row: usize, col: usize) -> Option<String> {
@@ -699,18 +700,8 @@ impl Grid {
         let mut runs = Vec::new();
         for r in 0..self.rows() {
             let Some(base) = self.row_ref(self.view_row(r)) else { continue };
-            let mut start = None;
-            for c in 0..=cols {
-                let same = c < cols && Self::hyperlink(&Self::at_col(&base, c)).as_ref() == Some(&link);
-                match (same, start) {
-                    (true, None) => start = Some(c),
-                    (false, Some(s)) => {
-                        runs.push((r, s, c));
-                        start = None;
-                    }
-                    _ => {}
-                }
-            }
+            let same = (0..cols).map(|c| Self::hyperlink(&Self::at_col(&base, c)).as_ref() == Some(&link));
+            push_runs(r, same, &mut runs);
         }
         runs
     }
@@ -725,7 +716,7 @@ impl Grid {
 
     /// Scrolls the least that shows screen row `row`.
     fn scroll_to_show(&mut self, row: usize) {
-        let top = self.history() - self.display_offset();
+        let top = self.view_top();
         let rows = self.rows();
         if row < top {
             self.scroll((top - row) as i32);
@@ -765,8 +756,8 @@ impl Grid {
             text.push('\n');
         }
         if length == cols && cols >= 2 && glyphs[cols - 1].wide == ffi::WIDE_SPACER_HEAD && include_wrapped_wide {
-            if let Some(next) = self.glyphs(row + 1).first() {
-                text.push(next.c);
+            if let Some(next) = self.row_ref(row + 1) {
+                text.push(Self::glyph(&Self::at_col(&next, 0)).c);
             }
         }
         text
@@ -1026,7 +1017,7 @@ impl Grid {
         let matches = self.matches(text);
         let (Some(&first), Some(&last)) = (matches.first(), matches.last()) else { return false };
         let selected = self.range();
-        let top = self.history() - self.display_offset();
+        let top = self.view_top();
         let found = if up {
             let before = |m: &&(At, At)| match selected {
                 Some(range) => m.1 < range.start,
@@ -1069,6 +1060,7 @@ fn blank_style() -> ffi::Style {
     ffi::Style { fg_color: none, bg_color: none, underline_color: none, flags: 0, reserved: 0 }
 }
 
+#[cfg(test)]
 /// # Safety
 /// `data` must name a value of type `T`.
 unsafe fn cell_get<T: Copy>(cell: ffi::Cell, data: i32, init: T) -> T {
@@ -1109,7 +1101,7 @@ fn cell_view(
         ffi::WIDE_SPACER_HEAD => flags.insert(Flags::LEADING_WIDE_CHAR_SPACER),
         _ => {}
     }
-    let c = char::from_u32(cell_codepoint(cell)).filter(|&c| c != '\0').unwrap_or(' ');
+    let c = cell_char(cell);
     let zerowidth = if tag == ffi::CONTENT_CODEPOINT_GRAPHEME { marks() } else { Vec::new() };
     CellView { row, col, c, fg, bg, flags, zerowidth, selected: false }
 }
@@ -1117,7 +1109,7 @@ fn cell_view(
 // Raw cells are decoded here rather than with `ghostty_cell_get`: a frame
 // reads every cell, and a call per field cost more than the rest of the
 // frame. The layout is Ghostty's packed `page.Cell`, LSB first: content
-// tag u2, content u24, style id u16, wide u2. The C API does not promise
+// tag u2, content u24, style id u16, wide u2, protected u1, hyperlink u1. The C API does not promise
 // it, so `decoded_cells_match_cell_get` checks it against the pinned
 // sources.
 
@@ -1143,6 +1135,19 @@ fn cell_style_id(cell: ffi::Cell) -> u16 {
     (cell >> 26) as u16
 }
 
+fn cell_has_hyperlink(cell: ffi::Cell) -> bool {
+    cell >> 45 & 1 == 1
+}
+
+/// The cell's character, a space for an empty cell.
+fn cell_char(cell: ffi::Cell) -> char {
+    char::from_u32(cell_codepoint(cell)).filter(|&c| c != '\0').unwrap_or(' ')
+}
+
+fn rgb(c: ffi::ColorRgb) -> Rgb {
+    Rgb { r: c.r, g: c.g, b: c.b }
+}
+
 fn cell_wide(cell: ffi::Cell) -> i32 {
     ((cell >> 42) & 0b11) as i32
 }
@@ -1158,8 +1163,7 @@ fn render_style(cells: ffi::RowCells) -> Option<ffi::Style> {
 
 /// The codepoints after the first of the render-state cell `cells` is on.
 fn render_marks(cells: ffi::RowCells) -> Vec<char> {
-    let mut buf = [0u32; 8];
-    let read = |buf: &mut [u32]| {
+    let codepoints = read_grown(8, |buf: &mut [u32]| {
         let mut out = ffi::CodepointBuffer { ptr: buf.as_mut_ptr(), cap: buf.len(), len: 0 };
         let got = unsafe {
             ffi::ghostty_render_state_row_cells_get(
@@ -1169,31 +1173,34 @@ fn render_marks(cells: ffi::RowCells) -> Vec<char> {
             )
         };
         (got, out.len)
-    };
-    let (got, len) = read(&mut buf);
-    let mut heap;
-    let codepoints: &[u32] = if got == ffi::OUT_OF_SPACE {
-        heap = vec![0u32; len];
-        match read(&mut heap) {
-            (ffi::SUCCESS, len) => &heap[..len.min(heap.len())],
-            _ => return Vec::new(),
-        }
-    } else if got == ffi::SUCCESS {
-        &buf[..len.min(buf.len())]
-    } else {
-        return Vec::new();
-    };
+    });
+    marks_of(&codepoints.unwrap_or_default())
+}
+
+/// The combining marks of a cluster: its codepoints after the first.
+fn marks_of(codepoints: &[u32]) -> Vec<char> {
     codepoints.iter().skip(1).filter_map(|&cp| char::from_u32(cp)).collect()
+}
+
+/// What `read` writes into a buffer of `capacity` items; `read` returns its
+/// result and the length it wrote or needs. On `OUT_OF_SPACE` the buffer
+/// grows to that length and `read` runs once more.
+fn read_grown<T: Copy + Default>(capacity: usize, read: impl Fn(&mut [T]) -> (ffi::Result, usize)) -> Option<Vec<T>> {
+    let mut buf = vec![T::default(); capacity];
+    let (mut got, mut len) = read(&mut buf);
+    if got == ffi::OUT_OF_SPACE {
+        buf.resize(len, T::default());
+        (got, len) = read(&mut buf);
+    }
+    buf.truncate(len);
+    (got == ffi::SUCCESS).then_some(buf)
 }
 
 fn style_color(color: ffi::StyleColor) -> Option<Color> {
     unsafe {
         match color.tag {
             ffi::STYLE_COLOR_PALETTE => Some(Color::Indexed(color.value.palette)),
-            ffi::STYLE_COLOR_RGB => {
-                let c = color.value.rgb;
-                Some(Color::Rgb(Rgb { r: c.r, g: c.g, b: c.b }))
-            }
+            ffi::STYLE_COLOR_RGB => Some(Color::Rgb(rgb(color.value.rgb))),
             _ => None,
         }
     }
@@ -1229,7 +1236,7 @@ mod tests {
 
     /// The viewport rows through grid refs, as the frame should hold them.
     fn by_refs(grid: &mut Grid) -> Vec<Vec<CellView>> {
-        let top = grid.history() - grid.display_offset();
+        let top = grid.view_top();
         let frame_top = grid.frame_top.take();
         let rows = (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect();
         grid.frame_top = frame_top;
@@ -1237,7 +1244,7 @@ mod tests {
     }
 
     fn by_frame(grid: &Grid) -> Vec<Vec<CellView>> {
-        let top = grid.history() - grid.display_offset();
+        let top = grid.view_top();
         assert_eq!(grid.frame_top, Some(top), "frame does not follow the view");
         (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect()
     }
@@ -1278,11 +1285,12 @@ mod tests {
     #[test]
     fn decoded_cells_match_cell_get() {
         let mut grid = Grid::new(TermSize::new(12, 6), 0);
-        grid.advance(b"\x1b[1;38;5;196ma\x1b[0m e\xcc\x81 \xe4\xb8\xad\r\n");
+        grid.advance(b"\x1b[1;38;5;196ma\x1b[0m e\xcc\x81 \xe4\xb8\xad\x1b]8;;http://x\x07L\x1b]8;;\x07\r\n");
         grid.advance(b"\x1b[48;5;33m\x1b[K\r\n\x1b[48;2;10;200;30m\x1b[K\x1b[0m\r\n");
         // A wide char that cannot fit leaves a spacer head at the line end.
         grid.advance(b"0123456789a\xe4\xb8\xad");
         let mut kinds = std::collections::HashSet::new();
+        let mut links = 0;
         for row in 0..grid.rows() {
             let base = grid.row_ref(row).expect("row ref");
             for col in 0..grid.cols() {
@@ -1292,6 +1300,8 @@ mod tests {
                 assert_eq!(cell_tag(cell), tag, "tag at {row},{col}");
                 assert_eq!(cell_wide(cell), wide, "wide at {row},{col}");
                 assert_eq!(cell_style_id(cell), unsafe { cell_get(cell, ffi::CELL_STYLE_ID, 0u16) });
+                assert_eq!(cell_has_hyperlink(cell), unsafe { cell_get(cell, ffi::CELL_HAS_HYPERLINK, false) });
+                links += usize::from(cell_has_hyperlink(cell));
                 match tag {
                     ffi::CONTENT_BG_COLOR_PALETTE => {
                         assert_eq!(cell_content(cell) as u8, unsafe { cell_get(cell, ffi::CELL_COLOR_PALETTE, 0u8) })
@@ -1316,6 +1326,7 @@ mod tests {
         ] {
             assert!(kinds.contains(&kind), "no cell of kind {kind:?}");
         }
+        assert_eq!(links, 1, "one linked cell");
         // A styled cell has a non-zero style id.
         let first = Grid::cell_of(&grid.row_ref(0).expect("row ref"));
         assert_ne!(cell_style_id(first), 0);

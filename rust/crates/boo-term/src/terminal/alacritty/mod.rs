@@ -11,6 +11,7 @@ use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{ClearMode, Handler, NamedColor, Processor};
 
+use super::view::push_runs;
 use super::{CellView, Clipboard, Damage, SelectionKind, TermEvent, WIDE_SPACER};
 use crate::style::{CursorStyle, Modes, Rgb, Side};
 use crate::TermSize;
@@ -333,18 +334,8 @@ impl Grid {
         let mut runs = Vec::new();
         for r in 0..self.rows() {
             let line = &grid[Line(r as i32 - offset)];
-            let mut start = None;
-            for c in 0..=cols {
-                let same = c < cols && line[Column(c)].hyperlink().as_ref() == Some(&link);
-                match (same, start) {
-                    (true, None) => start = Some(c),
-                    (false, Some(s)) => {
-                        runs.push((r, s, c));
-                        start = None;
-                    }
-                    _ => {}
-                }
-            }
+            let same = (0..cols).map(|c| line[Column(c)].hyperlink().as_ref() == Some(&link));
+            push_runs(r, same, &mut runs);
         }
         runs
     }

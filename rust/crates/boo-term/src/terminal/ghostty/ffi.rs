@@ -2,8 +2,6 @@
 //! Ghostty sources) that Boo uses, declared by hand. C enums are `int`;
 //! only the values Boo passes or reads are named.
 
-#![allow(dead_code)]
-
 use std::ffi::c_void;
 
 pub type Result = i32;
@@ -43,9 +41,7 @@ pub struct ColorRgb {
     pub b: u8,
 }
 
-// Points: where a cell is, in one of four coordinate spaces.
-pub const POINT_ACTIVE: i32 = 0;
-pub const POINT_VIEWPORT: i32 = 1;
+// Points: where a cell is.
 /// History and active area as one list, 0 = the oldest history row.
 pub const POINT_SCREEN: i32 = 2;
 
@@ -94,8 +90,6 @@ impl Default for GridRef {
 }
 
 // Scrolling the viewport.
-pub const SCROLL_TOP: i32 = 0;
-pub const SCROLL_BOTTOM: i32 = 1;
 /// Lines; negative goes up into history.
 pub const SCROLL_DELTA: i32 = 2;
 
@@ -188,18 +182,25 @@ pub struct ModeConfig {
 
 // Cell data (ghostty_cell_get).
 /// u32, 0 for an empty cell.
+#[cfg(test)]
 pub const CELL_CODEPOINT: i32 = 1;
 /// i32, one of `CONTENT_*`.
+#[cfg(test)]
 pub const CELL_CONTENT_TAG: i32 = 2;
 /// i32, one of `WIDE_*`.
+#[cfg(test)]
 pub const CELL_WIDE: i32 = 3;
 /// u16; 0 is the default style.
+#[cfg(test)]
 pub const CELL_STYLE_ID: i32 = 6;
 /// bool
+#[cfg(test)]
 pub const CELL_HAS_HYPERLINK: i32 = 7;
 /// u8, for a `CONTENT_BG_COLOR_PALETTE` cell.
+#[cfg(test)]
 pub const CELL_COLOR_PALETTE: i32 = 10;
 /// [`ColorRgb`], for a `CONTENT_BG_COLOR_RGB` cell.
+#[cfg(test)]
 pub const CELL_COLOR_RGB: i32 = 11;
 
 pub const CONTENT_CODEPOINT: i32 = 0;
@@ -247,11 +248,9 @@ pub struct Style {
 pub const STYLE_BOLD: u16 = 1 << 0;
 pub const STYLE_ITALIC: u16 = 1 << 1;
 pub const STYLE_FAINT: u16 = 1 << 2;
-pub const STYLE_BLINK: u16 = 1 << 3;
 pub const STYLE_INVERSE: u16 = 1 << 4;
 pub const STYLE_INVISIBLE: u16 = 1 << 5;
 pub const STYLE_STRIKETHROUGH: u16 = 1 << 6;
-pub const STYLE_OVERLINE: u16 = 1 << 7;
 /// The underline kind sits in bits 8-10.
 pub const STYLE_UNDERLINE_SHIFT: u16 = 8;
 pub const UNDERLINE_SINGLE: u16 = 1;
@@ -277,8 +276,6 @@ pub struct SizeReport {
 }
 
 pub const CLIPBOARD_STANDARD: i32 = 0;
-pub const CLIPBOARD_SELECTION: i32 = 1;
-pub const CLIPBOARD_PRIMARY: i32 = 2;
 
 #[repr(C)]
 pub struct ClipboardContent {
@@ -312,8 +309,6 @@ pub type RowIterator = *mut c_void;
 pub type RowCells = *mut c_void;
 
 /// `GhosttyRenderStateDirty`
-pub const RENDER_DIRTY_FALSE: i32 = 0;
-pub const RENDER_DIRTY_PARTIAL: i32 = 1;
 pub const RENDER_DIRTY_FULL: i32 = 2;
 
 /// Option of `ghostty_render_state_set`: i32, one of the `RENDER_DIRTY_*`
@@ -326,8 +321,6 @@ pub const RENDER_ROW_ITERATOR: i32 = 4;
 pub const RENDER_CURSOR_VISUAL_STYLE: i32 = 10;
 pub const RENDER_CURSOR_BLINKING: i32 = 12;
 
-/// [`Row`]
-pub const RENDER_ROW_RAW: i32 = 2;
 /// [`RowCells`], filled for the current row
 pub const RENDER_ROW_CELLS: i32 = 3;
 /// [`CellsView`]: the row's raw cells, valid until the next update
@@ -340,8 +333,6 @@ pub struct CellsView {
     pub len: usize,
 }
 
-/// [`Cell`]
-pub const RENDER_CELL_RAW: i32 = 1;
 /// [`Style`]
 pub const RENDER_CELL_STYLE: i32 = 2;
 /// [`CodepointBuffer`]
@@ -372,7 +363,6 @@ extern "C" {
     pub fn ghostty_terminal_grid_ref_track(t: Terminal, point: Point, out: *mut TrackedGridRef) -> Result;
 
     pub fn ghostty_tracked_grid_ref_free(r: TrackedGridRef);
-    pub fn ghostty_tracked_grid_ref_set(r: TrackedGridRef, t: Terminal, point: Point) -> Result;
     pub fn ghostty_tracked_grid_ref_point(r: TrackedGridRef, tag: i32, out: *mut PointCoordinate) -> Result;
 
     pub fn ghostty_grid_ref_cell(r: *const GridRef, out: *mut Cell) -> Result;
@@ -381,6 +371,7 @@ extern "C" {
     pub fn ghostty_grid_ref_hyperlink_uri(r: *const GridRef, buf: *mut u8, len: usize, written: *mut usize) -> Result;
     pub fn ghostty_grid_ref_style(r: *const GridRef, out: *mut Style) -> Result;
 
+    #[cfg(test)]
     pub fn ghostty_cell_get(cell: Cell, data: i32, out: *mut c_void) -> Result;
     pub fn ghostty_row_get(row: Row, data: i32, out: *mut c_void) -> Result;
 
@@ -398,7 +389,6 @@ extern "C" {
 
     pub fn ghostty_render_state_row_cells_new(alloc: *const c_void, out: *mut RowCells) -> Result;
     pub fn ghostty_render_state_row_cells_free(cells: RowCells);
-    pub fn ghostty_render_state_row_cells_next(cells: RowCells) -> bool;
     pub fn ghostty_render_state_row_cells_select(cells: RowCells, x: u16) -> Result;
     pub fn ghostty_render_state_row_cells_get(cells: RowCells, data: i32, out: *mut c_void) -> Result;
 }
