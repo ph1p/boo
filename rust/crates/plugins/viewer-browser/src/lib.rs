@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use boo_plugin::egui::{self, Key, Ui};
 use boo_plugin::poll::{waker, Task};
-use boo_plugin::style::{Button, Icon, Size, Space, Type};
+use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::{
     ui as kit, Command, ContentState, ContentType, ContentViewer, Id, Manifest, Plugin, PluginContext, Registry, Theme,
 };
@@ -411,25 +411,23 @@ impl BrowserTab {
                         self.navigate(ui, tab, cx);
                     }
                     let width = ui.available_width().max(URL_BAR_MIN_WIDTH);
-                    ui.add(bar_field(&mut self.input, "Search or enter address").id(bar_id).desired_width(width))
+                    self.address_field(ui, bar_id, width, &theme)
                 })
                 .inner;
+            // Cmd+L, or a click into the resting bar, selects the whole
+            // address, so typing replaces it.
             if std::mem::take(&mut self.focus_bar) {
                 response.request_focus();
-                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), bar_id) {
-                    let all = egui::text::CCursorRange::two(
-                        egui::text::CCursor::new(0),
-                        egui::text::CCursor::new(self.input.chars().count()),
-                    );
-                    state.cursor.set_char_range(Some(all));
-                    state.store(ui.ctx(), bar_id);
-                }
+                select_all(ui.ctx(), bar_id, &self.input);
+            } else if response.gained_focus() {
+                select_all(ui.ctx(), bar_id, &self.input);
             }
             if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.navigate(ui, tab, cx);
             }
-            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            if ui.input(|i| i.key_pressed(Key::Escape)) && (response.has_focus() || response.lost_focus()) {
                 self.input = self.url.clone();
+                response.surrender_focus();
             }
         });
         if embedded && self.find.open {
@@ -461,6 +459,62 @@ impl BrowserTab {
         if kit::tool_button(ui, Icon::RefreshCw, tip).clicked() {
             embed::reload(tab);
         }
+    }
+
+    /// The address bar: an icon for the kind of page, the address with its
+    /// host picked out while the bar rests, and a loading line along the bottom.
+    fn address_field(&mut self, ui: &mut Ui, id: egui::Id, width: f32, theme: &Theme) -> egui::Response {
+        let focused = ui.memory(|m| m.has_focus(id));
+        let rect = ui.allocate_exact_size(egui::vec2(width, Size::CONTROL), egui::Sense::hover()).0;
+        let painter = ui.painter_at(rect);
+        let (fill, border) =
+            if focused { (theme.background, theme.focus_border) } else { (theme.control_fill, theme.border) };
+        let radius = Radius::corners(Radius::CONTROL);
+        painter.rect(rect, radius, fill, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+
+        let icon_x = rect.left() + Space::MD + IconSize::INLINE / 2.0;
+        let icon = if focused { Icon::Search } else { address_icon(&self.url) };
+        paint_icon(&painter, egui::pos2(icon_x, rect.center().y), icon, IconSize::INLINE, theme.text_tertiary);
+        if self.loading {
+            loading_line(ui, &painter, rect, theme.accent);
+        }
+
+        let text_rect = egui::Rect::from_min_max(
+            egui::pos2(icon_x + IconSize::INLINE / 2.0 + Space::SM, rect.top()),
+            egui::pos2(rect.right() - Space::MD, rect.bottom()),
+        );
+        // At rest the bar shows the address dressed up; the first click hands
+        // it the raw text to edit.
+        let resting = !focused && !self.url.is_empty() && self.input == self.url;
+        let parts = if resting { address_parts(&self.url) } else { Vec::new() };
+        let mut shown: String = parts.iter().map(|(text, _)| text.as_str()).collect();
+        let text = if resting { &mut shown } else { &mut self.input };
+        let font = Type::Body.font();
+        let colors = [theme.text, theme.text_tertiary];
+        let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+            let mut job = egui::text::LayoutJob::default();
+            if resting {
+                for (part, strong) in &parts {
+                    let color = colors[usize::from(!*strong)];
+                    job.append(part, 0.0, egui::TextFormat::simple(font.clone(), color));
+                }
+            } else {
+                job.append(text.as_str(), 0.0, egui::TextFormat::simple(font.clone(), theme.text));
+            }
+            job.wrap.max_width = wrap;
+            job.wrap.max_rows = 1;
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let edit = egui::TextEdit::singleline(text)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .hint_text(Type::Body.rich("Search or enter address").color(theme.text_tertiary))
+            .align(egui::Align2::LEFT_CENTER)
+            .margin(egui::Margin::ZERO)
+            .desired_width(text_rect.width())
+            .min_size(text_rect.size())
+            .layouter(&mut layouter);
+        ui.put(text_rect, edit)
     }
 
     /// What the body says when no page is drawn here.
@@ -553,9 +607,91 @@ fn url_label(url: &str) -> String {
     rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty()).unwrap_or(url).to_string()
 }
 
+/// Selects all of `text` in the text field `id`.
+fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
+    if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
+        let all =
+            egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+        state.cursor.set_char_range(Some(all));
+        state.store(ctx, id);
+    }
+}
+
+/// The icon in front of an address: a lock for https, a page for a file.
+fn address_icon(url: &str) -> Icon {
+    if url.is_empty() {
+        Icon::Search
+    } else if url.starts_with("https://") {
+        Icon::Lock
+    } else if url.starts_with("file:") {
+        Icon::FileText
+    } else {
+        Icon::Globe
+    }
+}
+
+/// An address as the resting bar shows it, in parts that are strong (the
+/// host, a file's name) or quiet. https and a bare trailing slash drop out;
+/// a file shows its path, from `~` when it lies in the home folder.
+fn address_parts(url: &str) -> Vec<(String, bool)> {
+    if let Some(path) = file_path(url) {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path = match path.strip_prefix(home.as_str()) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+            _ => path,
+        };
+        let (dir, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(d, n)| (d, n));
+        let mut parts = Vec::new();
+        if !dir.is_empty() || path.starts_with('/') {
+            parts.push((format!("{dir}/"), false));
+        }
+        parts.push((name.to_string(), true));
+        return parts;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else { return vec![(url.to_string(), true)] };
+    let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, tail) = rest.split_at(split);
+    let mut parts = Vec::new();
+    if scheme != "https" {
+        parts.push((format!("{scheme}://"), false));
+    }
+    parts.push((host.to_string(), true));
+    if !tail.is_empty() && tail != "/" {
+        parts.push((tail.to_string(), false));
+    }
+    parts
+}
+
+/// A short accent bar that sweeps along the bottom of `rect` while a page loads.
+fn loading_line(ui: &Ui, painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    let t = (ui.input(|i| i.time) * 0.8).fract() as f32;
+    let inner = rect.shrink2(egui::vec2(Radius::CONTROL, 0.0));
+    let span = inner.width() * 0.3;
+    let left = (inner.left() - span + t * (inner.width() + span)).max(inner.left());
+    let right = (left + span).min(inner.right());
+    let y = rect.bottom() - 1.0;
+    if right > left {
+        painter.line_segment([egui::pos2(left, y), egui::pos2(right, y)], egui::Stroke::new(2.0, color));
+    }
+    ui.ctx().request_repaint();
+}
+
 #[cfg(test)]
 mod label_tests {
-    use super::{page_address, url_label};
+    use super::{address_parts, page_address, url_label};
+
+    fn owned(parts: &[(&str, bool)]) -> Vec<(String, bool)> {
+        parts.iter().map(|(t, s)| ((*t).to_string(), *s)).collect()
+    }
+
+    #[test]
+    fn resting_addresses_pick_out_the_host() {
+        assert_eq!(address_parts("https://example.com/"), owned(&[("example.com", true)]));
+        assert_eq!(address_parts("https://example.com/a?b"), owned(&[("example.com", true), ("/a?b", false)]));
+        assert_eq!(address_parts("http://localhost:3000"), owned(&[("http://", false), ("localhost:3000", true)]));
+        assert_eq!(address_parts("about:blank"), owned(&[("about:blank", true)]));
+        assert_eq!(address_parts("file:///tmp/a%20b.html"), owned(&[("/tmp/", false), ("a b.html", true)]));
+    }
 
     #[test]
     fn blank_and_bare_addresses_become_urls() {
