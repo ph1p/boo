@@ -141,6 +141,8 @@ pub const OPT_TITLE_CHANGED: i32 = 6;
 pub const OPT_CLIPBOARD_WRITE: i32 = 27;
 pub const OPT_SCROLLBACK_MAX_BYTES: i32 = 28;
 pub const OPT_SCROLLBACK_MAX_LINES: i32 = 29;
+/// [`ModeConfig`]: the value a mode starts with and resets to.
+pub const OPT_MODE_DEFAULT: i32 = 34;
 
 // Terminal data (ghostty_terminal_get), with the type each one writes.
 /// u16

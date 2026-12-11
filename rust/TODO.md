@@ -43,7 +43,9 @@
       (`alacritty` stays default). Own FFI in `boo-term/src/terminal/ghostty`,
       zig build from `Vendor/ghostty` in `build.rs` (~60 s cold). Same
       `Terminal` API; all boo-term tests pass on both cores except
-      `title_reset`. `boo-gui` builds with `--features boo-term/ghostty`.
+      `title_reset`. `boo-gui --features boo-term/ghostty` runs: colors,
+      wide and clustered graphemes (mode 2027 on, as in Ghostty), alt
+      screen, wrap and input checked live.
       Release bench (200x50, 16 MB SGR + CJK): feed 181 MB/s vs 117 MB/s;
       reading a frame of cells 275 µs vs 57 µs (one FFI call per cell).
 - [ ] Ghostty core gaps before it can be default:
@@ -53,7 +55,7 @@
         render state's row iterator instead.
       - Scrollback is capped in whole pages; boo clamps history in Rust.
       - OSC 52 read not offered; selection and search live in Rust.
-      - Try it live in `boo-gui`; then decide on Zig in CI/Windows.
+      - Decide on Zig in CI/Windows.
 
 ## Performance
 

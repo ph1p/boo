@@ -575,3 +575,17 @@ fn bench_feed_and_cells() {
         cells / 200
     );
 }
+
+// Ghostty clusters graphemes (mode 2027): a ZWJ sequence and a flag are one wide cell each.
+#[cfg(feature = "ghostty")]
+#[test]
+fn emoji_sequences_take_one_wide_cell() {
+    let mut t = term();
+    t.feed("👨\u{200d}👩\u{200d}👧🇩🇪x".as_bytes());
+    let cells: Vec<CellView> = t.cells().take(5).collect();
+    assert_eq!(cells[0].c, '👨');
+    assert_eq!(cells[0].zerowidth, vec!['\u{200d}', '👩', '\u{200d}', '👧']);
+    assert_eq!(cells[2].c, '🇩');
+    assert_eq!(cells[2].zerowidth, vec!['🇪']);
+    assert_eq!(cells[4].c, 'x');
+}

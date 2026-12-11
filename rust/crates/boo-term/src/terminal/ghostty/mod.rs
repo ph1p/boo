@@ -211,6 +211,10 @@ impl Grid {
             set(ffi::OPT_SCROLLBACK_MAX_LINES, &lines as *const usize as *const c_void);
             let bytes = usize::MAX;
             set(ffi::OPT_SCROLLBACK_MAX_BYTES, &bytes as *const usize as *const c_void);
+            // Grapheme clustering (mode 2027) on, like the Ghostty app: emoji
+            // sequences and flags take one cell pair instead of one per code point.
+            let clusters = ffi::ModeConfig { mode: 2027, value: true };
+            set(ffi::OPT_MODE_DEFAULT, &clusters as *const ffi::ModeConfig as *const c_void);
         }
         Grid { t, render, shared, scrollback, offset: 0, dropped: 0, selection: None }
     }
