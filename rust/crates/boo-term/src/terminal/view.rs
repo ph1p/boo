@@ -1,6 +1,25 @@
-//! Reading the grid: cells, screen rows, scrolling, selection, search and hyperlinks.
+//! Reading the grid: cells, scrolling and hyperlinks.
 
-use super::{CellView, Flags, SelectionKind, Side, Terminal};
+use std::borrow::Cow;
+
+use super::{CellView, Flags, Terminal};
+
+/// A row's cells, owned or borrowed from a core's frame, handed out owned.
+enum RowCells<'a> {
+    Borrowed(std::slice::Iter<'a, CellView>),
+    Owned(std::vec::IntoIter<CellView>),
+}
+
+impl Iterator for RowCells<'_> {
+    type Item = CellView;
+
+    fn next(&mut self) -> Option<CellView> {
+        match self {
+            RowCells::Borrowed(cells) => cells.next().cloned(),
+            RowCells::Owned(cells) => cells.next(),
+        }
+    }
+}
 
 impl Terminal {
     /// The OSC 8 hyperlink of the visible cell at viewport `row`/`col`.
@@ -69,8 +88,18 @@ impl Terminal {
     ) -> impl Iterator<Item = CellView> + 'a {
         let screen_lines = self.grid.rows();
         let top = self.history_size().saturating_sub(offset);
-        rows.filter(move |row| *row < screen_lines)
-            .flat_map(move |row| self.grid.row_cells(top + row, row, with_selection))
+        let range = if with_selection { self.range() } else { None };
+        rows.filter(move |row| *row < screen_lines).flat_map(move |row| {
+            let cells = match self.grid.row_cells(top + row) {
+                Cow::Borrowed(cells) => RowCells::Borrowed(cells.iter()),
+                Cow::Owned(cells) => RowCells::Owned(cells.into_iter()),
+            };
+            cells.map(move |mut cell| {
+                cell.row = row;
+                cell.selected = range.is_some_and(|range| range.contains((top + row, cell.col)));
+                cell
+            })
+        })
     }
 
     /// Scrolls the view `delta` lines into history (positive) or back toward
@@ -126,12 +155,6 @@ impl Terminal {
         (self.history_size() + row, col)
     }
 
-    /// One screen row, one char per cell; the spacer after a wide character
-    /// is [`super::WIDE_SPACER`]. Combining marks are left out.
-    pub fn screen_row(&self, row: usize) -> Vec<char> {
-        self.grid.screen_row(row)
-    }
-
     /// Scrolls so screen row `top` is at the top of the view, as far as history allows.
     pub fn scroll_to_row(&mut self, top: usize) {
         let offset = self.history_size().saturating_sub(top) as i32;
@@ -139,77 +162,6 @@ impl Terminal {
         if delta != 0 {
             self.scroll_lines(delta);
         }
-    }
-
-    /// The combining marks on screen row `row`, as `(column, marks)` for the
-    /// cells that carry any; [`Terminal::screen_row`] holds only base chars.
-    pub fn screen_row_marks(&self, row: usize) -> Vec<(usize, Vec<char>)> {
-        self.grid.screen_row_marks(row)
-    }
-
-    /// The text from screen point `start` to `end` (`(row, column)`, both
-    /// inclusive), lines joined with `'\n'`, trailing blanks dropped.
-    pub fn screen_text(&self, start: (usize, usize), end: (usize, usize)) -> String {
-        self.grid.screen_text(start, end)
-    }
-
-    /// Screen point for viewport `row`/`col`, clamped to the screen.
-    fn point(&self, row: usize, col: usize) -> (usize, usize) {
-        let rows = self.grid.rows().max(1);
-        let cols = self.grid.cols().max(1);
-        (self.viewport_top() + row.min(rows - 1), col.min(cols - 1))
-    }
-
-    /// Starts a selection at viewport `row`/`col`, replacing any other.
-    pub fn start_selection(&mut self, kind: SelectionKind, row: usize, col: usize, side: Side) {
-        let at = self.point(row, col);
-        self.grid.start_selection(kind, at, side);
-        self.touch_all();
-    }
-
-    /// Moves the end of the selection to viewport `row`/`col`.
-    pub fn update_selection(&mut self, row: usize, col: usize, side: Side) {
-        let at = self.point(row, col);
-        self.grid.update_selection(at, side);
-        self.touch_all();
-    }
-
-    pub fn clear_selection(&mut self) {
-        if self.grid.clear_selection() {
-            self.touch_all();
-        }
-    }
-
-    /// True when a non-empty selection exists.
-    pub fn has_selection(&self) -> bool {
-        self.grid.has_selection()
-    }
-
-    /// The selected text, lines joined with `'\n'`; `None` without a selection.
-    pub fn selection_text(&self) -> Option<String> {
-        if !self.has_selection() {
-            return None;
-        }
-        self.grid.selection_text().filter(|text| !text.is_empty())
-    }
-
-    /// The selection as screen points `(row, col)`, both ends inclusive;
-    /// `None` without one.
-    pub(super) fn selection_range(&self) -> Option<((usize, usize), (usize, usize))> {
-        self.grid.selection_range()
-    }
-
-    /// Finds `text` as typed (case-insensitive unless it has a capital), over
-    /// the whole history. It starts next to the selection (the last match) or,
-    /// without one, at the bottom of the view going `up` and at its top going
-    /// down, and wraps around. A match is selected and scrolled into view;
-    /// false when there is none.
-    pub fn find(&mut self, text: &str, up: bool) -> bool {
-        if text.is_empty() || !self.grid.find(text, up) {
-            return false;
-        }
-        self.touch_all();
-        true
     }
 }
 

@@ -11,7 +11,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_GHOSTTY").is_none() {
         return;
     }
-    for var in ["GHOSTTY_SOURCE_DIR", "BOO_GHOSTTY_OPTIMIZE", "TARGET", "HOST", "OPT_LEVEL"] {
+    for var in ["GHOSTTY_SOURCE_DIR", "BOO_GHOSTTY_OPTIMIZE"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
 

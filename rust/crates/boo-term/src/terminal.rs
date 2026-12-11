@@ -32,6 +32,7 @@ use ghostty::Grid;
 mod marks;
 mod osc;
 mod prompt_edit;
+mod select;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -127,6 +128,33 @@ pub enum SelectionKind {
     Lines,
 }
 
+/// One screen row's text, as selection, search and prompt editing read it.
+#[derive(Clone, Debug, Default)]
+struct RowText {
+    /// One char per cell; [`WIDE_SPACER`] for the spacer after a wide
+    /// character and for the one a wrapped wide character leaves at the end.
+    chars: Vec<char>,
+    /// The combining marks of the cells that carry any, by column.
+    marks: Vec<(usize, Vec<char>)>,
+    /// The row goes on in the next one (soft wrap).
+    wraps: bool,
+    /// The last cell is the spacer of a wide character wrapped to the next row.
+    head: bool,
+}
+
+impl RowText {
+    fn clear(&mut self) {
+        self.chars.clear();
+        self.marks.clear();
+        self.wraps = false;
+        self.head = false;
+    }
+
+    fn marks_at(&self, col: usize) -> &[char] {
+        self.marks.iter().find(|(c, _)| *c == col).map_or(&[], |(_, marks)| marks)
+    }
+}
+
 /// What changed in the viewport since a grid was last asked.
 enum Damage {
     Full,
@@ -155,7 +183,8 @@ pub struct Terminal {
     events: Vec<TermEvent>,
     /// OSC 7501 records.
     program_status: ProgramStatusStore,
-    size: TermSize,
+    /// History lines kept at most.
+    scrollback: usize,
     title: Option<String>,
     cwd: Option<String>,
     /// Lines gone from the top of the primary screen's history (scrolled
@@ -167,6 +196,7 @@ pub struct Terminal {
     /// The commands Boo's shell integration reported (`cmd_start`), by the
     /// absolute line of their output mark, oldest first.
     commands: Vec<(u64, String)>,
+    selection: Option<select::Selection>,
 }
 
 /// What a shell-integration mark stands for (OSC 133 / Boo's `BOO_CMD`).
@@ -216,12 +246,13 @@ impl Terminal {
             osc: OscScanner::default(),
             events: Vec::new(),
             program_status: ProgramStatusStore::default(),
-            size,
+            scrollback,
             title: None,
             cwd: None,
             dropped: 0,
             marks: Vec::new(),
             commands: Vec::new(),
+            selection: None,
         }
     }
 
@@ -290,16 +321,63 @@ impl Terminal {
     }
 
     /// Parses `bytes` and keeps [`Terminal::dropped`] up to date.
+    ///
+    /// The bytes go in pieces small enough that the bottom screen row cannot
+    /// scroll out of a full history within one: each scrolled line takes at
+    /// least one byte (a line feed or a wrapping character), so that row is
+    /// still in the grid afterwards and tells exactly how far lines moved.
     fn advance(&mut self, bytes: &[u8]) {
-        let gone = self.grid.advance(bytes);
+        let mut gone = 0;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let limit = (self.grid.history() + self.grid.rows()).saturating_sub(1).max(1);
+            let (piece, tail) = rest.split_at(rest.len().min(limit));
+            gone += self.advance_piece(piece);
+            rest = tail;
+        }
         if gone > 0 {
             self.dropped += gone;
             self.prune_marks();
         }
     }
 
+    /// Parses one piece; returns the lines gone from the top of the history.
+    fn advance_piece(&mut self, bytes: &[u8]) -> u64 {
+        let alt_before = self.alt_screen();
+        let history_before = self.grid.history();
+        let line_before = self.grid.cursor().0;
+        let moved = self.grid.advance_piece(bytes, !alt_before);
+        let alt = self.alt_screen();
+        if alt != alt_before {
+            // The selection's lines belong to the screen just left.
+            self.selection = None;
+        }
+        if alt_before || alt {
+            return 0;
+        }
+        let history = self.grid.history();
+        if let Some(moved) = moved {
+            moved
+        } else if history < history_before {
+            // Cleared (CSI 3 J): the lines above went away.
+            (history_before - history) as u64
+        } else if history >= self.scrollback {
+            // A full history drops a line for each one scrolled in. Without
+            // the bottom row to tell, estimate from the line feeds the cursor
+            // did not move down for (wrapped lines are missed).
+            let feeds = bytes.iter().filter(|&&b| matches!(b, b'\n' | 0x0b | 0x0c)).count() as i64;
+            let scrolled = (line_before as i64 + feeds - self.grid.cursor().0 as i64).max(0);
+            (scrolled - (history - history_before) as i64).max(0) as u64
+        } else {
+            0
+        }
+    }
+
     pub fn resize(&mut self, size: TermSize) {
-        self.size = size;
+        if size.cols != self.size().cols {
+            // Rows rewrap: the selection's lines no longer hold its text.
+            self.selection = None;
+        }
         self.grid.resize(size);
         self.sync_damage();
     }
@@ -350,7 +428,7 @@ impl Terminal {
     }
 
     pub fn size(&self) -> TermSize {
-        self.size
+        self.grid.size()
     }
 
     /// Cell size in pixels, used to answer text-area size queries (CSI 14 t).

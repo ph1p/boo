@@ -1,42 +1,27 @@
 //! The grid over `alacritty_terminal`.
 
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{self, Boundary, Column, Direction, Line, Point};
-use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags as GridFlags, Hyperlink};
-use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{ClearMode, Handler, NamedColor, Processor};
 
 use super::view::push_runs;
-use super::{CellView, Clipboard, Damage, SelectionKind, TermEvent, WIDE_SPACER};
-use crate::style::{CursorStyle, Modes, Rgb, Side};
+use super::{CellView, Clipboard, Damage, RowText, TermEvent, WIDE_SPACER};
+use crate::style::{CursorStyle, Modes, Rgb};
 use crate::TermSize;
 
 mod convert;
-
-/// A screen point: screen row and column, ordered row first.
-type At = (usize, usize);
 
 impl From<ClipboardType> for Clipboard {
     fn from(ty: ClipboardType) -> Self {
         match ty {
             ClipboardType::Clipboard => Clipboard::Clipboard,
             ClipboardType::Selection => Clipboard::Selection,
-        }
-    }
-}
-
-impl From<SelectionKind> for SelectionType {
-    fn from(kind: SelectionKind) -> Self {
-        match kind {
-            SelectionKind::Simple => SelectionType::Simple,
-            SelectionKind::Block => SelectionType::Block,
-            SelectionKind::Semantic => SelectionType::Semantic,
-            SelectionKind::Lines => SelectionType::Lines,
         }
     }
 }
@@ -79,8 +64,6 @@ pub(super) struct Grid {
     term: Term<Listener>,
     parser: Processor,
     raw: Listener,
-    /// History lines kept at most.
-    scrollback: usize,
     size: TermSize,
     cell_px: (u16, u16),
 }
@@ -90,7 +73,11 @@ impl Grid {
         let raw = Listener::default();
         let config = Config { scrolling_history: scrollback, ..Config::default() };
         let term = Term::new(config, &Size::from(size), raw.clone());
-        Grid { term, parser: Processor::new(), raw, scrollback, size, cell_px: (0, 0) }
+        Grid { term, parser: Processor::new(), raw, size, cell_px: (0, 0) }
+    }
+
+    pub(super) fn size(&self) -> TermSize {
+        self.size
     }
 
     pub(super) fn cols(&self) -> usize {
@@ -183,24 +170,6 @@ impl Grid {
         damage
     }
 
-    /// Parses `bytes`; returns the lines gone from the top of the history.
-    ///
-    /// The bytes go in pieces small enough that the bottom screen row cannot
-    /// scroll out of a full history within one: each scrolled line takes at
-    /// least one byte (a line feed or a wrapping character), so that row is
-    /// still in the grid afterwards and tells exactly how far lines moved.
-    pub(super) fn advance(&mut self, bytes: &[u8]) -> u64 {
-        let mut gone = 0;
-        let mut rest = bytes;
-        while !rest.is_empty() {
-            let limit = (self.history() + self.rows()).saturating_sub(1).max(1);
-            let (piece, tail) = rest.split_at(rest.len().min(limit));
-            gone += self.advance_piece(piece);
-            rest = tail;
-        }
-        gone
-    }
-
     /// Identity of the row at row index `row` (0 = oldest history line):
     /// alacritty rotates its row ring as lines scroll, so a row's cells stay
     /// where they are in memory until the row is reused at the bottom.
@@ -216,34 +185,14 @@ impl Grid {
         (0..=before.min(total.saturating_sub(1))).rev().find(|&row| std::ptr::eq(self.row_identity(row), identity))
     }
 
-    fn advance_piece(&mut self, bytes: &[u8]) -> u64 {
-        let alt_before = self.alt_screen();
-        let history_before = self.history();
-        let line_before = self.term.grid().cursor.point.line.0;
-        let anchor_row = history_before + self.rows() - 1;
-        let anchor = (!alt_before).then(|| self.row_identity(anchor_row));
+    /// Parses `bytes`; with `track`, returns how far the bottom screen row
+    /// moved up, which is the lines gone from the top of a full history.
+    pub(super) fn advance_piece(&mut self, bytes: &[u8], track: bool) -> Option<u64> {
+        let anchor_row = self.history() + self.rows() - 1;
+        let anchor = track.then(|| self.row_identity(anchor_row));
         self.parser.advance(&mut self.term, bytes);
-        if alt_before || self.alt_screen() {
-            return 0;
-        }
-        let history = self.history();
-        let moved = anchor.and_then(|anchor| self.find_row(anchor, anchor_row)).map(|row| (anchor_row - row) as u64);
-        if let Some(moved) = moved {
-            moved
-        } else if history < history_before {
-            // Cleared (CSI 3 J): the lines above went away.
-            (history_before - history) as u64
-        } else if history >= self.scrollback {
-            // A full history drops a line for each one scrolled in. alacritty
-            // does not count them, so estimate from the line feeds the cursor
-            // did not move down for (wrapped lines are missed).
-            let feeds = bytes.iter().filter(|&&b| matches!(b, b'\n' | 0x0b | 0x0c)).count() as i64;
-            let line = self.term.grid().cursor.point.line.0;
-            let scrolled = (i64::from(line_before) + feeds - i64::from(line)).max(0);
-            (scrolled - (history - history_before) as i64).max(0) as u64
-        } else {
-            0
-        }
+        let row = self.find_row(anchor?, anchor_row)?;
+        Some((anchor_row - row) as u64)
     }
 
     fn screen_line(&self, row: usize) -> Line {
@@ -251,67 +200,47 @@ impl Grid {
         Line(row as i32 - self.history() as i32)
     }
 
-    fn screen_point(&self, point: Point) -> At {
-        ((self.history() as i32 + point.line.0).max(0) as usize, point.column.0)
-    }
-
-    /// The cells of screen row `row`, drawn on viewport row `view_row`.
-    pub(super) fn row_cells(&self, row: usize, view_row: usize, with_selection: bool) -> Vec<CellView> {
-        let selection = match &self.term.selection {
-            Some(s) if with_selection && !s.is_empty() => s.to_range(&self.term),
-            _ => None,
-        };
-        let line_index = self.screen_line(row);
-        let line = &self.term.grid()[line_index];
+    /// The cells of screen row `row`; their viewport row and selection are
+    /// left for the caller.
+    pub(super) fn row_cells(&self, row: usize) -> Cow<'_, [CellView]> {
+        let line = &self.term.grid()[self.screen_line(row)];
         (0..self.cols())
             .map(|col| {
                 let cell = &line[Column(col)];
-                let point = Point::new(line_index, Column(col));
                 CellView {
-                    row: view_row,
+                    row: 0,
                     col,
                     c: cell.c,
                     fg: convert::color(cell.fg),
                     bg: convert::color(cell.bg),
                     flags: convert::flags(cell.flags),
                     zerowidth: cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
-                    selected: selection.is_some_and(|range| range.contains(point)),
+                    selected: false,
                 }
             })
             .collect()
     }
 
-    pub(super) fn screen_row(&self, row: usize) -> Vec<char> {
+    /// Reads screen row `row` into `out` (cleared).
+    pub(super) fn read_row(&self, row: usize, out: &mut RowText) {
         let line = &self.term.grid()[self.screen_line(row)];
-        (0..self.cols())
-            .map(|col| {
-                let cell = &line[Column(col)];
-                if cell.flags.intersects(GridFlags::WIDE_CHAR_SPACER | GridFlags::LEADING_WIDE_CHAR_SPACER) {
-                    WIDE_SPACER
-                } else {
-                    cell.c
-                }
-            })
-            .collect()
-    }
-
-    pub(super) fn screen_row_marks(&self, row: usize) -> Vec<(usize, Vec<char>)> {
-        let line = &self.term.grid()[self.screen_line(row)];
-        (0..self.cols())
-            .filter_map(|col| line[Column(col)].zerowidth().map(|marks| (col, marks.to_vec())))
-            .filter(|(_, marks)| !marks.is_empty())
-            .collect()
+        for col in 0..self.cols() {
+            let cell = &line[Column(col)];
+            let spacer = cell.flags.intersects(GridFlags::WIDE_CHAR_SPACER | GridFlags::LEADING_WIDE_CHAR_SPACER);
+            out.chars.push(if spacer { WIDE_SPACER } else { cell.c });
+            if let Some(marks) = cell.zerowidth().filter(|marks| !marks.is_empty()) {
+                out.marks.push((col, marks.to_vec()));
+            }
+        }
+        if let Some(last) = self.cols().checked_sub(1).map(|col| &line[Column(col)]) {
+            out.wraps = last.flags.contains(GridFlags::WRAPLINE);
+            out.head = last.flags.contains(GridFlags::LEADING_WIDE_CHAR_SPACER);
+        }
     }
 
     pub(super) fn wraps(&self, row: usize) -> bool {
         let cols = self.cols();
         cols > 0 && self.term.grid()[self.screen_line(row)][Column(cols - 1)].flags.contains(GridFlags::WRAPLINE)
-    }
-
-    pub(super) fn screen_text(&self, start: At, end: At) -> String {
-        let last = self.cols().saturating_sub(1);
-        let point = |(row, col): At| Point::new(self.screen_line(row), Column(col.min(last)));
-        self.term.bounds_to_string(point(start), point(end))
     }
 
     fn link_at(&self, row: usize, col: usize) -> Option<Hyperlink> {
@@ -348,59 +277,6 @@ impl Grid {
         self.term.scroll_display(Scroll::Bottom);
     }
 
-    pub(super) fn start_selection(&mut self, kind: SelectionKind, at: At, side: Side) {
-        let point = Point::new(self.screen_line(at.0), Column(at.1));
-        self.term.selection = Some(Selection::new(kind.into(), point, convert::side(side)));
-    }
-
-    pub(super) fn update_selection(&mut self, at: At, side: Side) {
-        let point = Point::new(self.screen_line(at.0), Column(at.1));
-        if let Some(selection) = self.term.selection.as_mut() {
-            selection.update(point, convert::side(side));
-        }
-    }
-
-    pub(super) fn clear_selection(&mut self) -> bool {
-        self.term.selection.take().is_some()
-    }
-
-    pub(super) fn has_selection(&self) -> bool {
-        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
-    }
-
-    pub(super) fn selection_range(&self) -> Option<(At, At)> {
-        let range = self.term.selection.as_ref().filter(|s| !s.is_empty())?.to_range(&self.term)?;
-        Some((self.screen_point(range.start), self.screen_point(range.end)))
-    }
-
-    pub(super) fn selection_text(&self) -> Option<String> {
-        self.term.selection_to_string()
-    }
-
-    pub(super) fn find(&mut self, text: &str, up: bool) -> bool {
-        let Ok(mut regex) = RegexSearch::new(&escape_regex(text)) else { return false };
-        let last = self.term.selection.as_ref().and_then(|selection| selection.to_range(&self.term));
-        let origin = match (last, up) {
-            (Some(range), true) => range.start.sub(&self.term, Boundary::None, 1),
-            (Some(range), false) => range.end.add(&self.term, Boundary::None, 1),
-            (None, true) => {
-                let bottom = self.rows() as i32 - 1 - self.display_offset() as i32;
-                Point::new(Line(bottom), self.term.last_column())
-            }
-            (None, false) => Point::new(Line(-(self.display_offset() as i32)), Column(0)),
-        };
-        let (direction, side) =
-            if up { (Direction::Left, index::Side::Right) } else { (Direction::Right, index::Side::Left) };
-        let Some(found) = self.term.search_next(&mut regex, origin, direction, side, None) else {
-            return false;
-        };
-        let mut selection = Selection::new(SelectionType::Simple, *found.start(), index::Side::Left);
-        selection.update(*found.end(), index::Side::Right);
-        self.term.selection = Some(selection);
-        self.term.scroll_to_point(*found.start());
-        true
-    }
-
     /// Scrolls the screen `shift` lines up, moves the cursor with it and
     /// clears the history.
     pub(super) fn clear_history(&mut self, shift: usize) {
@@ -411,18 +287,6 @@ impl Grid {
         }
         self.term.clear_screen(ClearMode::Saved);
     }
-}
-
-/// `text` as a regex that matches it literally.
-fn escape_regex(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for c in text.chars() {
-        if "\\.+*?()|[]{}^$#&-~".contains(c) {
-            escaped.push('\\');
-        }
-        escaped.push(c);
-    }
-    escaped
 }
 
 /// xterm's default palette; foreground/background and beyond fall back to light gray on black.

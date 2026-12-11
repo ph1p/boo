@@ -1,11 +1,10 @@
 //! `alacritty_terminal` types to Boo's own (see [`crate::style`]).
 
-use alacritty_terminal::index;
 use alacritty_terminal::term::cell::Flags as GridFlags;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{self, NamedColor};
 
-use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
+use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb};
 
 pub(super) fn rgb(c: ansi::Rgb) -> Rgb {
     Rgb { r: c.r, g: c.g, b: c.b }
@@ -50,13 +49,6 @@ pub(super) fn flags(f: GridFlags) -> Flags {
         out.set(to, f.contains(from));
     }
     out
-}
-
-pub(super) fn side(side: Side) -> index::Side {
-    match side {
-        Side::Left => index::Side::Left,
-        Side::Right => index::Side::Right,
-    }
 }
 
 pub(super) fn modes(mode: TermMode) -> Modes {

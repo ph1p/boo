@@ -8,7 +8,7 @@
 //! stood at the first key typed, see [`Terminal::note_input`]) and runs to the
 //! end of the cursor's (soft-wrapped) line.
 
-use super::{MarkKind, Terminal, WIDE_SPACER};
+use super::{MarkKind, RowText, Terminal, WIDE_SPACER};
 
 /// A screen point: screen row (history included, see
 /// [`Terminal::screen_rows`]) and column, ordered row first.
@@ -78,7 +78,7 @@ impl Terminal {
         while self.wraps(row) && row + 1 < self.screen_rows() {
             row += 1;
         }
-        let end = (row, self.content_end(row));
+        let end = (row, self.content_end(row, &self.row_text(row)));
         Some((start, end.max(cursor)))
     }
 
@@ -97,18 +97,19 @@ impl Terminal {
     /// one newline.
     fn chars_between(&self, from: At, to: At) -> usize {
         let mut count = 0;
+        let mut line = RowText::default();
         for row in from.0..=to.0 {
+            self.read_row(row, &mut line);
             let first = if row == from.0 { from.1 } else { 0 };
             let last = if row == to.0 {
                 to.1
-            } else if self.wraps(row) {
-                self.grid.cols()
+            } else if line.wraps {
+                line.chars.len()
             } else {
-                self.content_end(row)
+                self.content_end(row, &line)
             };
-            let chars = self.screen_row(row);
-            count += (first..last).filter(|&col| chars.get(col) != Some(&WIDE_SPACER)).count();
-            if row != to.0 && !self.wraps(row) {
+            count += (first..last).filter(|&col| line.chars.get(col) != Some(&WIDE_SPACER)).count();
+            if row != to.0 && !line.wraps {
                 count += 1;
             }
         }
@@ -119,29 +120,26 @@ impl Terminal {
     /// not wrap goes back to its text's end, past the last column onto the
     /// next row, and the right half of a wide character after it.
     fn boundary(&self, (row, col): At) -> At {
+        let line = self.row_text(row);
         let cols = self.grid.cols();
+        let end = self.content_end(row, &line);
         if col >= cols {
-            return if self.wraps(row) { (row + 1, 0) } else { (row, self.content_end(row)) };
+            return if line.wraps { (row + 1, 0) } else { (row, end) };
         }
-        if !self.wraps(row) && col > self.content_end(row) {
-            return (row, self.content_end(row));
+        if !line.wraps && col > end {
+            return (row, end);
         }
-        if col > 0 && self.screen_row(row)[col] == WIDE_SPACER {
+        if col > 0 && line.chars.get(col) == Some(&WIDE_SPACER) {
             return (row, col + 1).min((row, cols));
         }
         (row, col)
     }
 
-    /// Whether the row goes on in the next one (soft wrap).
-    fn wraps(&self, row: usize) -> bool {
-        self.grid.wraps(row)
-    }
-
     /// The column after the row's last non-blank cell; on the cursor's row
-    /// at least the cursor's column (typed trailing spaces).
-    fn content_end(&self, row: usize) -> usize {
-        let line = self.screen_row(row);
-        let text = line.iter().rposition(|&c| !matches!(c, ' ' | WIDE_SPACER)).map_or(0, |col| col + 1);
+    /// at least the cursor's column (typed trailing spaces). `line` is the
+    /// row's text.
+    fn content_end(&self, row: usize, line: &RowText) -> usize {
+        let text = line.chars.iter().rposition(|&c| !matches!(c, ' ' | WIDE_SPACER)).map_or(0, |col| col + 1);
         let cursor = self.cursor_screen_point();
         if cursor.0 == row {
             text.max(cursor.1)

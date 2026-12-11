@@ -90,6 +90,8 @@ impl Default for GridRef {
 }
 
 // Scrolling the viewport.
+/// To the live screen.
+pub const SCROLL_BOTTOM: i32 = 1;
 /// Lines; negative goes up into history.
 pub const SCROLL_DELTA: i32 = 2;
 
@@ -139,10 +141,6 @@ pub const OPT_SCROLLBACK_MAX_LINES: i32 = 29;
 pub const OPT_MODE_DEFAULT: i32 = 34;
 
 // Terminal data (ghostty_terminal_get), with the type each one writes.
-/// u16
-pub const DATA_COLS: i32 = 1;
-/// u16
-pub const DATA_ROWS: i32 = 2;
 /// u16
 pub const DATA_CURSOR_X: i32 = 3;
 /// u16, in the active area.

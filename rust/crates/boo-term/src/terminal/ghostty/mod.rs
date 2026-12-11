@@ -1,38 +1,34 @@
 //! The grid over libghostty-vt (Ghostty's terminal core, built from
 //! `Vendor/ghostty` by `build.rs`).
 //!
-//! Ghostty parses and keeps the screen; selection, search and the view's
-//! scroll position live here in Rust, so they behave as the alacritty
-//! backend's do.
+//! Ghostty parses and keeps the screen and the viewport; selection and
+//! search are shared with the alacritty core (see `select.rs`).
 //!
 //! Ghostty drops history a whole page at a time, so it keeps more lines than
 //! asked for. The rows past the `scrollback` limit stay hidden: screen row
-//! `r` here is Ghostty's screen row `hidden() + r`.
+//! `r` here is Ghostty's screen row `hidden() + r`, and the viewport is kept
+//! below them.
 //!
-//! The viewport is drawn from a render state: [`Grid::take_damage`] moves
-//! Ghostty's viewport onto the view's, updates the render state, reads only
-//! the rows it reports dirty into [`Grid::frame`] and returns them as the
-//! damage. Rows outside that frame (history text, selection, search) are read
-//! through grid refs, one cell at a time, copied with another column
-//! (`GridRef::x`): Ghostty's refs are opaque in C, but a row's cells share
-//! one page node.
+//! The viewport is drawn from a render state: [`Grid::take_damage`] updates
+//! it, reads only the rows it reports dirty into [`Grid::frame`] and returns
+//! them as the damage. Rows outside that frame (history text, selection,
+//! search) are read through grid refs, one cell at a time, copied with
+//! another column (`GridRef::x`): Ghostty's refs are opaque in C, but a row's
+//! cells share one page node.
 //!
 //! Known gap: OSC 52 reads are not answered (Boo answers them on neither
 //! core).
 
 mod ffi;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::c_void;
 
 use super::view::push_runs;
-use super::{CellView, Clipboard, Damage, SelectionKind, TermEvent, WIDE_SPACER};
-use crate::style::{slot, Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
+use super::{CellView, Clipboard, Damage, RowText, TermEvent, WIDE_SPACER};
+use crate::style::{slot, Color, CursorShape, CursorStyle, Flags, Modes, Rgb};
 use crate::TermSize;
-
-/// A screen point: screen row and column, ordered row first.
-type At = (usize, usize);
 
 /// What the callbacks fill while Ghostty parses; boxed, so its address is
 /// stable as the userdata pointer.
@@ -41,61 +37,6 @@ struct Shared {
     size: TermSize,
     cell_px: (u16, u16),
 }
-
-/// A selection end: absolute line (see [`Grid::dropped`]), column and side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Anchor {
-    line: u64,
-    col: usize,
-    side: Side,
-}
-
-impl Anchor {
-    fn pos(&self) -> (u64, usize) {
-        (self.line, self.col)
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Selection {
-    kind: SelectionKind,
-    start: Anchor,
-    end: Anchor,
-}
-
-/// A selection as screen points, both ends included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Range {
-    start: At,
-    end: At,
-    block: bool,
-}
-
-impl Range {
-    fn contains(&self, (row, col): At) -> bool {
-        if self.block {
-            (self.start.0..=self.end.0).contains(&row) && (self.start.1..=self.end.1).contains(&col)
-        } else {
-            self.start <= (row, col) && (row, col) <= self.end
-        }
-    }
-}
-
-/// One cell's text: its base char, width kind and combining marks.
-struct Glyph {
-    c: char,
-    wide: i32,
-    marks: Vec<char>,
-}
-
-impl Glyph {
-    fn spacer(&self) -> bool {
-        matches!(self.wide, ffi::WIDE_SPACER_TAIL | ffi::WIDE_SPACER_HEAD)
-    }
-}
-
-/// Chars a double click stops at, as alacritty's default.
-const SEMANTIC_ESCAPES: &str = ",│`|:\"' ()[]{}<>\t";
 
 pub(super) struct Grid {
     t: ffi::Terminal,
@@ -107,17 +48,18 @@ pub(super) struct Grid {
     /// left out.
     frame: Vec<Vec<CellView>>,
     /// The screen row of the frame's top; `None` while the grid has changed
-    /// since the frame was read, or the frame could not follow the view.
+    /// since the frame was read.
     frame_top: Option<usize>,
     cursor_style: Option<CursorStyle>,
     shared: Box<Shared>,
     /// History lines kept at most.
     scrollback: usize,
-    /// Lines the view is scrolled up into history.
+    /// History rows Ghostty holds, hidden ones included, as of the last
+    /// [`Grid::refresh`].
+    real_history: usize,
+    /// Lines the view is scrolled up into history, as of the last
+    /// [`Grid::refresh`].
     offset: usize,
-    /// Lines gone from the top of the visible history, as the terminal counts them.
-    dropped: u64,
-    selection: Option<Selection>,
     /// The colors OSC 4/10/11/12 set, by color table slot; read on first
     /// use after bytes came in.
     overrides: RefCell<Option<Box<[Option<Rgb>]>>>,
@@ -237,7 +179,7 @@ impl Grid {
             let clusters = ffi::ModeConfig { mode: 2027, value: true };
             set(ffi::OPT_MODE_DEFAULT, &clusters as *const ffi::ModeConfig as *const c_void);
         }
-        Grid {
+        let mut grid = Grid {
             t,
             render,
             row_iter,
@@ -247,11 +189,12 @@ impl Grid {
             cursor_style: None,
             shared,
             scrollback,
+            real_history: 0,
             offset: 0,
-            dropped: 0,
-            selection: None,
             overrides: RefCell::default(),
-        }
+        };
+        grid.refresh();
+        grid
     }
 
     /// # Safety
@@ -266,30 +209,45 @@ impl Grid {
         unsafe { self.get(ffi::DATA_MODE, config) }.is_some_and(|c| c.value)
     }
 
-    /// History rows Ghostty holds, hidden ones included.
-    fn real_history(&self) -> usize {
-        unsafe { self.get(ffi::DATA_SCROLLBACK_ROWS, 0usize) }.unwrap_or(0)
+    /// Re-reads the history and the viewport after the grid changed, and
+    /// keeps the viewport off the hidden rows.
+    fn refresh(&mut self) {
+        self.frame_top = None;
+        self.real_history = unsafe { self.get(ffi::DATA_SCROLLBACK_ROWS, 0usize) }.unwrap_or(0);
+        let top = || unsafe { self.get(ffi::DATA_SCROLLBAR, ffi::Scrollbar::default()) }.map(|s| s.offset as usize);
+        let mut view = top();
+        let hidden = self.hidden();
+        if let Some(now) = view.filter(|&now| now < hidden) {
+            let scroll = ffi::ScrollViewport::new(ffi::SCROLL_DELTA, (hidden - now) as isize);
+            unsafe { ffi::ghostty_terminal_scroll_viewport(self.t, scroll) };
+            view = top();
+        }
+        self.offset = view.map_or(0, |view| self.real_history.saturating_sub(view).min(self.history()));
     }
 
     /// History rows past the `scrollback` limit, not shown.
     fn hidden(&self) -> usize {
-        self.real_history().saturating_sub(self.scrollback)
+        self.real_history.saturating_sub(self.scrollback)
+    }
+
+    pub(super) fn size(&self) -> TermSize {
+        self.shared.size
     }
 
     pub(super) fn cols(&self) -> usize {
-        unsafe { self.get(ffi::DATA_COLS, 0u16) }.map_or(1, usize::from).max(1)
+        usize::from(self.shared.size.cols).max(1)
     }
 
     pub(super) fn rows(&self) -> usize {
-        unsafe { self.get(ffi::DATA_ROWS, 0u16) }.map_or(1, usize::from).max(1)
+        usize::from(self.shared.size.rows).max(1)
     }
 
     pub(super) fn history(&self) -> usize {
-        self.real_history().min(self.scrollback)
+        self.real_history.min(self.scrollback)
     }
 
     pub(super) fn display_offset(&self) -> usize {
-        self.offset.min(self.history())
+        self.offset
     }
 
     pub(super) fn alt_screen(&self) -> bool {
@@ -379,11 +337,11 @@ impl Grid {
 
     pub(super) fn resize(&mut self, size: TermSize) {
         self.shared.size = size;
-        self.frame_top = None;
         let (w, h) = self.shared.cell_px;
         unsafe {
             ffi::ghostty_terminal_resize(self.t, size.cols.max(1), size.rows.max(1), u32::from(w), u32::from(h));
         }
+        self.refresh();
     }
 
     pub(super) fn set_cell_size(&mut self, width: u16, height: u16) {
@@ -397,8 +355,6 @@ impl Grid {
     /// The viewport rows changed since the last call, read into the frame.
     pub(super) fn take_damage(&mut self) -> Damage {
         let rows = self.rows();
-        let top = self.view_top();
-        let follows = self.sync_viewport(top);
         if unsafe { ffi::ghostty_render_state_update(self.render, self.t) } != ffi::SUCCESS {
             self.frame_top = None;
             return Damage::Full;
@@ -415,25 +371,12 @@ impl Grid {
         unsafe { ffi::ghostty_render_state_get(self.render, ffi::RENDER_DIRTY, &mut dirty as *mut i32 as *mut c_void) };
         let changed = self.read_frame();
         unsafe { ffi::ghostty_render_state_clean(self.render) };
-        self.frame_top = follows.then_some(top);
-        if dirty == ffi::RENDER_DIRTY_FULL || !follows {
+        self.frame_top = Some(self.view_top());
+        if dirty == ffi::RENDER_DIRTY_FULL {
             Damage::Full
         } else {
             Damage::Rows(changed)
         }
-    }
-
-    /// Scrolls Ghostty's viewport so its top is screen row `top`; false when
-    /// it cannot get there.
-    fn sync_viewport(&mut self, top: usize) -> bool {
-        let target = (self.hidden() + top) as i64;
-        let offset = || unsafe { self.get(ffi::DATA_SCROLLBAR, ffi::Scrollbar::default()) }.map(|s| s.offset as i64);
-        let Some(now) = offset() else { return false };
-        if now != target {
-            let scroll = ffi::ScrollViewport::new(ffi::SCROLL_DELTA, (target - now) as isize);
-            unsafe { ffi::ghostty_terminal_scroll_viewport(self.t, scroll) };
-        }
-        offset() == Some(target)
     }
 
     /// Reads the rows the render state reports dirty into the frame;
@@ -498,67 +441,31 @@ impl Grid {
         changed
     }
 
-    /// Parses `bytes`; returns the lines gone from the top of the history.
-    ///
-    /// The bytes go in pieces small enough that the bottom screen row cannot
-    /// leave the history within one (see the alacritty backend), and a
-    /// tracked ref on that row tells how far lines moved.
-    pub(super) fn advance(&mut self, bytes: &[u8]) -> u64 {
-        self.frame_top = None;
+    /// Parses `bytes`; with `track`, returns how far the bottom screen row
+    /// moved up, which is the lines gone from the top of the visible
+    /// history.
+    pub(super) fn advance_piece(&mut self, bytes: &[u8], track: bool) -> Option<u64> {
         self.overrides.take();
-        let mut gone = 0;
-        let mut rest = bytes;
-        while !rest.is_empty() {
-            let limit = (self.history() + self.rows()).saturating_sub(1).max(1);
-            let (piece, tail) = rest.split_at(rest.len().min(limit));
-            gone += self.advance_piece(piece);
-            rest = tail;
-        }
-        self.dropped += gone;
-        gone
-    }
-
-    fn advance_piece(&mut self, bytes: &[u8]) -> u64 {
-        let alt_before = self.alt_screen();
-        let history_before = self.history();
         let hidden_before = self.hidden();
-        let line_before = self.cursor().0;
-        let anchor_y = self.real_history() + self.rows() - 1;
+        let anchor_y = self.real_history + self.rows() - 1;
         let mut anchor: ffi::TrackedGridRef = std::ptr::null_mut();
-        if !alt_before {
+        if track {
             let point = ffi::Point::new(ffi::POINT_SCREEN, 0, anchor_y as u32);
             if unsafe { ffi::ghostty_terminal_grid_ref_track(self.t, point, &mut anchor) } != ffi::SUCCESS {
                 anchor = std::ptr::null_mut();
             }
         }
         unsafe { ffi::ghostty_terminal_vt_write(self.t, bytes.as_ptr(), bytes.len()) };
-        let moved = (!anchor.is_null()).then(|| {
-            let mut at = ffi::PointCoordinate::default();
-            let result = unsafe { ffi::ghostty_tracked_grid_ref_point(anchor, ffi::POINT_SCREEN, &mut at) };
-            unsafe { ffi::ghostty_tracked_grid_ref_free(anchor) };
-            (result == ffi::SUCCESS).then(|| anchor_y.saturating_sub(at.y as usize))
-        });
-        let history = self.history();
-        if alt_before || self.alt_screen() {
-            return 0;
+        self.refresh();
+        if anchor.is_null() {
+            return None;
         }
-        let gone = if let Some(Some(moved)) = moved {
-            (moved as i64 + self.hidden() as i64 - hidden_before as i64).max(0) as u64
-        } else if history < history_before {
-            (history_before - history) as u64
-        } else if history >= self.scrollback {
-            let feeds = bytes.iter().filter(|&&b| matches!(b, b'\n' | 0x0b | 0x0c)).count() as i64;
-            let scrolled = (line_before as i64 + feeds - self.cursor().0 as i64).max(0);
-            (scrolled - (history - history_before) as i64).max(0) as u64
-        } else {
-            0
-        };
-        // A scrolled view stays on its lines as new ones come in.
-        if self.offset != 0 {
-            let added = history as i64 - history_before as i64 + gone as i64;
-            self.offset = (self.offset as i64 + added).clamp(0, history as i64) as usize;
-        }
-        gone
+        let mut at = ffi::PointCoordinate::default();
+        let result = unsafe { ffi::ghostty_tracked_grid_ref_point(anchor, ffi::POINT_SCREEN, &mut at) };
+        unsafe { ffi::ghostty_tracked_grid_ref_free(anchor) };
+        let moved = anchor_y.saturating_sub(at.y as usize);
+        // Rows that turned hidden left the visible history too.
+        (result == ffi::SUCCESS).then(|| (moved + self.hidden()).saturating_sub(hidden_before) as u64)
     }
 
     /// A grid ref on the first cell of screen row `row`.
@@ -579,14 +486,6 @@ impl Grid {
         cell
     }
 
-    fn glyph(r: &ffi::GridRef) -> Glyph {
-        let cell = Self::cell_of(r);
-        let (tag, wide) = (cell_tag(cell), cell_wide(cell));
-        let c = cell_char(cell);
-        let marks = if tag == ffi::CONTENT_CODEPOINT_GRAPHEME { Self::graphemes(r) } else { Vec::new() };
-        Glyph { c, wide, marks }
-    }
-
     /// The combining codepoints of the cell (its base char left out).
     fn graphemes(r: &ffi::GridRef) -> Vec<char> {
         let codepoints = read_grown(8, |buf: &mut [u32]| {
@@ -597,37 +496,47 @@ impl Grid {
         marks_of(&codepoints.unwrap_or_default())
     }
 
-    fn glyphs(&self, row: usize) -> Vec<Glyph> {
-        let cols = self.cols();
-        match self.row_ref(row) {
-            Some(base) => (0..cols).map(|col| Self::glyph(&Self::at_col(&base, col))).collect(),
-            None => (0..cols).map(|_| Glyph { c: ' ', wide: 0, marks: Vec::new() }).collect(),
+    /// The frame row of screen row `row`, if the frame is current and holds it.
+    fn framed(&self, row: usize) -> Option<&[CellView]> {
+        self.frame_top.and_then(|top| self.frame.get(row.checked_sub(top)?)).map(Vec::as_slice)
+    }
+
+    /// Reads screen row `row` into `out` (cleared).
+    pub(super) fn read_row(&self, row: usize, out: &mut RowText) {
+        let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        if let Some(line) = self.framed(row) {
+            for cell in line {
+                out.chars.push(if cell.flags.intersects(spacer) { WIDE_SPACER } else { cell.c });
+                if !cell.zerowidth.is_empty() {
+                    out.marks.push((cell.col, cell.zerowidth.clone()));
+                }
+            }
+            out.head = line.last().is_some_and(|cell| cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+        } else if let Some(base) = self.row_ref(row) {
+            let cols = self.cols();
+            for col in 0..cols {
+                let r = Self::at_col(&base, col);
+                let cell = Self::cell_of(&r);
+                let wide = cell_wide(cell);
+                let is_spacer = matches!(wide, ffi::WIDE_SPACER_TAIL | ffi::WIDE_SPACER_HEAD);
+                out.chars.push(if is_spacer { WIDE_SPACER } else { cell_char(cell) });
+                if cell_tag(cell) == ffi::CONTENT_CODEPOINT_GRAPHEME {
+                    let marks = Self::graphemes(&r);
+                    if !marks.is_empty() {
+                        out.marks.push((col, marks));
+                    }
+                }
+                out.head = col + 1 == cols && wide == ffi::WIDE_SPACER_HEAD;
+            }
+        } else {
+            out.chars.resize(self.cols(), ' ');
+            return;
         }
-    }
-
-    fn total_rows(&self) -> usize {
-        self.history() + self.rows()
-    }
-
-    fn clamp_row(&self, row: usize) -> usize {
-        row.min(self.total_rows().saturating_sub(1))
-    }
-
-    pub(super) fn screen_row(&self, row: usize) -> Vec<char> {
-        self.glyphs(self.clamp_row(row)).into_iter().map(|g| if g.spacer() { WIDE_SPACER } else { g.c }).collect()
-    }
-
-    pub(super) fn screen_row_marks(&self, row: usize) -> Vec<(usize, Vec<char>)> {
-        self.glyphs(self.clamp_row(row))
-            .into_iter()
-            .enumerate()
-            .filter(|(_, g)| !g.marks.is_empty())
-            .map(|(col, g)| (col, g.marks))
-            .collect()
+        out.wraps = self.wraps(row);
     }
 
     pub(super) fn wraps(&self, row: usize) -> bool {
-        let Some(base) = self.row_ref(self.clamp_row(row)) else { return false };
+        let Some(base) = self.row_ref(row) else { return false };
         let mut r: ffi::Row = 0;
         let mut wrap = false;
         unsafe {
@@ -637,27 +546,19 @@ impl Grid {
         wrap
     }
 
-    /// The cells of screen row `row`, drawn on viewport row `view_row`.
-    pub(super) fn row_cells(&self, row: usize, view_row: usize, with_selection: bool) -> Vec<CellView> {
-        let range = if with_selection { self.range() } else { None };
-        let framed = self.frame_top.and_then(|top| self.frame.get(row.checked_sub(top)?));
-        let mut cells = match framed {
-            Some(line) => line.clone(),
-            None => {
-                let Some(base) = self.row_ref(row) else { return Vec::new() };
-                (0..self.cols())
-                    .map(|col| {
-                        let r = Self::at_col(&base, col);
-                        cell_view(Self::cell_of(&r), view_row, col, || Self::style(&r), || Self::graphemes(&r))
-                    })
-                    .collect()
-            }
-        };
-        for cell in &mut cells {
-            cell.row = view_row;
-            cell.selected = range.is_some_and(|range| range.contains((row, cell.col)));
+    /// The cells of screen row `row`; their viewport row and selection are
+    /// left for the caller.
+    pub(super) fn row_cells(&self, row: usize) -> Cow<'_, [CellView]> {
+        if let Some(line) = self.framed(row) {
+            return Cow::Borrowed(line);
         }
-        cells
+        let Some(base) = self.row_ref(row) else { return Cow::Owned(Vec::new()) };
+        (0..self.cols())
+            .map(|col| {
+                let r = Self::at_col(&base, col);
+                cell_view(Self::cell_of(&r), 0, col, || Self::style(&r), || Self::graphemes(&r))
+            })
+            .collect()
     }
 
     fn style(r: &ffi::GridRef) -> Option<ffi::Style> {
@@ -706,352 +607,29 @@ impl Grid {
         runs
     }
 
+    /// Scrolls the view `delta` lines up into history (down when negative).
     pub(super) fn scroll(&mut self, delta: i32) {
-        self.offset = (self.display_offset() as i64 + i64::from(delta)).clamp(0, self.history() as i64) as usize;
+        let scroll = ffi::ScrollViewport::new(ffi::SCROLL_DELTA, -(delta as isize));
+        unsafe { ffi::ghostty_terminal_scroll_viewport(self.t, scroll) };
+        self.refresh();
     }
 
     pub(super) fn scroll_bottom(&mut self) {
-        self.offset = 0;
-    }
-
-    /// Scrolls the least that shows screen row `row`.
-    fn scroll_to_show(&mut self, row: usize) {
-        let top = self.view_top();
-        let rows = self.rows();
-        if row < top {
-            self.scroll((top - row) as i32);
-        } else if row >= top + rows {
-            self.scroll(-((row - (top + rows - 1)) as i32));
-        }
-    }
-
-    // Text.
-
-    /// Columns up to the last non-blank cell; every column when the row wraps.
-    fn line_length(&self, row: usize, glyphs: &[Glyph]) -> usize {
-        if self.wraps(row) {
-            return glyphs.len();
-        }
-        glyphs.iter().rposition(|g| !matches!(g.c, ' ') || !g.marks.is_empty()).map_or(0, |i| i + 1)
-    }
-
-    /// Screen row `row` from `start` to `end` (both included), as alacritty
-    /// writes a line: a newline after a row that does not wrap.
-    fn line_text(&self, row: usize, start: usize, end: usize, include_wrapped_wide: bool) -> String {
-        let glyphs = self.glyphs(row);
-        let cols = glyphs.len();
-        let length = self.line_length(row, &glyphs).min(end + 1);
-        let mut start = start.min(cols.saturating_sub(1));
-        if start > 0 && glyphs[start].wide == ffi::WIDE_SPACER_TAIL {
-            start -= 1;
-        }
-        let mut text = String::new();
-        for glyph in glyphs.iter().take(length).skip(start) {
-            if !glyph.spacer() {
-                text.push(glyph.c);
-                text.extend(&glyph.marks);
-            }
-        }
-        if end + 1 >= cols && !self.wraps(row) {
-            text.push('\n');
-        }
-        if length == cols && cols >= 2 && glyphs[cols - 1].wide == ffi::WIDE_SPACER_HEAD && include_wrapped_wide {
-            if let Some(next) = self.row_ref(row + 1) {
-                text.push(Self::glyph(&Self::at_col(&next, 0)).c);
-            }
-        }
-        text
-    }
-
-    fn bounds_text(&self, start: At, end: At) -> String {
-        let last = self.cols() - 1;
-        let mut text = String::new();
-        for row in start.0..=end.0 {
-            let from = if row == start.0 { start.1 } else { 0 };
-            let to = if row == end.0 { end.1 } else { last };
-            text += &self.line_text(row, from, to, row == end.0);
-        }
-        text.strip_suffix('\n').map(str::to_owned).unwrap_or(text)
-    }
-
-    pub(super) fn screen_text(&self, start: At, end: At) -> String {
-        let last = self.cols() - 1;
-        let start = (self.clamp_row(start.0), start.1.min(last));
-        let end = (self.clamp_row(end.0), end.1.min(last));
-        self.bounds_text(start, end)
-    }
-
-    // Selection.
-
-    fn anchor(&self, (row, col): At, side: Side) -> Anchor {
-        Anchor { line: self.dropped + row as u64, col, side }
-    }
-
-    pub(super) fn start_selection(&mut self, kind: SelectionKind, at: At, side: Side) {
-        let anchor = self.anchor(at, side);
-        self.selection = Some(Selection { kind, start: anchor, end: anchor });
-    }
-
-    pub(super) fn update_selection(&mut self, at: At, side: Side) {
-        let anchor = self.anchor(at, side);
-        if let Some(selection) = self.selection.as_mut() {
-            selection.end = anchor;
-        }
-    }
-
-    pub(super) fn clear_selection(&mut self) -> bool {
-        self.selection.take().is_some()
-    }
-
-    pub(super) fn has_selection(&self) -> bool {
-        self.range().is_some()
-    }
-
-    /// The selection as screen points, both ends included; `None` when empty.
-    pub(super) fn selection_range(&self) -> Option<(At, At)> {
-        self.range().map(|range| (range.start, range.end))
-    }
-
-    fn range(&self) -> Option<Range> {
-        let selection = self.selection?;
-        let (mut start, mut end) = (selection.start, selection.end);
-        if start.pos() > end.pos() {
-            std::mem::swap(&mut start, &mut end);
-        }
-        let cols = self.cols();
-        let (start, end, block) = match selection.kind {
-            SelectionKind::Simple => {
-                let empty = start == end
-                    || (start.side == Side::Right
-                        && end.side == Side::Left
-                        && start.line == end.line
-                        && start.col + 1 == end.col);
-                if empty {
-                    return None;
-                }
-                let (mut s, mut e) = (start.pos(), end.pos());
-                if end.side == Side::Left && start.pos() != end.pos() {
-                    if e.1 == 0 {
-                        e = (e.0.checked_sub(1)?, cols - 1);
-                    } else {
-                        e.1 -= 1;
-                    }
-                }
-                if start.side == Side::Right && start.pos() != end.pos() {
-                    s.1 += 1;
-                    if s.1 >= cols {
-                        s = (s.0 + 1, 0);
-                    }
-                }
-                (s, e, false)
-            }
-            SelectionKind::Block => {
-                let (a, b) = (selection.start, selection.end);
-                let empty = (a.col == b.col && a.side == b.side)
-                    || (a.col + 1 == b.col && a.side == Side::Right && b.side == Side::Left)
-                    || (b.col + 1 == a.col && a.side == Side::Left && b.side == Side::Right);
-                if empty {
-                    return None;
-                }
-                let (mut start, mut end) = (start, end);
-                if start.col > end.col {
-                    std::mem::swap(&mut start.side, &mut end.side);
-                    std::mem::swap(&mut start.col, &mut end.col);
-                }
-                let (mut s, mut e) = (start.pos(), end.pos());
-                if end.side == Side::Left && start.pos() != end.pos() && e.1 > 0 {
-                    e.1 -= 1;
-                }
-                if start.side == Side::Right && start.pos() != end.pos() {
-                    s.1 += 1;
-                }
-                (s, e, true)
-            }
-            SelectionKind::Semantic | SelectionKind::Lines => {
-                let s = self.to_screen(start.pos())?;
-                let e = self.to_screen(end.pos())?;
-                let (s, e) = if selection.kind == SelectionKind::Semantic {
-                    (self.semantic_left(s), self.semantic_right(e))
-                } else {
-                    (self.line_left(s), self.line_right(e))
-                };
-                return Some(Range { start: s, end: e, block: false });
-            }
-        };
-        let end = self.to_screen(end)?;
-        let start = self.to_screen(start).unwrap_or((0, 0));
-        (start <= end || block).then_some(Range { start, end, block })
-    }
-
-    /// Absolute `(line, col)` as a screen point; `None` once gone or past the end.
-    fn to_screen(&self, (line, col): (u64, usize)) -> Option<At> {
-        let row = line.checked_sub(self.dropped)? as usize;
-        (row < self.total_rows()).then(|| (row, col.min(self.cols() - 1)))
-    }
-
-    fn escape(c: char) -> bool {
-        c != WIDE_SPACER && SEMANTIC_ESCAPES.contains(c)
-    }
-
-    fn semantic_left(&self, (row, mut col): At) -> At {
-        let last = self.cols() - 1;
-        let mut rows: HashMap<usize, Vec<char>> = HashMap::new();
-        let mut char_at = |row: usize, col: usize| rows.entry(row).or_insert_with(|| self.screen_row(row))[col];
-        if col > 0 && char_at(row, col) == WIDE_SPACER {
-            col -= 1;
-        }
-        let mut at = (row, col);
-        if col == last && !self.wraps(row) {
-            return at;
-        }
-        loop {
-            let prev = match at {
-                (row, col) if col > 0 => (row, col - 1),
-                (row, _) if row > 0 => (row - 1, last),
-                _ => break,
-            };
-            if Self::escape(char_at(prev.0, prev.1)) || (prev.1 == last && !self.wraps(prev.0)) {
-                break;
-            }
-            at = prev;
-        }
-        at
-    }
-
-    fn semantic_right(&self, at: At) -> At {
-        let last = self.cols() - 1;
-        let total = self.total_rows();
-        let mut rows: HashMap<usize, Vec<char>> = HashMap::new();
-        let mut char_at = |row: usize, col: usize| rows.entry(row).or_insert_with(|| self.screen_row(row))[col];
-        let mut at = at;
-        if at.1 < last && char_at(at.0, at.1 + 1) == WIDE_SPACER {
-            at.1 += 1;
-        }
-        if at.1 == last && !self.wraps(at.0) {
-            return at;
-        }
-        loop {
-            let next = match at {
-                (row, col) if col < last => (row, col + 1),
-                (row, _) if row + 1 < total => (row + 1, 0),
-                _ => break,
-            };
-            if Self::escape(char_at(next.0, next.1)) {
-                break;
-            }
-            at = next;
-            if at.1 == last && !self.wraps(at.0) {
-                break;
-            }
-        }
-        at
-    }
-
-    fn line_left(&self, (mut row, _): At) -> At {
-        while row > 0 && self.wraps(row - 1) {
-            row -= 1;
-        }
-        (row, 0)
-    }
-
-    fn line_right(&self, (mut row, _): At) -> At {
-        while self.wraps(row) && row + 1 < self.total_rows() {
-            row += 1;
-        }
-        (row, self.cols() - 1)
-    }
-
-    pub(super) fn selection_text(&self) -> Option<String> {
-        let range = self.range()?;
-        let kind = self.selection?.kind;
-        let (start, end) = (range.start, range.end);
-        let text = match kind {
-            SelectionKind::Block => {
-                let mut text = String::new();
-                for row in start.0..end.0 {
-                    text += self.line_text(row, start.1, end.1, start.1 != 0).trim_end();
-                    text += "\n";
-                }
-                text += self.line_text(end.0, start.1, end.1, true).trim_end();
-                text
-            }
-            SelectionKind::Lines => self.bounds_text(start, end) + "\n",
-            _ => self.bounds_text(start, end),
-        };
-        (!text.is_empty()).then_some(text)
-    }
-
-    // Search.
-
-    /// Every match of `text` over history and screen, in order, as
-    /// `(first cell, last cell)`. Matches run across soft-wrapped rows.
-    fn matches(&self, text: &str) -> Vec<(At, At)> {
-        let fold = !text.chars().any(char::is_uppercase);
-        let norm = |c: char| if fold { c.to_lowercase().next().unwrap_or(c) } else { c };
-        let needle: Vec<char> = text.chars().map(norm).collect();
-        let mut found = Vec::new();
-        let mut line: Vec<(char, At)> = Vec::new();
-        let total = self.total_rows();
-        for row in 0..total {
-            for (col, glyph) in self.glyphs(row).into_iter().enumerate() {
-                if !glyph.spacer() {
-                    line.push((norm(glyph.c), (row, col)));
-                }
-            }
-            if self.wraps(row) && row + 1 < total {
-                continue;
-            }
-            if line.len() >= needle.len() {
-                for i in 0..=line.len() - needle.len() {
-                    if line[i..i + needle.len()].iter().map(|(c, _)| *c).eq(needle.iter().copied()) {
-                        found.push((line[i].1, line[i + needle.len() - 1].1));
-                    }
-                }
-            }
-            line.clear();
-        }
-        found
-    }
-
-    pub(super) fn find(&mut self, text: &str, up: bool) -> bool {
-        let matches = self.matches(text);
-        let (Some(&first), Some(&last)) = (matches.first(), matches.last()) else { return false };
-        let selected = self.range();
-        let top = self.view_top();
-        let found = if up {
-            let before = |m: &&(At, At)| match selected {
-                Some(range) => m.1 < range.start,
-                None => m.1 <= (top + self.rows() - 1, self.cols() - 1),
-            };
-            matches.iter().rev().find(before).copied().unwrap_or(last)
-        } else {
-            let after = |m: &&(At, At)| match selected {
-                Some(range) => m.0 > range.end,
-                None => m.0 >= (top, 0),
-            };
-            matches.iter().find(after).copied().unwrap_or(first)
-        };
-        self.selection = Some(Selection {
-            kind: SelectionKind::Simple,
-            start: self.anchor(found.0, Side::Left),
-            end: self.anchor(found.1, Side::Right),
-        });
-        self.scroll_to_show(found.0 .0);
-        true
+        let scroll = ffi::ScrollViewport::new(ffi::SCROLL_BOTTOM, 0);
+        unsafe { ffi::ghostty_terminal_scroll_viewport(self.t, scroll) };
+        self.refresh();
     }
 
     /// Scrolls the screen `shift` lines up, moves the cursor with it and
     /// clears the history: what was above the screen's new top is gone.
     pub(super) fn clear_history(&mut self, shift: usize) {
-        self.frame_top = None;
-        self.dropped += (self.history() + shift) as u64;
         let mut bytes = String::new();
         if shift > 0 {
             bytes += &format!("\x1b[{shift}S\x1b[{shift}A");
         }
         bytes += "\x1b[3J";
         unsafe { ffi::ghostty_terminal_vt_write(self.t, bytes.as_ptr(), bytes.len()) };
-        self.offset = 0;
+        self.refresh();
     }
 }
 
@@ -1234,11 +812,18 @@ fn style_flags(bits: u16) -> Flags {
 mod tests {
     use super::*;
 
+    /// Parses `bytes` in pieces, as the terminal does.
+    fn feed(grid: &mut Grid, bytes: &[u8]) {
+        for piece in bytes.chunks((grid.history() + grid.rows()).saturating_sub(1).max(1)) {
+            grid.advance_piece(piece, true);
+        }
+    }
+
     /// The viewport rows through grid refs, as the frame should hold them.
     fn by_refs(grid: &mut Grid) -> Vec<Vec<CellView>> {
         let top = grid.view_top();
         let frame_top = grid.frame_top.take();
-        let rows = (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect();
+        let rows = (0..grid.rows()).map(|r| grid.row_cells(top + r).into_owned()).collect();
         grid.frame_top = frame_top;
         rows
     }
@@ -1246,7 +831,13 @@ mod tests {
     fn by_frame(grid: &Grid) -> Vec<Vec<CellView>> {
         let top = grid.view_top();
         assert_eq!(grid.frame_top, Some(top), "frame does not follow the view");
-        (0..grid.rows()).map(|r| grid.row_cells(top + r, r, false)).collect()
+        (0..grid.rows())
+            .map(|r| {
+                let mut cells = grid.row_cells(top + r).into_owned();
+                cells.iter_mut().for_each(|cell| cell.row = 0);
+                cells
+            })
+            .collect()
     }
 
     #[test]
@@ -1254,21 +845,21 @@ mod tests {
         let mut grid = Grid::new(TermSize::new(20, 6), 50);
         let steps: [&dyn Fn(&mut Grid); 9] = [
             &|g| {
-                g.advance(b"\x1b[1;31mred\x1b[0m \xe4\xb8\xad\xe6\x96\x87 e\xcc\x81\r\n");
+                feed(g, b"\x1b[1;31mred\x1b[0m \xe4\xb8\xad\xe6\x96\x87 e\xcc\x81\r\n");
             },
             &|g| {
                 for i in 0..40 {
-                    g.advance(format!("line {i} \x1b[42mbg\x1b[0m\r\n").as_bytes());
+                    feed(g, format!("line {i} \x1b[42mbg\x1b[0m\r\n").as_bytes());
                 }
             },
             &|g| g.scroll(7),
             &|g| {
-                g.advance(b"more\r\n");
+                feed(g, b"more\r\n");
             },
             &|g| g.scroll(100),
             &|g| g.scroll(-3),
             &|g| {
-                g.advance(b"\x1b[2;5Hx\x1b[44m\x1b[K\x1b[0m");
+                feed(g, b"\x1b[2;5Hx\x1b[44m\x1b[K\x1b[0m");
             },
             &|g| g.scroll_bottom(),
             &|g| g.resize(TermSize::new(14, 4)),
@@ -1285,10 +876,10 @@ mod tests {
     #[test]
     fn decoded_cells_match_cell_get() {
         let mut grid = Grid::new(TermSize::new(12, 6), 0);
-        grid.advance(b"\x1b[1;38;5;196ma\x1b[0m e\xcc\x81 \xe4\xb8\xad\x1b]8;;http://x\x07L\x1b]8;;\x07\r\n");
-        grid.advance(b"\x1b[48;5;33m\x1b[K\r\n\x1b[48;2;10;200;30m\x1b[K\x1b[0m\r\n");
+        feed(&mut grid, b"\x1b[1;38;5;196ma\x1b[0m e\xcc\x81 \xe4\xb8\xad\x1b]8;;http://x\x07L\x1b]8;;\x07\r\n");
+        feed(&mut grid, b"\x1b[48;5;33m\x1b[K\r\n\x1b[48;2;10;200;30m\x1b[K\x1b[0m\r\n");
         // A wide char that cannot fit leaves a spacer head at the line end.
-        grid.advance(b"0123456789a\xe4\xb8\xad");
+        feed(&mut grid, b"0123456789a\xe4\xb8\xad");
         let mut kinds = std::collections::HashSet::new();
         let mut links = 0;
         for row in 0..grid.rows() {
@@ -1335,10 +926,10 @@ mod tests {
     #[test]
     fn damage_names_changed_rows() {
         let mut grid = Grid::new(TermSize::new(20, 6), 50);
-        grid.advance(b"one\r\ntwo");
+        feed(&mut grid, b"one\r\ntwo");
         assert!(matches!(grid.take_damage(), Damage::Full));
         assert!(matches!(grid.take_damage(), Damage::Rows(r) if r == Vec::new()));
-        grid.advance(b"\x1b[4;1Hfour");
+        feed(&mut grid, b"\x1b[4;1Hfour");
         // The row the cursor left is dirty too.
         assert!(matches!(grid.take_damage(), Damage::Rows(r) if r == vec![1, 3]));
     }
