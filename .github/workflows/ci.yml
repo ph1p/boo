@@ -85,6 +85,40 @@ jobs:
           path: rust/dist/*
           if-no-files-found: error
 
+  rust-ghostty:
+    name: Rust ghostty core (${{ matrix.os }})
+    if: >-
+      github.event_name == 'pull_request' ||
+      !startsWith(github.event.head_commit.message, 'chore') &&
+      !startsWith(github.event.head_commit.message, 'docs')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch Ghostty sources
+        run: git submodule update --init --depth 1 Vendor/ghostty
+        working-directory: .
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+
+      - name: Clippy
+        run: cargo clippy -p boo-term --no-default-features --features ghostty --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test -p boo-term --no-default-features --features ghostty
+
   build-and-test:
     name: Build & Test
     needs: lint

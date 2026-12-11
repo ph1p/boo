@@ -46,16 +46,27 @@ fn main() {
         .arg("--cache-dir")
         .arg(out.join("zig-cache"));
     let target = env::var("TARGET").unwrap_or_default();
-    if target != env::var("HOST").unwrap_or_default() {
+    let windows = target.contains("windows");
+    // zig's native target on Windows is the GNU ABI; Rust's is MSVC.
+    if windows || target != env::var("HOST").unwrap_or_default() {
         zig.arg(format!("-Dtarget={}", zig_target(&target)));
     }
     let status = zig.status().unwrap_or_else(|e| panic!("cannot run zig (needed by the ghostty feature): {e}"));
     assert!(status.success(), "zig build of libghostty-vt failed: {status}");
 
+    // Ghostty names the static library for the target's linker.
+    let (file, name) =
+        if windows { ("ghostty-vt-static.lib", "ghostty-vt-static") } else { ("libghostty-vt.a", "ghostty-vt") };
     let lib = prefix.join("lib");
-    assert!(lib.join("libghostty-vt.a").exists(), "zig built no libghostty-vt.a in {}", lib.display());
+    assert!(lib.join(file).exists(), "zig built no {file} in {}", lib.display());
     println!("cargo:rustc-link-search=native={}", lib.display());
-    println!("cargo:rustc-link-lib=static=ghostty-vt");
+    println!("cargo:rustc-link-lib=static={name}");
+    if windows {
+        // The library's own system libraries: a static archive does not
+        // carry them to the final link.
+        println!("cargo:rustc-link-lib=ntdll");
+        println!("cargo:rustc-link-lib=kernel32");
+    }
 }
 
 /// ReleaseSmall for size-optimized builds, else ReleaseFast: even debug
