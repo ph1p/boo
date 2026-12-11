@@ -1,8 +1,5 @@
 //! Shell-integration marks (OSC 133, `BOO_CMD`): prompts, command output, failed blocks.
 
-use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::vte::ansi::{ClearMode, Handler};
-
 use super::{FailedBlock, Mark, MarkKind, Terminal, MARKS_MAX};
 
 impl Terminal {
@@ -83,7 +80,7 @@ impl Terminal {
         if self.alt_screen() {
             return None;
         }
-        let last_col = self.term.columns().saturating_sub(1);
+        let last_col = self.grid.cols().saturating_sub(1);
         let mut end: Option<&Mark> = None;
         for mark in self.marks.iter().rev() {
             match (mark.kind, end) {
@@ -179,7 +176,7 @@ impl Terminal {
     /// The cell just before `mark`: the end of the line above at column 0.
     fn before(&self, mark: Mark) -> Option<(u64, usize)> {
         match mark.col {
-            0 => Some((mark.line.checked_sub(1)?, self.term.columns().saturating_sub(1))),
+            0 => Some((mark.line.checked_sub(1)?, self.grid.cols().saturating_sub(1))),
             col => Some((mark.line, col - 1)),
         }
     }
@@ -202,10 +199,9 @@ impl Terminal {
         if self.alt_screen() {
             return false;
         }
-        self.term.scroll_display(Scroll::Bottom);
+        self.grid.scroll_bottom();
         let history = self.history_size();
-        let cursor = self.term.grid().cursor.point;
-        let cursor_row = history + cursor.line.0.max(0) as usize;
+        let cursor_row = self.cursor_screen_point().0;
         let top = self
             .prompt_rows()
             .into_iter()
@@ -213,12 +209,7 @@ impl Terminal {
             .find(|&row| row <= cursor_row)
             .filter(|&row| row >= history)
             .unwrap_or(cursor_row);
-        let shift = top - history;
-        if shift > 0 {
-            self.term.scroll_up(shift);
-            self.term.goto(cursor.line.0 - shift as i32, cursor.column.0);
-        }
-        self.term.clear_screen(ClearMode::Saved);
+        self.grid.clear_history(top - history);
         self.dropped += top as u64;
         self.prune_marks();
         self.collect_events();

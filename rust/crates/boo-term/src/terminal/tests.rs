@@ -33,8 +33,8 @@ fn resize_rewraps_grid() {
     t.feed(b"abc");
     t.resize(TermSize::new(40, 10));
     assert_eq!(t.size(), TermSize::new(40, 10));
-    assert_eq!(t.term.columns(), 40);
-    assert_eq!(t.term.screen_lines(), 10);
+    assert_eq!(t.screen_row(0).len(), 40);
+    assert_eq!(t.screen_rows(), 10);
     assert_eq!(t.cells().count(), 400);
     assert_eq!(t.visible_text(), "abc");
 }
@@ -175,7 +175,7 @@ fn simple_semantic_and_line_selection() {
 
 /// The grid line of the selected match (0 is the top of the screen).
 fn found_line(t: &Terminal) -> i32 {
-    t.term.selection.as_ref().and_then(|s| s.to_range(&t.term)).map(|r| r.start.line.0).unwrap()
+    t.selection_range().map(|(start, _)| start.0 as i32 - t.history_size() as i32).unwrap()
 }
 
 #[test]
@@ -233,6 +233,8 @@ fn combining_chars_ride_on_their_cell() {
     assert_eq!(t.visible_text(), "e\u{301}x");
 }
 
+// libghostty-vt ignores the title stack (CSI 22/23 t).
+#[cfg(not(feature = "ghostty"))]
 #[test]
 fn title_reset() {
     let mut t = term();
@@ -538,4 +540,38 @@ fn selection_on_the_command_line_deletes() {
     t.start_selection(SelectionKind::Simple, 0, 0, Side::Left);
     t.update_selection(0, 2, Side::Right);
     assert_eq!(t.selection_edit(), None);
+}
+
+// Rough backend comparison: `cargo test --release -p boo-term bench_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_feed_and_cells() {
+    use std::time::Instant;
+    let mut t = Terminal::new(TermSize::new(200, 50), 10_000);
+    let mut chunk = Vec::new();
+    for i in 0..2000 {
+        chunk.extend_from_slice(format!("\x1b[3{}mline {i} ", i % 8).as_bytes());
+        chunk.extend_from_slice("plain ascii text with some ünïcödé 日本語 ".repeat(3).as_bytes());
+        chunk.extend_from_slice(b"\x1b[0m\r\n");
+    }
+    let start = Instant::now();
+    let mut bytes = 0;
+    for _ in 0..50 {
+        t.feed(&chunk);
+        bytes += chunk.len();
+    }
+    let feed = start.elapsed();
+    let start = Instant::now();
+    let mut n = 0;
+    for _ in 0..200 {
+        n += t.cells().count();
+    }
+    let cells = start.elapsed();
+    eprintln!(
+        "feed: {} MB in {feed:?} ({:.0} MB/s); cells: 200 frames x {} in {cells:?} ({:?}/frame)",
+        bytes / 1_000_000,
+        bytes as f64 / 1e6 / feed.as_secs_f64(),
+        n / 200,
+        cells / 200
+    );
 }

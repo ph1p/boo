@@ -1,5 +1,6 @@
 //! Terminal layer for Boo frontends: a cross-platform PTY ([`Pty`]), an
-//! `alacritty_terminal` emulator ([`Terminal`]) and a [`Session`] tying both.
+//! terminal emulator ([`Terminal`], over `alacritty_terminal` or libghostty-vt)
+//! and a [`Session`] tying both.
 
 mod backend;
 mod program_status;

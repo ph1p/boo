@@ -1,18 +1,13 @@
-//! Terminal emulation over `alacritty_terminal`: feed bytes, read the grid, drain events.
+//! Terminal emulation: feed bytes, read the grid, drain events.
+//!
+//! The emulator behind the grid is picked at build time: `alacritty_terminal`
+//! (the `alacritty` feature, the default) or libghostty-vt (the `ghostty`
+//! feature, which wins when both are on). Both offer the same `Grid`; marks,
+//! the prompt editing and the events Boo maps live here, shared.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-
-use alacritty_terminal::event::{Event, EventListener, WindowSize};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::selection::SelectionType;
-use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
-
-use alacritty_terminal::term::cell::Cell;
-use alacritty_terminal::vte::ansi::NamedColor;
+use std::sync::Arc;
 
 pub use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
 
@@ -22,7 +17,18 @@ use crate::TermSize;
 use osc::{OscHit, OscScanner};
 pub use prompt_edit::PromptEdit;
 
-mod convert;
+#[cfg(not(any(feature = "alacritty", feature = "ghostty")))]
+compile_error!("boo-term needs a terminal core: enable the `alacritty` or the `ghostty` feature");
+
+#[cfg(all(feature = "alacritty", not(feature = "ghostty")))]
+mod alacritty;
+#[cfg(all(feature = "alacritty", not(feature = "ghostty")))]
+use alacritty::Grid;
+#[cfg(feature = "ghostty")]
+mod ghostty;
+#[cfg(feature = "ghostty")]
+use ghostty::Grid;
+
 mod marks;
 mod osc;
 mod prompt_edit;
@@ -38,15 +44,6 @@ pub const WIDE_SPACER: char = '\0';
 pub enum Clipboard {
     Clipboard,
     Selection,
-}
-
-impl From<ClipboardType> for Clipboard {
-    fn from(ty: ClipboardType) -> Self {
-        match ty {
-            ClipboardType::Clipboard => Clipboard::Clipboard,
-            ClipboardType::Selection => Clipboard::Selection,
-        }
-    }
 }
 
 /// Something the terminal wants its host to know or do.
@@ -130,49 +127,12 @@ pub enum SelectionKind {
     Lines,
 }
 
-impl From<SelectionKind> for SelectionType {
-    fn from(kind: SelectionKind) -> Self {
-        match kind {
-            SelectionKind::Simple => SelectionType::Simple,
-            SelectionKind::Block => SelectionType::Block,
-            SelectionKind::Semantic => SelectionType::Semantic,
-            SelectionKind::Lines => SelectionType::Lines,
-        }
-    }
-}
-
-#[derive(Clone, Default)]
-struct Listener(Arc<Mutex<Vec<Event>>>);
-
-impl EventListener for Listener {
-    fn send_event(&self, event: Event) {
-        if let Ok(mut events) = self.0.lock() {
-            events.push(event);
-        }
-    }
-}
-
-struct Size {
-    cols: usize,
-    rows: usize,
-}
-
-impl Dimensions for Size {
-    fn total_lines(&self) -> usize {
-        self.rows
-    }
-    fn screen_lines(&self) -> usize {
-        self.rows
-    }
-    fn columns(&self) -> usize {
-        self.cols
-    }
-}
-
-impl From<TermSize> for Size {
-    fn from(size: TermSize) -> Self {
-        Size { cols: size.cols.max(1) as usize, rows: size.rows.max(1) as usize }
-    }
+/// What changed in the viewport since a grid was last asked.
+enum Damage {
+    Full,
+    /// These viewport rows.
+    #[cfg_attr(feature = "ghostty", allow(dead_code))]
+    Rows(Vec<usize>),
 }
 
 /// Where [`Terminal::generation`] values and terminal ids come from: shared
@@ -185,25 +145,20 @@ fn next_generation() -> u64 {
 
 /// A terminal emulator: screen, scrollback, title, cwd and pending events.
 pub struct Terminal {
-    term: Term<Listener>,
+    grid: Grid,
     /// Unique among the terminals of this process.
     id: u64,
     /// Bumped whenever what the view shows may have changed.
     generation: u64,
     /// Per viewport row, the [`Terminal::generation`] it last changed in.
     row_generations: Vec<u64>,
-    parser: Processor,
-    raw: Listener,
     osc: OscScanner,
     events: Vec<TermEvent>,
     /// OSC 7501 records.
     program_status: ProgramStatusStore,
     size: TermSize,
-    cell_px: (u16, u16),
     title: Option<String>,
     cwd: Option<String>,
-    /// History lines kept at most.
-    scrollback: usize,
     /// Lines gone from the top of the primary screen's history (scrolled
     /// out of a full history, or cleared): screen row `r` is absolute line
     /// `dropped + r`, which does not change as output scrolls.
@@ -252,25 +207,19 @@ const MARKS_MAX: usize = 10_000;
 impl Terminal {
     /// `scrollback` is the number of history lines kept above the screen.
     pub fn new(size: TermSize, scrollback: usize) -> Self {
-        let raw = Listener::default();
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
-        let term = Term::new(config, &Size::from(size), raw.clone());
+        let grid = Grid::new(size, scrollback);
         let generation = next_generation();
         Terminal {
-            term,
+            row_generations: vec![generation; grid.rows()],
+            grid,
             id: next_generation(),
             generation,
-            row_generations: vec![generation; Size::from(size).rows],
-            parser: Processor::new(),
-            raw,
             osc: OscScanner::default(),
             events: Vec::new(),
             program_status: ProgramStatusStore::default(),
             size,
-            cell_px: (0, 0),
             title: None,
             cwd: None,
-            scrollback,
             dropped: 0,
             marks: Vec::new(),
             commands: Vec::new(),
@@ -338,68 +287,12 @@ impl Terminal {
     }
 
     fn alt_screen(&self) -> bool {
-        self.term.mode().contains(TermMode::ALT_SCREEN)
+        self.grid.alt_screen()
     }
 
     /// Parses `bytes` and keeps [`Terminal::dropped`] up to date.
-    ///
-    /// The bytes go in pieces small enough that the bottom screen row cannot
-    /// scroll out of a full history within one: each scrolled line takes at
-    /// least one byte (a line feed or a wrapping character), so that row is
-    /// still in the grid afterwards and tells exactly how far lines moved.
     fn advance(&mut self, bytes: &[u8]) {
-        let mut rest = bytes;
-        while !rest.is_empty() {
-            let limit = (self.history_size() + self.term.screen_lines()).saturating_sub(1).max(1);
-            let (piece, tail) = rest.split_at(rest.len().min(limit));
-            self.advance_piece(piece);
-            rest = tail;
-        }
-    }
-
-    /// Identity of the row at row index `row` (0 = oldest history line):
-    /// alacritty rotates its row ring as lines scroll, so a row's cells stay
-    /// where they are in memory until the row is reused at the bottom.
-    fn row_identity(&self, row: usize) -> *const Cell {
-        let line = Line(row as i32 - self.history_size() as i32);
-        &self.term.grid()[line][Column(0)] as *const Cell
-    }
-
-    /// Where the row once at index `before` is now: searched upwards, as
-    /// lines only move up (scrolled or cleared away).
-    fn find_row(&self, identity: *const Cell, before: usize) -> Option<usize> {
-        let total = self.history_size() + self.term.screen_lines();
-        (0..=before.min(total.saturating_sub(1))).rev().find(|&row| std::ptr::eq(self.row_identity(row), identity))
-    }
-
-    fn advance_piece(&mut self, bytes: &[u8]) {
-        let alt_before = self.alt_screen();
-        let history_before = self.history_size();
-        let line_before = self.term.grid().cursor.point.line.0;
-        let anchor_row = history_before + self.term.screen_lines() - 1;
-        let anchor = (!alt_before).then(|| self.row_identity(anchor_row));
-        self.parser.advance(&mut self.term, bytes);
-        if alt_before || self.alt_screen() {
-            return;
-        }
-        let history = self.history_size();
-        let moved = anchor.and_then(|anchor| self.find_row(anchor, anchor_row)).map(|row| (anchor_row - row) as u64);
-        let gone = if let Some(moved) = moved {
-            moved
-        } else if history < history_before {
-            // Cleared (CSI 3 J): the lines above went away.
-            (history_before - history) as u64
-        } else if history >= self.scrollback {
-            // A full history drops a line for each one scrolled in. alacritty
-            // does not count them, so estimate from the line feeds the cursor
-            // did not move down for (wrapped lines are missed).
-            let feeds = bytes.iter().filter(|&&b| matches!(b, b'\n' | 0x0b | 0x0c)).count() as i64;
-            let line = self.term.grid().cursor.point.line.0;
-            let scrolled = (i64::from(line_before) + feeds - i64::from(line)).max(0);
-            (scrolled - (history - history_before) as i64).max(0) as u64
-        } else {
-            0
-        };
+        let gone = self.grid.advance(bytes);
         if gone > 0 {
             self.dropped += gone;
             self.prune_marks();
@@ -408,7 +301,7 @@ impl Terminal {
 
     pub fn resize(&mut self, size: TermSize) {
         self.size = size;
-        self.term.resize(Size::from(size));
+        self.grid.resize(size);
         self.sync_damage();
     }
 
@@ -432,24 +325,22 @@ impl Terminal {
         &self.row_generations
     }
 
-    /// Moves what alacritty recorded as damaged since the last call into
+    /// Moves what the grid recorded as damaged since the last call into
     /// [`Terminal::row_generations`].
     fn sync_damage(&mut self) {
         let generation = next_generation();
         self.generation = generation;
-        let rows = self.term.screen_lines();
-        self.row_generations.resize(rows, generation);
-        match self.term.damage() {
-            TermDamage::Full => self.row_generations.fill(generation),
-            TermDamage::Partial(lines) => {
-                for line in lines {
-                    if let Some(row) = self.row_generations.get_mut(line.line) {
+        self.row_generations.resize(self.grid.rows(), generation);
+        match self.grid.take_damage() {
+            Damage::Full => self.row_generations.fill(generation),
+            Damage::Rows(rows) => {
+                for row in rows {
+                    if let Some(row) = self.row_generations.get_mut(row) {
                         *row = generation;
                     }
                 }
             }
         }
-        self.term.reset_damage();
     }
 
     /// Every row changed: the selection moved, which damage does not track.
@@ -465,7 +356,7 @@ impl Terminal {
 
     /// Cell size in pixels, used to answer text-area size queries (CSI 14 t).
     pub fn set_cell_size(&mut self, width: u16, height: u16) {
-        self.cell_px = (width, height);
+        self.grid.set_cell_size(width, height);
     }
 
     pub fn title(&self) -> Option<String> {
@@ -479,9 +370,8 @@ impl Terminal {
 
     /// Cursor position in the viewport as `(row, col)`.
     pub fn cursor(&self) -> (usize, usize) {
-        let point = self.term.grid().cursor.point;
-        let row = point.line.0 + self.term.grid().display_offset() as i32;
-        (row.max(0) as usize, point.column.0)
+        let (row, col) = self.grid.cursor();
+        (row + self.grid.display_offset(), col)
     }
 
     /// Takes every event queued since the last call.
@@ -491,97 +381,37 @@ impl Terminal {
 
     /// The modes the program set that a frontend acts on.
     pub fn modes(&self) -> Modes {
-        convert::modes(*self.term.mode())
+        self.grid.modes()
     }
 
     /// The cursor the program picked (DECSCUSR); `None` when it picked none.
     pub fn cursor_style(&self) -> Option<CursorStyle> {
-        convert::cursor_style(self.term.cursor_style())
+        self.grid.cursor_style()
     }
 
     /// The color the program set for color table entry `index` (OSC 4, or
     /// OSC 10/11/12 for the [`crate::style::slot`] entries); `None` when unset.
     pub fn color_override(&self, index: usize) -> Option<Rgb> {
-        let colors = self.term.colors();
-        (index < alacritty_terminal::term::color::COUNT).then(|| colors[index]).flatten().map(convert::rgb)
+        self.grid.color_override(index)
     }
 
     fn collect_events(&mut self) {
-        let raw = match self.raw.0.lock() {
-            Ok(mut events) => std::mem::take(&mut *events),
-            Err(_) => return,
-        };
-        for event in raw {
+        for event in self.grid.take_events() {
             let mapped = match event {
                 // The shell integration reports commands as titles; they never reach the title bar.
-                Event::Title(title) if title.starts_with(COMMAND_PREFIX) => {
+                TermEvent::Title(Some(title)) if title.starts_with(COMMAND_PREFIX) => {
                     match command_event(&title[COMMAND_PREFIX.len()..]) {
                         Some(event) => event,
                         None => continue,
                     }
                 }
-                Event::Title(title) => {
-                    self.title = Some(title.clone());
-                    TermEvent::Title(Some(title))
+                TermEvent::Title(title) => {
+                    self.title = title.clone();
+                    TermEvent::Title(title)
                 }
-                Event::ResetTitle => {
-                    self.title = None;
-                    TermEvent::Title(None)
-                }
-                Event::Bell => TermEvent::Bell,
-                Event::PtyWrite(text) => TermEvent::PtyWrite(text),
-                Event::ClipboardStore(ty, text) => TermEvent::ClipboardStore(ty.into(), text),
-                Event::ClipboardLoad(ty, format) => TermEvent::ClipboardLoad(ty.into(), format),
-                Event::ColorRequest(index, format) => {
-                    let rgb = self.term.colors()[index].unwrap_or_else(|| default_color(index));
-                    TermEvent::PtyWrite(format(rgb))
-                }
-                Event::TextAreaSizeRequest(format) => TermEvent::PtyWrite(format(WindowSize {
-                    num_lines: self.size.rows,
-                    num_cols: self.size.cols,
-                    cell_width: self.cell_px.0,
-                    cell_height: self.cell_px.1,
-                })),
-                _ => continue,
+                event => event,
             };
             self.events.push(mapped);
         }
     }
-}
-
-/// xterm's default palette; foreground/background and beyond fall back to light gray on black.
-fn default_color(index: usize) -> alacritty_terminal::vte::ansi::Rgb {
-    const BASE: [(u8, u8, u8); 16] = [
-        (0, 0, 0),
-        (205, 0, 0),
-        (0, 205, 0),
-        (205, 205, 0),
-        (0, 0, 238),
-        (205, 0, 205),
-        (0, 205, 205),
-        (229, 229, 229),
-        (127, 127, 127),
-        (255, 0, 0),
-        (0, 255, 0),
-        (255, 255, 0),
-        (92, 92, 255),
-        (255, 0, 255),
-        (0, 255, 255),
-        (255, 255, 255),
-    ];
-    let (r, g, b) = match index {
-        0..=15 => BASE[index],
-        16..=231 => {
-            let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
-            let i = index - 16;
-            (level(i / 36), level(i / 6 % 6), level(i % 6))
-        }
-        232..=255 => {
-            let v = (8 + (index - 232) * 10) as u8;
-            (v, v, v)
-        }
-        i if i == NamedColor::Background as usize => (0, 0, 0),
-        _ => (229, 229, 229),
-    };
-    alacritty_terminal::vte::ansi::Rgb { r, g, b }
 }

@@ -1,15 +1,22 @@
 [package]
 name = "boo-term"
-description = "Terminal layer for Boo: cross-platform PTY, alacritty_terminal emulation and sessions"
+description = "Terminal layer for Boo: cross-platform PTY, terminal emulation (alacritty_terminal or libghostty-vt) and sessions"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
 
 [dependencies]
-alacritty_terminal = "0.26"
+alacritty_terminal = { version = "0.26", optional = true }
 base64.workspace = true
 boo-ptyd = { path = "../boo-ptyd" }
 portable-pty = "0.9"
+
+[features]
+default = ["alacritty"]
+# The terminal core; `ghostty` wins when both are on.
+alacritty = ["dep:alacritty_terminal"]
+# libghostty-vt, built from Vendor/ghostty with zig (see build.rs).
+ghostty = []
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

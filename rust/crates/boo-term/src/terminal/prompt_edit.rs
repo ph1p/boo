@@ -8,12 +8,7 @@
 //! stood at the first key typed, see [`Terminal::note_input`]) and runs to the
 //! end of the cursor's (soft-wrapped) line.
 
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::Column;
-
-use alacritty_terminal::term::cell::Flags;
-
-use super::{MarkKind, Terminal};
+use super::{MarkKind, Terminal, WIDE_SPACER};
 
 /// A screen point: screen row (history included, see
 /// [`Terminal::screen_rows`]) and column, ordered row first.
@@ -53,11 +48,9 @@ impl Terminal {
     /// on the command line, or the shell does not wait at a prompt.
     pub fn selection_edit(&self) -> Option<PromptEdit> {
         let (start, end) = self.input_span()?;
-        let range = self.term.selection.as_ref().filter(|s| !s.is_empty())?.to_range(&self.term)?;
-        let history = self.history_size() as i32;
-        let point = |line: i32, col: usize| ((history + line).max(0) as usize, col);
-        let from = self.boundary(point(range.start.line.0, range.start.column.0)).clamp(start, end);
-        let to = self.boundary(point(range.end.line.0, range.end.column.0 + 1)).clamp(start, end);
+        let (first, last) = self.selection_range()?;
+        let from = self.boundary(first).clamp(start, end);
+        let to = self.boundary((last.0, last.1 + 1)).clamp(start, end);
         if from >= to {
             return None;
         }
@@ -109,11 +102,12 @@ impl Terminal {
             let last = if row == to.0 {
                 to.1
             } else if self.wraps(row) {
-                self.term.columns()
+                self.grid.cols()
             } else {
                 self.content_end(row)
             };
-            count += (first..last).filter(|&col| !self.spacer(row, col)).count();
+            let chars = self.screen_row(row);
+            count += (first..last).filter(|&col| chars.get(col) != Some(&WIDE_SPACER)).count();
             if row != to.0 && !self.wraps(row) {
                 count += 1;
             }
@@ -125,14 +119,14 @@ impl Terminal {
     /// not wrap goes back to its text's end, past the last column onto the
     /// next row, and the right half of a wide character after it.
     fn boundary(&self, (row, col): At) -> At {
-        let cols = self.term.columns();
+        let cols = self.grid.cols();
         if col >= cols {
             return if self.wraps(row) { (row + 1, 0) } else { (row, self.content_end(row)) };
         }
         if !self.wraps(row) && col > self.content_end(row) {
             return (row, self.content_end(row));
         }
-        if col > 0 && self.spacer(row, col) {
+        if col > 0 && self.screen_row(row)[col] == WIDE_SPACER {
             return (row, col + 1).min((row, cols));
         }
         (row, col)
@@ -140,24 +134,14 @@ impl Terminal {
 
     /// Whether the row goes on in the next one (soft wrap).
     fn wraps(&self, row: usize) -> bool {
-        let cols = self.term.columns();
-        cols > 0 && self.term.grid()[self.screen_line(row)][Column(cols - 1)].flags.contains(Flags::WRAPLINE)
-    }
-
-    fn spacer(&self, row: usize, col: usize) -> bool {
-        self.term.grid()[self.screen_line(row)][Column(col)]
-            .flags
-            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+        self.grid.wraps(row)
     }
 
     /// The column after the row's last non-blank cell; on the cursor's row
     /// at least the cursor's column (typed trailing spaces).
     fn content_end(&self, row: usize) -> usize {
-        let line = &self.term.grid()[self.screen_line(row)];
-        let text = (0..self.term.columns())
-            .rev()
-            .find(|&col| !matches!(line[Column(col)].c, ' ' | '\0'))
-            .map_or(0, |col| col + 1);
+        let line = self.screen_row(row);
+        let text = line.iter().rposition(|&c| !matches!(c, ' ' | WIDE_SPACER)).map_or(0, |col| col + 1);
         let cursor = self.cursor_screen_point();
         if cursor.0 == row {
             text.max(cursor.1)

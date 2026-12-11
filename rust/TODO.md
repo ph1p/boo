@@ -39,17 +39,21 @@
 
 - [x] `boo-term` owns its cell, color, flag and mode types; `boo-gui`,
       `boo-app` and plugins no longer depend on `alacritty_terminal`.
-- [ ] Spike: replace `alacritty_terminal` with libghostty-vt. Own FFI
-      bindings and a safe wrapper in `boo-term` (simplified from
-      [libghostty-rs](https://github.com/Uzaaft/libghostty-rs)), built with
-      zig from `Vendor/ghostty`, behind a `ghostty` cargo feature. Keep
-      `boo-term`'s `Terminal` API; get rendering and input working, then
-      compare with alacritty.
-      Gains: correct grapheme widths (emoji ZWJ, flags), kitty graphics,
-      same emulator as the Swift app. C ABI stable since vt 1.0 (2026-11-06).
-      Costs: Zig 0.17 in CI/Windows for the `vendored` feature (or an
-      installed lib via pkg-config; MSVC needs the DLL); crate API still
-      0.x; port marks, `prompt_edit`, search and the `boo-gui` renderer.
+- [x] Spike: libghostty-vt core behind the `ghostty` cargo feature
+      (`alacritty` stays default). Own FFI in `boo-term/src/terminal/ghostty`,
+      zig build from `Vendor/ghostty` in `build.rs` (~60 s cold). Same
+      `Terminal` API; all boo-term tests pass on both cores except
+      `title_reset`. `boo-gui` builds with `--features boo-term/ghostty`.
+      Release bench (200x50, 16 MB SGR + CJK): feed 181 MB/s vs 117 MB/s;
+      reading a frame of cells 275 µs vs 57 µs (one FFI call per cell).
+- [ ] Ghostty core gaps before it can be default:
+      - Title stack (CSI 22/23 t) is a no-op in libghostty-vt.
+      - No damage: every frame redraws all rows (use render-state dirty rows).
+      - Cells read one by one through `GridRef` (x set by hand); use the
+        render state's row iterator instead.
+      - Scrollback is capped in whole pages; boo clamps history in Rust.
+      - OSC 52 read not offered; selection and search live in Rust.
+      - Try it live in `boo-gui`; then decide on Zig in CI/Windows.
 
 ## Performance
 
