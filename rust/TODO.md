@@ -54,7 +54,9 @@
       - Cells read one by one through `GridRef` (x set by hand); use the
         render state's row iterator instead.
       - Scrollback is capped in whole pages; boo clamps history in Rust.
-      - OSC 52 read not offered; selection and search live in Rust.
+      - Selection and search live in Rust (the C API has neither).
+      - OSC 52 read: vt has `OPT_CLIPBOARD_READ` (sync reply); boo serves
+        reads on neither core yet (`pty.rs` drops `ClipboardLoad`).
       - Decide on Zig in CI/Windows.
 
 ## Performance
