@@ -101,6 +101,10 @@ pub fn strip_items(pane: &Pane, groups: bool) -> Vec<StripItem> {
     let mut items = Vec::new();
     let mut previous = None;
     for (index, tab) in pane.tabs().iter().enumerate() {
+        // A helper shows through its parent's tab.
+        if pane.is_helper(index) {
+            continue;
+        }
         let group = if groups { pane.group(tab.group_id) } else { None };
         if let Some(group) = group {
             if previous != Some(group.id) {
@@ -249,8 +253,8 @@ fn overflow_menu(ui: &mut egui::Ui, rect: egui::Rect, pane: &Pane, actions: &mut
     let owner = egui::Id::unique(("boo.tab_overflow", pane.id));
     if response.clicked() {
         let mut menu = ActionMenu::new();
-        for (index, tab) in pane.tabs().iter().enumerate() {
-            let active = pane.active_tab_index() == Some(index);
+        for (index, tab) in pane.tabs().iter().enumerate().filter(|&(index, _)| !pane.is_helper(index)) {
+            let active = pane.crew_shows(index);
             menu.add(
                 MenuItem::new("", actions::tab_label(tab)).checked(active),
                 ChromeAction::SelectTab { pane: pane.id, index },

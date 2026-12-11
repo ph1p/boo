@@ -80,7 +80,7 @@ impl Part for StatusBar {
         }
         if shown("pane-info") {
             let panes = cx.model.ws.panes();
-            let tabs = panes.get(&cx.model.ws.active_pane_id()).map_or(1, |pane| pane.tabs().len());
+            let tabs = panes.get(&cx.model.ws.active_pane_id()).map_or(1, |pane| pane.root_count());
             segments.push(Segment {
                 key: "pane-info".into(),
                 icon: None,

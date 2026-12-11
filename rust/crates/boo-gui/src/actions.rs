@@ -96,12 +96,14 @@ pub fn cycle_tab(ws: &mut Workspace, delta: isize) {
     let Some(pane) = ws.pane_mut(ws.active_pane_id()) else {
         return;
     };
-    let count = pane.tabs().len() as isize;
-    if count == 0 {
+    // Helpers show through their parent's tab, so cycling steps over them.
+    let roots = pane.crew_roots();
+    if roots.is_empty() {
         return;
     }
-    let current = pane.active_tab_index().unwrap_or(0) as isize;
-    pane.set_active_tab((current + delta).rem_euclid(count) as usize);
+    let shown = pane.crew_root(pane.active_tab_index().unwrap_or(0));
+    let current = roots.iter().position(|&index| index == shown).unwrap_or(0) as isize;
+    pane.set_active_tab(roots[(current + delta).rem_euclid(roots.len() as isize) as usize]);
 }
 
 /// Focuses the pane next to the focused one in `direction`; false at an edge.

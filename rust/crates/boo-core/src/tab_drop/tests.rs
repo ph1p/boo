@@ -11,11 +11,7 @@ fn horizontal(pane: Id, frame: Rect, tabs: usize) -> PaneGeometry {
     let bar = rect(frame.x, frame.y, frame.width, 26.0);
     let body = rect(frame.x, frame.y + 26.0, frame.width, frame.height - 26.0);
     let slots = (0..tabs)
-        .map(|index| TabSlot {
-            index,
-            rect: rect(frame.x + index as f64 * 100.0, frame.y, 100.0, 26.0),
-            in_crew: false,
-        })
+        .map(|index| TabSlot { index, rect: rect(frame.x + index as f64 * 100.0, frame.y, 100.0, 26.0) })
         .collect();
     PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, vertical: false }
 }
@@ -25,7 +21,7 @@ fn vertical(pane: Id, frame: Rect, tabs: usize) -> PaneGeometry {
     let bar = rect(frame.x, frame.y, 160.0, frame.height);
     let body = rect(frame.x + 160.0, frame.y, frame.width - 160.0, frame.height);
     let slots = (0..tabs)
-        .map(|index| TabSlot { index, rect: rect(frame.x, frame.y + index as f64 * 36.0, 160.0, 36.0), in_crew: false })
+        .map(|index| TabSlot { index, rect: rect(frame.x, frame.y + index as f64 * 36.0, 160.0, 36.0) })
         .collect();
     PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, vertical: true }
 }
@@ -85,13 +81,6 @@ fn middle_third_of_a_tab_in_the_same_pane_groups() {
 fn grouping_needs_the_same_pane() {
     let layout = two_panes();
     assert_eq!(zone(&layout, (140.0, 10.0), Some((layout.b, 0))), Some(DropZone::Insert(1)));
-}
-
-#[test]
-fn crew_tabs_take_no_drop_into_their_group() {
-    let mut layout = two_panes();
-    layout.panes[0].slots[1].in_crew = true;
-    assert_eq!(zone(&layout, (150.0, 10.0), Some((layout.a, 0))), Some(DropZone::Insert(2)));
 }
 
 #[test]

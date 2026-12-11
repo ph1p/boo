@@ -1,10 +1,10 @@
 //! A pane's tabs and the groups they form.
 //!
-//! A group is a contiguous run of tabs in one pane. A crew is a group made of
-//! an agent's tab (first) and the helpers it started: only helpers join it,
-//! and it dissolves once the parent or the last helper leaves.
+//! A group is a contiguous run of tabs in one pane. A crew is an agent's
+//! tab and the helpers it started, nested in it (`crew.rs`).
 
 mod color;
+mod crew;
 mod groups;
 mod tab;
 
@@ -118,8 +118,8 @@ impl Pane {
         if source >= count || destination >= count || source == destination {
             return;
         }
+        let active = self.active_tab_id();
         let tab = self.tabs.remove(source);
-        let destination = self.index_outside_foreign_crew(destination, tab.group_id);
         let own = tab.group_id;
         let id = tab.id;
         self.tabs.insert(destination, tab);
@@ -130,17 +130,9 @@ impl Pane {
             self.gid_at(destination as isize + 1),
             alone,
         );
-        self.prune_groups();
         // Keep the active tab pointing at the same tab.
-        if let Some(active) = self.active {
-            if active == source {
-                self.active = Some(destination);
-            } else if source < active && destination >= active {
-                self.active = Some(active - 1);
-            } else if source > active && destination <= active {
-                self.active = Some(active + 1);
-            }
-        }
+        self.restore_active(active);
+        self.prune_groups();
     }
 
     pub fn remove_tab(&mut self, index: usize) {
@@ -343,8 +335,13 @@ impl Pane {
         if index >= self.tabs.len() {
             return None;
         }
+        let was_active = self.active == Some(index);
         let tab = self.tabs.remove(index);
-        if let Some(active) = self.active {
+        // A shown helper that leaves hands the view back to its parent.
+        let parent = tab.crew_parent.filter(|_| was_active).and_then(|parent| self.index_of(parent));
+        if let Some(parent) = parent {
+            self.active = Some(parent);
+        } else if let Some(active) = self.active {
             if active >= self.tabs.len() {
                 self.active = self.tabs.len().checked_sub(1);
             } else if index < active {
@@ -358,11 +355,10 @@ impl Pane {
     /// Inserts an existing tab at `index`, clamped into range, and makes it
     /// active. A tab from another pane arrives ungrouped.
     pub fn insert_tab(&mut self, mut tab: Tab, index: isize) {
-        let wanted = index.clamp(0, self.tabs.len() as isize) as usize;
         if self.group(tab.group_id).is_none() {
             tab.group_id = None;
         }
-        let at = self.index_outside_foreign_crew(wanted, tab.group_id);
+        let at = index.clamp(0, self.tabs.len() as isize) as usize;
         let own = tab.group_id;
         self.tabs.insert(at, tab);
         self.active = Some(at);

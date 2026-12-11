@@ -115,9 +115,10 @@ pub fn tab_digit(index: usize, count: usize) -> Option<u8> {
     }
 }
 
-/// Registers the selecting shortcut on tab `index` of `count`.
-pub fn register_tab(ctx: &egui::Context, rect: Rect, index: usize, count: usize, mac: bool) {
-    if let Some(digit) = tab_digit(index, count) {
+/// Registers the selecting shortcut on the tab at `place` of the `count`
+/// tabs the bar shows (helpers take no place).
+pub fn register_tab(ctx: &egui::Context, rect: Rect, place: usize, count: usize, mac: bool) {
+    if let Some(digit) = tab_digit(place, count) {
         register_action(ctx, rect, Action::SelectTab(digit), mac, Place::Bottom);
     }
 }

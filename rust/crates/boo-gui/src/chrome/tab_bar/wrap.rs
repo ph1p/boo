@@ -156,7 +156,9 @@ impl HorizontalTabBar {
                 StripItem::Tab(index) => {
                     slots.push((index, rect));
                     if focused {
-                        key_hints::register_tab(&ctx, rect, index, pane.tabs().len(), cx.model.mac);
+                        if let Some(place) = pane.root_position(index) {
+                            key_hints::register_tab(&ctx, rect, place, pane.root_count(), cx.model.mac);
+                        }
                     }
                     draw_tab(&mut strip, TabCell { pane, index, rect, focused, vertical: false }, cx, &mut actions);
                 }

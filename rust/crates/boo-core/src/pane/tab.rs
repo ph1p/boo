@@ -188,17 +188,11 @@ pub struct TabGroup {
     pub name: String,
     pub color: WorkspaceColor,
     pub is_collapsed: bool,
-    /// Set for a crew: the agent's tab, first in the group.
-    pub crew_parent: Option<Id>,
 }
 
 impl TabGroup {
     pub fn new(id: Id, name: impl Into<String>, color: WorkspaceColor) -> Self {
-        Self { id, name: name.into(), color, is_collapsed: false, crew_parent: None }
-    }
-
-    pub fn is_crew(&self) -> bool {
-        self.crew_parent.is_some()
+        Self { id, name: name.into(), color, is_collapsed: false }
     }
 }
 
@@ -208,16 +202,19 @@ pub struct Tab {
     pub state: TabState,
     /// The group in this pane the tab belongs to.
     pub group_id: Option<Id>,
+    /// Set for a helper agent's tab: the tab in this pane it is nested in
+    /// (see `crew.rs`). A helper never shows in the tab bar.
+    pub crew_parent: Option<Id>,
 }
 
 impl Tab {
     pub fn new(state: TabState) -> Self {
-        Self { id: Id::new(), state, group_id: None }
+        Self { id: Id::new(), state, group_id: None, crew_parent: None }
     }
 
     /// A tab with a given id, to bring a closed tab back as itself.
     pub fn with_id(id: Id, state: TabState) -> Self {
-        Self { id, state, group_id: None }
+        Self { id, state, group_id: None, crew_parent: None }
     }
 
     pub fn title(&self) -> &str {

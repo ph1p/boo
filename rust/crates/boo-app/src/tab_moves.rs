@@ -28,8 +28,44 @@ impl AppState {
     }
 
     /// Moves `tab` into `to_pane` at `index` (`None` appends), in any
-    /// workspace. The tab keeps its id, so its terminal session survives.
+    /// workspace. The tab keeps its id, so its terminal session survives,
+    /// and its nested helpers go with it.
     pub fn move_tab_to_pane(&mut self, tab: Id, to_pane: Id, index: Option<usize>) -> bool {
+        let helpers = self.helpers_of(tab);
+        let moved = self.move_one_tab_to_pane(tab, to_pane, index);
+        if moved {
+            self.carry_helpers(tab, helpers);
+        }
+        moved
+    }
+
+    /// The helpers nested in `tab`, by id.
+    fn helpers_of(&self, tab: Id) -> Vec<Id> {
+        let Some(at) = self.locate_tab(tab) else { return Vec::new() };
+        let Some(pane) = self.windows[at.window].workspaces[at.workspace].pane(at.pane) else { return Vec::new() };
+        pane.helpers_of(at.tab_index).into_iter().map(|index| pane.tabs()[index].id).collect()
+    }
+
+    /// Moves `helpers`, left behind as plain tabs, to `parent`'s pane and
+    /// nests them in it again. `parent` stays shown.
+    fn carry_helpers(&mut self, parent: Id, helpers: Vec<Id>) {
+        let Some(pane) = self.locate_tab(parent).map(|at| at.pane) else { return };
+        for &helper in &helpers {
+            if self.locate_tab(helper).is_some_and(|at| at.pane != pane) {
+                self.move_one_tab_to_pane(helper, pane, None);
+            }
+        }
+        let Some(at) = self.locate_tab(parent) else { return };
+        let Some(p) = self.windows[at.window].workspaces[at.workspace].pane_mut(at.pane) else { return };
+        for &helper in &helpers {
+            p.nest_helper(helper, parent);
+        }
+        if let Some(index) = p.index_of(parent) {
+            p.set_active_tab(index);
+        }
+    }
+
+    fn move_one_tab_to_pane(&mut self, tab: Id, to_pane: Id, index: Option<usize>) -> bool {
         let Some(from) = self.locate_tab(tab) else { return false };
         let Some(to) = self.locate_pane(to_pane) else { return false };
         if (from.window, from.workspace) == to {
@@ -43,8 +79,17 @@ impl AppState {
     }
 
     /// Moves `tab` into a new pane split off `pane` toward `edge`, in any
-    /// workspace. Returns the new pane.
+    /// workspace, with its nested helpers. Returns the new pane.
     pub fn split_with_tab(&mut self, tab: Id, pane: Id, edge: PaneDirection, whole_workspace: bool) -> Option<Id> {
+        let helpers = self.helpers_of(tab);
+        let landed = self.split_one_tab(tab, pane, edge, whole_workspace);
+        if landed.is_some() {
+            self.carry_helpers(tab, helpers);
+        }
+        landed
+    }
+
+    fn split_one_tab(&mut self, tab: Id, pane: Id, edge: PaneDirection, whole_workspace: bool) -> Option<Id> {
         let from = self.locate_tab(tab)?;
         let to = self.locate_pane(pane)?;
         if (from.window, from.workspace) == to {
@@ -280,5 +325,35 @@ mod tests {
         assert_eq!(state.locate_tab(tab).unwrap().tab_index, 2);
         assert!(!state.move_tab_to_workspace(tab, 1));
         assert!(!state.move_tab_to_workspace(tab, 9));
+    }
+
+    #[test]
+    fn helpers_follow_their_parent_to_another_workspace() {
+        let mut state = state(vec![workspace("/tmp/a", 3), workspace("/tmp/b", 1)]);
+        let source = ws(&state, 0).active_pane_id();
+        let pane = state.windows[0].workspaces[0].pane_mut(source).unwrap();
+        let ids: Vec<Id> = pane.tabs().iter().map(|tab| tab.id).collect();
+        pane.nest_helper(ids[2], ids[1]);
+        assert!(state.move_tab_to_workspace(ids[1], 1));
+        let to = ws(&state, 1).pane(ws(&state, 1).active_pane_id()).unwrap();
+        let moved: Vec<Id> = to.tabs().iter().map(|tab| tab.id).collect();
+        assert_eq!(moved[1..], [ids[1], ids[2]]);
+        assert_eq!(to.helpers_of(1), [2]);
+        assert_eq!(to.active_tab_id(), Some(ids[1]));
+        assert_eq!(ws(&state, 0).total_tab_count(), 1);
+    }
+
+    #[test]
+    fn helpers_follow_their_parent_into_a_split() {
+        let mut state = state(vec![workspace("/tmp/a", 3)]);
+        let source = ws(&state, 0).active_pane_id();
+        let pane = state.windows[0].workspaces[0].pane_mut(source).unwrap();
+        let ids: Vec<Id> = pane.tabs().iter().map(|tab| tab.id).collect();
+        pane.nest_helper(ids[2], ids[1]);
+        let split = state.split_with_tab(ids[1], source, PaneDirection::Right, false).unwrap();
+        let to = ws(&state, 0).pane(split).unwrap();
+        assert_eq!(to.tabs().iter().map(|tab| tab.id).collect::<Vec<_>>(), [ids[1], ids[2]]);
+        assert_eq!(to.helpers_of(0), [1]);
+        assert_eq!(ws(&state, 0).pane(source).unwrap().tabs().len(), 1);
     }
 }

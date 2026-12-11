@@ -56,8 +56,6 @@ pub struct TabSlot {
     /// Index into the pane's tabs.
     pub index: usize,
     pub rect: Rect,
-    /// The tab sits in a crew: nothing joins it by drop.
-    pub in_crew: bool,
 }
 
 /// A pane as drawn: its whole frame, the tab strip and the body.
@@ -151,7 +149,7 @@ fn bar_zone(pane: &PaneGeometry, query: &DropQuery) -> DropZone {
     if let Some(source) = source {
         let middle = pane.slots.iter().find(|slot| {
             let (at, start, size) = along(&slot.rect);
-            slot.index != source && !slot.in_crew && contains(&slot.rect, query.point) && {
+            slot.index != source && contains(&slot.rect, query.point) && {
                 at > start + size / 3.0 && at < start + size - size / 3.0
             }
         });

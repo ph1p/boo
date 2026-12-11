@@ -90,7 +90,7 @@ impl eframe::App for BooApp {
             None => &self.model,
         };
         // Before the chrome draws: the hints name the live digit level.
-        let tabs = key_model.ws.pane(key_model.ws.active_pane_id()).map_or(0, |pane| pane.tabs().len());
+        let tabs = key_model.ws.pane(key_model.ws.active_pane_id()).map_or(0, |pane| pane.root_count());
         digits::update(&ctx, crate::keymap::current().smart_digits(), tabs);
         let browser = {
             let ws = &key_model.ws;

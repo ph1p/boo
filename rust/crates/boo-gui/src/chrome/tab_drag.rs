@@ -122,9 +122,7 @@ pub fn record(
     if !is_dragging(ctx) {
         return;
     }
-    let crew = |index: usize| pane.group(pane.tabs()[index].group_id).is_some_and(|group| group.is_crew());
-    let slots =
-        slots.into_iter().map(|(index, rect)| TabSlot { index, rect: to_core(rect), in_crew: crew(index) }).collect();
+    let slots = slots.into_iter().map(|(index, rect)| TabSlot { index, rect: to_core(rect) }).collect();
     let drawn = Drawn { pane: pane.id, bar: to_core(bar), slots, tab_count: pane.tabs().len(), vertical };
     with(ctx, |targets| targets.drawn.push(drawn));
 }

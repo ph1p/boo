@@ -125,12 +125,11 @@ impl TabBar for VerticalTabBar {
                     tab += 1;
                     draw_tab(&mut list, TabCell { pane, index, rect: slid, focused, vertical: true }, cx, &mut actions);
                     slots.push((index, rect));
-                    if focused {
-                        let count = pane.tabs().len();
+                    if let (true, Some(place)) = (focused, pane.root_position(index)) {
                         let ctx = ui.ctx();
                         let visible = rect.intersect(list_rect);
                         let mac = cx.model.mac;
-                        if let Some(digit) = key_hints::tab_digit(index, count) {
+                        if let Some(digit) = key_hints::tab_digit(place, pane.root_count()) {
                             key_hints::register_action(ctx, visible, Action::SelectTab(digit), mac, Place::End);
                         }
                     }

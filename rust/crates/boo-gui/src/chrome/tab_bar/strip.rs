@@ -250,7 +250,9 @@ impl TabBar for HorizontalTabBar {
                         slots.push((index, rect));
                     }
                     if focused && slid.intersects(view) {
-                        key_hints::register_tab(&ctx, slid.intersect(view), index, pane.tabs().len(), cx.model.mac);
+                        if let Some(place) = pane.root_position(index) {
+                            key_hints::register_tab(&ctx, slid.intersect(view), place, pane.root_count(), cx.model.mac);
+                        }
                     }
                     if !slid.intersects(view) {
                         continue;

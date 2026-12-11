@@ -42,6 +42,14 @@ fn a_collapsed_group_shows_only_its_chip() {
 }
 
 #[test]
+fn helpers_show_only_through_their_parent() {
+    let mut p = pane(3);
+    let (parent, helper) = (p.tabs()[0].id, p.tabs()[2].id);
+    assert!(p.nest_helper(helper, parent));
+    assert_eq!(strip_items(&p, true), [StripItem::Tab(0), StripItem::Tab(2)]);
+}
+
+#[test]
 fn adjacent_groups_each_get_a_chip() {
     let mut p = pane(4);
     let a = p.create_group(&[0, 1]).unwrap();

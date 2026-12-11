@@ -360,23 +360,19 @@ pub fn remote_agents(
     json!(runtime.agents.inbox.remote_items(&host))
 }
 
-/// A tab behind the shown one in
-/// `pane`, in `caller`'s crew. Falls back to a split when the pane is gone.
+/// A helper tab in `pane`, nested in `caller`'s tab (its crew); the shown
+/// tab stays. Falls back to a split when the pane is gone.
 fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str) -> Option<(Id, Id)> {
     let Some(pane) = workspace.pane_mut(pane_id) else {
         return split_helper_pane(workspace, pane_id, cwd);
     };
-    let shown = pane.active_tab_index();
+    let shown = pane.active_tab_id();
     let index = pane.add_tab(cwd, None);
     let tab = pane.tabs()[index].id;
-    if let Some(shown) = shown {
-        let shown_id = pane.tabs()[shown].id;
-        pane.join_crew(tab, caller);
-        if let Some(shown) = pane.index_of(shown_id) {
-            pane.set_active_tab(shown);
-        }
-    } else {
-        pane.join_crew(tab, caller);
+    pane.nest_helper(tab, caller);
+    // The caller's view stays: the helper waits in its tab's crew menu.
+    if let Some(shown) = shown.and_then(|shown| pane.index_of(shown)) {
+        pane.set_active_tab(shown);
     }
     Some((pane_id, tab))
 }

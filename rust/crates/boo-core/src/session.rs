@@ -73,8 +73,6 @@ pub struct SessionTabGroup {
     /// A `WorkspaceColor` raw value.
     pub color: String,
     pub collapsed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub crew_parent: Option<Id>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

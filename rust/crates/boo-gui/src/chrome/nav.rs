@@ -197,7 +197,7 @@ impl Nav {
         let panes = model.ws.split_tree().leaf_ids().len() + model.ws.floating_panes().len();
         let workspaces = model.workspaces.len();
         let movable = model.active.and_then(|i| model.workspaces.get(i)).is_some_and(|ws| !ws.pinned);
-        let tabs = model.ws.pane(model.ws.active_pane_id()).map_or(0, |p| p.tabs().len());
+        let tabs = model.ws.pane(model.ws.active_pane_id()).map_or(0, |p| p.root_count());
         let eligible = Broadcast::members(&model.ws, |tab| model.agents.iter().any(|row| row.tab == tab)).len();
         let mut out = vec![
             (Action::UndoClose, !self.recently_closed.is_empty()),
@@ -286,9 +286,10 @@ impl Nav {
             }
             Action::SelectTab(n) => {
                 let pane = model.ws.active_pane_id();
-                let count = model.ws.pane(pane).map_or(0, |p| p.tabs().len());
-                let Some(index) = tab_for_digit(n, count) else { return false };
-                core.select_tab(pane, index);
+                // Digits count the tabs the bar shows: helpers take none.
+                let roots = model.ws.pane(pane).map_or_else(Vec::new, |p| p.crew_roots());
+                let Some(place) = tab_for_digit(n, roots.len()) else { return false };
+                core.select_tab(pane, roots[place]);
             }
             Action::SaveAsRecipe => {
                 let (text, kind) = match save_recipe(model, core, &suggested_recipe_name(model)) {

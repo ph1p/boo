@@ -63,6 +63,9 @@ pub(crate) fn paint_pill(
 /// close button. Clicks select, the close button and a middle click close,
 /// a drag moves the tab, a right click opens its menu. A dragged tab leaves
 /// its place empty; its ghost follows the pointer.
+///
+/// A tab with helpers stands for its crew: it shows the member in view (or
+/// itself), and a badge before the close button opens a menu of the crew.
 pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut Vec<ChromeAction>) {
     let TabCell { pane, index, rect, focused, vertical } = cell;
     let tokens = cx.tokens;
@@ -72,7 +75,11 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
         return;
     }
     let painter = ui.painter().clone();
-    let look = Look { active: pane.active_tab_index() == Some(index), focused };
+    let look = Look { active: pane.crew_shows(index), focused };
+    // The crew member this tab shows: the active one, else the tab itself.
+    let shown = pane.crew_shown(index);
+    let shown_id = pane.tabs()[shown].id;
+    let helpers = pane.helpers_of(index);
     let pill = pill_rect(rect, vertical);
     let sense = if cfg!(feature = "tab-drag") { Sense::click_and_drag() } else { Sense::CLICK };
     let tab_response = ui.interact(pill, egui::Id::unique(("tab", tab.id)), sense);
@@ -104,7 +111,7 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     );
     let show_close = look.active || hovered;
     let close_response = ui.interact(close_rect, egui::Id::unique(("close", tab.id)), Sense::CLICK);
-    let face = face(pane, index, cx);
+    let face = face(pane, shown, cx);
     // The profile's tab color along the pill's bottom edge, as Swift draws it.
     // Swift yields the spot to a progress bar; this bar draws none.
     if let Some(accent) = face.accent {
@@ -116,7 +123,14 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     }
     // The title runs up to the close button while it shows, else to the
     // pill's padding; past that it fades out.
-    let text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
+    let mut text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
+    if !helpers.is_empty() {
+        let right = if show_close { text_right } else { pill.right() - Space::XS };
+        let size = crew_badge_size(&painter, helpers.len());
+        let badge = egui::Rect::from_min_size(pos2(right - size.x, pill.center().y - size.y / 2.0), size);
+        crew_badge(ui, badge, pane, index, &helpers, cx, actions);
+        text_right = badge.left() - BADGE_GAP;
+    }
     paint_face(&painter, pill, &face, look, text_right, cx);
     // A live session recording: a 6pt dot in the pill's top-left corner.
     if tab.state.is_recording {
@@ -133,9 +147,9 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     if crate::chrome::drag::any_active(ui.ctx()) {
         // Nothing: the drag handles its release.
     } else if (show_close && close_response.clicked()) || tab_response.clicked_by(PointerButton::Middle) {
-        actions.push(ChromeAction::CloseTab(tab.id));
+        actions.push(ChromeAction::CloseTab(shown_id));
     } else if tab_response.clicked() {
-        actions.push(ChromeAction::SelectTab { pane: pane.id, index });
+        actions.push(ChromeAction::SelectTab { pane: pane.id, index: shown });
     }
     #[cfg(feature = "tab-drag")]
     {
@@ -150,11 +164,14 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     }
 }
 
-/// A tab's face: its label, process icon and most urgent agent state.
+/// A tab's face: its label, process icon and the most urgent agent state
+/// of its crew.
 pub(crate) fn face(pane: &Pane, index: usize, cx: &Cx) -> Face {
     let tab = &pane.tabs()[index];
+    let root = pane.crew_root(index);
+    let in_crew = |id: Id| pane.index_of(id).is_some_and(|member| pane.crew_root(member) == root);
     let state = crate::chrome::workspace_list::most_urgent(
-        cx.model.agents.iter().filter(|row| row.tab == tab.id).map(|row| row.state),
+        cx.model.agents.iter().filter(|row| in_crew(row.tab)).map(|row| row.state),
     );
     let icon = tab_icon(tab.content_type(), tab.state.foreground_process_category.as_deref(), state.is_some());
     let favicon = boo_plugin::favicon::get(tab.id).map(|texture| texture.id());
@@ -196,9 +213,23 @@ fn badge_font() -> FontId {
     Type::CaptionStrong.font()
 }
 
+/// A badge's width for `text`, padding included.
+fn badge_width(painter: &egui::Painter, text: &str) -> f32 {
+    painter.layout_no_wrap(text.to_owned(), badge_font(), Color32::WHITE).size().x.ceil() + 2.0 * BADGE_PAD
+}
+
 /// The room a badge takes after the title, gap included.
 fn badge_advance(painter: &egui::Painter, badge: &str) -> f32 {
-    painter.layout_no_wrap(badge.to_owned(), badge_font(), Color32::WHITE).size().x.ceil() + 2.0 * BADGE_PAD + BADGE_GAP
+    badge_width(painter, badge) + BADGE_GAP
+}
+
+/// Paints a badge in `rect`: `fill` behind `text`, which starts at the
+/// left padding.
+fn paint_badge(painter: &egui::Painter, rect: egui::Rect, text: &str, fill: Color32, color: Color32) {
+    painter.rect_filled(rect, 3.5, fill);
+    let galley = painter.layout_no_wrap(text.to_owned(), badge_font(), color);
+    let mid = rect.center().y;
+    painter.galley(pos2(rect.left() + BADGE_PAD, mid - galley.size().y / 2.0), galley, color);
 }
 
 /// Paints a tab's face in its `pill`: the icon (or the agent's state in
@@ -249,14 +280,11 @@ pub(crate) fn paint_face(painter: &egui::Painter, pill: egui::Rect, face: &Face,
     painter.with_clip_rect(clip).galley(at, galley, text);
     if let (Some(badge), true) = (face.badge.as_deref(), title_right > left) {
         let color = face.accent.unwrap_or(tokens.accent);
-        let galley = painter.layout_no_wrap(badge.to_owned(), badge_font(), color);
         let rect = egui::Rect::from_min_size(
             pos2(title_end + BADGE_GAP, mid - BADGE_HEIGHT / 2.0),
-            vec2(galley.size().x.ceil() + 2.0 * BADGE_PAD, BADGE_HEIGHT),
+            vec2(badge_width(painter, badge), BADGE_HEIGHT),
         );
-        painter.rect_filled(rect, 3.5, color.gamma_multiply(0.2));
-        let at = pos2(rect.left() + BADGE_PAD, mid - galley.size().y / 2.0);
-        painter.with_clip_rect(pill).galley(at, galley, color);
+        paint_badge(&painter.with_clip_rect(pill), rect, badge, color.gamma_multiply(0.2), color);
     }
 }
 
@@ -270,8 +298,10 @@ pub(super) fn natural_width(ui: &egui::Ui, pane: &Pane, index: usize, cx: &Cx) -
     let font = Type::BodyStrong.font();
     let label = crate::chrome::text::drawable(ui.ctx(), &font, &label).into_owned();
     let title = ui.painter().layout_no_wrap(label, font, Color32::WHITE).size().x;
-    let active = pane.active_tab_index() == Some(index);
-    Space::MD + IconSize::INLINE + Space::ICON_GAP + title + badge_w + trailing(active) + PILL_GAP
+    let active = pane.crew_shows(index);
+    let helpers = pane.helpers_of(index).len();
+    let crew_w = if helpers > 0 { crew_badge_size(ui.painter(), helpers).x + BADGE_GAP } else { 0.0 };
+    Space::MD + IconSize::INLINE + Space::ICON_GAP + title + badge_w + crew_w + trailing(active) + PILL_GAP
 }
 
 /// The room after a tab's title: the close button's for the active tab,
@@ -281,6 +311,64 @@ pub(super) fn trailing(active: bool) -> f32 {
         Space::XXS + Size::CLOSE + Space::XS
     } else {
         Space::MD
+    }
+}
+
+/// The crew badge's chevron.
+const CREW_CHEVRON: f32 = 10.0;
+
+/// The crew badge: the helper count and a chevron.
+fn crew_badge_size(painter: &egui::Painter, helpers: usize) -> Vec2 {
+    vec2(badge_width(painter, &helpers.to_string()) + Space::XXS + CREW_CHEVRON, BADGE_HEIGHT)
+}
+
+/// Draws a crew's badge in `rect` and runs its menu: the parent tab and
+/// each helper, the one in view checked. Picking one selects its tab.
+fn crew_badge(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    pane: &Pane,
+    index: usize,
+    helpers: &[usize],
+    cx: &Cx,
+    actions: &mut Vec<ChromeAction>,
+) {
+    let tokens = cx.tokens;
+    let tab = pane.tabs()[index].id;
+    let response = ui.interact(rect, egui::Id::unique(("boo.crew", tab)), Sense::CLICK).on_hover_text("Helpers");
+    let (fill, color) = if response.hovered() {
+        (tokens.hover_strong, tokens.text)
+    } else {
+        (tokens.text_muted.gamma_multiply(0.15), tokens.text_muted)
+    };
+    let painter = ui.painter();
+    paint_badge(painter, rect, &helpers.len().to_string(), fill, color);
+    let chevron = pos2(rect.right() - BADGE_PAD - CREW_CHEVRON / 2.0, rect.center().y);
+    paint_icon(painter, chevron, Icon::ChevronDown, CREW_CHEVRON, color);
+    let owner = egui::Id::unique(("boo.crew_menu", tab));
+    if response.clicked() {
+        let active = pane.active_tab_index();
+        let mut menu = ActionMenu::new();
+        for member in std::iter::once(index).chain(helpers.iter().copied()) {
+            menu.add(
+                MenuItem::new("", crew_label(pane, member, cx)).checked(active == Some(member)),
+                ChromeAction::SelectTab { pane: pane.id, index: member },
+            );
+        }
+        menu.show_for(ui.ctx(), owner, &response);
+    }
+    if let Some(action) = ActionMenu::<ChromeAction>::take(ui.ctx(), owner) {
+        actions.push(action);
+    }
+}
+
+/// A crew member's menu label: `t3 · name` for an agent, else its title.
+fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
+    let tab = &pane.tabs()[index];
+    let title = actions::tab_label(tab);
+    match cx.model.agents.iter().find(|row| row.tab == tab.id) {
+        Some(row) => format!("{} · {}", row.handle, if row.name.is_empty() { &title } else { &row.name }),
+        None => title,
     }
 }
 

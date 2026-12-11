@@ -65,14 +65,12 @@ fn tab_menu(menu: &mut ActionMenu<ChromeAction>, pane: &Pane, index: usize, cx: 
     }
 }
 
-/// New Group, Add to Group or Remove from Group. A crew's tabs stay put:
-/// the agent code owns crews.
+/// New Group, Add to Group or Remove from Group.
 #[cfg(feature = "tab-groups")]
 fn group_items(menu: &mut ActionMenu<ChromeAction>, pane: &Pane, index: usize) {
     let tab = &pane.tabs()[index];
     let op = |op| ChromeAction::Tab(op);
     match pane.group(tab.group_id) {
-        Some(group) if group.is_crew() => {}
         Some(_) => {
             menu.separator();
             menu.action("Remove from Group", op(TabOp::RemoveFromGroup { pane: pane.id, index }));
@@ -80,7 +78,7 @@ fn group_items(menu: &mut ActionMenu<ChromeAction>, pane: &Pane, index: usize) {
         None => {
             menu.separator();
             menu.action("New Group", op(TabOp::NewGroup { pane: pane.id, index }));
-            let groups: Vec<_> = pane.groups().iter().filter(|group| !group.is_crew()).collect();
+            let groups = pane.groups();
             if !groups.is_empty() {
                 menu.submenu("Add to Group", |menu| {
                     for group in groups {
@@ -94,7 +92,7 @@ fn group_items(menu: &mut ActionMenu<ChromeAction>, pane: &Pane, index: usize) {
 }
 
 /// A group chip's items: Rename… (the edit popover), colour, collapse,
-/// ungroup (not for a crew), close.
+/// ungroup, close.
 pub fn group_chip_items(menu: &mut workspace_menu::Menu, pane: &Pane, group: &TabGroup) {
     let op = |op| Choice::Do(ChromeAction::Tab(op));
     let (pane_id, group_id) = (pane.id, group.id);
@@ -111,9 +109,7 @@ pub fn group_chip_items(menu: &mut workspace_menu::Menu, pane: &Pane, group: &Ta
     menu.separator();
     let toggle = if group.is_collapsed { "Expand Group" } else { "Collapse Group" };
     menu.action(toggle, op(TabOp::ToggleGroup { pane: pane_id, group: group_id }));
-    if !group.is_crew() {
-        menu.action("Ungroup", op(TabOp::Ungroup { pane: pane_id, group: group_id }));
-    }
+    menu.action("Ungroup", op(TabOp::Ungroup { pane: pane_id, group: group_id }));
     menu.add(
         MenuItem::new("", "Close Group").icon(Icon::X).destructive(),
         op(TabOp::CloseGroup { pane: pane_id, group: group_id }),

@@ -23,7 +23,6 @@ impl From<&TabGroup> for SessionTabGroup {
             name: group.name.clone(),
             color: group.color.raw().to_string(),
             collapsed: group.is_collapsed,
-            crew_parent: group.crew_parent,
             extra: Map::new(),
         }
     }
@@ -36,7 +35,6 @@ pub fn to_tab_group(group: &SessionTabGroup) -> TabGroup {
         name: group.name.clone(),
         color: WorkspaceColor::from_raw(&group.color).unwrap_or(WorkspaceColor::Blue),
         is_collapsed: group.collapsed,
-        crew_parent: group.crew_parent,
     }
 }
 

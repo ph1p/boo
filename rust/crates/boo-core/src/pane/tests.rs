@@ -372,66 +372,71 @@ fn extract_and_insert_group() {
 }
 
 #[test]
-fn helpers_form_after_parent() {
+fn helpers_nest_after_parent_and_hide() {
     let mut pane = pane(3);
     let parent = pane.tabs()[1].id;
     let h1 = add_helper(&mut pane, "h1");
-    let gid = pane.join_crew(h1, parent).unwrap();
+    assert!(pane.nest_helper(h1, parent));
     let h2 = add_helper(&mut pane, "h2");
-    assert_eq!(pane.join_crew(h2, parent), Some(gid));
+    assert!(pane.nest_helper(h2, parent));
     assert_eq!(dirs(&pane), ["a", "b", "h1", "h2", "c"]);
-    assert_eq!(pane.tab_indices_in_group(gid), [1, 2, 3]);
-    assert_eq!(pane.group(Some(gid)).unwrap().name, "b");
-    assert!(pane.group(Some(gid)).unwrap().is_crew());
+    assert_eq!(pane.helpers_of(1), [2, 3]);
+    assert_eq!(pane.crew_members(3), [1, 2, 3]);
+    assert_eq!(pane.crew_root(2), 1);
+    assert!(pane.is_tab_hidden(2) && pane.is_tab_hidden(3) && !pane.is_tab_hidden(1));
+    assert!(pane.groups().is_empty());
+    // Nesting keeps what was shown: the last added helper.
+    assert_eq!(active_dir(&pane), "h2");
+    assert!(pane.crew_shows(1));
 }
 
 #[test]
-fn crew_dissolves_without_helper_or_parent() {
+fn a_helpers_helper_nests_in_the_root() {
     let mut pane = pane(2);
     let parent = pane.tabs()[0].id;
     let h1 = add_helper(&mut pane, "h1");
-    pane.join_crew(h1, parent).unwrap();
-    pane.remove_tab(pane.index_of(h1).unwrap());
-    assert!(pane.groups().is_empty());
+    pane.nest_helper(h1, parent);
+    let h2 = add_helper(&mut pane, "h2");
+    pane.nest_helper(h2, h1);
+    assert_eq!(dirs(&pane), ["a", "h1", "h2", "b"]);
+    assert_eq!(pane.helpers_of(0), [1, 2]);
+}
 
-    let mut pane = self::pane(2);
+#[test]
+fn helpers_follow_their_parent() {
+    let mut pane = pane(3);
     let parent = pane.tabs()[0].id;
     let h1 = add_helper(&mut pane, "h1");
-    let h2 = add_helper(&mut pane, "h2");
-    pane.join_crew(h1, parent).unwrap();
-    pane.join_crew(h2, parent).unwrap();
+    pane.nest_helper(h1, parent);
+    pane.set_active_tab(3);
+    pane.move_tab(0, 3);
+    assert_eq!(dirs(&pane), ["b", "c", "a", "h1"]);
+    assert_eq!(active_dir(&pane), "c");
+    let gid = pane.group_tab(2, 0).unwrap();
+    assert_eq!(dirs(&pane), ["b", "a", "h1", "c"]);
+    assert_eq!(pane.tabs()[2].group_id, Some(gid));
+}
+
+#[test]
+fn helpers_unnest_once_their_parent_leaves() {
+    let mut pane = pane(2);
+    let parent = pane.tabs()[0].id;
+    let h1 = add_helper(&mut pane, "h1");
+    pane.nest_helper(h1, parent);
     pane.remove_tab(0);
-    assert!(pane.groups().is_empty());
+    assert_eq!(dirs(&pane), ["h1", "b"]);
+    assert!(!pane.is_helper(0) && !pane.is_tab_hidden(0));
 }
 
 #[test]
-fn crew_takes_no_other_tabs() {
+fn a_shown_helper_that_closes_shows_its_parent() {
     let mut pane = pane(3);
-    let parent = pane.tabs()[0].id;
+    let parent = pane.tabs()[1].id;
     let h1 = add_helper(&mut pane, "h1");
-    let gid = pane.join_crew(h1, parent).unwrap();
-    let h2 = add_helper(&mut pane, "h2");
-    pane.join_crew(h2, parent).unwrap();
-    assert_eq!(dirs(&pane), ["a", "h1", "h2", "b", "c"]);
-    assert_eq!(pane.group_tab(4, 1), None);
-    pane.move_tab(4, 2);
-    assert_eq!(dirs(&pane), ["a", "h1", "h2", "c", "b"]);
-    assert_eq!(pane.tab_indices_in_group(gid), [0, 1, 2]);
-    assert_eq!(pane.tabs()[3].group_id, None);
-    pane.move_tab(2, 1);
-    assert_eq!(dirs(&pane), ["a", "h2", "h1", "c", "b"]);
-    assert_eq!(pane.tab_indices_in_group(gid), [0, 1, 2]);
-}
-
-#[test]
-fn parent_in_plain_group_keeps_it() {
-    let mut pane = pane(3);
-    let gid = pane.group_tab(1, 0).unwrap();
-    let parent = pane.tabs()[0].id;
-    let h1 = add_helper(&mut pane, "h1");
-    assert_eq!(pane.join_crew(h1, parent), Some(gid));
-    assert_eq!(dirs(&pane), ["a", "b", "h1", "c"]);
-    assert!(!pane.group(Some(gid)).unwrap().is_crew());
+    pane.nest_helper(h1, parent);
+    pane.set_active_tab(pane.index_of(h1).unwrap());
+    pane.remove_tab(pane.index_of(h1).unwrap());
+    assert_eq!(active_dir(&pane), "b");
 }
 
 #[test]

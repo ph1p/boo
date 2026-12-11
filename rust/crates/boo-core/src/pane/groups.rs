@@ -1,4 +1,4 @@
-//! Tab groups and crews within a pane.
+//! Tab groups within a pane.
 
 use super::{Pane, Tab, TabGroup, WorkspaceColor};
 use crate::{path, Id};
@@ -10,9 +10,9 @@ impl Pane {
         self.groups.iter().find(|group| group.id == id)
     }
 
-    /// Tab hidden inside a collapsed group.
+    /// Tab hidden inside a collapsed group, or nested in its crew's tab.
     pub fn is_tab_hidden(&self, index: usize) -> bool {
-        self.group(self.gid_at(index as isize)).is_some_and(|group| group.is_collapsed)
+        self.is_helper(index) || self.group(self.gid_at(index as isize)).is_some_and(|group| group.is_collapsed)
     }
 
     /// First tab of its group: where the group's chip is drawn.
@@ -33,49 +33,12 @@ impl Pane {
         if source == target || source >= self.tabs.len() || target >= self.tabs.len() {
             return None;
         }
-        if self.group(self.tabs[target].group_id).is_some_and(TabGroup::is_crew) {
-            return None;
-        }
         let gid = match self.tabs[target].group_id {
             Some(gid) => gid,
             None => self.create_group(&[target])?,
         };
         self.add_tab_to_group(source, gid);
         Some(gid)
-    }
-
-    /// Puts `helper` in its parent's crew, after the parent and the helpers
-    /// before it; the first helper makes the crew. A parent already in a
-    /// plain group keeps it, and the helper joins that group.
-    pub fn join_crew(&mut self, helper: Id, parent: Id) -> Option<Id> {
-        let p = self.index_of(parent)?;
-        let h = self.index_of(helper)?;
-        if p == h {
-            return None;
-        }
-        if let Some(gid) = self.tabs[p].group_id {
-            self.move_into_group(h, gid);
-            return Some(gid);
-        }
-        let gid = self.create_group(&[p, h])?;
-        self.update_group(gid, |group| group.crew_parent = Some(parent));
-        Some(gid)
-    }
-
-    /// Where a tab moved to `index` lands: past the end of a crew it would
-    /// otherwise land inside, since only the crew's helpers belong there.
-    pub(super) fn index_outside_foreign_crew(&self, index: usize, own: Option<Id>) -> usize {
-        let Some(left) = self.gid_at(index as isize - 1) else { return index };
-        if Some(left) != self.gid_at(index as isize) || Some(left) == own {
-            return index;
-        }
-        if !self.group(Some(left)).is_some_and(TabGroup::is_crew) {
-            return index;
-        }
-        match self.tabs.iter().rposition(|tab| tab.group_id == Some(left)) {
-            Some(last) => last + 1,
-            None => index,
-        }
     }
 
     /// Makes a new group of the tabs at `indices`, gathered in tab order where
@@ -108,16 +71,8 @@ impl Pane {
         Some(gid)
     }
 
-    /// Moves the tab to the end of group `id` and makes it a member. A crew
-    /// takes only its agent's helpers, through `join_crew`.
+    /// Moves the tab to the end of group `id` and makes it a member.
     pub fn add_tab_to_group(&mut self, index: usize, id: Id) {
-        if self.group(Some(id)).is_none_or(TabGroup::is_crew) {
-            return;
-        }
-        self.move_into_group(index, id);
-    }
-
-    fn move_into_group(&mut self, index: usize, id: Id) {
         if index >= self.tabs.len() || self.group(Some(id)).is_none() || self.tabs[index].group_id == Some(id) {
             return;
         }
@@ -279,9 +234,10 @@ impl Pane {
     }
 
     /// Drops groups that lost their tabs and splits a group whose tabs are no
-    /// longer one run, keeping the first run. A crew without its parent or
-    /// without a helper dissolves.
+    /// longer one run, keeping the first run. Tidies crews first, so a
+    /// helper follows its parent into or out of a group.
     pub(super) fn prune_groups(&mut self) {
+        self.tidy_crews();
         let mut ended: HashSet<Id> = HashSet::new();
         let mut previous: Option<Id> = None;
         for tab in &mut self.tabs {
@@ -296,17 +252,6 @@ impl Pane {
                 }
             }
             previous = tab.group_id;
-        }
-        for crew in self.groups.iter().filter(|group| group.is_crew()) {
-            let members: Vec<usize> =
-                (0..self.tabs.len()).filter(|&index| self.tabs[index].group_id == Some(crew.id)).collect();
-            let has_parent = members.iter().any(|&index| Some(self.tabs[index].id) == crew.crew_parent);
-            if members.len() >= 2 && has_parent {
-                continue;
-            }
-            for index in members {
-                self.tabs[index].group_id = None;
-            }
         }
         let live: HashSet<Id> = self.tabs.iter().filter_map(|tab| tab.group_id).collect();
         self.groups.retain(|group| live.contains(&group.id));
