@@ -45,6 +45,9 @@ enum Drag {
         tab: Id,
         inner: egui::Rect,
         cell: CellMetrics,
+        /// A plain single click: released without selecting, it moves the
+        /// cursor there on the shell's command line.
+        click: Option<CellHit>,
     },
     /// The program gets the mouse; `last` is the cell last reported.
     Report {
@@ -114,12 +117,19 @@ impl InputRouter {
             Event::Text(text) => {
                 let mods = ctx.input(|i| i.modifiers);
                 if let Some(view) = model.focused_view() {
+                    // Typing replaces what is selected on the command line.
+                    if let Some(edit) = view.take_selection_edit(model.mac) {
+                        view.write_input(&edit);
+                    }
                     model.write_typed(&encode_text(&text, mods, view.key_mode(model.mac)));
                 }
                 Vec::new()
             }
             Event::Paste(text) => {
                 if let Some(view) = model.focused_view() {
+                    if let Some(edit) = view.take_selection_edit(model.mac) {
+                        view.write_input(&edit);
+                    }
                     model.write_typed(&encode_paste(&text, view.bracketed_paste()));
                 }
                 Vec::new()
@@ -271,16 +281,35 @@ impl InputRouter {
             _ => SelectionKind::Simple,
         };
         view.with_terminal(|t| t.start_selection(kind, hit.row, hit.col, side(hit)));
-        self.drag = Some(Drag::Select { tab, inner: area.inner, cell });
+        // A click that focuses the pane only focuses it.
+        let focused = area.pane == model.ws.active_pane_id();
+        let click = (kind == SelectionKind::Simple && !mods.any() && focused).then_some(hit);
+        self.drag = Some(Drag::Select { tab, inner: area.inner, cell, click });
         actions
     }
 
     fn release(&mut self, pos: Pos2, mods: Modifiers, cx: &InputCx) {
-        let Some(Drag::Report { tab, inner, cell, button, .. }) = self.drag.take() else { return };
-        let Some(view) = cx.model.views.get(&tab) else { return };
-        let hit = grid_hit(inner, pos, cell, term_size(view));
-        if let Some(bytes) = encode_mouse(report(button, MouseAction::Release, hit, mods), view.mouse_protocol()) {
-            view.write(&bytes);
+        match self.drag.take() {
+            Some(Drag::Report { tab, inner, cell, button, .. }) => {
+                let Some(view) = cx.model.views.get(&tab) else { return };
+                let hit = grid_hit(inner, pos, cell, term_size(view));
+                if let Some(bytes) =
+                    encode_mouse(report(button, MouseAction::Release, hit, mods), view.mouse_protocol())
+                {
+                    view.write(&bytes);
+                }
+            }
+            // A click that selected nothing moves the cursor, as in an editor.
+            Some(Drag::Select { tab, click: Some(hit), .. }) => {
+                let Some(view) = cx.model.views.get(&tab) else { return };
+                if view.with_terminal(|t| t.has_selection()).unwrap_or(true) {
+                    return;
+                }
+                if let Some(keys) = view.click_to_move(hit.row, hit.col, !hit.left, cx.model.mac) {
+                    view.write(&keys);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -300,7 +329,7 @@ impl InputRouter {
                 let tree = super::panes::hold_list_min(tree, &divider, list_only);
                 return vec![ChromeAction::SetSplitTree(tree)];
             }
-            Some(Drag::Select { tab, inner, cell }) => {
+            Some(Drag::Select { tab, inner, cell, .. }) => {
                 let Some(view) = model.views.get(&tab) else { return Vec::new() };
                 let hit = grid_hit(inner, pos, cell, term_size(view));
                 view.with_terminal(|t| t.update_selection(hit.row, hit.col, side(hit)));
@@ -344,7 +373,7 @@ impl InputRouter {
     /// Scrolls while a selection is dragged past the top or bottom of its pane
     /// and stretches the selection to the edge row, frame after frame.
     pub fn autoscroll(&mut self, ctx: &egui::Context, model: &Model) {
-        let Some(Drag::Select { tab, inner, cell }) = self.drag.clone() else { return };
+        let Some(Drag::Select { tab, inner, cell, .. }) = self.drag.clone() else { return };
         let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
         let lines = autoscroll_lines(pos.y, inner.top(), inner.bottom(), cell.height);
         if lines == 0 {

@@ -13,8 +13,8 @@ pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
 pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{
-    CellView, Clipboard, Color, FailedBlock, Flags, NamedColor, Rgb, SelectionKind, Side, TermEvent, Terminal,
-    WIDE_SPACER,
+    CellView, Clipboard, Color, FailedBlock, Flags, NamedColor, PromptEdit, Rgb, SelectionKind, Side, TermEvent,
+    Terminal, WIDE_SPACER,
 };
 
 /// Terminal grid size in cells.

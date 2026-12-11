@@ -181,7 +181,7 @@ impl Terminal {
         (row, point.column.0)
     }
 
-    fn screen_line(&self, row: usize) -> Line {
+    pub(super) fn screen_line(&self, row: usize) -> Line {
         let row = row.min(self.screen_rows().saturating_sub(1));
         Line(row as i32 - self.history_size() as i32)
     }

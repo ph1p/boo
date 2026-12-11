@@ -22,9 +22,11 @@ use crate::program_status::{ProgramStatus, ProgramStatusStore, QUERY_REPLY};
 use crate::TermSize;
 
 use osc::{OscHit, OscScanner};
+pub use prompt_edit::PromptEdit;
 
 mod marks;
 mod osc;
+mod prompt_edit;
 #[cfg(test)]
 mod tests;
 mod view;

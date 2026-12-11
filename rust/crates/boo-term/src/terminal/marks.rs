@@ -31,7 +31,7 @@ impl Terminal {
     }
 
     /// The screen row of absolute line `line`, if it is still kept.
-    fn mark_row(&self, line: u64) -> Option<usize> {
+    pub(super) fn mark_row(&self, line: u64) -> Option<usize> {
         let row = line.checked_sub(self.dropped)? as usize;
         (row < self.screen_rows()).then_some(row)
     }

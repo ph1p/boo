@@ -8,7 +8,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle as ProgramCursor};
 use boo_core::settings::CursorStyle;
 use boo_plugin::style::Motion;
-use boo_term::{Rgb, Session, TermSize, Terminal};
+use boo_term::{PromptEdit, Rgb, Session, TermSize, Terminal};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Galley, Painter, Shape, Stroke, StrokeKind};
 
@@ -49,7 +49,41 @@ impl TabView {
         if let Some(session) = self.session() {
             session.scroll_to_bottom();
         }
+        // The first key typed at a fresh prompt shows where the command line
+        // starts; a lone control key (Ctrl+L, Enter) may redraw it elsewhere.
+        if !matches!(bytes, [b] if *b < 0x20 || *b == 0x7f) {
+            self.with_terminal(|t| t.note_input());
+        }
         self.write(bytes);
+    }
+
+    /// The keys that put the cursor on the clicked cell of the shell's
+    /// command line (viewport `row`/`col`; `after`: its right half).
+    pub fn click_to_move(&self, row: usize, col: usize, after: bool, mac: bool) -> Option<Vec<u8>> {
+        let edit = self.with_terminal(|t| t.click_to_move(row, col, after)).flatten()?;
+        Some(self.edit_keys(edit, mac))
+    }
+
+    /// The keys that delete the selected part of the shell's command line,
+    /// clearing the selection; `None` when no selection lies on it.
+    pub fn take_selection_edit(&self, mac: bool) -> Option<Vec<u8>> {
+        let edit = self
+            .with_terminal(|t| {
+                let edit = t.selection_edit()?;
+                t.clear_selection();
+                Some(edit)
+            })
+            .flatten()?;
+        Some(self.edit_keys(edit, mac))
+    }
+
+    fn edit_keys(&self, edit: PromptEdit, mac: bool) -> Vec<u8> {
+        let mode = self.key_mode(mac);
+        let key = |key| crate::keys::encode_key(key, egui::Modifiers::NONE, mode).unwrap_or_default();
+        let arrow = key(if edit.moves < 0 { egui::Key::ArrowLeft } else { egui::Key::ArrowRight });
+        let mut bytes = arrow.repeat(edit.moves.unsigned_abs());
+        bytes.extend(key(egui::Key::Backspace).repeat(edit.deletes));
+        bytes
     }
 
     /// Runs `f` on the emulator, if the session started.

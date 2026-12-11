@@ -1,15 +1,18 @@
 //! The body both extra windows draw: a tab strip when there are several tabs,
-//! then one terminal that gets the window's keys, text, paste and wheel.
+//! then one terminal that gets the window's keys, text, paste, wheel and
+//! mouse selection.
 
 use boo_core::Id;
 use boo_plugin::style::{Radius, Size, Space, Type};
-use eframe::egui::{self, Event, Key, MouseWheelUnit, Sense, Vec2};
+use boo_term::{SelectionKind, Side, TermSize};
+use eframe::egui::{self, Event, Key, MouseWheelUnit, PointerButton, Sense, Vec2};
 
 use super::{route, KeyRoute};
 use crate::chrome::input::resolve_key;
 use crate::chrome::Tokens;
 use crate::keys::{encode_key, encode_paste, encode_text, Action};
-use crate::layout::grid_size;
+use crate::layout::{cell_at, grid_size, CellHit};
+use crate::mouse::ClickCounter;
 use crate::term_view::{paint, paint_message, TabView, TermStyle};
 
 const STRIP_HEIGHT: f32 = 26.0;
@@ -33,9 +36,16 @@ pub struct StripTab {
     pub active: bool,
 }
 
-/// Wheel movement not yet sent as whole lines, per window.
+/// A window's input state across frames.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Scroll(f32);
+pub struct BodyInput {
+    /// Wheel movement not yet sent as whole lines.
+    lines: f32,
+    clicks: ClickCounter,
+    /// A selection being dragged; with the cell of a plain single click,
+    /// which moves the cursor there when it selects nothing.
+    select: Option<Option<CellHit>>,
+}
 
 /// Draws `title_bar` with `tabs` (or a strip when there are several) and
 /// `view`, the active tab's terminal, filling the viewport `ui` belongs to, and routes its input.
@@ -51,7 +61,7 @@ pub fn body(
     style: &TermStyle,
     tokens: &Tokens,
     mac: bool,
-    scroll: &mut Scroll,
+    scroll: &mut BodyInput,
 ) -> Vec<BodyEvent> {
     let ctx = ui.ctx().clone();
     let full = ui.max_rect();
@@ -82,7 +92,7 @@ pub fn body(
                 crate::chrome::ask_agent::show(&ctx, inner, tab, view, style, core, tokens);
             }
             if focused {
-                events.extend(input(&ctx, view, style, mac, scroll));
+                events.extend(input(&ctx, view, inner, style, mac, scroll));
             }
             for action in menu {
                 events.extend(apply_route(&ctx, view, route(Some(action))));
@@ -153,15 +163,64 @@ fn strip_tabs(
 
 /// Sends the viewport's input to `view`; shortcuts the window does not keep
 /// come back as events.
-fn input(ctx: &egui::Context, view: &TabView, style: &TermStyle, mac: bool, scroll: &mut Scroll) -> Vec<BodyEvent> {
-    let (input, mods) = ctx.input(|i| (i.events.clone(), i.modifiers));
+fn input(
+    ctx: &egui::Context,
+    view: &TabView,
+    inner: egui::Rect,
+    style: &TermStyle,
+    mac: bool,
+    scroll: &mut BodyInput,
+) -> Vec<BodyEvent> {
+    let (input, mods, time) = ctx.input(|i| (i.events.clone(), i.modifiers, i.time));
     let mut events = Vec::new();
+    let hit_at = |pos: egui::Pos2| {
+        let size = view.with_terminal(|t| t.size()).unwrap_or(TermSize::new(80, 24));
+        cell_at(pos.x - inner.left(), pos.y - inner.top(), style.cell, size)
+    };
     for event in input {
         match event {
+            // A press on the terminal (not on a popup over it) selects: one
+            // click cells, two a word, three a line. Shift keeps it from a
+            // program that tracks the mouse.
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers }
+                if inner.contains(pos)
+                    && !ctx.layer_id_at(pos).is_some_and(|layer| layer.order != egui::Order::Background)
+                    && (modifiers.shift || !view.mouse_protocol().active()) =>
+            {
+                let hit = hit_at(pos);
+                let kind = match scroll.clicks.press(time, (hit.row, hit.col)) {
+                    2 => SelectionKind::Semantic,
+                    3 => SelectionKind::Lines,
+                    _ => SelectionKind::Simple,
+                };
+                let side = if hit.left { Side::Left } else { Side::Right };
+                view.with_terminal(|t| t.start_selection(kind, hit.row, hit.col, side));
+                scroll.select = Some((kind == SelectionKind::Simple && !modifiers.any()).then_some(hit));
+            }
+            Event::PointerMoved(pos) if scroll.select.is_some() => {
+                let hit = hit_at(pos);
+                let side = if hit.left { Side::Left } else { Side::Right };
+                view.with_terminal(|t| t.update_selection(hit.row, hit.col, side));
+            }
+            Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => {
+                // A click that selected nothing moves the cursor, as in an editor.
+                if let Some(Some(hit)) = scroll.select.take() {
+                    if !view.with_terminal(|t| t.has_selection()).unwrap_or(true) {
+                        if let Some(keys) = view.click_to_move(hit.row, hit.col, !hit.left, mac) {
+                            view.write(&keys);
+                        }
+                    }
+                }
+            }
             Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
                 match route(resolve_key(key, physical_key, modifiers, mac)) {
                     KeyRoute::Terminal => {
-                        if let Some(bytes) = encode_key(key, modifiers, view.key_mode(mac)) {
+                        // Backspace and Delete remove what is selected on the command line.
+                        let deletes = matches!(key, Key::Backspace | Key::Delete)
+                            && !(modifiers.ctrl || modifiers.alt || modifiers.command);
+                        if let Some(edit) = deletes.then(|| view.take_selection_edit(mac)).flatten() {
+                            view.write_input(&edit);
+                        } else if let Some(bytes) = encode_key(key, modifiers, view.key_mode(mac)) {
                             view.write_input(&bytes);
                         }
                     }
@@ -171,18 +230,27 @@ fn input(ctx: &egui::Context, view: &TabView, style: &TermStyle, mac: bool, scro
             // Clipboard shortcuts arrive as keys; these come from elsewhere
             // (a platform Copy command). A terminal cuts nothing: Cut copies.
             Event::Copy | Event::Cut => events.extend(apply_route(ctx, view, KeyRoute::Copy)),
+            // Typing and pasting replace what is selected on the command line.
             Event::Text(text) if !(mods.ctrl || mods.mac_cmd) => {
+                if let Some(edit) = view.take_selection_edit(mac) {
+                    view.write_input(&edit);
+                }
                 view.write_input(&encode_text(&text, mods, view.key_mode(mac)));
             }
-            Event::Paste(text) => view.write_input(&encode_paste(&text, view.bracketed_paste())),
+            Event::Paste(text) => {
+                if let Some(edit) = view.take_selection_edit(mac) {
+                    view.write_input(&edit);
+                }
+                view.write_input(&encode_paste(&text, view.bracketed_paste()));
+            }
             Event::MouseWheel { unit, delta, .. } => {
-                scroll.0 += match unit {
+                scroll.lines += match unit {
                     MouseWheelUnit::Point => delta.y / style.cell.height.max(1.0),
                     MouseWheelUnit::Line => delta.y,
                     MouseWheelUnit::Page => delta.y * 24.0,
                 };
-                let lines = scroll.0.trunc();
-                scroll.0 -= lines;
+                let lines = scroll.lines.trunc();
+                scroll.lines -= lines;
                 if lines == 0.0 {
                     continue;
                 }

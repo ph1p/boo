@@ -8,7 +8,7 @@ use crate::core::GuiCore;
 use crate::keys::Action;
 use crate::native::window as native;
 use crate::term_view::{TabView, TermStyle};
-use crate::windows::view::{body, BodyEvent, Scroll, StripTab, TitleBar};
+use crate::windows::view::{body, BodyEvent, BodyInput, StripTab, TitleBar};
 use crate::windows::WindowsAction;
 
 /// What happened in a detached pane's window.
@@ -48,7 +48,7 @@ pub fn show(
     tokens: &Tokens,
     style: &TermStyle,
     mac: bool,
-    scroll: &mut Scroll,
+    scroll: &mut BodyInput,
 ) -> Shown {
     let mut shown = Shown::default();
     let Some((_, found, sessions)) = core.pane_anywhere(pane) else {

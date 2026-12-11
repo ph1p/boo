@@ -176,6 +176,13 @@ impl BooApp {
             return;
         }
         if let Some(view) = self.model.focused_view() {
+            // Backspace and Delete remove what is selected on the command line.
+            if matches!(key, Key::Backspace | Key::Delete) && !(mods.ctrl || mods.alt || mods.command) {
+                if let Some(edit) = view.take_selection_edit(mac) {
+                    view.write_input(&edit);
+                    return;
+                }
+            }
             if let Some(bytes) = encode_key(key, mods, view.key_mode(mac)) {
                 self.model.write_typed(&bytes);
             }

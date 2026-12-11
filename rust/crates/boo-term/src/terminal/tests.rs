@@ -462,3 +462,80 @@ fn osc_8_hyperlinks_ride_on_cells() {
     assert_eq!(t.hyperlink_runs(0, 1), vec![(0, 0, 4)]);
     assert!(t.hyperlink_runs(0, 6).is_empty());
 }
+
+/// A prompt `$ ` with `typed` on the command line, the cursor at its end.
+fn at_prompt(typed: &str) -> Terminal {
+    let mut t = term();
+    t.feed(b"out\r\n\x1b]133;A\x07$ ");
+    t.note_input();
+    t.feed(typed.as_bytes());
+    t
+}
+
+fn moves(moves: isize) -> Option<PromptEdit> {
+    Some(PromptEdit { moves, deletes: 0 })
+}
+
+#[test]
+fn click_moves_the_cursor_within_the_command_line() {
+    let t = at_prompt("echo hello");
+    assert_eq!(t.click_to_move(1, 7, false), moves(-5));
+    assert_eq!(t.click_to_move(1, 7, true), moves(-4));
+    // On the prompt: to the line's start; past the text: to its end.
+    assert_eq!(t.click_to_move(1, 0, false), moves(-10));
+    assert_eq!(t.click_to_move(1, 18, false), None);
+    // Rows below the command line clamp to its end, rows above to its start.
+    assert_eq!(t.click_to_move(3, 4, false), None);
+    assert_eq!(t.click_to_move(0, 1, false), moves(-10));
+}
+
+#[test]
+fn click_follows_wrapped_lines_and_wide_characters() {
+    // 20 columns: `$ ` and 25 characters wrap onto a second row.
+    let t = at_prompt("aaaaaaaaaaaaaaaaaabbbbbbb");
+    assert_eq!(t.cursor_screen_point(), (2, 7));
+    assert_eq!(t.click_to_move(1, 2, false), moves(-25));
+    assert_eq!(t.click_to_move(2, 0, false), moves(-7));
+    let t = at_prompt("a\u{4f60}\u{597d}b");
+    // `a` at 2, wide characters at 3-4 and 5-6, `b` at 7.
+    assert_eq!(t.click_to_move(1, 4, false), moves(-2));
+    assert_eq!(t.click_to_move(1, 3, false), moves(-3));
+}
+
+#[test]
+fn no_click_moves_without_a_waiting_prompt() {
+    let mut t = term();
+    t.feed(b"$ echo");
+    assert_eq!(t.click_to_move(0, 2, false), None);
+    let mut t = at_prompt("ls");
+    t.feed(b"\x1b]133;C\x07\r\n");
+    assert_eq!(t.click_to_move(1, 2, false), None);
+}
+
+#[test]
+fn input_starts_at_the_cursor_before_anything_is_typed() {
+    let mut t = term();
+    t.feed(b"\x1b]133;A\x07$ ");
+    assert_eq!(t.click_to_move(0, 0, false), None);
+    t.note_input();
+    t.feed(b"ab");
+    assert_eq!(t.click_to_move(0, 0, false), moves(-2));
+}
+
+#[test]
+fn selection_on_the_command_line_deletes() {
+    let mut t = at_prompt("echo hello");
+    t.start_selection(SelectionKind::Simple, 1, 7, Side::Left);
+    t.update_selection(1, 11, Side::Right);
+    assert_eq!(t.selection_edit(), Some(PromptEdit { moves: 0, deletes: 5 }));
+    t.start_selection(SelectionKind::Simple, 1, 2, Side::Left);
+    t.update_selection(1, 5, Side::Right);
+    assert_eq!(t.selection_edit(), Some(PromptEdit { moves: -6, deletes: 4 }));
+    // A whole-line selection keeps to the command line.
+    t.start_selection(SelectionKind::Lines, 1, 0, Side::Left);
+    assert_eq!(t.selection_edit(), Some(PromptEdit { moves: 0, deletes: 10 }));
+    // Output alone is no edit.
+    t.start_selection(SelectionKind::Simple, 0, 0, Side::Left);
+    t.update_selection(0, 2, Side::Right);
+    assert_eq!(t.selection_edit(), None);
+}

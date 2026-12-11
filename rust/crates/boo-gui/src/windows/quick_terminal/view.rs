@@ -16,7 +16,7 @@ use crate::core::GuiCore;
 use crate::keys::Action;
 use crate::layout::grid_size;
 use crate::term_view::{TabView, TermStyle};
-use crate::windows::view::{body, BodyEvent, Scroll};
+use crate::windows::view::{body, BodyEvent, BodyInput};
 use crate::windows::WindowsAction;
 
 /// The macOS menu bar the window hangs below (egui has no visible frame).
@@ -36,7 +36,7 @@ pub struct QuickTerminalWindow {
     /// The saved quick terminal not reopened yet: the shell starts on the
     /// first show, not at launch (Swift).
     pending: Option<QuickTerminalSession>,
-    scroll: Scroll,
+    scroll: BodyInput,
     /// A stand-in tab id for the Ask agent pill: the shell is outside the model.
     agent_tab: Option<Id>,
     /// Bring the window to the front next frame.

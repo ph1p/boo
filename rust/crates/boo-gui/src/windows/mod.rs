@@ -155,7 +155,7 @@ pub struct Windows {
     full: Option<(Id, boo_core::SplitTree)>,
     /// Wheel movement left over, per detached pane.
     #[cfg(feature = "detached-panes")]
-    scrolls: std::collections::HashMap<Id, view::Scroll>,
+    scrolls: std::collections::HashMap<Id, view::BodyInput>,
     #[cfg(feature = "quick-terminal")]
     pub quick: quick_terminal::view::QuickTerminalWindow,
     /// The agent jump hotkey.
