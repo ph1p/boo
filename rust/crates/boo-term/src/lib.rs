@@ -5,6 +5,7 @@ mod backend;
 mod program_status;
 mod pty;
 mod session;
+pub mod style;
 mod terminal;
 
 #[cfg(unix)]
@@ -13,8 +14,8 @@ pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
 pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{
-    CellView, Clipboard, Color, FailedBlock, Flags, NamedColor, PromptEdit, Rgb, SelectionKind, Side, TermEvent,
-    Terminal, WIDE_SPACER,
+    CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, Modes, PromptEdit, Rgb, SelectionKind,
+    Side, TermEvent, Terminal, WIDE_SPACER,
 };
 
 /// Terminal grid size in cells.

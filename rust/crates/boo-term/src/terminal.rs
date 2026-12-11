@@ -11,12 +11,10 @@ use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 
-/// Which half of a cell a pointer is over; selections include a cell only
-/// when they cover the right side of their start and the left of their end.
-pub use alacritty_terminal::index::Side;
 use alacritty_terminal::term::cell::Cell;
-pub use alacritty_terminal::term::cell::Flags;
-pub use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
+use alacritty_terminal::vte::ansi::NamedColor;
+
+pub use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side};
 
 use crate::program_status::{ProgramStatus, ProgramStatusStore, QUERY_REPLY};
 use crate::TermSize;
@@ -24,6 +22,7 @@ use crate::TermSize;
 use osc::{OscHit, OscScanner};
 pub use prompt_edit::PromptEdit;
 
+mod convert;
 mod marks;
 mod osc;
 mod prompt_edit;
@@ -490,9 +489,21 @@ impl Terminal {
         std::mem::take(&mut self.events)
     }
 
-    /// The underlying `alacritty_terminal` state, for rendering details not wrapped here.
-    pub fn inner(&self) -> &Term<impl EventListener> {
-        &self.term
+    /// The modes the program set that a frontend acts on.
+    pub fn modes(&self) -> Modes {
+        convert::modes(*self.term.mode())
+    }
+
+    /// The cursor the program picked (DECSCUSR); `None` when it picked none.
+    pub fn cursor_style(&self) -> Option<CursorStyle> {
+        convert::cursor_style(self.term.cursor_style())
+    }
+
+    /// The color the program set for color table entry `index` (OSC 4, or
+    /// OSC 10/11/12 for the [`crate::style::slot`] entries); `None` when unset.
+    pub fn color_override(&self, index: usize) -> Option<Rgb> {
+        let colors = self.term.colors();
+        (index < alacritty_terminal::term::color::COUNT).then(|| colors[index]).flatten().map(convert::rgb)
     }
 
     fn collect_events(&mut self) {
@@ -539,7 +550,7 @@ impl Terminal {
 }
 
 /// xterm's default palette; foreground/background and beyond fall back to light gray on black.
-fn default_color(index: usize) -> Rgb {
+fn default_color(index: usize) -> alacritty_terminal::vte::ansi::Rgb {
     const BASE: [(u8, u8, u8); 16] = [
         (0, 0, 0),
         (205, 0, 0),
@@ -572,5 +583,5 @@ fn default_color(index: usize) -> Rgb {
         i if i == NamedColor::Background as usize => (0, 0, 0),
         _ => (229, 229, 229),
     };
-    Rgb { r, g, b }
+    alacritty_terminal::vte::ansi::Rgb { r, g, b }
 }

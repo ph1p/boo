@@ -1,18 +1,19 @@
 //! Terminal colors: a dark default palette laid out like alacritty's color table, and
 //! the mapping from a cell's `Color` plus attribute flags to the RGB values drawn.
 
-use boo_term::{Color, Flags, NamedColor, Rgb};
+use boo_term::style::slot;
+use boo_term::{Color, Flags, Rgb};
 
 /// Entries in the color table: 256 indexed colors, then foreground, background,
 /// cursor, the eight dim colors, bright foreground and dim foreground.
 pub const COUNT: usize = 269;
 
-const FOREGROUND: usize = NamedColor::Foreground as usize;
-const BACKGROUND: usize = NamedColor::Background as usize;
-const CURSOR: usize = NamedColor::Cursor as usize;
-const DIM_BLACK: usize = NamedColor::DimBlack as usize;
-const BRIGHT_FOREGROUND: usize = NamedColor::BrightForeground as usize;
-const DIM_FOREGROUND: usize = NamedColor::DimForeground as usize;
+const FOREGROUND: usize = slot::FOREGROUND;
+const BACKGROUND: usize = slot::BACKGROUND;
+const CURSOR: usize = slot::CURSOR;
+const DIM_BLACK: usize = 259;
+const BRIGHT_FOREGROUND: usize = 267;
+const DIM_FOREGROUND: usize = 268;
 
 const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     Rgb { r, g, b }
@@ -137,8 +138,9 @@ impl Palette {
 
     pub fn resolve(&self, color: Color) -> Rgb {
         match color {
-            Color::Named(name) => self.get(name as usize),
-            Color::Spec(rgb) => rgb,
+            Color::Foreground => self.colors[FOREGROUND],
+            Color::Background => self.colors[BACKGROUND],
+            Color::Rgb(rgb) => rgb,
             Color::Indexed(index) => self.get(index as usize),
         }
     }
@@ -147,9 +149,10 @@ impl Palette {
 /// Table index of a palette color (named or indexed), `None` for true color.
 fn table_index(color: Color) -> Option<usize> {
     match color {
-        Color::Named(name) => Some(name as usize),
+        Color::Foreground => Some(FOREGROUND),
+        Color::Background => Some(BACKGROUND),
         Color::Indexed(index) => Some(index as usize),
-        Color::Spec(_) => None,
+        Color::Rgb(_) => None,
     }
 }
 
@@ -180,10 +183,6 @@ pub fn cell_colors(fg: Color, bg: Color, flags: Flags, palette: &Palette) -> (Rg
 mod tests {
     use super::*;
 
-    fn named(name: NamedColor) -> Color {
-        Color::Named(name)
-    }
-
     #[test]
     fn xterm_cube_and_gray_ramp() {
         assert_eq!(xterm_color(15), None);
@@ -199,33 +198,33 @@ mod tests {
     #[test]
     fn resolve_named_indexed_and_spec() {
         let p = Palette::dark();
-        assert_eq!(p.resolve(named(NamedColor::Red)), ANSI[1]);
+        assert_eq!(p.resolve(Color::Indexed(1)), ANSI[1]);
         assert_eq!(p.resolve(Color::Indexed(9)), ANSI[9]);
         assert_eq!(p.resolve(Color::Indexed(196)), rgb(255, 0, 0));
-        assert_eq!(p.resolve(Color::Spec(rgb(1, 2, 3))), rgb(1, 2, 3));
-        assert_eq!(p.resolve(named(NamedColor::Background)), p.background());
-        assert_eq!(p.resolve(named(NamedColor::Foreground)), p.foreground());
+        assert_eq!(p.resolve(Color::Rgb(rgb(1, 2, 3))), rgb(1, 2, 3));
+        assert_eq!(p.resolve(Color::Background), p.background());
+        assert_eq!(p.resolve(Color::Foreground), p.foreground());
     }
 
     #[test]
     fn bold_brightens_basic_colors_only() {
         let p = Palette::dark();
-        let bg = named(NamedColor::Background);
-        assert_eq!(cell_colors(named(NamedColor::Green), bg, Flags::BOLD, &p).0, ANSI[10]);
+        let bg = Color::Background;
         assert_eq!(cell_colors(Color::Indexed(2), bg, Flags::BOLD, &p).0, ANSI[10]);
-        assert_eq!(cell_colors(named(NamedColor::Foreground), bg, Flags::BOLD, &p).0, rgb(255, 255, 255));
+        assert_eq!(cell_colors(Color::Indexed(2), bg, Flags::BOLD, &p).0, ANSI[10]);
+        assert_eq!(cell_colors(Color::Foreground, bg, Flags::BOLD, &p).0, rgb(255, 255, 255));
         assert_eq!(cell_colors(Color::Indexed(196), bg, Flags::BOLD, &p).0, rgb(255, 0, 0));
-        assert_eq!(cell_colors(named(NamedColor::BrightRed), bg, Flags::BOLD, &p).0, ANSI[9]);
+        assert_eq!(cell_colors(Color::Indexed(9), bg, Flags::BOLD, &p).0, ANSI[9]);
     }
 
     #[test]
     fn dim_and_inverse_and_hidden() {
         let p = Palette::dark();
-        let fg = named(NamedColor::Foreground);
-        let bg = named(NamedColor::Background);
-        assert_eq!(cell_colors(named(NamedColor::Red), bg, Flags::DIM, &p).0, dimmed(ANSI[1]));
+        let fg = Color::Foreground;
+        let bg = Color::Background;
+        assert_eq!(cell_colors(Color::Indexed(1), bg, Flags::DIM, &p).0, dimmed(ANSI[1]));
         assert_eq!(cell_colors(fg, bg, Flags::DIM, &p).0, dimmed(p.foreground()));
-        assert_eq!(cell_colors(Color::Spec(rgb(30, 60, 90)), bg, Flags::DIM, &p).0, rgb(20, 40, 60));
+        assert_eq!(cell_colors(Color::Rgb(rgb(30, 60, 90)), bg, Flags::DIM, &p).0, rgb(20, 40, 60));
         assert_eq!(cell_colors(fg, bg, Flags::INVERSE, &p), (p.background(), p.foreground()));
         let (front, back) = cell_colors(fg, bg, Flags::HIDDEN, &p);
         assert_eq!(front, back);

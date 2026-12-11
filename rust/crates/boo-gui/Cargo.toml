@@ -41,7 +41,6 @@ boo-plugin-updater = { path = "../plugins/updater", optional = true }
 
 # Hashes the terminal rows the renderer caches (already in the tree via egui).
 ahash = { version = "0.8", default-features = false }
-alacritty_terminal = "0.26"
 # System font discovery by family name (profile font families); pure Rust.
 fontdb = "0.24"
 # Maps the system colour emoji font (Apple Color Emoji is ~180 MB) instead of reading it.

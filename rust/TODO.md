@@ -35,6 +35,22 @@
 - [x] Drag to reorder inside the titlebar stack (the stack menu is native).
 - [ ] Click through round 6: per-pane mouse hits, named profile fonts, pane ID after revive, task profile select, live status items, stack reorder, scroll feel.
 
+## Terminal core: libghostty-vt
+
+- [x] `boo-term` owns its cell, color, flag and mode types; `boo-gui`,
+      `boo-app` and plugins no longer depend on `alacritty_terminal`.
+- [ ] Spike: replace `alacritty_terminal` with libghostty-vt. Own FFI
+      bindings and a safe wrapper in `boo-term` (simplified from
+      [libghostty-rs](https://github.com/Uzaaft/libghostty-rs)), built with
+      zig from `Vendor/ghostty`, behind a `ghostty` cargo feature. Keep
+      `boo-term`'s `Terminal` API; get rendering and input working, then
+      compare with alacritty.
+      Gains: correct grapheme widths (emoji ZWJ, flags), kitty graphics,
+      same emulator as the Swift app. C ABI stable since vt 1.0 (2026-11-06).
+      Costs: Zig 0.17 in CI/Windows for the `vendored` feature (or an
+      installed lib via pkg-config; MSVC needs the DLL); crate API still
+      0.x; port marks, `prompt_edit`, search and the `boo-gui` renderer.
+
 ## Performance
 
 - [x] Fast window resize lags. During a live window resize every frame re-fits

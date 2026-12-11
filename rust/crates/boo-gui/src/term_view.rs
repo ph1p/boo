@@ -4,11 +4,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
-use alacritty_terminal::term::TermMode;
-use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle as ProgramCursor};
 use boo_core::settings::CursorStyle;
 use boo_plugin::style::Motion;
-use boo_term::{PromptEdit, Rgb, Session, TermSize, Terminal};
+use boo_term::{CursorShape, Modes, PromptEdit, Rgb, Session, TermSize, Terminal};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Galley, Painter, Shape, Stroke, StrokeKind};
 
@@ -137,33 +135,34 @@ impl TabView {
 
     /// What mouse events the program asked for (none: the mouse selects).
     pub fn mouse_protocol(&self) -> MouseProtocol {
-        MouseProtocol::from_mode(self.mode())
+        MouseProtocol::from_modes(self.modes())
     }
 
     /// A full-screen program owns the screen: no history to scroll.
     pub fn alt_screen(&self) -> bool {
-        self.mode().contains(TermMode::ALT_SCREEN)
+        self.modes().alt_screen
     }
 
-    fn mode(&self) -> TermMode {
+    fn modes(&self) -> Modes {
         match self.session() {
-            Some(session) => *lock(&session.terminal()).inner().mode(),
-            None => TermMode::empty(),
+            Some(session) => lock(&session.terminal()).modes(),
+            None => Modes::default(),
         }
     }
 
     pub fn key_mode(&self, mac: bool) -> KeyMode {
-        KeyMode { app_cursor: self.mode().contains(TermMode::APP_CURSOR), mac }
+        KeyMode { app_cursor: self.modes().app_cursor, mac }
     }
 
     pub fn bracketed_paste(&self) -> bool {
-        self.mode().contains(TermMode::BRACKETED_PASTE)
+        self.modes().bracketed_paste
     }
 
     /// The wheel moves the cursor instead of history: a full-screen program with
     /// alternate scroll on (less, vim) gets arrow keys.
     pub fn wheel_sends_arrows(&self) -> bool {
-        self.mode().contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+        let modes = self.modes();
+        modes.alt_screen && modes.alternate_scroll
     }
 
     /// Resizes the PTY when `size` differs from the current grid.
@@ -288,8 +287,7 @@ impl Grid {
 /// terminal changed since ([`Terminal::row_generations`]) are styled and
 /// built again, so an unchanged screen costs one copy of its shapes.
 fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &Terminal, style: &TermStyle, focused: bool) {
-    let colors = term.inner().colors();
-    let palette = style.palette.with_overrides(|index| colors[index]);
+    let palette = style.palette.with_overrides(|index| term.color_override(index));
     let background = palette.background();
     if style.background_alpha >= 1.0 {
         painter.rect_filled(rect, 0.0, color(background));
@@ -436,14 +434,13 @@ fn setting_shape(style: CursorStyle) -> CursorShape {
 }
 
 fn paint_cursor(painter: &Painter, term: &Terminal, grid: Grid, palette: &Palette, style: &TermStyle, focused: bool) {
-    if !term.inner().mode().contains(TermMode::SHOW_CURSOR) {
+    if !term.modes().show_cursor {
         return;
     }
     // A program that picked a cursor (vim's beam in insert mode) wins over the setting.
-    let program = term.inner().cursor_style();
-    let picked = program != ProgramCursor::default();
-    let shape = if picked { program.shape } else { setting_shape(style.cursor_shape) };
-    let blinks = style.cursor_blink && (!picked || program.blinking);
+    let program = term.cursor_style();
+    let shape = program.map_or(setting_shape(style.cursor_shape), |p| p.shape);
+    let blinks = style.cursor_blink && program.is_none_or(|p| p.blinking);
     if shape == CursorShape::Hidden || (focused && blinks && !blink_on(painter.ctx(), term)) {
         return;
     }

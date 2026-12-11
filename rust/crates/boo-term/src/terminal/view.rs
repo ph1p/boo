@@ -1,11 +1,13 @@
 //! Reading the grid: cells, screen rows, scrolling, selection, search and hyperlinks.
 
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point};
+use alacritty_terminal::index::{self, Boundary, Column, Direction, Line, Point};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::search::RegexSearch;
 
-use super::{CellView, Flags, SelectionKind, Side, Terminal, WIDE_SPACER};
+use alacritty_terminal::term::cell::Flags as GridFlags;
+
+use super::{convert, CellView, Flags, SelectionKind, Side, Terminal, WIDE_SPACER};
 
 impl Terminal {
     /// The OSC 8 hyperlink of the visible cell at viewport `row`/`col`.
@@ -117,9 +119,9 @@ impl Terminal {
                     row,
                     col,
                     c: cell.c,
-                    fg: cell.fg,
-                    bg: cell.bg,
-                    flags: cell.flags,
+                    fg: convert::color(cell.fg),
+                    bg: convert::color(cell.bg),
+                    flags: convert::flags(cell.flags),
                     zerowidth: cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
                     selected: selection.is_some_and(|range| range.contains(point)),
                 }
@@ -193,7 +195,7 @@ impl Terminal {
         (0..self.term.columns())
             .map(|col| {
                 let cell = &line[Column(col)];
-                if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                if cell.flags.intersects(GridFlags::WIDE_CHAR_SPACER | GridFlags::LEADING_WIDE_CHAR_SPACER) {
                     WIDE_SPACER
                 } else {
                     cell.c
@@ -240,7 +242,7 @@ impl Terminal {
     /// Starts a selection at viewport `row`/`col`, replacing any other.
     pub fn start_selection(&mut self, kind: SelectionKind, row: usize, col: usize, side: Side) {
         let point = self.point(row, col);
-        self.term.selection = Some(Selection::new(kind.into(), point, side));
+        self.term.selection = Some(Selection::new(kind.into(), point, convert::side(side)));
         self.touch_all();
     }
 
@@ -248,7 +250,7 @@ impl Terminal {
     pub fn update_selection(&mut self, row: usize, col: usize, side: Side) {
         let point = self.point(row, col);
         if let Some(selection) = self.term.selection.as_mut() {
-            selection.update(point, side);
+            selection.update(point, convert::side(side));
             self.touch_all();
         }
     }
@@ -292,12 +294,13 @@ impl Terminal {
             }
             (None, false) => Point::new(Line(-(self.display_offset() as i32)), Column(0)),
         };
-        let (direction, side) = if up { (Direction::Left, Side::Right) } else { (Direction::Right, Side::Left) };
+        let (direction, side) =
+            if up { (Direction::Left, index::Side::Right) } else { (Direction::Right, index::Side::Left) };
         let Some(found) = self.term.search_next(&mut regex, origin, direction, side, None) else {
             return false;
         };
-        let mut selection = Selection::new(SelectionType::Simple, *found.start(), Side::Left);
-        selection.update(*found.end(), Side::Right);
+        let mut selection = Selection::new(SelectionType::Simple, *found.start(), index::Side::Left);
+        selection.update(*found.end(), index::Side::Right);
         self.term.selection = Some(selection);
         self.term.scroll_to_point(*found.start());
         self.touch_all();

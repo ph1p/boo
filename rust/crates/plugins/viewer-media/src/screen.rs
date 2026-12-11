@@ -3,7 +3,7 @@
 use boo_plugin::egui::text::{ByteIndex, LayoutJob, TextFormat};
 use boo_plugin::egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
 use boo_plugin::Theme;
-use boo_term::{CellView, Color, Flags, NamedColor, Terminal};
+use boo_term::{CellView, Color, Flags, Terminal};
 
 /// Colour of xterm 256-colour palette entry `index`, with the first 16
 /// taken from the theme.
@@ -25,23 +25,10 @@ pub fn indexed(index: u8, theme: &Theme) -> Color32 {
 /// Resolves a cell colour; `None` means the default background (not painted).
 pub fn resolve(color: Color, theme: &Theme, foreground: bool) -> Option<Color32> {
     match color {
-        Color::Spec(rgb) => Some(Color32::from_rgb(rgb.r, rgb.g, rgb.b)),
+        Color::Rgb(rgb) => Some(Color32::from_rgb(rgb.r, rgb.g, rgb.b)),
         Color::Indexed(i) => Some(indexed(i, theme)),
-        Color::Named(named) => match named {
-            NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::Cursor => Some(theme.foreground),
-            NamedColor::DimForeground => Some(theme.muted),
-            NamedColor::Background => foreground.then_some(theme.background),
-            other => {
-                let n = other as usize;
-                if n < 16 {
-                    Some(theme.ansi[n])
-                } else {
-                    // Dim black..white follow the brights in alacritty's numbering.
-                    let base = n.saturating_sub(NamedColor::DimBlack as usize).min(7);
-                    Some(theme.ansi[base].gamma_multiply(0.66))
-                }
-            }
-        },
+        Color::Foreground => Some(theme.foreground),
+        Color::Background => foreground.then_some(theme.background),
     }
 }
 
@@ -135,9 +122,9 @@ mod tests {
         assert_eq!(indexed(196, &theme), Color32::from_rgb(255, 0, 0));
         assert_eq!(indexed(232, &theme), Color32::from_rgb(8, 8, 8));
         assert_eq!(indexed(255, &theme), Color32::from_rgb(238, 238, 238));
-        assert_eq!(resolve(Color::Named(NamedColor::Background), &theme, false), None);
-        assert_eq!(resolve(Color::Named(NamedColor::Red), &theme, true), Some(theme.ansi[1]));
-        assert_eq!(resolve(Color::Spec(Rgb { r: 1, g: 2, b: 3 }), &theme, true), Some(Color32::from_rgb(1, 2, 3)));
+        assert_eq!(resolve(Color::Background, &theme, false), None);
+        assert_eq!(resolve(Color::Indexed(1), &theme, true), Some(theme.ansi[1]));
+        assert_eq!(resolve(Color::Rgb(Rgb { r: 1, g: 2, b: 3 }), &theme, true), Some(Color32::from_rgb(1, 2, 3)));
     }
 
     #[test]

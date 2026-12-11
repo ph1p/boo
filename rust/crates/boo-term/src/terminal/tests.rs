@@ -33,8 +33,8 @@ fn resize_rewraps_grid() {
     t.feed(b"abc");
     t.resize(TermSize::new(40, 10));
     assert_eq!(t.size(), TermSize::new(40, 10));
-    assert_eq!(t.inner().columns(), 40);
-    assert_eq!(t.inner().screen_lines(), 10);
+    assert_eq!(t.term.columns(), 40);
+    assert_eq!(t.term.screen_lines(), 10);
     assert_eq!(t.cells().count(), 400);
     assert_eq!(t.visible_text(), "abc");
 }
@@ -262,7 +262,7 @@ fn cells_carry_attributes() {
     let cell = t.cells().next().unwrap();
     assert_eq!(cell.c, 'X');
     assert!(cell.flags.contains(Flags::BOLD));
-    assert_eq!(cell.fg, Color::Named(NamedColor::Red));
+    assert_eq!(cell.fg, Color::Indexed(1));
 }
 
 #[test]

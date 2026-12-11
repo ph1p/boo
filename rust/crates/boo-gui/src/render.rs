@@ -145,7 +145,7 @@ pub fn text_runs(cells: &[StyledCell]) -> Vec<TextRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boo_term::{Color, NamedColor};
+    use boo_term::Color;
 
     fn rgb(v: u8) -> Rgb {
         Rgb { r: v, g: v, b: v }
@@ -177,8 +177,8 @@ mod tests {
             row: 0,
             col: 3,
             c: 'x',
-            fg: Color::Named(NamedColor::Red),
-            bg: Color::Named(NamedColor::Background),
+            fg: Color::Indexed(1),
+            bg: Color::Background,
             flags: Flags::BOLD | Flags::ITALIC | Flags::UNDERCURL | Flags::INVERSE,
             zerowidth: Vec::new(),
             selected: false,
@@ -199,8 +199,8 @@ mod tests {
             row: 0,
             col: 0,
             c: 'a',
-            fg: Color::Named(NamedColor::Foreground),
-            bg: Color::Named(NamedColor::Background),
+            fg: Color::Foreground,
+            bg: Color::Background,
             flags: Flags::empty(),
             zerowidth: Vec::new(),
             selected: false,

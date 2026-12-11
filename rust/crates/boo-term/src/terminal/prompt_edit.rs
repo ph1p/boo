@@ -11,7 +11,9 @@
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::Column;
 
-use super::{Flags, MarkKind, Terminal};
+use alacritty_terminal::term::cell::Flags;
+
+use super::{MarkKind, Terminal};
 
 /// A screen point: screen row (history included, see
 /// [`Terminal::screen_rows`]) and column, ordered row first.

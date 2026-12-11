@@ -320,7 +320,7 @@ impl Session {
     /// program asked for bracketed paste, so a multi-line paste does not
     /// submit line by line.
     pub fn paste(&self, text: &str) -> io::Result<()> {
-        let bracketed = self.term().inner().mode().contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+        let bracketed = self.term().modes().bracketed_paste;
         self.write(&paste_bytes(text, bracketed))
     }
 

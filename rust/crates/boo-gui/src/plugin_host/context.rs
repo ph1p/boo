@@ -122,7 +122,7 @@ pub(super) fn git_root(cwd: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(super) fn to_color(rgb: alacritty_terminal::vte::ansi::Rgb) -> egui::Color32 {
+pub(super) fn to_color(rgb: boo_term::Rgb) -> egui::Color32 {
     egui::Color32::from_rgb(rgb.r, rgb.g, rgb.b)
 }
 
@@ -131,7 +131,7 @@ pub(super) fn to_color(rgb: alacritty_terminal::vte::ansi::Rgb) -> egui::Color32
 /// [`crate::visuals::current`], which also knows the theme's accent.
 pub fn theme_from(palette: &Palette) -> Theme {
     use boo_app::themes::{ChromeContrast, Color, TerminalTheme};
-    let rgb = |c: alacritty_terminal::vte::ansi::Rgb| (c.r, c.g, c.b);
+    let rgb = |c: boo_term::Rgb| (c.r, c.g, c.b);
     let theme = TerminalTheme {
         name: String::new(),
         foreground: rgb(palette.foreground()),

@@ -1,4 +1,4 @@
-use boo_term::{CellView, Color, Flags, NamedColor};
+use boo_term::{CellView, Color, Flags};
 
 /// The visible screen as VT text: rows joined by CR LF, an SGR sequence
 /// wherever the colors or styles change, trailing blanks and blank rows
@@ -71,31 +71,10 @@ fn sgr(cell: &CellView) -> String {
 /// `base` 30 sets the foreground, 40 the background; default colors set nothing.
 fn sgr_color(color: Color, base: u16) -> Option<String> {
     match color {
-        Color::Named(named) => {
-            let index = named as usize;
-            match index {
-                0..=7 => Some((base + index as u16).to_string()),
-                8..=15 => Some((base + 60 + index as u16 - 8).to_string()),
-                _ => dim_base(named).map(|index| (base + index).to_string()),
-            }
-        }
+        Color::Foreground | Color::Background => None,
+        Color::Indexed(index @ 0..=7) => Some((base + index as u16).to_string()),
+        Color::Indexed(index @ 8..=15) => Some((base + 60 + index as u16 - 8).to_string()),
         Color::Indexed(index) => Some(format!("{};5;{index}", base + 8)),
-        Color::Spec(rgb) => Some(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
+        Color::Rgb(rgb) => Some(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
     }
-}
-
-/// The normal color a dim named color darkens.
-fn dim_base(named: NamedColor) -> Option<u16> {
-    let index = match named {
-        NamedColor::DimBlack => 0,
-        NamedColor::DimRed => 1,
-        NamedColor::DimGreen => 2,
-        NamedColor::DimYellow => 3,
-        NamedColor::DimBlue => 4,
-        NamedColor::DimMagenta => 5,
-        NamedColor::DimCyan => 6,
-        NamedColor::DimWhite => 7,
-        _ => return None,
-    };
-    Some(index)
 }

@@ -1,7 +1,7 @@
 //! Mouse reporting (xterm modes 1000/1002/1003 with SGR 1006, UTF-8 1005 or
 //! X10 encoding) and click counting for word and line selection. Pure.
 
-use alacritty_terminal::term::TermMode;
+use boo_term::Modes;
 
 /// A mouse button as the terminal protocol numbers it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,13 +73,13 @@ pub struct MouseProtocol {
 }
 
 impl MouseProtocol {
-    pub fn from_mode(mode: TermMode) -> Self {
+    pub fn from_modes(modes: Modes) -> Self {
         MouseProtocol {
-            click: mode.contains(TermMode::MOUSE_REPORT_CLICK),
-            drag: mode.contains(TermMode::MOUSE_DRAG),
-            motion: mode.contains(TermMode::MOUSE_MOTION),
-            sgr: mode.contains(TermMode::SGR_MOUSE),
-            utf8: mode.contains(TermMode::UTF8_MOUSE),
+            click: modes.mouse_click,
+            drag: modes.mouse_drag,
+            motion: modes.mouse_motion,
+            sgr: modes.sgr_mouse,
+            utf8: modes.utf8_mouse,
         }
     }
 
@@ -206,17 +206,21 @@ mod tests {
 
     #[test]
     fn modes_decide_what_is_reported() {
-        let mode = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
-        let p = MouseProtocol::from_mode(mode);
+        let modes = |f: fn(&mut Modes)| {
+            let mut m = Modes::default();
+            f(&mut m);
+            MouseProtocol::from_modes(m)
+        };
+        let p = modes(|m| (m.mouse_click, m.sgr_mouse) = (true, true));
         assert!(p.active() && p.sgr && !p.utf8);
         assert!(p.reports(MouseAction::Press, false));
         assert!(!p.reports(MouseAction::Motion, true));
-        let drag = MouseProtocol::from_mode(TermMode::MOUSE_DRAG);
+        let drag = modes(|m| m.mouse_drag = true);
         assert!(drag.reports(MouseAction::Motion, true));
         assert!(!drag.reports(MouseAction::Motion, false));
-        let any = MouseProtocol::from_mode(TermMode::MOUSE_MOTION);
+        let any = modes(|m| m.mouse_motion = true);
         assert!(any.reports(MouseAction::Motion, false));
-        assert!(!MouseProtocol::from_mode(TermMode::SGR_MOUSE).active());
+        assert!(!modes(|m| m.sgr_mouse = true).active());
     }
 
     #[test]

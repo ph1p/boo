@@ -1,5 +1,5 @@
 use super::*;
-use boo_term::{CellView, Color, Flags, NamedColor};
+use boo_term::{CellView, Color, Flags};
 use std::time::{Duration, Instant};
 
 fn wait_for(frontend: &PtyFrontend, tab: Id, pred: impl Fn(&str) -> bool) -> bool {
@@ -175,26 +175,17 @@ fn discarding_retired_terminals_forgets_them() {
 }
 
 fn cell(row: usize, col: usize, c: char, fg: Color, flags: Flags) -> CellView {
-    CellView {
-        row,
-        col,
-        c,
-        fg,
-        bg: Color::Named(NamedColor::Background),
-        flags,
-        zerowidth: Vec::new(),
-        selected: false,
-    }
+    CellView { row, col, c, fg, bg: Color::Background, flags, zerowidth: Vec::new(), selected: false }
 }
 
 #[test]
 fn styled_screen_writes_sgr_on_style_changes() {
-    let plain = Color::Named(NamedColor::Foreground);
+    let plain = Color::Foreground;
     let cells = vec![
         cell(0, 0, 'a', plain, Flags::empty()),
-        cell(0, 1, 'b', Color::Named(NamedColor::Red), Flags::BOLD),
+        cell(0, 1, 'b', Color::Indexed(1), Flags::BOLD),
         cell(0, 2, ' ', plain, Flags::empty()),
-        cell(1, 0, 'c', Color::Spec(boo_term::Rgb { r: 1, g: 2, b: 3 }), Flags::empty()),
+        cell(1, 0, 'c', Color::Rgb(boo_term::Rgb { r: 1, g: 2, b: 3 }), Flags::empty()),
         cell(1, 1, 'd', Color::Indexed(200), Flags::empty()),
         cell(2, 0, ' ', plain, Flags::empty()),
     ];
