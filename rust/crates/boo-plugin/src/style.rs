@@ -324,7 +324,7 @@ impl Size {
     pub const DROP_LINE: f32 = 2.0;
     /// A workspace tile in the rail.
     pub const RAIL_TILE: f32 = 36.0;
-    /// The ring around a focused pane or text field.
+    /// The ring around a focused pane.
     pub const FOCUS_RING: f32 = 1.5;
     /// The ring around the shown workspace's rail tile.
     pub const ACTIVE_RING: f32 = 2.0;

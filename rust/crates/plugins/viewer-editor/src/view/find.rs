@@ -66,6 +66,8 @@ impl EditorTab {
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 close = true;
             }
+            // Selected labels take `selection.stroke`, the field focus colour.
+            ui.visuals_mut().selection.stroke.color = ui.visuals().text_color();
             let case = ui.selectable_label(self.find.query.case_sensitive, "Aa").on_hover_text("Match case");
             let word = ui.selectable_label(self.find.query.whole_word, "W").on_hover_text("Whole word");
             if case.clicked() {

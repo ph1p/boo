@@ -140,7 +140,12 @@ pub fn visuals(c: &ChromeColors) -> Visuals {
         ..base
     };
     visuals.selection.bg_fill = color32(c.accent.with_alpha(if c.is_dark { 0.38 } else { 0.28 }));
-    visuals.selection.stroke = Stroke::new(1.0, color32(c.text_primary));
+    // egui borders a focused text field with this stroke; [`focus_ring`]
+    // adds the soft halo around it. It also colours selected
+    // `selectable_label` text, which the few such labels pin themselves.
+    //
+    // [`focus_ring`]: boo_plugin::style::focus_ring
+    visuals.selection.stroke = Stroke::new(1.0, color32(c.focus_ring));
     visuals.text_cursor.stroke = Stroke::new(native::CURSOR_WIDTH, color32(c.accent));
     // Code (markdown blocks, inline code) on an opaque subtle fill.
     visuals.code.bg_color = color32(over(c.subtle_fill));

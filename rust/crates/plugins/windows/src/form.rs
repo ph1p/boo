@@ -54,7 +54,7 @@ pub fn apply_visuals(ui: &mut Ui, theme: &Theme) {
     v.override_text_color = Some(theme.text);
     v.hyperlink_color = theme.accent;
     v.selection.bg_fill = theme.accent.gamma_multiply(0.4);
-    v.selection.stroke = Stroke::new(1.5, theme.focus_ring);
+    v.selection.stroke = Stroke::new(1.0, theme.focus_ring);
     v.extreme_bg_color = theme.surface;
     v.text_edit_bg_color = Some(theme.surface);
     v.window_fill = theme.raised;
