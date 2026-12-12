@@ -7,7 +7,7 @@
 //! Its inner edge resizes it, as the sidebar's does; a double-click gives
 //! the default width back.
 
-use boo_plugin::style::Size;
+use boo_plugin::style::{Motion, Size};
 use eframe::egui::{self, CursorIcon, Rect, Sense};
 
 use super::islands::{Border, Card, Fill, IslandStyle, Metrics, Radius};
@@ -27,6 +27,10 @@ struct Drag {
 #[derive(Default)]
 pub struct Aside {
     drag: Option<Drag>,
+    /// The width this frame: it eases open and shut, as the sidebar does.
+    shown: f32,
+    /// The width is still easing: the panes hold their grids meanwhile.
+    animating: bool,
 }
 
 impl Aside {
@@ -40,6 +44,24 @@ impl Aside {
     fn saved(cx: &Cx) -> f32 {
         let width = cx.core.sidebar_layout(&cx.model.ws).aside_width;
         clamp_width(width.map_or(Size::SIDEBAR_DEFAULT, |w| w as f32))
+    }
+
+    /// A drag of the inner edge follows the pointer, and saves the width
+    /// once let go.
+    fn follow(&mut self, ctx: &egui::Context, cx: &Cx) {
+        let Some(drag) = self.drag.as_mut() else { return };
+        let (down, x) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos().map(|p| p.x)));
+        if let Some(x) = x {
+            // It grows toward the panes: away from its window edge.
+            drag.to = clamp_width(dragged_width(drag.from, drag.press_x, x, Self::left(cx)));
+        }
+        if down {
+            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+        } else {
+            let width = f64::from(drag.to);
+            cx.core.edit_sidebar_layout(|layout| layout.aside_width = Some(width));
+            self.drag = None;
+        }
     }
 }
 
@@ -56,32 +78,28 @@ impl Part for Aside {
         }
     }
 
-    fn extent(&self, cx: &Cx) -> f32 {
-        if cx.core.sidebar_layout(&cx.model.ws).aside.is_empty() {
-            return 0.0;
-        }
-        self.drag.map_or_else(|| Self::saved(cx), |d| d.to)
+    fn extent(&self, _cx: &Cx) -> f32 {
+        self.shown
     }
 
     fn prepare(&mut self, ctx: &egui::Context, cx: &Cx) -> Vec<ChromeAction> {
-        let Some(drag) = self.drag.as_mut() else { return Vec::new() };
-        let (down, x) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos().map(|p| p.x)));
-        if let Some(x) = x {
-            // It grows toward the panes: away from its window edge.
-            drag.to = clamp_width(dragged_width(drag.from, drag.press_x, x, Self::left(cx)));
-        }
-        if down {
-            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+        self.follow(ctx, cx);
+        let target = if cx.core.sidebar_layout(&cx.model.ws).aside.is_empty() {
+            0.0
         } else {
-            let width = f64::from(drag.to);
-            cx.core.edit_sidebar_layout(|layout| layout.aside_width = Some(width));
-            self.drag = None;
-        }
+            self.drag.map_or_else(|| Self::saved(cx), |d| d.to)
+        };
+        // A drag moves the edge at once; a panel arriving or leaving eases
+        // it. Per window: each has its own aside.
+        let secs = if self.drag.is_some() { 0.0 } else { Motion::SIDEBAR };
+        let id = egui::Id::unique("boo.aside.width").with(ctx.viewport_id());
+        self.shown = Motion::ease(ctx, id, target, secs);
+        self.animating = (self.shown - target).abs() > 0.5;
         Vec::new()
     }
 
     fn resizing(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.animating
     }
 
     fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, plugins: &mut PluginHost) -> Vec<ChromeAction> {

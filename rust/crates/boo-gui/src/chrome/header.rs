@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use boo_app::themes::chrome::metrics;
 use boo_core::settings::WorkspacesSlot;
-use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
+use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Rect};
 
 use super::text::{cap_top, drawable};
@@ -144,7 +144,9 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
     let start = leading(ctx, rect);
     let mut x = (ui.ctx().content_rect().center().x - total / 2.0).min(rect.right() - Space::LG - total).max(start);
     let room = (rect.right() - Space::LG - (x + IconSize::LARGE + Space::SM)).max(0.0);
-    let name_width = name.size().x.min(room);
+    // A long name ends in "…" instead of a hard cut.
+    let name = fit(&painter, name, room);
+    let name_width = name.size().x;
 
     let icon = Rect::from_center_size(pos2(x + IconSize::LARGE / 2.0, mid), vec2(IconSize::LARGE, IconSize::LARGE));
     if ws.pinned {
@@ -155,11 +157,7 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
     }
     x = icon.right() + Space::SM;
 
-    painter.with_clip_rect(Rect::from_min_max(pos2(x, rect.top()), pos2(x + name_width, rect.bottom()))).galley(
-        pos2(x, cap_top(&name, Type::ControlStrong.size(), mid)),
-        name,
-        tokens.text,
-    );
+    painter.galley(pos2(x, cap_top(&name, Type::ControlStrong.size(), mid)), name, tokens.text);
     x += name_width + Space::MD;
 
     if let Some(label) = branch {
@@ -168,30 +166,39 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
 }
 
 /// The jump button at the end of `rect`: opens the quick switcher.
-/// Returns the rect it took.
-fn jump(ui: &egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
+/// Returns the rect it took. The shared icon button gives it the pressed
+/// fill and focus ring, and the inline icon size of the strip's `+`.
+fn jump(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
     let size = Size::CONTROL_SM;
     let button = Rect::from_center_size(pos2(rect.right() - Space::SM - size / 2.0, rect.center().y), vec2(size, size));
-    let id = egui::Id::unique("boo.header.title_jump");
+    // Per window: the button's hover and press fades are keyed by its id.
+    let id = egui::Id::unique("boo.header.title_jump").with(ui.ctx().viewport_id());
     let tooltip = super::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher);
+    let builder = egui::UiBuilder::new().id_salt(id).max_rect(button);
     let response = ui
-        .interact(button, id, egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tooltip);
+        .scope_builder(builder, |ui| {
+            ui.add(Button::icon_only(Icon::Search).square(size, IconSize::INLINE).tooltip(tooltip))
+        })
+        .inner
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let place = super::key_hints::Place::Bottom;
     super::key_hints::register_action(ui.ctx(), button, Action::QuickSwitcher, cx.model.mac, place);
-    let ctx = ui.ctx();
-    let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
-    let painter = ui.painter().with_clip_rect(rect);
-    if hover > 0.0 {
-        painter.rect_filled(button, Radius::CONTROL, cx.tokens.hover.gamma_multiply(hover));
-    }
-    let ink = cx.tokens.text_muted.lerp_to_gamma(cx.tokens.text, hover);
-    paint_icon(&painter, button.center(), Icon::Search, IconSize::STANDARD, ink);
     if response.clicked() {
         actions.push(ChromeAction::Run(Action::QuickSwitcher));
     }
     button
+}
+
+/// `galley`, or when it is wider than `room` laid out again to end in "…"
+/// within it: a hard clip cuts a glyph in half and hides that text is
+/// missing.
+fn fit(painter: &egui::Painter, galley: Arc<Galley>, room: f32) -> Arc<Galley> {
+    if galley.size().x <= room + 0.5 {
+        return galley;
+    }
+    let mut job = (*galley.job).clone();
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+    painter.layout_job(job)
 }
 
 /// The branch chip's full width for `label`.
@@ -220,6 +227,8 @@ fn paint_branch(painter: &egui::Painter, rect: Rect, x: f32, label: Arc<Galley>,
     paint_icon(painter, pos2(icon_x, mid), Icon::GitBranch, IconSize::INLINE, tokens.text_muted);
     let text_x = chip.left() + Space::SM + IconSize::INLINE + Space::XS;
     let clip = Rect::from_min_max(pos2(text_x, chip.top()), pos2(chip.right() - Space::SM, chip.bottom()));
+    // A chip cut short by the header's end shows "…" on its name.
+    let label = fit(painter, label, clip.width());
     painter.with_clip_rect(clip.intersect(rect)).galley(
         pos2(text_x, cap_top(&label, Type::Caption.size(), mid)),
         label,

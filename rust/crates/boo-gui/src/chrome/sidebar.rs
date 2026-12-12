@@ -170,19 +170,16 @@ impl Sidebar {
     }
 }
 
-/// The open width's animation id: it eases open and shut.
-fn width_anim_id() -> egui::Id {
-    egui::Id::unique("boo.sidebar.width")
+/// The open width's animation id: it eases open and shut. Each window has
+/// its own sidebar, so the id carries the viewport; a shared one would make
+/// two windows fight over it and repaint forever.
+fn width_anim_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.sidebar.width").with(ctx.viewport_id())
 }
 
-/// The open/close animation's id.
-fn anim_id() -> egui::Id {
-    egui::Id::unique("boo.sidebar.open")
-}
-
-/// No motion: the host turned egui's animations off.
-fn reduce_motion(ctx: &egui::Context) -> bool {
-    ctx.global_style().animation_time <= 0.0
+/// The open/close animation's id, per window like the width's.
+fn anim_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.sidebar.open").with(ctx.viewport_id())
 }
 
 impl Part for Sidebar {
@@ -270,15 +267,18 @@ impl Part for Sidebar {
             && self.drag.as_ref().is_none_or(|d| d.to != Width::Collapsed)
             && fold.is_none_or(|width| width > 0.0);
         // A drag moves the edge at once; a toggle eases it.
-        let secs = if dragging || reduce_motion(ctx) { 0.0 } else { Motion::SIDEBAR };
+        let secs = if dragging || Motion::reduced(ctx) { 0.0 } else { Motion::SIDEBAR };
         let open_width = match (self.drag.as_ref(), fold.filter(|width| *width > 0.0)) {
             (Some(Drag { to: Width::Open(width), .. }), _) => *width,
             (_, Some(width)) => width,
             _ => self.width,
         };
-        let open_width = ctx.animate_value_with_time(width_anim_id(), open_width, secs);
-        let t = ctx.animate_bool_with_time_and_easing(anim_id(), open, secs, easing::cubic_out);
-        self.animating = t > 0.0 && t < 1.0;
+        let target = open_width;
+        let open_width = Motion::ease(ctx, width_anim_id(ctx), target, secs);
+        let t = ctx.animate_bool_with_time_and_easing(anim_id(ctx), open, secs, easing::cubic_out);
+        // A width change alone (a fold, a reset) moves the edge with t at 1:
+        // the panes must hold their grids for that too.
+        self.animating = (t > 0.0 && t < 1.0) || (open_width - target).abs() > 0.5;
         self.shown = open_width * t;
         actions
     }
@@ -422,7 +422,8 @@ impl Sidebar {
     ) -> Grip {
         let ctx = ui.ctx().clone();
         let strip = grip_strip(rect, ctx.content_rect());
-        let response = ui.interact(strip, egui::Id::unique("boo.sidebar.grip"), Sense::drag());
+        // Per window: its hover fade is keyed by this id.
+        let response = ui.interact(strip, egui::Id::unique("boo.sidebar.grip").with(ctx.viewport_id()), Sense::drag());
         let drag = DragController::<()>::new("sidebar");
         drag.arm(&response, ());
         let active = drag.dragged(&ctx).is_some();

@@ -8,7 +8,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
+use boo_plugin::style::{
+    paint_icon, ButtonColors, ButtonState, ButtonVariant, Icon, IconSize, Motion, Radius, Size, Space, Type,
+};
 use boo_plugin::{Theme, ToastKind};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, pos2, vec2, Color32, Galley, Sense, Stroke, StrokeKind};
@@ -30,16 +32,12 @@ const MIN_WIDTH: f32 = 240.0;
 /// The card's padding, as a menu row's.
 const PAD_X: f32 = Space::LG;
 const PAD_Y: f32 = Space::MD;
-/// Between the icon and the text.
-const ICON_GAP: f32 = Space::SM + Space::XXS;
 /// Between the text and the button, and between cards.
 const GAP: f32 = Space::SM;
-/// The close badge's side: it sits on the card's corner, over nothing.
-const CLOSE: f32 = 18.0;
 /// The button's label inset.
 const ACTION_PAD: f32 = Space::SM;
 /// How far a toast rises as it comes, and sinks as it goes.
-const RISE: f32 = 6.0;
+const RISE: f32 = Space::SM;
 
 /// A toast: its text, kind, and the app action its button runs.
 #[derive(Debug)]
@@ -98,8 +96,7 @@ impl LiveToast {
         }
         let come = (now.duration_since(self.born).as_secs_f32() / fade).min(1.0);
         let go = self.leaving.map_or(1.0, |at| 1.0 - (now.duration_since(at).as_secs_f32() / fade).min(1.0));
-        let t = come.min(go);
-        t * (2.0 - t)
+        Motion::ease_out(come.min(go))
     }
 }
 
@@ -185,17 +182,20 @@ impl PluginHost {
             .show(ctx, |ui| {
                 let cards: Vec<Card> = toasts.iter().map(|live| Card::layout(ui.painter(), theme, live)).collect();
                 let width = cards.iter().map(|card| card.width).fold(MIN_WIDTH, f32::max);
-                let gaps = GAP * cards.len().saturating_sub(1) as f32;
-                let height = cards.iter().map(|card| card.height).sum::<f32>() + gaps;
+                // A toast takes its slot as it comes and gives it back as
+                // it goes, so the others slide instead of jumping.
+                let presence: Vec<f32> = toasts.iter().map(|live| live.presence(now, fade)).collect();
+                let slots = cards.iter().zip(&presence).map(|(card, p)| (card.height + GAP) * p);
+                let height = (slots.sum::<f32>() - GAP).max(0.0);
                 let (area, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
                 let mut top = area.top();
-                for (index, (live, card)) in toasts.iter_mut().zip(&cards).enumerate() {
+                for (index, ((live, card), presence)) in toasts.iter_mut().zip(&cards).zip(presence).enumerate() {
                     let rect = egui::Rect::from_min_size(pos2(area.left(), top), vec2(width, card.height));
-                    top += card.height + GAP;
+                    top += (card.height + GAP) * presence;
                     // Once over it, the corner close badge counts as the card.
-                    let reach = if live.hovered { rect.expand(CLOSE / 2.0) } else { rect };
+                    let reach = if live.hovered { rect.expand(Size::CONTROL_SM / 2.0) } else { rect };
                     live.hovered = live.leaving.is_none() && ui.rect_contains_pointer(reach);
-                    if let Some(click) = card.show(ui, theme, live, rect, index, live.presence(now, fade)) {
+                    if let Some(click) = card.show(ui, theme, live, rect, index, presence) {
                         clicked = Some(click);
                     }
                 }
@@ -231,8 +231,8 @@ impl Card {
         let action_width = action.as_ref().map_or(0.0, |label| GAP + label.size().x + 2.0 * ACTION_PAD);
         // The button's inset hangs into the padding, so its label lines up
         // with the text's margin.
-        let fixed =
-            2.0 * PAD_X + IconSize::INLINE + ICON_GAP + action_width - action.as_ref().map_or(0.0, |_| ACTION_PAD);
+        let fixed = 2.0 * PAD_X + IconSize::INLINE + Space::ICON_GAP + action_width
+            - action.as_ref().map_or(0.0, |_| ACTION_PAD);
         let mut job = LayoutJob::default();
         job.append(&live.toast.text, 0.0, Type::Control.format(theme.text));
         if live.count > 1 {
@@ -265,26 +265,40 @@ impl Card {
         // The popovers' surface: menus, the palette, status popovers.
         let shadow = ui.visuals().popup_shadow;
         painter.add(shadow.as_shape(card, Radius::ISLAND));
-        painter.rect(card, Radius::ISLAND, theme.floating, Stroke::new(1.0, theme.border), StrokeKind::Inside);
+        painter.rect(
+            card,
+            Radius::ISLAND,
+            theme.floating,
+            Stroke::new(Size::HAIRLINE, theme.border),
+            StrokeKind::Inside,
+        );
 
         // The first line's middle, or the card's while the text is one line.
         let middle = if self.text.rows.len() > 1 { card.top() + PAD_Y + self.line / 2.0 } else { card.center().y };
         let text_top = middle - self.line / 2.0;
         let icon_x = card.left() + PAD_X + IconSize::INLINE / 2.0;
         paint_icon(&painter, pos2(icon_x, middle), icon, IconSize::INLINE, color);
-        let text_at = pos2(card.left() + PAD_X + IconSize::INLINE + ICON_GAP, text_top);
+        let text_at = pos2(card.left() + PAD_X + IconSize::INLINE + Space::ICON_GAP, text_top);
         painter.galley(text_at, self.text.clone(), theme.text);
 
         let mut clicked = None;
         if let (Some(label), Some((_, action))) = (&self.action, &live.toast.action) {
-            let size = vec2(label.size().x + 2.0 * ACTION_PAD, Size::CONTROL_SM - 2.0 * Space::XXS);
+            let size = vec2(label.size().x + 2.0 * ACTION_PAD, Size::CONTROL_SM);
             let right = card.right() - PAD_X + ACTION_PAD;
             let target = egui::Rect::from_min_size(pos2(right - size.x, middle - size.y / 2.0), size);
             let button = ui
                 .interact(target, ui.scope_id().with(("toast-action", index)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if button.hovered() {
-                painter.rect_filled(target, Radius::CONTROL, theme.hover_fill);
+            // The plain button's fills: hover fades in, a press darkens it.
+            let ctx = ui.ctx();
+            let hover =
+                ctx.animate_bool_with_time(button.id.with("hover"), button.hovered(), Motion::secs(ctx, Motion::HOVER));
+            let down = button.is_pointer_button_down_on();
+            let press = ctx.animate_bool_with_time(button.id.with("press"), down, Motion::secs(ctx, Motion::PRESS));
+            let state = ButtonState { hover, press, ..ButtonState::REST };
+            let fill = ButtonColors::resolve(ButtonVariant::Plain, theme, state).fill;
+            if fill.a() > 0 {
+                painter.rect_filled(target, Radius::CONTROL, fill);
             }
             painter.galley(target.center() - label.size() / 2.0, label.clone(), theme.accent);
             if button.clicked() {
@@ -296,12 +310,15 @@ impl Card {
         // the card, as a notification's; it takes no room of its own.
         if live.hovered {
             let center = card.left_top() + vec2(Space::XS, Space::XS);
-            let target = egui::Rect::from_center_size(center, vec2(CLOSE, CLOSE));
+            // Painted at the close size, it takes clicks on a control's
+            // square: an 18pt target is easy to miss.
+            let target = egui::Rect::from_center_size(center, vec2(Size::CONTROL_SM, Size::CONTROL_SM));
             let close = ui.interact(target, ui.scope_id().with(("toast-close", index)), Sense::click());
             let (fill, tint) =
                 if close.hovered() { (theme.raised, theme.text) } else { (theme.floating, theme.text_secondary) };
-            painter.circle(center, CLOSE / 2.0, fill, Stroke::new(1.0, theme.border));
-            paint_icon(&painter, center, Icon::X, 11.0, tint);
+            painter.circle(center, Size::CLOSE / 2.0, fill, Stroke::new(Size::HAIRLINE, theme.border));
+            // The glyph leaves a ring of the badge around it.
+            paint_icon(&painter, center, Icon::X, Size::CLOSE - 2.0 * Space::XS, tint);
             if close.clicked() {
                 clicked = Some(Clicked::Close(index));
             }

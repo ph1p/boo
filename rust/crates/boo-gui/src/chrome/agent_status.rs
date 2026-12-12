@@ -19,7 +19,7 @@ use crate::workspaces::{AgentRow, WorkspaceInfo};
 
 /// The glyph box.
 pub const BOX: f32 = 16.0;
-/// One turn of the running ring.
+/// One turn of the running ring, in seconds.
 const SPIN: f32 = 0.9;
 /// One halo pulse; it runs twice.
 const HALO: f32 = 0.9;
@@ -144,20 +144,7 @@ pub fn paint(
             painter.circle_stroke(center, 3.5 - 0.75, Stroke::new(1.5, ink));
         }
         Status::Running => {
-            let radius = 5.5 - 0.875;
-            painter.circle_stroke(center, radius, Stroke::new(1.75, color.gamma_multiply(0.25)));
-            let turn = if reduced { 0.0 } else { (now as f32 / SPIN).fract() };
-            let start = turn * std::f32::consts::TAU - 3.0 * std::f32::consts::FRAC_PI_4;
-            let points: Vec<Pos2> = (0..=12)
-                .map(|step| {
-                    let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 12.0;
-                    center + vec2(angle.cos(), angle.sin()) * radius
-                })
-                .collect();
-            painter.add(Shape::line(points, Stroke::new(1.75, color)));
-            if !reduced {
-                ctx.request_repaint_after(std::time::Duration::from_millis(33));
-            }
+            paint_spinner(painter, center, 5.5 - 0.875, Stroke::new(1.75, color), color.gamma_multiply(0.25));
         }
         Status::NeedsInput => {
             painter.circle_filled(center, 4.0, color);
@@ -181,6 +168,35 @@ pub fn paint(
             painter.line_segment([center + vec2(-d, -d), center + vec2(d, d)], stroke);
             painter.line_segment([center + vec2(-d, d), center + vec2(d, -d)], stroke);
         }
+    }
+}
+
+/// How far round the running ring is at `now`, 0 to 1. `now` wraps to one
+/// turn before it narrows to `f32`: after days of uptime an `f32` of
+/// seconds no longer holds a frame's step, and the ring stutters.
+fn spin_turn(now: f64) -> f32 {
+    ((now % SPIN as f64) / SPIN as f64) as f32
+}
+
+/// The running ring every working agent shows, in the strip and on a tab:
+/// a quarter arc in `arc` turning once per [`SPIN`] on a `track` ring of
+/// `radius`. Reduce Motion holds it still and stops asking for frames; a
+/// turning one asks only while it is painted, so a hidden one costs nothing.
+pub(crate) fn paint_spinner(painter: &egui::Painter, center: Pos2, radius: f32, arc: Stroke, track: Color32) {
+    let ctx = painter.ctx();
+    let reduced = Motion::reduced(ctx);
+    let turn = if reduced { 0.0 } else { spin_turn(ctx.input(|i| i.time)) };
+    painter.circle_stroke(center, radius, Stroke::new(arc.width, track));
+    let start = turn * std::f32::consts::TAU - 3.0 * std::f32::consts::FRAC_PI_4;
+    let points: Vec<Pos2> = (0..=12)
+        .map(|step| {
+            let angle = start + std::f32::consts::FRAC_PI_2 * step as f32 / 12.0;
+            center + vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(Shape::line(points, arc));
+    if !reduced {
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
@@ -233,5 +249,15 @@ mod tests {
         assert_eq!(badges, [false, false, true, true, true]);
         let asks: Vec<bool> = all.iter().map(|s| s.attention()).collect();
         assert_eq!(asks, [false, false, true, false, true]);
+    }
+
+    #[test]
+    fn the_spin_keeps_its_step_after_weeks_of_uptime() {
+        // Three weeks in, a 60 fps frame still moves the ring by its share
+        // of a turn.
+        let weeks = 3.0 * 7.0 * 86_400.0;
+        let at = (weeks / SPIN as f64).floor() * SPIN as f64;
+        let step = spin_turn(at + 1.0 / 60.0) - spin_turn(at);
+        assert!((step - 1.0 / 60.0 / SPIN).abs() < 1e-4, "{step}");
     }
 }

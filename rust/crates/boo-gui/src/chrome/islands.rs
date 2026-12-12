@@ -103,7 +103,7 @@ pub struct Card {
     pub fill: Fill,
     pub border: Border,
     pub radius: Radius,
-    /// The focused one strokes its edge with `focus_border` (panes).
+    /// The focused one strokes its edge with the focus ring (panes).
     #[serde(default)]
     pub focus: bool,
 }
@@ -441,6 +441,9 @@ fn span_y(rest: Rect, cross: f32, x0: f32, x1: f32) -> Rect {
     Rect::from_min_max(pos2(x0, y0), pos2(x1, (rest.bottom() - cross).max(y0)))
 }
 
+/// The focused pane's border width, in points.
+const FOCUS_BORDER: f32 = 1.5;
+
 /// How [`paint_island`] draws one card.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IslandStyle {
@@ -458,13 +461,16 @@ impl IslandStyle {
             Fill::Bar => tokens.bar,
             Fill::None => Color32::TRANSPARENT,
         };
-        let color = match card.border {
-            _ if focused && card.focus => tokens.focus_border,
-            Border::Chrome => tokens.border,
-            Border::Pane => tokens.border_pane,
-            Border::None => Color32::TRANSPARENT,
+        let border = match card.border {
+            // Heavier and stronger than any other edge: at the border's own
+            // weight and the faint `focus_border`, the focused pane is hard
+            // to tell from the rest.
+            _ if focused && card.focus => Stroke::new(FOCUS_BORDER, tokens.focus_ring),
+            Border::Chrome => Stroke::new(metrics.border_width, tokens.border),
+            Border::Pane => Stroke::new(metrics.border_width, tokens.border_pane),
+            Border::None => Stroke::new(metrics.border_width, Color32::TRANSPARENT),
         };
-        IslandStyle { fill, border: Stroke::new(metrics.border_width, color), radius: metrics.radius(card.radius) }
+        IslandStyle { fill, border, radius: metrics.radius(card.radius) }
     }
 
     /// Only the fill: paint it before the content.

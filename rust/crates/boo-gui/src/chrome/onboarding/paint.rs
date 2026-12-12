@@ -84,7 +84,7 @@ pub fn key_cap(painter: &Painter, t: &Tokens, label: &str, right: f32, mid: f32)
     let galley = painter.layout_no_wrap(label.to_string(), Type::MonoCaption.font(), t.text_dim);
     let size = galley.size() + 2.0 * vec2(Space::SM, Space::XXS);
     let rect = Rect::from_min_size(pos2(right - size.x, mid - size.y / 2.0), size);
-    painter.rect(rect, Radius::SM, t.control, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+    painter.rect(rect, Radius::SM, t.control, Stroke::new(Size::HAIRLINE, t.border), egui::StrokeKind::Inside);
     painter.galley(rect.center() - galley.size() / 2.0, galley, t.text_dim);
     rect
 }

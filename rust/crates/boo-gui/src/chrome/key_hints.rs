@@ -8,7 +8,7 @@
 
 use boo_core::PaneDirection;
 use boo_plugin::menu::shortcut_label;
-use boo_plugin::style::{Motion, Radius, Space, Type};
+use boo_plugin::style::{Motion, Radius, Size, Space, Type};
 use eframe::egui::{self, pos2, vec2, Color32, Event, Modifiers, Rect};
 
 use super::{ChromeAction, Cx, Part, Slot};
@@ -17,8 +17,10 @@ use crate::plugin_host::PluginHost;
 
 /// How long the modifier is held, alone, before the badges show.
 const HOLD: f64 = 0.3;
-/// Badge height and its inner padding.
-const BADGE_HEIGHT: f32 = 18.0;
+/// The height every badge in the chrome shares: these hints, a tab's
+/// profile and crew badges, a group's count and a shortcut chip. One
+/// height and `Radius::SM` make them read as one kind of thing.
+pub(crate) const BADGE_HEIGHT: f32 = 16.0;
 
 /// Where a badge sits relative to its slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,13 +273,13 @@ fn paint(ctx: &egui::Context, screen: Rect, hints: &[Hint], fade: f32, cx: &Cx) 
             badge = badge.translate(vec2(dx, dy));
         }
         let shadow = egui::epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: shadow_color };
-        painter.add(shadow.as_shape(badge, Radius::CONTROL));
+        painter.add(shadow.as_shape(badge, Radius::SM));
         let fill: Color32 = tokens.floating.gamma_multiply(fade);
-        painter.rect_filled(badge, Radius::CONTROL, fill);
+        painter.rect_filled(badge, Radius::SM, fill);
         painter.rect_stroke(
             badge,
-            Radius::CONTROL,
-            egui::Stroke::new(1.0, tokens.border.gamma_multiply(fade)),
+            Radius::SM,
+            egui::Stroke::new(Size::HAIRLINE, tokens.border.gamma_multiply(fade)),
             egui::StrokeKind::Inside,
         );
         let at =

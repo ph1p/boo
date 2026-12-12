@@ -372,14 +372,14 @@ fn with_rect(response: &egui::Response, rect: Rect) -> egui::Response {
 
 /// Where the switcher drawn last sat as it drags: the whole it drags, its
 /// strip and its grip.
-fn switcher_reveal() -> egui::Id {
-    egui::Id::unique("boo.sidebar.switcher.reveal")
+fn switcher_reveal(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.sidebar.switcher.reveal").with(ctx.viewport_id())
 }
 
 /// Whether the switcher's grip showed last frame: the sidebar's own grip
 /// stays hidden meanwhile, so one bar answers the pointer at a time.
 pub fn switcher_grip_shown(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(switcher_reveal())).unwrap_or(false)
+    ctx.data(|d| d.get_temp::<bool>(switcher_reveal(ctx))).unwrap_or(false)
 }
 
 fn switcher_ghost() -> egui::Id {

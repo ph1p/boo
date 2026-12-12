@@ -33,7 +33,7 @@ pub(super) fn kbd_width(label: &Galley) -> f32 {
 /// Paints a shortcut chip with `label`, its left edge at `left`.
 pub(super) fn paint_kbd(painter: &egui::Painter, left: f32, mid: f32, label: Arc<Galley>, tokens: &Tokens) {
     let rect = Rect::from_min_size(pos2(left, mid - KBD_HEIGHT / 2.0), vec2(kbd_width(&label), KBD_HEIGHT));
-    painter.rect_stroke(rect, Radius::SM, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+    painter.rect_stroke(rect, Radius::SM, Stroke::new(Size::HAIRLINE, tokens.border), StrokeKind::Inside);
     let at = pos2(rect.center().x - label.size().x / 2.0, cap_top(&label, Type::Caption.size(), mid));
     painter.galley(at, label, tokens.text_muted);
 }
@@ -74,7 +74,9 @@ pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
     let ctx = &frame.ctx;
     let tokens = frame.cx.tokens;
     let id = egui::Id::unique(("boo.workspace_row.fill", fill.key));
-    let left = ctx.animate_value_with_time(id, fill.left, Motion::secs(ctx, SLIDE_SECS));
+    // Eased like every other slide in the strip; a linear one stops dead.
+    let id = id.with(ctx.viewport_id());
+    let left = Motion::ease(ctx, id, fill.left, SLIDE_SECS);
     let height = if matches!(fill.what, Filler::Tray(_)) { TRAY_HEIGHT } else { HEIGHT };
     let rect = Rect::from_min_size(pos2(left, frame.mid - height / 2.0), vec2(fill.width, height));
     let mut ink = frame.painter.clone();
@@ -82,8 +84,8 @@ pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
     match &fill.what {
         Filler::Tray(g) => {
             let (fill, edge) = tray_colors(frame, *g);
-            frame.painter.rect_filled(rect, Radius::ISLAND, fill.gamma_multiply(FILL_INK));
-            frame.painter.rect_stroke(rect, Radius::ISLAND, Stroke::new(1.0, edge), StrokeKind::Inside);
+            frame.painter.rect_filled(rect, TRAY_RADIUS, fill.gamma_multiply(FILL_INK));
+            frame.painter.rect_stroke(rect, TRAY_RADIUS, Stroke::new(Size::HAIRLINE, edge), StrokeKind::Inside);
         }
         Filler::Pill(index, chip) => {
             frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
@@ -190,9 +192,10 @@ impl Frame<'_> {
             painter.galley(name.min, self.names[index].clone(), ink);
         }
         if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
-            // Plain faint text: a boxed chip outweighs the name beside it.
+            // Plain muted text: a boxed chip outweighs the name beside it,
+            // and faint text is too weak to read.
             let at = pos2(name.right() + BRANCH_GAP, cap_top(branch, Type::MonoCaption.size(), mid));
-            painter.galley(at, branch.clone(), tokens.text_faint);
+            painter.galley(at, branch.clone(), tokens.text_muted);
         }
     }
 }

@@ -63,13 +63,13 @@ use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_widt
 /// Height of a pill, a group head, "N more", the jump button and "+".
 pub const HEIGHT: f32 = Size::CONTROL;
 /// Between two parts of the strip.
-const GAP: f32 = 4.0;
+const GAP: f32 = Space::XS;
 /// A pill's padding before its glyph and after its name.
-const PAD_LEFT: f32 = 6.0;
-const PAD_RIGHT: f32 = 10.0;
+const PAD_LEFT: f32 = Space::SM;
+const PAD_RIGHT: f32 = Space::MD;
 /// The status glyph's box and the gap after it.
 const GLYPH: f32 = agent_status::BOX;
-const GLYPH_GAP: f32 = 6.0;
+const GLYPH_GAP: f32 = Space::ICON_GAP;
 /// A name longer than this is cut short.
 const NAME_MAX: f32 = 160.0;
 /// While a name is edited: room for the cursor after the text, and the
@@ -78,7 +78,7 @@ const CURSOR: f32 = 2.0;
 const RENAME_MIN: f32 = 24.0;
 /// The active pill's branch, in faint text after its name.
 const BRANCH_MAX: f32 = 140.0;
-const BRANCH_GAP: f32 = 8.0;
+const BRANCH_GAP: f32 = Space::MD;
 /// How many loose workspaces the strip keeps as recents at the least; more
 /// when the room holds them (see `Row::fits`).
 pub const RECENTS: usize = 4;
@@ -86,58 +86,47 @@ pub const RECENTS: usize = 4;
 const SEPARATOR: f32 = 1.0;
 const SEPARATOR_HEIGHT: f32 = 16.0;
 /// A group's tray: its padding, its height and the gap between its pills.
-/// The pad is the same on every side, so the hover fill of a head or pill
-/// sits concentric in the tray: `Radius::CONTROL + TRAY_PAD` is
-/// `Radius::ISLAND`.
-const TRAY_PAD: f32 = 3.0;
+/// The pad is the same on every side, and the tray's radius is a pill's
+/// plus the pad, so the hover fill of a head or pill sits concentric in it.
+const TRAY_PAD: f32 = Space::XS;
 const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * TRAY_PAD;
-const TRAY_GAP: f32 = 2.0;
+const TRAY_RADIUS: f32 = Radius::CONTROL + TRAY_PAD;
+const TRAY_GAP: f32 = Space::XXS;
 /// A group head's padding, its chevron and its count badge.
-const HEAD_PAD_LEFT: f32 = 4.0;
-const HEAD_PAD_RIGHT: f32 = 8.0;
+const HEAD_PAD_LEFT: f32 = Space::XS;
+const HEAD_PAD_RIGHT: f32 = Space::MD;
 const CHEVRON: f32 = 14.0;
-const COUNT_HEIGHT: f32 = 16.0;
+const COUNT_HEIGHT: f32 = key_hints::BADGE_HEIGHT;
 /// "N more": padding, and its attention dot's size.
-const MORE_PAD_LEFT: f32 = 10.0;
+const MORE_PAD_LEFT: f32 = Space::MD;
 const MORE_PAD_RIGHT: f32 = 6.0;
 const BADGE: f32 = 10.0;
 /// The jump button's padding.
-const JUMP_PAD_LEFT: f32 = 6.0;
-const JUMP_PAD_RIGHT: f32 = 5.0;
-/// A shortcut chip.
-const KBD_HEIGHT: f32 = 18.0;
-const KBD_PAD: f32 = 4.0;
+const JUMP_PAD_LEFT: f32 = Space::SM;
+const JUMP_PAD_RIGHT: f32 = Space::SM;
+/// A shortcut chip: a badge, as tall as the rest.
+const KBD_HEIGHT: f32 = key_hints::BADGE_HEIGHT;
+const KBD_PAD: f32 = Space::XS;
 /// The overflow popover.
 const POP_WIDTH: f32 = 320.0;
 /// A group's dropdown: narrower, it lists only the group's members.
 const GROUP_POP_WIDTH: f32 = 260.0;
 const POP_LIST_MAX: f32 = 440.0;
 const POP_FOOTER: f32 = 32.0;
-const POP_SECTION: f32 = 23.0;
-const POP_DROP: f32 = 4.0;
-const POP_IN: f32 = 0.18;
+const POP_SECTION: f32 = Size::CONTROL_SM;
+const POP_DROP: f32 = Space::XS;
+const POP_IN: f32 = Motion::POP;
 /// The switch motion: a recent deals in from `DEAL_FROM` over `DEAL`,
 /// `DEAL_DELAY + DEAL_STEP * i` after the switch; the dropped one collapses
 /// over `LEAVE`, drifting `LEAVE_TO` to the right.
-const DEAL: f32 = 0.18;
+const DEAL: f32 = Motion::POP;
 const DEAL_DELAY: f32 = 0.09;
 const DEAL_STEP: f32 = 0.03;
 const DEAL_FROM: f32 = -8.0;
-const LEAVE: f32 = 0.15;
+const LEAVE: f32 = Motion::SLIDE;
 const LEAVE_TO: f32 = 12.0;
-/// The active fill's fade.
-const ACTIVE_FADE: f32 = 0.10;
-/// The group chevron's turn.
-const CHEVRON_TURN: f32 = 0.12;
 /// The selected row's and a drop target's accent wash.
 const WASH: f32 = 0.15;
-
-/// Ease-out cubic of `t` clamped to 0..1: fast start, soft landing, no
-/// overshoot.
-fn ease_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
 
 /// Where a pill sits: it sets the look and whether it drags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

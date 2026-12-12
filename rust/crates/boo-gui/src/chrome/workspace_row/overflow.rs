@@ -1,9 +1,66 @@
 use super::*;
 
+/// A popover as shown last: kept after it closes, so it can fade back out
+/// the way it came in. `closed` is when it closed, `None` while open.
+#[derive(Clone, Debug)]
+struct Closing<T> {
+    state: T,
+    /// The frame it was last shown open: a popover dropped without a frame
+    /// in between (its button went away) does not fade.
+    frame: u64,
+    closed: Option<f64>,
+}
+
+/// Where a popover's [`Closing`] lives. Per window: each has its own row.
+fn closing_id(ctx: &egui::Context, name: &'static str) -> egui::Id {
+    egui::Id::unique(("boo.header.workspace_pop.closing", name)).with(ctx.viewport_id())
+}
+
+/// Records `state` as the popover shown this frame.
+fn remember_open<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, name: &'static str, state: T) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(closing_id(ctx, name), Closing { state, frame, closed: None }));
+}
+
+/// The popover that closed since last frame or is still fading out, and
+/// how far in it still is (1 to 0, eased). `None` once it is gone.
+fn closing<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, name: &'static str, now: f64) -> Option<(T, f32)> {
+    let id = closing_id(ctx, name);
+    let frame = ctx.cumulative_frame_nr();
+    let mut record = ctx.data(|d| d.get_temp::<Closing<T>>(id))?;
+    let closed = match record.closed {
+        Some(at) => at,
+        None if record.frame + 1 >= frame && !Motion::reduced(ctx) => {
+            record.closed = Some(now);
+            ctx.data_mut(|d| d.insert_temp(id, record.clone()));
+            now
+        }
+        None => {
+            ctx.data_mut(|d| d.remove::<Closing<T>>(id));
+            return None;
+        }
+    };
+    let t = 1.0 - Motion::ease_out((now - closed) as f32 / POP_IN);
+    if t <= 0.0 {
+        ctx.data_mut(|d| d.remove::<Closing<T>>(id));
+        return None;
+    }
+    ctx.request_repaint();
+    Some((record.state, t))
+}
+
+/// What a click in the overflow popover asked for.
+#[derive(Default)]
+struct Picked {
+    chosen: Option<usize>,
+    all: bool,
+}
+
 impl Row {
     /// The members of a tray with no room to open, dropped down from its
     /// head while open. A click on one switches to it; Esc, a click outside
-    /// or a second click on the head closes.
+    /// or a second click on the head closes. Closed, it fades out as it
+    /// came.
     pub(super) fn group_popover(
         &mut self,
         frame: &Frame,
@@ -11,30 +68,78 @@ impl Row {
         now: f64,
         actions: &mut Vec<ChromeAction>,
     ) {
-        let Some(pop) = self.group_pop.take() else { return };
-        let Some(g) = frame.groups.iter().position(|group| group.id == pop.group) else { return };
-        let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
         let ctx = &frame.ctx;
-        let tokens = frame.cx.tokens;
+        let Some(pop) = self.group_pop.take() else {
+            self.group_fade(frame, members, now);
+            return;
+        };
+        let Some((g, head)) = self.group_head(frame, &pop.group) else { return };
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.group_fade(frame, members, now);
             return;
         }
-        let section = Section { title: frame.groups[g].name.clone(), rows: members[g].clone() };
-        let t = if Motion::reduced(ctx) { 1.0 } else { ease_out((now - pop.opened) as f32 / POP_IN) };
+        remember_open(ctx, "group", pop.group.clone());
+        let t = if Motion::reduced(ctx) { 1.0 } else { Motion::ease_out((now - pop.opened) as f32 / POP_IN) };
         if t < 1.0 {
             ctx.request_repaint();
         }
+        let (area, chosen) = Self::group_area(frame, members, g, head, t, true);
+        if let Some(index) = chosen {
+            if frame.active != Some(index) {
+                actions.push(ChromeAction::Switch(index));
+            }
+            return;
+        }
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !head.contains(p))
+        });
+        if !outside {
+            self.group_pop = Some(pop);
+        }
+    }
+
+    /// The group popover fading out after it closed, while it still shows.
+    fn group_fade(&self, frame: &Frame, members: &[Vec<usize>], now: f64) {
+        if let Some((group, t)) = closing::<String>(&frame.ctx, "group", now) {
+            if let Some((g, head)) = self.group_head(frame, &group) {
+                Self::group_area(frame, members, g, head, t, false);
+            }
+        }
+    }
+
+    /// The group named `group` and its head's rect, while its head shows.
+    fn group_head(&self, frame: &Frame, group: &str) -> Option<(usize, Rect)> {
+        let g = frame.groups.iter().position(|candidate| candidate.id == group)?;
+        let &(_, head) = self.heads.iter().find(|(h, _)| *h == g)?;
+        Some((g, head))
+    }
+
+    /// The group popover under `head`, `t` of the way in. `live` false
+    /// draws it fading out, taking no clicks. Returns its rect and the
+    /// member clicked.
+    fn group_area(
+        frame: &Frame,
+        members: &[Vec<usize>],
+        g: usize,
+        head: Rect,
+        t: f32,
+        live: bool,
+    ) -> (Rect, Option<usize>) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let section = Section { title: frame.groups[g].name.clone(), rows: members[g].clone() };
         let top = head.bottom() + Space::SM - POP_DROP * (1.0 - t);
         let mut chosen = None;
         let area = egui::Area::new(egui::Id::unique("boo.header.workspace_group_pop"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(head.left() - Space::SM, top))
             .constrain(true)
+            .interactable(live)
             .show(ctx, |ui| {
                 ui.multiply_opacity(t);
                 egui::Frame::new()
                     .fill(tokens.floating)
-                    .stroke(Stroke::new(1.0, tokens.border))
+                    .stroke(Stroke::new(Size::HAIRLINE, tokens.border))
                     .corner_radius(Radius::corners(Radius::ISLAND))
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
@@ -54,24 +159,12 @@ impl Row {
                         });
                     });
             });
-        if let Some(index) = chosen {
-            if frame.active != Some(index) {
-                actions.push(ChromeAction::Switch(index));
-            }
-            return;
-        }
-        let outside = ctx.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !head.contains(p))
-        });
-        if !outside {
-            self.group_pop = Some(pop);
-        }
+        (area.response.rect, chosen.filter(|_| live))
     }
 
     /// The overflow popover under `button`, while open: a filter field, the
     /// sections, and a footer. ↑↓ choose, ↵ opens, Esc or a click outside
-    /// closes.
+    /// closes. Closed, it fades out as it came.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn overflow(
         &mut self,
@@ -83,11 +176,19 @@ impl Row {
         now: f64,
         actions: &mut Vec<ChromeAction>,
     ) {
-        let Some(mut pop) = self.popover.take() else { return };
         let ctx = &frame.ctx;
-        let cx = frame.cx;
-        let tokens = cx.tokens;
-        let workspaces = &cx.model.workspaces;
+        let workspaces = &frame.cx.model.workspaces;
+        let fade = |now: f64| {
+            if let Some(((query, selected), t)) = closing::<(String, usize)>(ctx, "overflow", now) {
+                let mut ghost = Popover { query, selected, ..Popover::default() };
+                let sections = overflow_sections(workspaces, &frame.statuses, hidden, in_strip, groups, &ghost.query);
+                Self::overflow_area(frame, button, &sections, &mut ghost, t, false);
+            }
+        };
+        let Some(mut pop) = self.popover.take() else {
+            fade(now);
+            return;
+        };
         let sections = overflow_sections(workspaces, &frame.statuses, hidden, in_strip, groups, &pop.query);
         let rows: Vec<usize> = sections.iter().flat_map(|s| s.rows.iter().copied()).collect();
 
@@ -100,6 +201,7 @@ impl Row {
             )
         });
         if escape {
+            fade(now);
             return;
         }
         if down {
@@ -109,35 +211,76 @@ impl Row {
             pop.selected = pop.selected.saturating_sub(1);
         }
         pop.selected = pop.selected.min(rows.len().saturating_sub(1));
-        let mut chosen = if enter { rows.get(pop.selected).copied() } else { None };
-        let mut all = false;
+        let entered = if enter { rows.get(pop.selected).copied() } else { None };
 
-        let t = if Motion::reduced(ctx) { 1.0 } else { ease_out((now - pop.opened) as f32 / POP_IN) };
+        let t = if Motion::reduced(ctx) { 1.0 } else { Motion::ease_out((now - pop.opened) as f32 / POP_IN) };
         if t < 1.0 {
             ctx.request_repaint();
         }
+        let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true);
+        remember_open(ctx, "overflow", (pop.query.clone(), pop.selected));
+
+        if picked.all {
+            actions.push(ChromeAction::Run(Action::QuickSwitcher));
+            return;
+        }
+        if let Some(index) = picked.chosen.or(entered) {
+            if frame.active != Some(index) {
+                actions.push(ChromeAction::Switch(index));
+            }
+            return;
+        }
+        let outside = ctx.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !button.contains(p))
+        });
+        if !outside {
+            self.popover = Some(pop);
+        }
+    }
+
+    /// The overflow popover under `button`, `t` of the way in. `live` false
+    /// draws it fading out, taking no clicks. Returns its rect and what was
+    /// clicked.
+    fn overflow_area(
+        frame: &Frame,
+        button: Rect,
+        sections: &[Section],
+        pop: &mut Popover,
+        t: f32,
+        live: bool,
+    ) -> (Rect, Picked) {
+        let ctx = &frame.ctx;
+        let cx = frame.cx;
+        let tokens = cx.tokens;
+        let empty = sections.iter().all(|s| s.rows.is_empty());
+        let mut picked = Picked::default();
         let top = button.bottom() + Space::SM - POP_DROP * (1.0 - t);
         let left = (button.right() - POP_WIDTH).max(Space::SM);
         let area = egui::Area::new(egui::Id::unique("boo.header.workspace_overflow"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(left, top))
             .constrain(true)
+            .interactable(live)
             .show(ctx, |ui| {
                 ui.multiply_opacity(t);
                 egui::Frame::new()
                     .fill(tokens.floating)
-                    .stroke(Stroke::new(1.0, tokens.border))
+                    .stroke(Stroke::new(Size::HAIRLINE, tokens.border))
                     .corner_radius(Radius::corners(Radius::ISLAND))
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
                         let width = POP_WIDTH - 2.0;
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        filter_field(ui, &mut pop, width, tokens);
+                        if !live {
+                            pop.focus = false;
+                        }
+                        filter_field(ui, pop, width, tokens);
 
                         egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                            if rows.is_empty() {
+                            if empty {
                                 let (rect, _) = ui.allocate_exact_size(vec2(width, 2.0 * HEIGHT), Sense::hover());
                                 ui.painter().text(
                                     rect.center(),
@@ -149,12 +292,12 @@ impl Row {
                                 return;
                             }
                             let mut n = 0;
-                            for section in &sections {
+                            for section in sections {
                                 section_title(ui, section, width, tokens);
                                 for &index in &section.rows {
                                     let selected = n == pop.selected;
                                     if Self::overflow_row(ui, frame, width, index, selected) {
-                                        chosen = Some(index);
+                                        picked.chosen = Some(index);
                                     }
                                     n += 1;
                                 }
@@ -162,27 +305,13 @@ impl Row {
                             ui.add_space(Space::SM);
                         });
 
-                        all = footer(ui, width, cx.model.mac, tokens);
+                        picked.all = footer(ui, width, cx.model.mac, tokens);
                     });
             });
-
-        if all {
-            actions.push(ChromeAction::Run(Action::QuickSwitcher));
-            return;
+        if !live {
+            picked = Picked::default();
         }
-        if let Some(index) = chosen {
-            if frame.active != Some(index) {
-                actions.push(ChromeAction::Switch(index));
-            }
-            return;
-        }
-        let outside = ctx.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !button.contains(p))
-        });
-        if !outside {
-            self.popover = Some(pop);
-        }
+        (area.response.rect, picked)
     }
 
     /// One row of the popover: glyph, name, branch, and the status word
@@ -230,9 +359,9 @@ impl Row {
         if let Some(branch) = &ws.branch {
             let room = room - name_w - Space::SM;
             if room > 24.0 {
-                let galley = line(painter, ctx, branch, Type::MonoCaption, tokens.text_faint, room);
+                let galley = line(painter, ctx, branch, Type::MonoCaption, tokens.text_muted, room);
                 let at = pos2(left + name_w + Space::SM, cap_top(&galley, Type::MonoCaption.size(), mid));
-                painter.galley(at, galley, tokens.text_faint);
+                painter.galley(at, galley, tokens.text_muted);
             }
         }
         response.clicked()
@@ -246,7 +375,7 @@ fn filter_field(ui: &mut egui::Ui, pop: &mut Popover, width: f32, tokens: &Token
     let field = outer.shrink(Space::SM);
     let painter = ui.painter();
     painter.rect_filled(field, Radius::CONTROL, tokens.theme.subtle_fill);
-    painter.rect_stroke(field, Radius::CONTROL, Stroke::new(1.0, tokens.border), StrokeKind::Inside);
+    painter.rect_stroke(field, Radius::CONTROL, Stroke::new(Size::HAIRLINE, tokens.border), StrokeKind::Inside);
     let icon = pos2(field.left() + Space::MD + IconSize::INLINE / 2.0, field.center().y);
     paint_icon(painter, icon, Icon::Search, IconSize::INLINE, tokens.text_muted);
     let text = Rect::from_min_max(
@@ -289,7 +418,7 @@ fn section_title(ui: &mut egui::Ui, section: &Section, width: f32, tokens: &Toke
 fn footer(ui: &mut egui::Ui, width: f32, mac: bool, tokens: &Tokens) -> bool {
     let (foot, _) = ui.allocate_exact_size(vec2(width, POP_FOOTER), Sense::hover());
     let painter = ui.painter();
-    painter.hline(foot.x_range(), foot.top(), Stroke::new(1.0, tokens.border));
+    painter.hline(foot.x_range(), foot.top(), Stroke::new(Size::HAIRLINE, tokens.border));
     let mid = foot.center().y;
     let open = painter.layout_no_wrap("↵ Open".into(), Type::Caption.font(), tokens.text_muted);
     let at = pos2(foot.left() + Space::LG, cap_top(&open, Type::Caption.size(), mid));

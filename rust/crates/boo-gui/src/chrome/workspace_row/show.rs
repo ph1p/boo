@@ -170,7 +170,7 @@ impl Row {
         let jump_key = key_hints::action_label(Action::QuickSwitcher, model.mac)
             .map(|key| frame.painter.layout_no_wrap(key, Type::Caption.font(), tokens.text_muted));
         let jump_width = (JUMP_PAD_LEFT
-            + IconSize::STANDARD
+            + IconSize::INLINE
             + jump_key.as_ref().map_or(0.0, |key| GLYPH_GAP + kbd_width(key))
             + JUMP_PAD_RIGHT)
             .ceil();
@@ -309,13 +309,13 @@ impl Row {
                         let shift = match self.dealing.iter().position(|id| *id == ids[i]) {
                             Some(k) => {
                                 let e = since_deal
-                                    .map_or(1.0, |t| ease_out((t - DEAL_DELAY - DEAL_STEP * k as f32) / DEAL));
+                                    .map_or(1.0, |t| Motion::ease_out((t - DEAL_DELAY - DEAL_STEP * k as f32) / DEAL));
                                 moving |= e < 1.0;
                                 (DEAL_FROM * (1.0 - e), e)
                             }
                             None => match (self.slides.get(&ids[i]), since_deal) {
                                 (Some(&from), Some(t)) => {
-                                    let e = ease_out(t / LEAVE);
+                                    let e = Motion::ease_out(t / LEAVE);
                                     moving |= e < 1.0;
                                     ((from - x) * (1.0 - e), 1.0)
                                 }
@@ -330,7 +330,7 @@ impl Row {
                         self.widths.insert(ids[i], width);
                         x += width + GAP;
                     } else if let Some(leaving) = self.leaving.filter(|l| l.id == ids[i]) {
-                        let e = ease_out((now - leaving.since) as f32 / LEAVE);
+                        let e = Motion::ease_out((now - leaving.since) as f32 / LEAVE);
                         let slot = Rect::from_min_size(
                             pos2(x + LEAVE_TO * e, mid - HEIGHT / 2.0),
                             vec2(leaving.width, HEIGHT),
@@ -374,8 +374,13 @@ impl Row {
                     // and edged in its group colour so it reads apart from loose
                     // pills.
                     let (fill, edge) = tray_colors(&frame, g);
-                    frame.painter.rect_filled(shown, Radius::ISLAND, fill);
-                    frame.painter.rect_stroke(shown, Radius::ISLAND, Stroke::new(1.0, edge), StrokeKind::Inside);
+                    frame.painter.rect_filled(shown, TRAY_RADIUS, fill);
+                    frame.painter.rect_stroke(
+                        shown,
+                        TRAY_RADIUS,
+                        Stroke::new(Size::HAIRLINE, edge),
+                        StrokeKind::Inside,
+                    );
                     occupied.push(shown);
                     let head = Rect::from_min_size(
                         pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0),

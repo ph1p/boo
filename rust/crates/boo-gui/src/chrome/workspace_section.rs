@@ -160,15 +160,18 @@ impl WorkspaceSection {
         self.drag = controller().dragging(ui.ctx());
         let pointer = ui.ctx().pointer_interact_pos();
         let drop = self.drop_op(&frame, pointer);
-        // A workspace dragged in another window, over this list: where it lands.
+        // A workspace dragged in another window, over this list: where it
+        // lands. Among the top level after the pinned, as on the strip: a
+        // drop between pinned ones lands just after them.
         let ctx = ui.ctx().clone();
+        let lead = frame.cx.model.workspaces.iter().take_while(|ws| ws.pinned).count();
         let incoming = self
             .drag
             .is_none()
             .then(|| drag::incoming(&ctx))
             .flatten()
             .filter(|incoming| frame.view.expand(Space::SM).contains(incoming.at))
-            .map(|incoming| (frame.layout.hover_at(incoming.at.y - frame.origin).insertion, incoming.name));
+            .map(|incoming| (frame.layout.hover_at(incoming.at.y - frame.origin).insertion.max(lead), incoming.name));
         drag::offer(&ctx, incoming.as_ref().map(|(at, _)| *at));
         let shown = drop.as_ref().map(|(_, shown)| shown.clone()).or(incoming.as_ref().map(|(at, _)| Shown::Line(*at)));
         let gap = open_gap(&frame, self.drag.as_ref(), shown.as_ref());
@@ -253,8 +256,8 @@ impl WorkspaceSection {
         }
         // A workspace from another window: a faint row where it would land.
         if let (Some(name), Some((line, _))) = (&room.incoming, room.gap.open) {
-            let id = egui::Id::unique("boo.workspaces.incoming");
-            let top = ctx.animate_value_with_time(id, line, Motion::secs(&ctx, SLIDE_SECS));
+            let id = egui::Id::unique("boo.workspaces.incoming").with(ctx.viewport_id());
+            let top = Motion::ease(&ctx, id, line, SLIDE_SECS);
             let rect = frame.row_rect(top, joins.is_some());
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
             let mut ink = painter.clone();
@@ -363,7 +366,7 @@ impl WorkspaceSection {
             Heading::Workspaces => {
                 let y = rect.top() + Size::ROW * list::RULE_SHARE / 2.0;
                 let x = rect.left() + Space::XS..=rect.right() - Space::XS;
-                painter.hline(x, y, Stroke::new(1.0, tokens.border));
+                painter.hline(x, y, Stroke::new(Size::HAIRLINE, tokens.border));
                 return;
             }
         };
@@ -417,10 +420,10 @@ impl WorkspaceSection {
         let mut right = rect.right() - Space::SM;
         if folder.collapsed {
             let font = Type::Caption.font();
-            let count = painter.layout_no_wrap(folder.count.to_string(), font, tokens.text_faint);
+            let count = painter.layout_no_wrap(folder.count.to_string(), font, tokens.text_muted);
             let count_at = pos2(right - count.size().x, cap_top(&count, Type::Caption.size(), mid));
             right = count_at.x - Space::SM;
-            painter.galley(count_at, count, tokens.text_faint);
+            painter.galley(count_at, count, tokens.text_muted);
         }
         if hidden_attention {
             painter.circle_filled(pos2(right - Size::DOT / 2.0, mid), Size::DOT / 2.0, tokens.warning);
@@ -509,8 +512,11 @@ impl WorkspaceSection {
         let closable = !ws.pinned && model.workspaces.len() > 1 && self.renaming.is_none();
         let mut close_hovered = false;
         if closable && hovered {
+            // Painted at the close size, it takes clicks on a control's
+            // square: an 18pt target is easy to miss.
+            let target = Rect::from_center_size(slot.center(), vec2(Size::CONTROL_SM, Size::CONTROL_SM));
             let close =
-                ui.interact(slot.intersect(clip), egui::Id::unique(("boo.workspaces.close", ws.id)), Sense::CLICK);
+                ui.interact(target.intersect(clip), egui::Id::unique(("boo.workspaces.close", ws.id)), Sense::CLICK);
             close_hovered = close.hovered();
             if close_hovered {
                 painter.rect_filled(slot, Radius::SM, tokens.hover_strong);
@@ -538,7 +544,7 @@ impl WorkspaceSection {
             return;
         }
 
-        // The name, then the branch in mono, faint.
+        // The name, then the branch in mono, muted.
         let (style, ink) = if active { (Type::ControlStrong, tokens.text) } else { (Type::Control, tokens.text) };
         let font = style.font();
         let name = painter.layout_no_wrap(drawable(ui.ctx(), &font, &ws.name).into_owned(), font.clone(), ink);
@@ -560,13 +566,16 @@ impl WorkspaceSection {
             let x = left + name_width + Space::SM;
             if x < right {
                 let font = Type::MonoCaption.font();
-                let label =
-                    painter.layout_no_wrap(drawable(ui.ctx(), &font, branch).into_owned(), font, tokens.text_faint);
+                // Cut short, it ends in "…" instead of a hard clip.
+                let text = drawable(ui.ctx(), &font, branch).into_owned();
+                let mut job = egui::text::LayoutJob::simple_singleline(text, font, tokens.text_muted);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(right - x);
+                let label = painter.layout_job(job);
                 let clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom())).intersect(clip);
                 painter.with_clip_rect(clip).galley(
                     pos2(x, cap_top(&label, Type::MonoCaption.size(), mid)),
                     label,
-                    tokens.text_faint,
+                    tokens.text_muted,
                 );
             }
         }
@@ -699,12 +708,13 @@ impl Lift {
             (Some((line, _)), true) => line - top,
             _ => 0.0,
         };
-        // One slide per drag, so the next starts where its rows rest.
+        // One id per window; a new drag (a new press) starts the slide
+        // over, so it begins where its rows rest, not where the last ended.
         let press = ctx.input(|i| i.pointer.press_origin()).unwrap_or_default();
-        let id = egui::Id::unique(("boo.workspaces.lift", press.x.to_bits(), press.y.to_bits()));
-        let secs = Motion::secs(ctx, SLIDE_SECS);
-        let offset = ctx.animate_value_with_time(id, target, secs);
-        let fade = ctx.animate_bool_with_time(id.with("fade"), gap.moving(), secs);
+        let drag = u64::from(press.x.to_bits()) << 32 | u64::from(press.y.to_bits());
+        let id = egui::Id::unique("boo.workspaces.lift").with(ctx.viewport_id());
+        let offset = super::workspace_strip::tween(ctx, id, target, SLIDE_SECS, drag);
+        let fade = ctx.animate_bool_with_time(id.with("fade"), gap.moving(), Motion::secs(ctx, SLIDE_SECS));
         Some(Lift { rows, offset, fade })
     }
 
@@ -758,7 +768,12 @@ fn paint_ghost(ctx: &egui::Context, frame: &Frame, rect: Rect, label: &str, wind
     }
     drag::paint_ghost(ctx, "workspace_row", rect, Radius::CONTROL, |painter| {
         painter.rect_filled(rect, Radius::CONTROL, tokens.floating);
-        painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            Radius::CONTROL,
+            Stroke::new(Size::HAIRLINE, tokens.border),
+            egui::StrokeKind::Inside,
+        );
         let font = Type::Control.font();
         let label = drawable(ctx, &font, label).into_owned();
         painter.with_clip_rect(rect.shrink(Space::XS)).text(

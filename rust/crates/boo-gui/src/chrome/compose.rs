@@ -229,8 +229,8 @@ fn editor(ui: &mut egui::Ui, draft: &mut String, tokens: &Tokens, mac: bool, typ
         outcome.focused = field.has_focus();
         ui.add_space(Space::SM);
         ui.horizontal(|ui| {
-            ui.label(Icon::SquareTerminal.rich(IconSize::INLINE).color(tokens.text_faint));
-            ui.label(Type::Caption.rich("Runs as one command").color(tokens.text_faint));
+            ui.label(Icon::SquareTerminal.rich(IconSize::INLINE).color(tokens.text_muted));
+            ui.label(Type::Caption.rich("Runs as one command").color(tokens.text_muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let close_key = if mac { "esc" } else { "Esc" };
                 let ready = !draft.trim().is_empty();

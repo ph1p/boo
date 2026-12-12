@@ -239,8 +239,8 @@ fn island_style_picks_tokens() {
     let idle = IslandStyle::of(&pane, &tokens, &metrics, false);
     assert_eq!((idle.fill, idle.border.color, idle.radius), (tokens.pane, tokens.border_pane, 8.0));
     let focused = IslandStyle::of(&pane, &tokens, &metrics, true);
-    assert_eq!(focused.border.color, tokens.focus_border);
-    assert_eq!(focused.border.width, 1.0);
+    assert_eq!(focused.border.color, tokens.focus_ring);
+    assert_eq!(focused.border.width, 1.5);
     // A card without `focus` ignores focus.
     let sidebar = layout.regions.iter().find(|r| r.id == "sidebar").unwrap().card.unwrap();
     let style = IslandStyle::of(&sidebar, &tokens, &metrics, true);

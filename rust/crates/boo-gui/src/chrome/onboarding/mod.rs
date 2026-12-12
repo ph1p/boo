@@ -112,7 +112,7 @@ impl Onboarding {
         let skip = ctx.input(|i| {
             i.pointer.any_pressed() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        if frame.done || skip || reduce_motion(&ctx) {
+        if frame.done || skip || Motion::reduced(&ctx) {
             self.stage = self.stage.advance(tour::STEPS.len());
             ctx.request_repaint();
             return;
@@ -211,7 +211,7 @@ impl Onboarding {
         };
         let target = tour::resolve(current.anchor, &layout)
             .and_then(|target| tour::cutout(target, full, CUT_PADDING, Radius::ISLAND))
-            .map(|(cut, radius)| (animate_rect(&ctx, cut), radius));
+            .map(|(cut, radius)| (animate_rect(&ctx, full, cut), radius));
         let size = self.card.unwrap_or(vec2(COACH_WIDTH, COACH_WIDTH / 2.0));
         let at = tour::place_card(target.map(|(cut, _)| cut), size, full, Space::LG);
         let count = tour::STEPS.len();
@@ -370,7 +370,7 @@ fn layer<R>(ctx: &egui::Context, full: Rect, add: impl FnOnce(&mut egui::Ui) -> 
 fn card(ui: &mut egui::Ui, at: Rect, width: f32, t: &super::Tokens, add: impl FnOnce(&mut egui::Ui)) -> Vec2 {
     let frame = egui::Frame::new()
         .fill(t.floating)
-        .stroke(Stroke::new(1.0, t.border))
+        .stroke(Stroke::new(Size::HAIRLINE, t.border))
         .corner_radius(Radius::corners(Radius::ISLAND))
         .inner_margin(Space::margin(Space::XL))
         .shadow(egui::epaint::Shadow {
@@ -381,7 +381,9 @@ fn card(ui: &mut egui::Ui, at: Rect, width: f32, t: &super::Tokens, add: impl Fn
         });
     let inner = width - 2.0 * Space::XL;
     let builder = UiBuilder::new().max_rect(Rect::from_min_size(at.min, vec2(width, f32::INFINITY)));
+    let shown = fade_in(ui.ctx());
     ui.scope_builder(builder, |ui| {
+        ui.multiply_opacity(shown);
         frame
             .show(ui, |ui| {
                 ui.set_width(inner);
@@ -432,19 +434,67 @@ fn set_theme(cx: &Cx, pick: usize) {
     cx.core.control("set_theme", json!({ "name": name }));
 }
 
-/// `rect` eased toward from where it was, so the cutout glides between steps.
-fn animate_rect(ctx: &egui::Context, rect: Rect) -> Rect {
-    let id = egui::Id::unique("boo.onboarding.cut");
-    let value =
-        |i: usize, target: f32| ctx.animate_value_with_time(id.with(i), target, Motion::secs(ctx, Motion::SIDEBAR));
-    Rect::from_min_max(
-        egui::pos2(value(0, rect.min.x), value(1, rect.min.y)),
-        egui::pos2(value(2, rect.max.x), value(3, rect.max.y)),
-    )
+/// `rect` eased toward from where the cutout was, so it glides between
+/// steps. The first cutout closes in from the whole window `full`: popping
+/// in at its place would hide where it came from. The id carries the
+/// viewport, since egui keeps this state for all windows at once.
+fn animate_rect(ctx: &egui::Context, full: Rect, rect: Rect) -> Rect {
+    let id = egui::Id::unique("boo.onboarding.cut").with(ctx.viewport_id());
+    let secs = Motion::secs(ctx, Motion::SIDEBAR);
+    let frame = ctx.cumulative_frame_nr();
+    let now = ctx.input(|i| i.time);
+    // (last frame drawn, from, to, start time)
+    let (from, start) = ctx.data_mut(|data| {
+        let fresh = (full, now);
+        let (from, start) = match data.get_temp::<(u64, Rect, Rect, f64)>(id) {
+            // A skipped frame means a new tour, so it starts over.
+            Some((last, ..)) if last + 1 < frame => fresh,
+            Some((_, from, to, start)) if to == rect => (from, start),
+            Some((_, from, to, start)) => (lerp_rect(from, to, progress(now, start, secs)), now),
+            None => fresh,
+        };
+        data.insert_temp(id, (frame, from, rect, start));
+        (from, start)
+    });
+    let t = progress(now, start, secs);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    lerp_rect(from, rect, t)
 }
 
-fn reduce_motion(ctx: &egui::Context) -> bool {
-    ctx.global_style().animation_time <= 0.0
+/// How far a tween begun at `start` is, eased; done at once without motion.
+fn progress(now: f64, start: f64, secs: f32) -> f32 {
+    if secs <= 0.0 {
+        return 1.0;
+    }
+    Motion::ease_out(((now - start) / f64::from(secs)) as f32)
+}
+
+fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
+    Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
+}
+
+/// The opacity of a card that just appeared, 0 to 1 over the sidebar
+/// time, so it does not pop in over the dimmed window. It counts from the
+/// first frame the card is drawn after a frame without it.
+fn fade_in(ctx: &egui::Context) -> f32 {
+    let id = egui::Id::unique("boo.onboarding.card").with(ctx.viewport_id());
+    let frame = ctx.cumulative_frame_nr();
+    let now = ctx.input(|i| i.time);
+    let start = ctx.data_mut(|data| {
+        let start = match data.get_temp::<(u64, f64)>(id) {
+            Some((last, start)) if last + 1 >= frame => start,
+            _ => now,
+        };
+        data.insert_temp(id, (frame, start));
+        start
+    });
+    let shown = progress(now, start, Motion::secs(ctx, Motion::SIDEBAR));
+    if shown < 1.0 {
+        ctx.request_repaint();
+    }
+    shown
 }
 
 #[cfg(test)]

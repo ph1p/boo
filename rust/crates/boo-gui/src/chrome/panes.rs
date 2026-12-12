@@ -5,7 +5,7 @@
 
 use boo_core::workspace::FloatRect;
 use boo_core::{Id, SplitDirection, SplitTree};
-use boo_plugin::style::{Space, Type};
+use boo_plugin::style::{Motion, Space, Type};
 use eframe::egui::{self, CursorIcon, Painter, Pos2};
 
 use super::dock::Hole;
@@ -133,7 +133,32 @@ pub fn paint_divider_grip(ctx: &egui::Context, divider: &Divider, dragging: bool
         }
     };
     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("boo.divider-grip"));
-    boo_plugin::ui::resize_grip(&ctx.layer_painter(layer), edge, vertical, dragging, color);
+    let shown = grip_fade_in(ctx);
+    boo_plugin::ui::resize_grip(&ctx.layer_painter(layer), edge, vertical, dragging, color.gamma_multiply(shown));
+}
+
+/// How far the divider grip has faded in, 0 to 1, over [`Motion::HOVER`].
+/// It is painted only while a divider is hovered or dragged, so a frame
+/// without it starts the fade over. Per window: each has its own dividers.
+fn grip_fade_in(ctx: &egui::Context) -> f32 {
+    let id = egui::Id::unique("boo.divider-grip.fade").with(ctx.viewport_id());
+    let frame = ctx.cumulative_frame_nr();
+    let now = ctx.input(|i| i.time);
+    let start = ctx.data_mut(|data| {
+        let (last, start) = data.get_temp::<(u64, f64)>(id).unwrap_or((0, now));
+        let start = if last + 1 >= frame && last != 0 { start } else { now };
+        data.insert_temp(id, (frame, start));
+        start
+    });
+    let secs = Motion::secs(ctx, Motion::HOVER);
+    if secs <= 0.0 {
+        return 1.0;
+    }
+    let t = ((now - start) / f64::from(secs)) as f32;
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    Motion::ease_out(t)
 }
 
 /// Resize arrows for a split border running in `direction`.

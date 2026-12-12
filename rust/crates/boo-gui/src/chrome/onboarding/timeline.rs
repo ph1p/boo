@@ -1,6 +1,8 @@
 //! The first-launch splash as a pure function of time: the icon fades and
 //! scales in, holds, then fades away and reveals the window.
 
+use boo_plugin::style::Motion;
+
 /// Fade and scale in, ease-out.
 pub const ENTER: f32 = 0.4;
 /// The icon holds still.
@@ -28,12 +30,6 @@ pub struct Frame {
     pub done: bool,
 }
 
-/// Cubic ease-out of `x` in 0..=1.
-pub fn ease_out(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    1.0 - (1.0 - x).powi(3)
-}
-
 /// Cubic ease-in-out of `x` in 0..=1.
 pub fn ease_in_out(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -48,7 +44,7 @@ pub fn ease_in_out(x: f32) -> f32 {
 pub fn at(t: f32) -> Frame {
     let t = if t.is_finite() { t.max(0.0) } else { TOTAL };
     if t < ENTER {
-        let e = ease_out(t / ENTER);
+        let e = Motion::ease_out(t / ENTER);
         return Frame {
             icon_alpha: e,
             icon_scale: SCALE_FROM + (1.0 - SCALE_FROM) * e,
@@ -73,14 +69,14 @@ mod tests {
 
     #[test]
     fn eases_start_and_end_on_their_bounds() {
-        for ease in [ease_out, ease_in_out] {
+        for ease in [Motion::ease_out, ease_in_out] {
             assert!(close(ease(0.0), 0.0));
             assert!(close(ease(1.0), 1.0));
             assert!(close(ease(-3.0), 0.0));
             assert!(close(ease(7.0), 1.0));
         }
         // Ease-out is ahead of linear; ease-in-out is half way at half time.
-        assert!(ease_out(0.25) > 0.25);
+        assert!(Motion::ease_out(0.25) > 0.25);
         assert!(close(ease_in_out(0.5), 0.5));
     }
 

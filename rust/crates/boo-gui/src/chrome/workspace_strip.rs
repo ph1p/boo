@@ -52,7 +52,7 @@ pub mod metrics {
     /// How far a scrolled edge of the strip fades out.
     pub const FADE: f32 = Space::XXL;
     /// Motion: scrolls, reveals and sliding pills ease out over this long.
-    pub const SLIDE_SECS: f32 = 0.15;
+    pub const SLIDE_SECS: f32 = boo_plugin::style::Motion::SLIDE;
     /// The ink of the shape a drag leaves where it would land.
     pub const FILL_INK: f32 = 0.45;
     /// How far below or above the bar a dragged pill may go and still drop.
@@ -394,11 +394,53 @@ impl Slide {
     }
 
     /// How far a part resting at `pos` moves aside, eased. `key` names the
-    /// part within its surface.
+    /// part within its surface. The id leaves the order out, so a reorder
+    /// does not leave a tween behind for every order seen; the order snaps
+    /// it instead.
     pub fn shift(&self, ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, pos: f32) -> f32 {
         let room = self.open.filter(|(line, _)| pos >= line - 0.5).map_or(0.0, |(_, room)| room);
         let hole = self.hole.filter(|(at, _)| pos > at + 0.5).map_or(0.0, |(_, room)| room);
-        let id = egui::Id::unique(("boo.workspace_slide", key, self.order));
-        ctx.animate_value_with_time(id, room - hole, Motion::secs(ctx, SLIDE_SECS))
+        let id = egui::Id::unique(("boo.workspace_slide", key)).with(ctx.viewport_id());
+        tween(ctx, id, room - hole, SLIDE_SECS, self.order)
+    }
+}
+
+/// `target`, reached over `secs` with [`Motion::ease_out`] from wherever
+/// the value under `id` was when `target` last changed, as [`Motion::ease`]
+/// does. A new `epoch` (a new order, a new drag) starts it at `target`, so
+/// nothing slides in from where the last one ended. Snaps while motion is
+/// reduced; repaints until it lands.
+pub fn tween(ctx: &egui::Context, id: egui::Id, target: f32, secs: f32, epoch: u64) -> f32 {
+    #[derive(Clone, Copy)]
+    struct Tween {
+        from: f32,
+        to: f32,
+        start: f64,
+        epoch: u64,
+    }
+    let now = ctx.input(|i| i.time);
+    let secs = Motion::secs(ctx, secs);
+    let at = |t: &Tween| {
+        if secs <= 0.0 {
+            t.to
+        } else {
+            t.from + (t.to - t.from) * Motion::ease_out(((now - t.start) / f64::from(secs)) as f32)
+        }
+    };
+    let value = ctx.data_mut(|data| {
+        let fresh = Tween { from: target, to: target, start: now, epoch };
+        let tween = data.get_temp_mut_or_insert_with(id, || fresh);
+        if tween.epoch != epoch || secs <= 0.0 {
+            *tween = fresh;
+        } else if tween.to != target {
+            *tween = Tween { from: at(tween), to: target, start: now, epoch };
+        }
+        at(tween)
+    });
+    if (value - target).abs() > 0.01 {
+        ctx.request_repaint();
+        value
+    } else {
+        target
     }
 }

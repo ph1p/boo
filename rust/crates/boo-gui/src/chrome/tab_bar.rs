@@ -12,15 +12,13 @@
 //! button follows the last tab, and the pane's own actions (split, more)
 //! sit at the right end.
 
-use std::time::Duration;
-
 use boo_core::agents::State;
 use boo_core::content::ContentType;
 use boo_core::pane::{Pane, TabGroup};
 use boo_core::Id;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Motion, Radius, Size, Space, Type};
-use eframe::egui::{self, pos2, vec2, Color32, FontId, PointerButton, Pos2, Sense, Shape, Stroke, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, FontId, PointerButton, Pos2, Sense, Stroke, Vec2};
 
 use super::edge_fade::EdgeFade;
 use super::key_hints::{self, Place};

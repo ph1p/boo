@@ -358,6 +358,54 @@ impl Motion {
     pub const HOVER: f32 = 0.10;
     /// A pressed control's fill darkening.
     pub const PRESS: f32 = 0.08;
+    /// A popover or new row popping in (ease-out).
+    pub const POP: f32 = 0.18;
+
+    /// The cubic ease-out every chrome animation uses: fast start, soft
+    /// landing. `t` is clamped to 0..=1.
+    pub fn ease_out(t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// `target`, reached over `secs` with [`Motion::ease_out`] from wherever
+    /// the value under `id` was when `target` last changed. Starts at
+    /// `target` the first time it is asked; snaps while motion is reduced.
+    /// Repaints until it lands. `id` must be stable across frames (and
+    /// carry the viewport where windows can differ).
+    pub fn ease(ctx: &egui::Context, id: egui::Id, target: f32, secs: f32) -> f32 {
+        #[derive(Clone, Copy)]
+        struct Eased {
+            from: f32,
+            to: f32,
+            start: f64,
+        }
+        let now = ctx.input(|i| i.time);
+        let secs = Self::secs(ctx, secs);
+        let value = ctx.data_mut(|data| {
+            let eased = data.get_temp_mut_or_insert_with(id, || Eased { from: target, to: target, start: now });
+            let at = |e: &Eased| {
+                if secs <= 0.0 {
+                    e.to
+                } else {
+                    e.from + (e.to - e.from) * Self::ease_out(((now - e.start) / secs as f64) as f32)
+                }
+            };
+            if eased.to != target {
+                // Without motion the value lands at once: a later tween
+                // starts from here, not from where an old one left off.
+                let from = if secs <= 0.0 { target } else { at(eased) };
+                *eased = Eased { from, to: target, start: now };
+            }
+            at(eased)
+        });
+        if (value - target).abs() > 0.01 {
+            ctx.request_repaint();
+            value
+        } else {
+            target
+        }
+    }
 
     /// Whether motion is reduced: the host turned egui's animations off
     /// (the system's Reduce Motion, see [`Motion::sync`]).

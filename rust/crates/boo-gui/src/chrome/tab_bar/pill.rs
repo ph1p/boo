@@ -33,8 +33,8 @@ pub(crate) fn pill_rect(slot: egui::Rect, vertical: bool) -> egui::Rect {
 }
 
 /// Paints a tab's pill: the active one filled and outlined, an idle one
-/// with its group's tint (if any) and the hover fill faded in by `hover`
-/// (0 to 1).
+/// with the hover fill faded in by `hover` (0 to 1). Either keeps its
+/// group's tint (if any).
 pub(crate) fn paint_pill(
     painter: &egui::Painter,
     pill: egui::Rect,
@@ -43,19 +43,62 @@ pub(crate) fn paint_pill(
     group: Option<Color32>,
     cx: &Cx,
 ) {
-    let tokens = cx.tokens;
-    if look.active {
-        // An unfocused pane keeps its active pill, faded toward the pane.
-        let fill = if look.focused { tokens.tab_active } else { tokens.tab_active.gamma_multiply(UNFOCUSED) };
-        painter.rect_filled(pill, Radius::CONTROL, fill);
-        painter.rect_stroke(pill, Radius::CONTROL, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
-        return;
+    paint_pill_eased(painter, pill, Eased::of(look), hover, group, cx);
+}
+
+/// A [`Look`] on its way between states: `on` is how far the pill is the
+/// active one, `lit` how far its pane has focus, both 0 to 1.
+#[derive(Clone, Copy, Debug)]
+struct Eased {
+    on: f32,
+    lit: f32,
+}
+
+impl Eased {
+    /// `look` at rest.
+    fn of(look: Look) -> Self {
+        Eased { on: f32::from(u8::from(look.active)), lit: f32::from(u8::from(look.focused)) }
     }
+
+    /// `look` faded in over [`Motion::HOVER`], as the workspace pills fade
+    /// theirs: a click or a focus change then eases instead of snapping.
+    /// The ids carry the tab and the viewport, since a tab can move to
+    /// another window.
+    fn animate(ctx: &egui::Context, tab: Id, look: Look) -> Self {
+        let secs = Motion::secs(ctx, Motion::HOVER);
+        let id = egui::Id::unique(("boo.tab.look", tab)).with(ctx.viewport_id());
+        Eased {
+            on: ctx.animate_bool_with_time(id.with("active"), look.active, secs),
+            lit: ctx.animate_bool_with_time(id.with("focused"), look.focused, secs),
+        }
+    }
+}
+
+/// [`paint_pill`] partway between looks.
+fn paint_pill_eased(
+    painter: &egui::Painter,
+    pill: egui::Rect,
+    look: Eased,
+    hover: f32,
+    group: Option<Color32>,
+    cx: &Cx,
+) {
+    let tokens = cx.tokens;
+    if look.on > 0.0 {
+        // An unfocused pane keeps its active pill, faded toward the pane.
+        let strength = UNFOCUSED + (1.0 - UNFOCUSED) * look.lit;
+        painter.rect_filled(pill, Radius::CONTROL, tokens.tab_active.gamma_multiply(strength * look.on));
+    }
+    // Over the active fill too: the active tab of a group keeps its color.
     if let Some(group) = group {
         painter.rect_filled(pill, Radius::CONTROL, group);
     }
     if hover > 0.0 {
         painter.rect_filled(pill, Radius::CONTROL, tokens.tab_hover.gamma_multiply(hover));
+    }
+    if look.on > 0.0 {
+        let edge = Stroke::new(Size::HAIRLINE, tokens.border.gamma_multiply(look.on));
+        painter.rect_stroke(pill, Radius::CONTROL, edge, egui::StrokeKind::Inside);
     }
 }
 
@@ -84,24 +127,32 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     let tab_response = ui.interact(pill, egui::Id::unique(("tab", tab.id)), sense);
     let hovered = tab_response.hovered() || ui.rect_contains_pointer(pill);
     let hover = ui.ctx().animate_bool_with_time(
-        egui::Id::unique(("boo.tab.hover", tab.id)),
+        egui::Id::unique(("boo.tab.hover", tab.id)).with(ui.ctx().viewport_id()),
         hovered && !look.active,
         Motion::secs(ui.ctx(), Motion::HOVER),
     );
+    let eased = Eased::animate(ui.ctx(), tab.id, look);
     let group = if GROUPS { pane.group(tab.group_id) } else { None };
-    paint_pill(&painter, pill, look, hover, group.map(|group| group_tint(tokens, group)), cx);
+    paint_pill_eased(&painter, pill, eased, hover, group.map(|group| group_tint(tokens, group)), cx);
+    // A pressed idle tab darkens before it switches, as a workspace pill does.
+    if tab_response.is_pointer_button_down_on() && !look.active {
+        painter.rect_filled(pill, Radius::CONTROL, tokens.hover_strong);
+    }
     // The group's color under the pill (beside it, when vertical).
     if let Some(group) = group {
         let marker = if vertical {
             egui::Rect::from_center_size(
                 pos2(rect.left() + Space::XXS, pill.center().y),
-                vec2(2.0, pill.height() - 8.0),
+                vec2(Size::DROP_LINE, pill.height() - 2.0 * Space::XS),
             )
         } else {
-            let y = pill.bottom() + 1.0;
-            egui::Rect::from_min_max(pos2(pill.left() + Space::SM, y), pos2(pill.right() - Space::SM, y + 2.0))
+            let y = pill.bottom() + Size::HAIRLINE;
+            egui::Rect::from_min_max(
+                pos2(pill.left() + Space::SM, y),
+                pos2(pill.right() - Space::SM, y + Size::DROP_LINE),
+            )
         };
-        painter.rect_filled(marker, 1.0, tokens.group_color(group.color));
+        painter.rect_filled(marker, Size::DROP_LINE / 2.0, tokens.group_color(group.color));
     }
 
     let close_rect = egui::Rect::from_center_size(
@@ -109,14 +160,17 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
         Vec2::splat(Size::CLOSE),
     );
     let show_close = look.active || hovered;
-    let close_response = ui.interact(close_rect, egui::Id::unique(("close", tab.id)), Sense::CLICK);
+    // A small control's reach around the painted X, kept inside the slot so
+    // it never takes the next tab's clicks.
+    let close_hit = egui::Rect::from_center_size(close_rect.center(), Vec2::splat(Size::CONTROL_SM)).intersect(rect);
+    let close_response = ui.interact(close_hit, egui::Id::unique(("close", tab.id)), Sense::CLICK);
     let face = face(pane, shown, cx);
     // The profile's tab color along the pill's bottom edge, as Swift draws it.
     // Swift yields the spot to a progress bar; this bar draws none.
     if let Some(accent) = face.accent {
         let bar = egui::Rect::from_min_max(
-            pos2(pill.left() + 8.0, pill.bottom() - 2.5),
-            pos2(pill.right() - 8.0, pill.bottom() - 1.0),
+            pos2(pill.left() + Space::MD, pill.bottom() - 2.5),
+            pos2(pill.right() - Space::MD, pill.bottom() - 1.0),
         );
         painter.rect_filled(bar, 0.75, accent);
     }
@@ -125,17 +179,21 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     let text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
     let badge_right = if show_close { text_right } else { pill.right() - Space::XS };
     let text_right = crew_trailer(ui, badge_right, pill.center().y, pane, index, cx, actions).unwrap_or(text_right);
-    paint_face(&painter, pill, &face, look, text_right, cx);
-    // A live session recording: a 6pt dot in the pill's top-left corner.
+    paint_face_eased(&painter, pill, &face, eased, text_right, cx);
+    // A live session recording: a red dot in the pill's top-left corner,
+    // clear of the icon.
     if tab.state.is_recording {
-        painter.circle_filled(pos2(pill.left() + 6.0, pill.top() + 6.0), 3.0, tokens.error);
+        let dot = pill.left_top() + vec2(Space::XS, Space::XS);
+        painter.circle_filled(dot, Size::DOT / 2.0 - Size::HAIRLINE, tokens.error);
     }
-    if show_close {
+    // The X fades with the pill: in with the hover, or with the active look.
+    let close_alpha = eased.on.max(hover);
+    if show_close && close_alpha > 0.0 {
         if close_response.hovered() {
             painter.rect_filled(close_rect, Radius::SM, tokens.hover_strong);
         }
         let color = if close_response.hovered() { tokens.text } else { tokens.text_muted };
-        paint_icon(&painter, close_rect.center(), Icon::X, IconSize::INLINE, color);
+        paint_icon(&painter, close_rect.center(), Icon::X, IconSize::INLINE, color.gamma_multiply(close_alpha));
     }
     // A release that ends a drag is not a click.
     if crate::chrome::drag::any_active(ui.ctx()) {
@@ -176,11 +234,11 @@ pub(crate) fn face(pane: &Pane, index: usize, cx: &Cx) -> Face {
 /// The longest badge a tab shows, in characters.
 const BADGE_MAX_CHARS: usize = 12;
 /// The gap between a title and its badge.
-const BADGE_GAP: f32 = 5.0;
+const BADGE_GAP: f32 = Space::SM;
 /// A badge's horizontal padding.
 const BADGE_PAD: f32 = 4.0;
-/// A badge's height.
-const BADGE_HEIGHT: f32 = 15.0;
+/// A badge's height: the one every chrome badge shares.
+const BADGE_HEIGHT: f32 = crate::chrome::key_hints::BADGE_HEIGHT;
 
 /// The badge and tab color of the profile named `name`; none when the tab
 /// has no profile or the profile sets neither.
@@ -220,7 +278,7 @@ fn badge_advance(painter: &egui::Painter, badge: &str) -> f32 {
 /// Paints a badge in `rect`: `fill` behind `text`, which starts at the
 /// left padding.
 fn paint_badge(painter: &egui::Painter, rect: egui::Rect, text: &str, fill: Color32, color: Color32) {
-    painter.rect_filled(rect, 3.5, fill);
+    painter.rect_filled(rect, Radius::SM, fill);
     let galley = painter.layout_no_wrap(text.to_owned(), badge_font(), color);
     let mid = rect.center().y;
     painter.galley(pos2(rect.left() + BADGE_PAD, mid - galley.size().y / 2.0), galley, color);
@@ -229,14 +287,22 @@ fn paint_badge(painter: &egui::Painter, rect: egui::Rect, text: &str, fill: Colo
 /// Paints a tab's face in its `pill`: the icon (or the agent's state in
 /// its place) and the title, which fades out before `text_right`.
 pub(crate) fn paint_face(painter: &egui::Painter, pill: egui::Rect, face: &Face, look: Look, text_right: f32, cx: &Cx) {
+    paint_face_eased(painter, pill, face, Eased::of(look), text_right, cx);
+}
+
+/// [`paint_face`] partway between looks: the inks blend, the title's weight
+/// turns over halfway.
+fn paint_face_eased(painter: &egui::Painter, pill: egui::Rect, face: &Face, look: Eased, text_right: f32, cx: &Cx) {
     let tokens = cx.tokens;
     let mid = pill.center().y;
-    let (text, icon) = match (look.active, look.focused) {
-        (true, true) => (tokens.tab_active_text, tokens.tab_active_text),
-        (true, false) => (tokens.text_dim, tokens.text_muted),
-        (false, true) => (tokens.tab_inactive_text, tokens.text_muted),
-        (false, false) => (tokens.text_muted, tokens.text_faint),
+    let blend = |active_focused: Color32, active: Color32, focused: Color32, idle: Color32| {
+        let on = active.lerp_to_gamma(active_focused, look.lit);
+        let off = idle.lerp_to_gamma(focused, look.lit);
+        off.lerp_to_gamma(on, look.on)
     };
+    let text = blend(tokens.tab_active_text, tokens.text_dim, tokens.tab_inactive_text, tokens.text_muted);
+    let icon = blend(tokens.tab_active_text, tokens.text_muted, tokens.text_muted, tokens.text_faint);
+    let look = Look { active: look.on >= 0.5, focused: look.lit >= 0.5 };
     let icon_center = pos2(pill.left() + Space::MD + IconSize::INLINE / 2.0, mid);
     match face.state {
         Some(State::Working) => {
@@ -308,8 +374,9 @@ pub(super) fn trailing(active: bool) -> f32 {
     }
 }
 
-/// The crew badge's chevron.
-const CREW_CHEVRON: f32 = 10.0;
+/// The crew badge's chevron: a step under the inline icons, so the count
+/// leads.
+const CREW_CHEVRON: f32 = IconSize::INLINE - Space::XS;
 
 /// Draws the crew badge of the tab at `index` ending at `right`, centred on
 /// `mid`, and runs its menu. Returns where the title must end, before the
@@ -351,7 +418,9 @@ fn crew_badge(
 ) {
     let tokens = cx.tokens;
     let tab = pane.tabs()[index].id;
-    let response = ui.interact(rect, egui::Id::unique(("boo.crew", tab)), Sense::CLICK).on_hover_text("Helpers");
+    // The badge paints small, but takes clicks over a small control's height.
+    let hit = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), Size::CONTROL_SM.max(rect.height())));
+    let response = ui.interact(hit, egui::Id::unique(("boo.crew", tab)), Sense::CLICK).on_hover_text("Helpers");
     let (fill, color) = if response.hovered() {
         (tokens.hover_strong, tokens.text)
     } else {
@@ -388,23 +457,10 @@ fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
     }
 }
 
-/// A working agent: an arc turning on a faint track. Asks for the next
-/// frame only while it is painted, so a hidden tab costs nothing.
+/// A working agent: the strip's running ring, sized for a tab's icon box,
+/// so an agent spins at one pace and holds still under Reduce Motion
+/// everywhere.
 fn paint_spinner(painter: &egui::Painter, center: Pos2, color: Color32, track: Color32) {
-    const POINTS: usize = 24;
-    let radius = Size::DOT / 2.0 + 1.0;
-    let stroke = 1.5;
-    let ctx = painter.ctx();
-    let time = ctx.input(|input| input.time) as f32;
-    painter.circle_stroke(center, radius, Stroke::new(stroke, track));
-    let start = time * std::f32::consts::TAU * 0.9;
-    let sweep = std::f32::consts::TAU * 0.7;
-    let points: Vec<Pos2> = (0..=POINTS)
-        .map(|i| {
-            let angle = start + sweep * i as f32 / POINTS as f32;
-            center + radius * vec2(angle.cos(), angle.sin())
-        })
-        .collect();
-    painter.add(Shape::line(points, Stroke::new(stroke, color)));
-    ctx.request_repaint_after(Duration::from_millis(33));
+    let radius = Size::DOT / 2.0 + Size::HAIRLINE;
+    crate::chrome::agent_status::paint_spinner(painter, center, radius, Stroke::new(1.5, color), track);
 }

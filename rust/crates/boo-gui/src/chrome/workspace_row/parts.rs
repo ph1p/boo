@@ -33,7 +33,7 @@ impl Row {
         // Over the close X the pill still counts as hovered.
         let pointed = response.hovered() || (response.contains_pointer() && !crate::chrome::drag::any_active(ctx));
         let hover = ctx.animate_bool_with_time(id.with("hover"), pointed && !is_active, hover_secs);
-        let on = ctx.animate_bool_with_time(id.with("active"), is_active, Motion::secs(ctx, ACTIVE_FADE));
+        let on = ctx.animate_bool_with_time(id.with("active"), is_active, Motion::secs(ctx, Motion::HOVER));
         let dragged = ctx.dragged_id() == Some(id);
         let mut painter = frame.painter.clone();
         painter.multiply_opacity(shift.1);
@@ -60,7 +60,7 @@ impl Row {
             let x = ui.interact(spot.intersect(frame.clip), id.with("close-x"), Sense::click());
             if x.hovered() {
                 let center = pos2(draw.left() + PAD_LEFT + GLYPH / 2.0, draw.center().y);
-                painter.circle_filled(center, GLYPH / 2.0 + 2.0, tokens.hover_strong);
+                painter.circle_filled(center, GLYPH / 2.0 + Space::XXS, tokens.hover_strong);
             }
             closing = x.clicked();
         }
@@ -141,13 +141,13 @@ impl Row {
         if dragged {
             // The origin keeps a hollow slot while the ghost follows.
             let hollow = tokens.text_faint.gamma_multiply(0.5);
-            painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(1.0, hollow), StrokeKind::Inside);
+            painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(Size::HAIRLINE, hollow), StrokeKind::Inside);
         }
         if dragged || response.drag_stopped() {
             *drag = Some(Drag { what: Dragged::Group(g), released: response.drag_stopped() });
         }
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
-        let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, CHEVRON_TURN));
+        let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, Motion::CHEVRON));
         let popped = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
         if popped {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
@@ -176,7 +176,7 @@ impl Row {
                 pos2(left + GLYPH_GAP, mid - COUNT_HEIGHT / 2.0),
                 vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
             );
-            painter.rect_filled(badge, COUNT_HEIGHT / 2.0, tokens.hover_strong);
+            painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
             let at = pos2(
                 badge.center().x - look.count.size().x / 2.0,
                 cap_top(look.count, Type::CaptionStrong.size(), mid),
@@ -243,7 +243,9 @@ impl Row {
         let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
         let open = self.popover.is_some();
-        if open {
+        // Open or pressed, it takes the strong fill: a press darkens it before
+        // the popover opens.
+        if open || response.is_pointer_button_down_on() {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
         } else if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
@@ -255,7 +257,7 @@ impl Row {
         // badge sat on the chevron.
         let urgent = Status::most_urgent(hidden.iter().map(|&i| frame.statuses[i]).filter(|s| s.badges()));
         if urgent.badges() {
-            painter.circle_filled(pos2(left + BADGE / 2.0, mid), BADGE / 2.0 - 1.0, urgent.color(tokens));
+            painter.circle_filled(pos2(left + BADGE / 2.0, mid), Size::DOT / 2.0, urgent.color(tokens));
             left += BADGE + GLYPH_GAP;
         }
         painter.galley(pos2(left, cap_top(&label, Type::Control.size(), mid)), label.clone(), ink);
@@ -293,16 +295,18 @@ impl Row {
         let id = egui::Id::unique("boo.header.workspace_jump");
         let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
-        if hover > 0.0 {
+        if response.is_pointer_button_down_on() {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
+        } else if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
         let mid = rect.center().y;
         let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
-        let icon_x =
-            if key.is_some() { rect.left() + JUMP_PAD_LEFT + IconSize::STANDARD / 2.0 } else { rect.center().x };
-        paint_icon(painter, pos2(icon_x, mid), Icon::Search, IconSize::STANDARD, ink);
+        // Inline, as the "+" beside it.
+        let icon_x = if key.is_some() { rect.left() + JUMP_PAD_LEFT + IconSize::INLINE / 2.0 } else { rect.center().x };
+        paint_icon(painter, pos2(icon_x, mid), Icon::Search, IconSize::INLINE, ink);
         if let Some(key) = key {
-            paint_kbd(painter, icon_x + IconSize::STANDARD / 2.0 + GLYPH_GAP, mid, key, tokens);
+            paint_kbd(painter, icon_x + IconSize::INLINE / 2.0 + GLYPH_GAP, mid, key, tokens);
         }
         if response.clicked() {
             actions.push(ChromeAction::Run(Action::QuickSwitcher));

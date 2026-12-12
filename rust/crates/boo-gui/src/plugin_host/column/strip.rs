@@ -34,7 +34,7 @@ impl PluginHost {
         switcher_drag().arm(&with_rect(&background, source), ());
         crate::chrome::drag::grab_on_hover(&background);
         let moving = switcher_drag().dragged(&ctx).is_some() || switcher_drag().returning(&ctx);
-        let reveal_id = switcher_reveal();
+        let reveal_id = switcher_reveal(&ctx);
         // Shown last frame: the pointer may then move onto it.
         let shown = ctx.data(|d| d.get_temp::<bool>(reveal_id)).unwrap_or(false);
         let pointer = ctx.pointer_hover_pos();
@@ -46,7 +46,11 @@ impl PluginHost {
                     ui.rect_contains_pointer(strip) && grip.expand(NEAR_GRIP).contains(p)
                         || shown && hit_area(grip, strip).contains(p)
                 }));
-        let reveal = ctx.animate_bool_with_time(reveal_id, over, 0.12);
+        let reveal = ctx.animate_bool_with_time(
+            reveal_id,
+            over,
+            boo_plugin::style::Motion::secs(&ctx, boo_plugin::style::Motion::HOVER),
+        );
         ctx.data_mut(|d| d.insert_temp(reveal_id, reveal > 0.0));
         if reveal > 0.0 {
             self.grip(&ctx, grip, strip, reveal, moving, source);

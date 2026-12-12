@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 /// macOS-like sizes, in points, named on the style scale
 /// ([`boo_plugin::style`]).
 pub mod native {
-    use boo_plugin::style::{Radius, Size, Space, Type};
+    use boo_plugin::style::{Motion, Radius, Size, Space, Type};
 
     /// Body, button and form text: [`Type::Control`] (NSFont.systemFontSize).
     pub const BODY: Type = Type::Control;
@@ -56,8 +56,10 @@ pub mod native {
     pub const WINDOW_RADIUS: f32 = Radius::ISLAND;
     pub const MENU_RADIUS: f32 = Radius::INNER;
     pub const CONTROL_RADIUS: f32 = Radius::CONTROL;
-    /// AppKit's short fades.
-    pub const ANIMATION_SECONDS: f32 = 0.12;
+    /// AppKit's short fades: egui's own animation time, so its widgets
+    /// (collapsing headers, `animate_bool` without a time) turn at the
+    /// chrome's pace. Reduce Motion sets it to 0 ([`Motion::sync`]).
+    pub const ANIMATION_SECONDS: f32 = Motion::CHEVRON;
     /// Text cursor width.
     pub const CURSOR_WIDTH: f32 = 2.0;
     /// A slider's track (NSSlider draws a 4 pt rail).
