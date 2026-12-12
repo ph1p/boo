@@ -158,6 +158,14 @@ impl BooApp {
                 let frame = to_session(frame, primary_screen_height());
                 self.control("move_workspace_to_new_window", serde_json::json!({ "index": index, "frame": frame }));
             }
+            ChromeAction::DetachTab { tab, frame } => {
+                use crate::native::os_window::{primary_screen_height, to_session};
+                let frame = to_session(frame, primary_screen_height());
+                self.control(
+                    "move_tab_to_new_window",
+                    serde_json::json!({ "tab_id": tab.to_string(), "frame": frame }),
+                );
+            }
             ChromeAction::MoveWorkspaceToWindow { index, viewport, at } => {
                 let ids: Vec<Id> = self.core.windows().windows.iter().map(|window| window.id).collect();
                 let target = crate::main_windows::window_for(viewport, &ids, self.main_windows.root);

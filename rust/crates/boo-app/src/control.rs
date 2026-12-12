@@ -120,6 +120,7 @@ pub const SUPPORTED_COMMANDS: &[&str] = &[
     "get_layout",
     "whoami",
     "move_workspace_to_new_window",
+    "move_tab_to_new_window",
     "move_workspace_to_window",
     "merge_all_windows",
 ];
@@ -263,6 +264,7 @@ impl Control<'_> {
             "get_layout" => self.get_layout(message),
             "whoami" => self.whoami(message),
             "move_workspace_to_new_window" => self.move_workspace_to_new_window(message),
+            "move_tab_to_new_window" => self.move_tab_to_new_window(message),
             "move_workspace_to_window" => self.move_workspace_to_window(message),
             "merge_all_windows" => Ok(self.merge_all_windows()),
             _ => Err(fail(format!("unknown control command: {cmd}"))),

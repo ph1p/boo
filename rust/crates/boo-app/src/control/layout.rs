@@ -380,6 +380,22 @@ impl Control<'_> {
         Ok(reply)
     }
 
+    /// Tears tab `tab_id` (with its helper crew) off into a new window,
+    /// opening at `frame` when given. Refused for the last tab of the last
+    /// window.
+    pub(super) fn move_tab_to_new_window(&mut self, message: &Message) -> Reply {
+        let tab = message.str("tab_id").and_then(|raw| raw.parse::<Id>().ok()).ok_or_else(|| fail("tab not found"))?;
+        let frame = message.get("frame").and_then(|frame| serde_json::from_value(frame.clone()).ok());
+        let window = self
+            .state
+            .move_tab_to_new_window(tab, frame)
+            .ok_or_else(|| fail("tab cannot move (last tab, or not found)"))?;
+        let mut reply = ok_reply();
+        reply.insert("window".into(), json!(window.to_string()));
+        reply.insert("windows".into(), json!(self.state.windows.len()));
+        Ok(reply)
+    }
+
     /// Moves the workspace at `index` of the active window to the end of
     /// window `window` (its id) and shows it there. A window left without
     /// workspaces closes.

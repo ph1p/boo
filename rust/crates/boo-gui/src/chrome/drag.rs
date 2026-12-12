@@ -849,6 +849,41 @@ pub fn offer(ctx: &egui::Context, at: Option<usize>) {
     });
 }
 
+/// How far a list or strip spanning `rect` scrolls this frame while
+/// something drags near its ends (`vertical`: along y), in proportion to how
+/// close the pointer is. The caller says whether a drag runs.
+pub fn edge_autoscroll(ctx: &egui::Context, rect: Rect, vertical: bool) -> f32 {
+    let (pointer, dt) = ctx.input(|i| (i.pointer.latest_pos(), i.stable_dt.min(0.1)));
+    let Some(pointer) = pointer else { return 0.0 };
+    let (pos, range, across, breadth) = if vertical {
+        (pointer.y, rect.y_range(), pointer.x, rect.x_range())
+    } else {
+        (pointer.x, rect.x_range(), pointer.y, rect.y_range())
+    };
+    // Across the strip the pointer must be on it, give or take a little; past
+    // its ends it scrolls at full speed. Only a band's reach past them: a
+    // pointer over a sidebar beside the strip leaves it alone.
+    if !breadth.expand(Space::SM).contains(across) || !range.expand(AUTOSCROLL_BAND).contains(pos) {
+        return 0.0;
+    }
+    let velocity = autoscroll_velocity(pos, range.min, range.max, AUTOSCROLL_BAND, AUTOSCROLL_MAX);
+    if velocity != 0.0 {
+        ctx.request_repaint();
+    }
+    velocity * dt
+}
+
+/// Where a tab dropped at `pointer` tears off to: a new window's frame
+/// (screen points, sized like this window, its title bar under the
+/// pointer) once the pointer left this window by [`DETACH_REACH`] and is
+/// over no other main window.
+pub fn tear_off_frame(ctx: &egui::Context, pointer: Pos2) -> Option<Rect> {
+    match landing(ctx, pointer, ctx.content_rect()) {
+        Landing::New(frame) => Some(frame),
+        Landing::Home | Landing::Window(_) => None,
+    }
+}
+
 fn window_t_id(ctx: &egui::Context) -> egui::Id {
     egui::Id::unique("boo.drag.window_ghost").with(ctx.viewport_id())
 }

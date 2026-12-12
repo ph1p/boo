@@ -90,6 +90,23 @@ impl TabBar for VerticalTabBar {
         };
         let mut actions = Vec::new();
         let mut slots = Vec::new();
+        // A list longer than its column scrolls: by wheel, by a tab dragged
+        // near its ends, and to the active tab whenever that changes.
+        let content = Space::XS + length;
+        let active = pane.active_tab_index();
+        let mut start = Space::XS;
+        let mut span = None;
+        for item in &items {
+            let height = match *item {
+                StripItem::Group(_) => self.header_height,
+                StripItem::Tab(_) => self.row_height,
+            };
+            if matches!(*item, StripItem::Tab(index) if Some(index) == active) {
+                span = Some((start, start + height));
+            }
+            start += height;
+        }
+        let scroll = scroll_list(ui, pane, list_rect, content, span);
         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         list.set_clip_rect(list_rect.intersect(ui.clip_rect()));
         // While a tab drags, rows slide apart to open its landing slot.
@@ -106,11 +123,24 @@ impl TabBar for VerticalTabBar {
         };
         #[cfg(not(feature = "tab-drag"))]
         let slide: Vec<f32> = Vec::new();
-        let mut y = top;
+        let mut y = top - scroll;
         let mut tab = 0;
         for item in items {
             if y >= new_tab_top {
                 break;
+            }
+            // Rows scrolled above the list are only measured.
+            let height = match item {
+                StripItem::Group(_) => self.header_height,
+                StripItem::Tab(_) => self.row_height,
+            };
+            if y + height <= list_rect.top() {
+                if let StripItem::Tab(index) = item {
+                    slots.push((index, egui::Rect::from_min_size(pos2(bar.left(), y), vec2(bar.width(), height))));
+                    tab += 1;
+                }
+                y += height;
+                continue;
             }
             match item {
                 StripItem::Group(id) => {
@@ -191,6 +221,39 @@ impl TabBar for VerticalTabBar {
     }
 }
 
+/// The vertical list's scroll offset this frame, kept per pane and window:
+/// the wheel over `view`, a tab dragged near its ends, and a reveal of the
+/// active tab (its `active` span, in list points) whenever that tab changes.
+fn scroll_list(ui: &egui::Ui, pane: &Pane, view: egui::Rect, content: f32, active: Option<(f32, f32)>) -> f32 {
+    let ctx = ui.ctx();
+    let id = egui::Id::unique(("boo.vertical_tabs.scroll", pane.id)).with(ctx.viewport_id());
+    let (mut scroll, shown) = ctx.data(|d| d.get_temp::<(f32, Option<(f32, f32)>)>(id)).unwrap_or((0.0, None));
+    if ui.rect_contains_pointer(view) {
+        scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+    }
+    #[cfg(feature = "tab-drag")]
+    {
+        scroll += super::tab_drag::autoscroll(ctx, view, true);
+    }
+    if let Some((start, end)) = active.filter(|span| Some(*span) != shown) {
+        scroll = reveal(scroll, start, end, view.height());
+    }
+    let scroll = super::workspace_list::clamp_scroll(scroll, content, view.height());
+    ctx.data_mut(|d| d.insert_temp(id, (scroll, active)));
+    scroll
+}
+
+/// The smallest scroll from `offset` that shows `start..end` in `view` points.
+fn reveal(offset: f32, start: f32, end: f32, view: f32) -> f32 {
+    if start < offset {
+        start
+    } else if end > offset + view {
+        (end - view).min(start)
+    } else {
+        offset
+    }
+}
+
 /// The "New Tab" row: a bare pill, muted, filled on hover like an idle tab.
 /// Returns whether it was clicked.
 fn new_tab_row(ui: &mut egui::Ui, pill: egui::Rect, pane: &Pane, cx: &Cx) -> bool {
@@ -229,6 +292,15 @@ mod tests {
         let (bar, body) = VerticalTabBar::default().split(pane);
         assert_eq!(bar, egui::Rect::from_min_size(pos2(10.0, 20.0), vec2(168.0, 500.0)));
         assert_eq!(body, egui::Rect::from_min_max(pos2(178.0, 20.0), pane.max));
+    }
+
+    #[test]
+    fn reveal_scrolls_only_as_far_as_the_row_needs() {
+        assert_eq!(reveal(0.0, 10.0, 40.0, 100.0), 0.0);
+        assert_eq!(reveal(0.0, 120.0, 150.0, 100.0), 50.0);
+        assert_eq!(reveal(80.0, 20.0, 50.0, 100.0), 20.0);
+        // A row taller than the view shows its top.
+        assert_eq!(reveal(0.0, 30.0, 200.0, 100.0), 30.0);
     }
 
     #[test]

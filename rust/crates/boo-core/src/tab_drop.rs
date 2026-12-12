@@ -87,6 +87,9 @@ pub struct DropQuery<'a> {
     pub source: Option<(Id, usize)>,
     /// The swap modifier (Option on macOS, Alt elsewhere) is held.
     pub swap: bool,
+    /// Grouping is armed: the middle third of a tab in the source's own
+    /// pane groups with it. Unarmed, the whole strip reorders.
+    pub group: bool,
 }
 
 /// A resolved drop: the pane under the pointer and the zone in it.
@@ -176,7 +179,7 @@ fn bar_zone(pane: &PaneGeometry, query: &DropQuery) -> DropZone {
     let (x, y) = query.point;
     let along = |rect: &Rect| if pane.vertical { (y, rect.y, rect.height) } else { (x, rect.x, rect.width) };
     let source = query.source.filter(|(source, _)| *source == pane.pane).map(|(_, index)| index);
-    if let Some(source) = source {
+    if let Some(source) = source.filter(|_| query.group) {
         // The strip draws its tabs with the source's place closed, so the
         // group target is the tab shown under the pointer.
         let middle = pane.slots.iter().filter(|slot| slot.index != source).find(|slot| {

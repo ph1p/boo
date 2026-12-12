@@ -40,7 +40,8 @@ fn two_panes() -> Layout {
 }
 
 fn drop_at(layout: &Layout, point: (f64, f64), source: Option<(Id, usize)>, swap: bool) -> Option<DropTarget> {
-    let query = DropQuery { point, workspace: rect(0.0, 0.0, 1000.0, 400.0), panes: &layout.panes, source, swap };
+    let query =
+        DropQuery { point, workspace: rect(0.0, 0.0, 1000.0, 400.0), panes: &layout.panes, source, swap, group: true };
     resolve_drop(&query)
 }
 
@@ -107,6 +108,22 @@ fn a_scrolled_strip_resolves_tabs_past_the_bars_end() {
     assert_eq!(zone(&layout, (120.0, 10.0), source), Some(DropZone::Insert(4)));
     // Tab 5 starts at 250, off the bar's view but still in the strip.
     assert_eq!(zone(&layout, (260.0, 10.0), source), Some(DropZone::Insert(5)));
+}
+
+#[test]
+fn unarmed_grouping_reorders_across_the_whole_tab() {
+    let layout = two_panes();
+    let source = Some((layout.a, 2));
+    let query = |point| DropQuery {
+        point,
+        workspace: rect(0.0, 0.0, 1000.0, 400.0),
+        panes: &layout.panes,
+        source,
+        swap: false,
+        group: false,
+    };
+    assert_eq!(resolve_drop(&query((140.0, 10.0))).map(|t| t.zone), Some(DropZone::Insert(1)));
+    assert_eq!(resolve_drop(&query((160.0, 10.0))).map(|t| t.zone), Some(DropZone::Insert(2)));
 }
 
 #[test]

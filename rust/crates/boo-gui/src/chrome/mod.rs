@@ -114,6 +114,12 @@ pub enum ChromeAction {
         index: usize,
         frame: egui::Rect,
     },
+    /// Tear a tab (and its helpers) off into a new window at `frame`
+    /// (screen points): it was dropped outside every Boo window.
+    DetachTab {
+        tab: Id,
+        frame: egui::Rect,
+    },
     /// Ask before closing a workspace.
     AskClose(Id),
     Close(Id),

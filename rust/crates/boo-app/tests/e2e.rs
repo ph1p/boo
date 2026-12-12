@@ -332,6 +332,28 @@ fn tabs_text_and_keys() {
 }
 
 #[test]
+fn a_tab_tears_off_into_a_new_window() {
+    let app = App::fixture();
+    let windows = app.handler.with_state(|state| state.windows.len());
+    let tab = app.control("new_tab", json!({})).str("tab_id").unwrap().to_string();
+    let frame = json!([40.0, 60.0, 900.0, 600.0]);
+    let torn = app.control("move_tab_to_new_window", json!({"tab_id": tab, "frame": frame}));
+    assert_eq!(torn.int("windows"), Some(windows as i64 + 1));
+    let (located, active, frame) = app.handler.with_state(|state| {
+        let id: boo_core::Id = tab.parse().unwrap();
+        let window = &state.windows[state.active_window];
+        (state.locate_tab(id).map(|at| at.window), state.active_window, window.frame)
+    });
+    assert_eq!(located, Some(active));
+    assert_eq!(frame, Some([40.0, 60.0, 900.0, 600.0]));
+    assert_eq!(
+        error(&app.control("move_tab_to_new_window", json!({"tab_id": UNKNOWN_TAB}))),
+        "tab cannot move (last tab, or not found)"
+    );
+    assert_eq!(error(&app.control("move_tab_to_new_window", json!({}))), "tab not found");
+}
+
+#[test]
 fn workspaces_windows_and_unknown_commands() {
     let app = App::fixture();
     assert_eq!(error(&app.control("switch_workspace", json!({"index": 5}))), "index out of range");

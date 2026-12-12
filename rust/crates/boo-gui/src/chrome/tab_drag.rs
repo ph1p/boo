@@ -9,12 +9,13 @@
 //! Workspaces are targets too: the sidebar rows and the strip's pills
 //! publish themselves ([`publish_workspace`]). Dropping a tab on one moves
 //! it to that workspace; resting on one for [`drag::HOVER_SWITCH_SECS`]
-//! shows it, so the tab can land in its panes. A drop outside every target,
-//! or Escape, cancels and the tab slides back; a drop into a strip glides
-//! the ghost into the tab's new place. Boo has no tab windows to tear a tab
-//! off into.
+//! shows it, so the tab can land in its panes. A drop into a strip glides
+//! the ghost into the tab's new place. Resting on a tab's middle arms a
+//! group drop ([`group`]); a drop outside every Boo window tears the tab off
+//! into a new one ([`tear_off`]). A drop over nothing else, or Escape,
+//! cancels and the tab slides back.
 
-use boo_core::tab_drop::{resolve_drop, DropQuery, DropTarget, DropZone, PaneGeometry, TabSlot};
+use boo_core::tab_drop::{DropQuery, DropTarget, DropZone, PaneGeometry, TabSlot};
 use boo_core::{Id, PaneDirection, Rect};
 use boo_plugin::style::{Radius, Size, Space};
 use eframe::egui::{self, pos2, vec2, CursorIcon, LayerId, Order, Stroke};
@@ -23,6 +24,9 @@ use super::drag::{self, DragController, Dwell, Step};
 use super::tab_bar::Face;
 use super::tab_ops::TabOp;
 use super::{ChromeAction, Cx};
+
+mod group;
+mod tear_off;
 
 /// The tab being dragged.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +59,8 @@ struct Targets {
     landing: Option<DropTarget>,
     /// The workspace the pointer rests on.
     dwell: Option<Dwell<usize>>,
+    /// The tab middle the pointer rests on, arming a group drop.
+    rest: Option<group::Rest>,
     /// The dragged tab's length along its strip, as last drawn: every strip
     /// opens a slot that size, and the landing line stands where they slide.
     gap: Option<f32>,
@@ -229,24 +235,7 @@ pub fn autoscroll(ctx: &egui::Context, bar: egui::Rect, vertical: bool) -> f32 {
     if controller().dragging(ctx).is_none() {
         return 0.0;
     }
-    let (pointer, dt) = ctx.input(|i| (i.pointer.latest_pos(), i.stable_dt.min(0.1)));
-    let Some(pointer) = pointer else { return 0.0 };
-    let (pos, range, across, breadth) = if vertical {
-        (pointer.y, bar.y_range(), pointer.x, bar.x_range())
-    } else {
-        (pointer.x, bar.x_range(), pointer.y, bar.y_range())
-    };
-    // Across the strip the pointer must be on it, give or take a little; past
-    // its ends it scrolls at full speed. Only a band's reach past them: a
-    // pointer over a sidebar beside the strip leaves it alone.
-    if !breadth.expand(Space::SM).contains(across) || !range.expand(drag::AUTOSCROLL_BAND).contains(pos) {
-        return 0.0;
-    }
-    let velocity = drag::autoscroll_velocity(pos, range.min, range.max, drag::AUTOSCROLL_BAND, drag::AUTOSCROLL_MAX);
-    if velocity != 0.0 {
-        ctx.request_repaint();
-    }
-    velocity * dt
+    drag::edge_autoscroll(ctx, bar, vertical)
 }
 
 /// Joins each drawn strip with its pane's body.
@@ -346,6 +335,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         panes: &panes,
         source,
         swap,
+        // Armed or not, [`group::resolve`] decides.
+        group: false,
     };
     let panel = panel_of(cx, dragged.tab);
     // A plugin's main panel can go back into the sidebar's switcher (the
@@ -357,7 +348,11 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         .map(|id| super::sidebar_edges::Mover::of(id, true));
     let tuck =
         mover.filter(|_| over_workspace.is_none()).and_then(|mover| super::sidebar_edges::target(&ctx, mover, pointer));
-    let target = if over_workspace.is_some() || tuck.is_some() { None } else { resolve_drop(&query) };
+    let (target, rest) = if over_workspace.is_some() || tuck.is_some() {
+        (None, None)
+    } else {
+        group::resolve(&ctx, query, targets.rest, swap, now)
+    };
     // Terminals and panels do not share a pane: a drop into the other kind
     // slides back (a split beside it is fine).
     let target = target.filter(|target| {
@@ -385,6 +380,12 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         None
     };
 
+    // Dropped outside every window and every target: a window of its own.
+    let torn =
+        (over_workspace.is_none() && target.is_none() && tuck.is_none() && island.is_none() && titlebar.is_none())
+            .then(|| tear_off::frame(&ctx, cx, dragged.tab, pointer))
+            .flatten();
+
     let Some(ghost) = ghost else {
         // Released.
         if let Some((index, _)) = over_workspace {
@@ -402,6 +403,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             cx.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Titlebar));
             actions.push(ChromeAction::CloseTab(dragged.tab));
             actions.push(ChromeAction::Refresh);
+        } else if let Some(frame) = torn {
+            actions.push(ChromeAction::DetachTab { tab: dragged.tab, frame });
         }
         if actions.is_empty() {
             // Let go over nothing, or where it already is: back home.
@@ -416,6 +419,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     if let Some((_, rect)) = over_workspace.filter(|(index, _)| !holds(*index)) {
         painter.rect_filled(rect, Radius::CONTROL, cx.tokens.theme.accent_selection_fill);
     }
+    let fade = group::fade(&ctx, target.is_some_and(|target| matches!(target.zone, DropZone::Group(_))));
     if let Some(target) = target {
         if let Some(pane) = panes.iter().find(|pane| pane.pane == target.pane) {
             let view = views.iter().find(|(id, _)| *id == pane.pane).map_or(pane.bar, |(_, view)| *view);
@@ -424,6 +428,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
                 view: to_egui(view),
                 workspace: workspace.unwrap_or(egui::Rect::NOTHING),
                 fresh: mark_kind(targets.landing) != mark_kind(Some(target)),
+                ghost,
+                fade,
             };
             paint_landing(&ctx, &painter, cx, pane, &dragged, target, mark);
         }
@@ -446,7 +452,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     if let Some(mover) = mover {
         super::sidebar_edges::paint(&ctx, &cx.tokens.theme, mover, Some(pointer));
     }
-    paint_ghost(&ctx, cx, &dragged, ghost);
+    tear_off::paint(&ctx, cx, &dragged, ghost, pointer, torn.is_some());
 
     let (dwell, due) = drag::dwell(targets.dwell, over_workspace.map(|(index, _)| index), now, drag::HOVER_SWITCH_SECS);
     if let Some(index) = dwell.filter(|_| due).map(|d| d.key) {
@@ -460,6 +466,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     with(&ctx, |next| {
         next.landing = target;
         next.dwell = dwell;
+        next.rest = rest;
         next.gap = gap;
     });
     actions
@@ -533,6 +540,10 @@ struct Mark {
     /// The mark appears at its place instead of easing there from the last
     /// one: it changed kind or pane.
     fresh: bool,
+    /// Where the ghost floats: the group hint hangs under it.
+    ghost: egui::Rect,
+    /// How far the group highlight faded in.
+    fade: f32,
 }
 
 /// Paints where a drop on `target` lands: an insertion line in the opened
@@ -602,11 +613,7 @@ fn paint_landing(
             // Where the strip shows the tab: its tabs close the source's
             // place.
             if let Some(rect) = pane.closed_slot(source, index).map(to_egui) {
-                painter.rect_filled(
-                    glide(rect.shrink(Space::XXS)),
-                    Radius::CONTROL,
-                    tokens.theme.accent_selection_fill,
-                );
+                group::paint(painter, cx, pane, index, glide(rect), mark.ghost, mark.fade);
             }
         }
         DropZone::Left => area(egui::Rect::from_min_max(body.min, pos2(body.center().x, body.bottom()))),

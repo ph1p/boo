@@ -153,11 +153,20 @@ impl WorkspaceSection {
         if hovered {
             self.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
         }
+        self.drag = controller().dragging(ui.ctx());
+        // A workspace or tab dragged near the list's ends scrolls it, so a
+        // row out of view can still take the drop.
+        if self.drag.is_some() {
+            self.scroll += drag::edge_autoscroll(ui.ctx(), view, true);
+        }
+        #[cfg(feature = "tab-drag")]
+        {
+            self.scroll += super::tab_drag::autoscroll(ui.ctx(), view, true);
+        }
         self.scroll = list::clamp_scroll(self.scroll, layout.height(), view.height());
         let frame = Frame { cx, groups, entries, layout, states, view, origin: view.top() - self.scroll };
 
         let painter = ui.painter().with_clip_rect(section);
-        self.drag = controller().dragging(ui.ctx());
         let pointer = ui.ctx().pointer_interact_pos();
         let drop = self.drop_op(&frame, pointer);
         // A workspace dragged in another window, over this list: where it
@@ -482,7 +491,7 @@ impl WorkspaceSection {
         #[cfg(feature = "tab-drag")]
         super::tab_drag::publish_workspace(ui.ctx(), index, rect.intersect(clip));
         if active {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.tab_active);
+            painter.rect_filled(rect, Radius::CONTROL, tokens.selected);
         } else if hovered {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
         }

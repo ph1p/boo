@@ -55,6 +55,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
     "equalize_splits",
     "get_layout",
     "move_workspace_to_new_window",
+    "move_tab_to_new_window",
     "move_workspace_to_window",
     "merge_all_windows",
     "agent_event",
