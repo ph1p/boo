@@ -38,8 +38,8 @@ mod wrap;
 
 pub(crate) use chip::draw_chip;
 use chip::{chip_width, group_tint, UNFOCUSED};
+use pill::{crew_trailer, natural_width, trailing};
 pub(crate) use pill::{draw_tab, face, paint_face, paint_pill, pill_rect, Look, TabCell};
-use pill::{natural_width, trailing};
 pub(crate) use strip::shared_cap;
 pub use strip::{clamp_scroll, reveal, strip_layout, tab_icon, StripLayout};
 pub use wrap::{wrap_layout, WrapLayout};

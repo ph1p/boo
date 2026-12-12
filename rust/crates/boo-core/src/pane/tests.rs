@@ -440,6 +440,52 @@ fn a_shown_helper_that_closes_shows_its_parent() {
 }
 
 #[test]
+fn add_helper_nests_it_and_keeps_the_view() {
+    let mut pane = pane(2);
+    let parent = pane.tabs()[0].id;
+    pane.set_active_tab(1);
+    let h1 = pane.add_helper("/tmp/h1", parent).unwrap();
+    assert_eq!(dirs(&pane), ["a", "h1", "b"]);
+    assert_eq!(pane.index_of(h1), Some(1));
+    assert!(pane.is_helper(1));
+    assert_eq!(active_dir(&pane), "b");
+    assert!(pane.add_helper("/tmp/x", Id::new()).is_none());
+    assert_eq!(pane.tabs().len(), 3);
+}
+
+#[test]
+fn a_crew_moves_between_panes_as_one() {
+    let mut source = pane(3);
+    let parent = source.tabs()[1].id;
+    let h1 = source.add_helper("/tmp/h1", parent).unwrap();
+    let h2 = source.add_helper("/tmp/h2", parent).unwrap();
+    source.set_active_tab(source.index_of(h1).unwrap());
+    assert_eq!(source.crew_len(1), 3);
+    let crew = source.extract_crew(1).unwrap();
+    assert_eq!(crew.iter().map(|tab| tab.id).collect::<Vec<_>>(), [parent, h1, h2]);
+    assert_eq!(dirs(&source), ["a", "c"]);
+    assert!(source.active_tab_index().is_some());
+    let mut target = pane(2);
+    target.insert_crew(crew, 1);
+    assert_eq!(dirs(&target), ["a", "b", "h1", "h2", "b"]);
+    assert_eq!(target.helpers_of(1), [2, 3]);
+    assert_eq!(target.active_tab().map(|tab| tab.id), Some(parent));
+}
+
+#[test]
+fn a_helper_moved_alone_leaves_its_crew() {
+    let mut source = pane(2);
+    let parent = source.tabs()[0].id;
+    let h1 = source.add_helper("/tmp/h1", parent).unwrap();
+    assert_eq!(source.crew_len(1), 1);
+    let crew = source.extract_crew(source.index_of(h1).unwrap()).unwrap();
+    let mut target = pane(1);
+    target.insert_crew(crew, 1);
+    assert!(!target.is_helper(1));
+    assert_eq!(target.root_count(), 2);
+}
+
+#[test]
 fn auto_color_is_stable_and_spread() {
     let root = std::env::temp_dir().join(format!("boo-color-{}", std::process::id()));
     let sub = root.join("src/deep");

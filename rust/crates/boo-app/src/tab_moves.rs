@@ -31,48 +31,13 @@ impl AppState {
     /// workspace. The tab keeps its id, so its terminal session survives,
     /// and its nested helpers go with it.
     pub fn move_tab_to_pane(&mut self, tab: Id, to_pane: Id, index: Option<usize>) -> bool {
-        let helpers = self.helpers_of(tab);
-        let moved = self.move_one_tab_to_pane(tab, to_pane, index);
-        if moved {
-            self.carry_helpers(tab, helpers);
-        }
-        moved
-    }
-
-    /// The helpers nested in `tab`, by id.
-    fn helpers_of(&self, tab: Id) -> Vec<Id> {
-        let Some(at) = self.locate_tab(tab) else { return Vec::new() };
-        let Some(pane) = self.windows[at.window].workspaces[at.workspace].pane(at.pane) else { return Vec::new() };
-        pane.helpers_of(at.tab_index).into_iter().map(|index| pane.tabs()[index].id).collect()
-    }
-
-    /// Moves `helpers`, left behind as plain tabs, to `parent`'s pane and
-    /// nests them in it again. `parent` stays shown.
-    fn carry_helpers(&mut self, parent: Id, helpers: Vec<Id>) {
-        let Some(pane) = self.locate_tab(parent).map(|at| at.pane) else { return };
-        for &helper in &helpers {
-            if self.locate_tab(helper).is_some_and(|at| at.pane != pane) {
-                self.move_one_tab_to_pane(helper, pane, None);
-            }
-        }
-        let Some(at) = self.locate_tab(parent) else { return };
-        let Some(p) = self.windows[at.window].workspaces[at.workspace].pane_mut(at.pane) else { return };
-        for &helper in &helpers {
-            p.nest_helper(helper, parent);
-        }
-        if let Some(index) = p.index_of(parent) {
-            p.set_active_tab(index);
-        }
-    }
-
-    fn move_one_tab_to_pane(&mut self, tab: Id, to_pane: Id, index: Option<usize>) -> bool {
         let Some(from) = self.locate_tab(tab) else { return false };
         let Some(to) = self.locate_pane(to_pane) else { return false };
         if (from.window, from.workspace) == to {
             return self.workspace_at_mut(to).is_some_and(|ws| ws.move_tab_to_pane(tab, to_pane, index));
         }
         self.move_across(tab, from, to, |target, moved| {
-            target.place_tab(moved, to_pane, index);
+            target.place_crew(moved, to_pane, index);
             Some(to_pane)
         })
         .is_some()
@@ -81,15 +46,6 @@ impl AppState {
     /// Moves `tab` into a new pane split off `pane` toward `edge`, in any
     /// workspace, with its nested helpers. Returns the new pane.
     pub fn split_with_tab(&mut self, tab: Id, pane: Id, edge: PaneDirection, whole_workspace: bool) -> Option<Id> {
-        let helpers = self.helpers_of(tab);
-        let landed = self.split_one_tab(tab, pane, edge, whole_workspace);
-        if landed.is_some() {
-            self.carry_helpers(tab, helpers);
-        }
-        landed
-    }
-
-    fn split_one_tab(&mut self, tab: Id, pane: Id, edge: PaneDirection, whole_workspace: bool) -> Option<Id> {
         let from = self.locate_tab(tab)?;
         let to = self.locate_pane(pane)?;
         if (from.window, from.workspace) == to {
@@ -108,23 +64,24 @@ impl AppState {
             while !fresh.tabs().is_empty() {
                 fresh.remove_tab(0);
             }
-            target.place_tab(moved, new_pane, None);
+            target.place_crew(moved, new_pane, None);
             Some(new_pane)
         })
     }
 
-    /// Takes `tab` out of its workspace and hands it to `place` in workspace
-    /// `to`, which returns the pane it landed in; that pane gets focus. A
-    /// source pane left empty closes, and a source workspace left empty too.
+    /// Takes `tab` and its helpers out of their workspace and hands them to
+    /// `place` in workspace `to`, which returns the pane they landed in; that
+    /// pane gets focus. A source pane left empty closes, and a source
+    /// workspace left empty too.
     fn move_across(
         &mut self,
         tab: Id,
         from: TabLocation,
         to: (usize, usize),
-        place: impl FnOnce(&mut Workspace, Tab) -> Option<Id>,
+        place: impl FnOnce(&mut Workspace, Vec<Tab>) -> Option<Id>,
     ) -> Option<Id> {
         self.departure(tab)?;
-        let moved = self.workspace_at_mut((from.window, from.workspace))?.take_tab(tab)?;
+        let moved = self.workspace_at_mut((from.window, from.workspace))?.take_crew(tab)?;
         let target = self.workspace_at_mut(to)?;
         let landed = place(target, moved)?;
         target.set_active_pane_id(landed);

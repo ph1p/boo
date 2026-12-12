@@ -230,6 +230,7 @@ pub fn reorder_index(source: usize, insert: usize) -> usize {
 impl Workspace {
     /// Moves a tab to `to_pane` at `index` (clamped; `None` appends), makes
     /// it active there and focuses that pane. Within one pane this reorders.
+    /// Its nested helpers go with it.
     /// A source pane left empty closes. Returns whether anything moved.
     pub fn move_tab_to_pane(&mut self, tab: Id, to_pane: Id, index: Option<usize>) -> bool {
         let Some((from_pane, from_index)) = self.find_tab(tab) else { return false };
@@ -247,35 +248,37 @@ impl Workspace {
             self.set_active_pane_id(to_pane);
             return true;
         }
-        let Some(moved) = self.pane_mut(from_pane).and_then(|pane| pane.extract_tab(from_index)) else {
+        let Some(moved) = self.pane_mut(from_pane).and_then(|pane| pane.extract_crew(from_index)) else {
             return false;
         };
-        self.place_tab(moved, to_pane, index);
+        self.place_crew(moved, to_pane, index);
         self.close_if_empty(from_pane);
         self.set_active_pane_id(to_pane);
         true
     }
 
-    /// Moves a tab into a new pane split off `pane` toward `edge` (spanning
-    /// the workspace when `whole_workspace`). Returns the new pane, or `None`
-    /// when the split is impossible (tmux layouts) and nothing changed.
+    /// Moves a tab and its nested helpers into a new pane split off `pane`
+    /// toward `edge` (spanning the workspace when `whole_workspace`). Returns
+    /// the new pane, or `None` when the split is impossible (tmux layouts)
+    /// and nothing changed.
     pub fn split_with_tab(&mut self, tab: Id, pane: Id, edge: PaneDirection, whole_workspace: bool) -> Option<Id> {
         let (from_pane, from_index) = self.find_tab(tab)?;
         self.pane(pane)?;
-        // The only tab of a pane can't split its own pane, nor span an edge
-        // when that pane is the whole workspace: either would change nothing.
-        let alone = self.pane(pane)?.tabs().len() < 2;
+        // The only tab of a pane (with its helpers) can't split its own pane,
+        // nor span an edge when that pane is the whole workspace: either would
+        // change nothing.
+        let alone = self.pane(pane)?.tabs().len() <= self.pane(from_pane)?.crew_len(from_index);
         if from_pane == pane && alone && (!whole_workspace || self.split_tree().leaf_count() < 2) {
             return None;
         }
         let cwd = self.pane(from_pane)?.tabs()[from_index].working_directory().to_string();
         let new_pane = self.split_pane_toward(pane, edge, whole_workspace, Some(&cwd), false)?;
-        let moved = self.pane_mut(from_pane)?.extract_tab(from_index)?;
+        let moved = self.pane_mut(from_pane)?.extract_crew(from_index)?;
         let target = self.pane_mut(new_pane)?;
         while !target.tabs().is_empty() {
             target.remove_tab(0);
         }
-        self.place_tab(moved, new_pane, None);
+        self.place_crew(moved, new_pane, None);
         self.close_if_empty(from_pane);
         self.set_active_pane_id(new_pane);
         Some(new_pane)
@@ -296,38 +299,39 @@ impl Workspace {
         self.panes().iter().find_map(|(id, pane)| pane.index_of(tab).map(|index| (*id, index)))
     }
 
-    /// Inserts a tab taken from elsewhere into `pane` at `index` (`None`
-    /// appends) and makes it active. Its group id survives only when `pane`
-    /// knows that group.
-    pub fn place_tab(&mut self, tab: Tab, pane: Id, index: Option<usize>) {
+    /// Inserts a tab and its helpers, taken from elsewhere, into `pane` at
+    /// `index` (`None` appends) and makes the tab active. Its group id
+    /// survives only when `pane` knows that group.
+    pub fn place_crew(&mut self, crew: Vec<Tab>, pane: Id, index: Option<usize>) {
         if let Some(target) = self.pane_mut(pane) {
             let at = index.unwrap_or(target.tabs().len()).min(target.tabs().len());
-            target.insert_tab(tab, at as isize);
+            target.insert_crew(crew, at as isize);
         }
     }
 
     /// What `tab` leaving for another workspace would leave behind; `None`
     /// for a tab this workspace doesn't hold.
     pub fn departure(&self, tab: Id) -> Option<Departure> {
-        let (pane, _) = self.find_tab(tab)?;
-        Some(if self.total_tab_count() == 1 {
+        let (pane, index) = self.find_tab(tab)?;
+        let leaving = self.pane(pane)?.crew_len(index);
+        Some(if self.total_tab_count() == leaving {
             Departure::WorkspaceCloses
-        } else if self.pane(pane)?.tabs().len() == 1 {
+        } else if self.pane(pane)?.tabs().len() == leaving {
             Departure::PaneCloses
         } else {
             Departure::PaneStays
         })
     }
 
-    /// Takes `tab` out for another workspace, closing its pane when that
-    /// empties it and other panes remain. The tab keeps its id, so its
-    /// terminal goes with it. An emptied workspace is left for the caller to
-    /// close.
-    pub fn take_tab(&mut self, tab: Id) -> Option<Tab> {
+    /// Takes `tab` and its nested helpers out for another workspace, closing
+    /// their pane when that empties it and other panes remain. The tabs keep
+    /// their ids, so their terminals go with them. An emptied workspace is
+    /// left for the caller to close.
+    pub fn take_crew(&mut self, tab: Id) -> Option<Vec<Tab>> {
         let (pane, index) = self.find_tab(tab)?;
-        let taken = self.pane_mut(pane)?.extract_tab(index)?;
+        let taken = self.pane_mut(pane)?.extract_crew(index);
         self.close_if_empty(pane);
-        Some(taken)
+        taken
     }
 
     /// Closes `pane` when it has no tabs left and isn't the last pane.

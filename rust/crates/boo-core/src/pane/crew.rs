@@ -28,8 +28,55 @@ impl Pane {
                 tab.crew_parent = Some(root_id);
             }
         }
-        self.prune_groups();
+        self.tidy();
         true
+    }
+
+    /// Adds a terminal tab in `working_directory`, nested in `parent`'s
+    /// tab; the tab in view stays. `None` when `parent` is not in the pane.
+    pub fn add_helper(&mut self, working_directory: &str, parent: Id) -> Option<Id> {
+        self.index_of(parent)?;
+        let shown = self.active_tab_id();
+        let index = self.add_tab(working_directory, None);
+        let id = self.tabs[index].id;
+        self.nest_helper(id, parent);
+        self.restore_active(shown);
+        Some(id)
+    }
+
+    /// Takes out the tab at `index` with its helpers, which stay nested in
+    /// it, for `insert_crew` in another pane. `None` when `index` is out of
+    /// range.
+    pub fn extract_crew(&mut self, index: usize) -> Option<Vec<Tab>> {
+        let id = self.tabs.get(index)?.id;
+        // Helpers go first, last to first, so the indices ahead stay valid
+        // and none is left behind without its parent.
+        let mut helpers: Vec<Tab> =
+            self.helpers_of(index).into_iter().rev().filter_map(|at| self.extract_tab(at)).collect();
+        let tab = self.extract_tab(self.index_of(id)?)?;
+        helpers.reverse();
+        Some(std::iter::once(tab).chain(helpers).collect())
+    }
+
+    /// Inserts a crew from `extract_crew` at `index`, clamped, as
+    /// `insert_tab` does, and makes its first tab active.
+    pub fn insert_crew(&mut self, crew: Vec<Tab>, index: isize) {
+        let mut crew = crew.into_iter();
+        let Some(tab) = crew.next() else { return };
+        let id = tab.id;
+        self.insert_tab(tab, index);
+        let Some(at) = self.index_of(id) else { return };
+        self.tabs.splice(at + 1..at + 1, crew);
+        self.tidy();
+    }
+
+    /// How many tabs a move of the tab at `index` takes: the tab and its
+    /// helpers.
+    pub fn crew_len(&self, index: usize) -> usize {
+        if index >= self.tabs.len() {
+            return 0;
+        }
+        1 + self.helpers_of(index).len()
     }
 
     /// The tabs the tab bar shows, in order: every tab but the helpers.
@@ -87,7 +134,7 @@ impl Pane {
     /// Restores the crew rules after a change: a helper whose parent left
     /// the pane becomes a plain tab, and every helper sits right after its
     /// parent, in the parent's group. Keeps the active tab.
-    pub(super) fn tidy_crews(&mut self) {
+    fn tidy_crews(&mut self) {
         if self.tabs.iter().all(|tab| tab.crew_parent.is_none()) {
             return;
         }
@@ -115,5 +162,12 @@ impl Pane {
         }
         self.tabs = ordered;
         self.restore_active(active);
+    }
+
+    /// Restores the tab rules after a change: crews first, so a helper
+    /// follows its parent into or out of a group, then groups.
+    pub(super) fn tidy(&mut self) {
+        self.tidy_crews();
+        self.prune_groups();
     }
 }

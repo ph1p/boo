@@ -79,7 +79,6 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     // The crew member this tab shows: the active one, else the tab itself.
     let shown = pane.crew_shown(index);
     let shown_id = pane.tabs()[shown].id;
-    let helpers = pane.helpers_of(index);
     let pill = pill_rect(rect, vertical);
     let sense = if cfg!(feature = "tab-drag") { Sense::click_and_drag() } else { Sense::CLICK };
     let tab_response = ui.interact(pill, egui::Id::unique(("tab", tab.id)), sense);
@@ -123,14 +122,9 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     }
     // The title runs up to the close button while it shows, else to the
     // pill's padding; past that it fades out.
-    let mut text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
-    if !helpers.is_empty() {
-        let right = if show_close { text_right } else { pill.right() - Space::XS };
-        let size = crew_badge_size(&painter, helpers.len());
-        let badge = egui::Rect::from_min_size(pos2(right - size.x, pill.center().y - size.y / 2.0), size);
-        crew_badge(ui, badge, pane, index, &helpers, cx, actions);
-        text_right = badge.left() - BADGE_GAP;
-    }
+    let text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
+    let badge_right = if show_close { text_right } else { pill.right() - Space::XS };
+    let text_right = crew_trailer(ui, badge_right, pill.center().y, pane, index, cx, actions).unwrap_or(text_right);
     paint_face(&painter, pill, &face, look, text_right, cx);
     // A live session recording: a 6pt dot in the pill's top-left corner.
     if tab.state.is_recording {
@@ -316,6 +310,28 @@ pub(super) fn trailing(active: bool) -> f32 {
 
 /// The crew badge's chevron.
 const CREW_CHEVRON: f32 = 10.0;
+
+/// Draws the crew badge of the tab at `index` ending at `right`, centred on
+/// `mid`, and runs its menu. Returns where the title must end, before the
+/// badge; `None` when the tab has no helpers.
+pub(super) fn crew_trailer(
+    ui: &mut egui::Ui,
+    right: f32,
+    mid: f32,
+    pane: &Pane,
+    index: usize,
+    cx: &Cx,
+    actions: &mut Vec<ChromeAction>,
+) -> Option<f32> {
+    let helpers = pane.helpers_of(index);
+    if helpers.is_empty() {
+        return None;
+    }
+    let size = crew_badge_size(ui.painter(), helpers.len());
+    let badge = egui::Rect::from_min_size(pos2(right - size.x, mid - size.y / 2.0), size);
+    crew_badge(ui, badge, pane, index, &helpers, cx, actions);
+    Some(badge.left() - BADGE_GAP)
+}
 
 /// The crew badge: the helper count and a chevron.
 fn crew_badge_size(painter: &egui::Painter, helpers: usize) -> Vec2 {

@@ -394,6 +394,38 @@ fn departure_names_what_the_source_loses() {
 }
 
 #[test]
+fn departure_counts_a_tab_with_its_helpers() {
+    let (mut ws, left) = workspace_with(&["a"]);
+    let a = tab_id(&ws, left, 0);
+    ws.pane_mut(left).unwrap().add_helper("/tmp/h", a).unwrap();
+    assert_eq!(ws.departure(a), Some(Departure::WorkspaceCloses));
+    ws.split_pane(left, SplitDirection::Horizontal, Some("/tmp/r"), false).unwrap();
+    assert_eq!(ws.departure(a), Some(Departure::PaneCloses));
+}
+
+#[test]
+fn a_crew_that_fills_its_pane_cannot_split_it() {
+    let (mut ws, pane) = workspace_with(&["a"]);
+    let a = tab_id(&ws, pane, 0);
+    ws.pane_mut(pane).unwrap().add_helper("/tmp/h", a).unwrap();
+    assert_eq!(ws.split_with_tab(a, pane, PaneDirection::Right, false), None);
+    assert_eq!(ws.pane(pane).unwrap().tabs().len(), 2);
+}
+
+#[test]
+fn a_crew_moves_to_another_pane_together() {
+    let (mut ws, left) = workspace_with(&["a", "b"]);
+    let right = ws.split_pane(left, SplitDirection::Horizontal, Some("/tmp/r"), false).unwrap();
+    let a = tab_id(&ws, left, 0);
+    let h = ws.pane_mut(left).unwrap().add_helper("/tmp/h", a).unwrap();
+    assert!(ws.move_tab_to_pane(a, right, None));
+    let to = ws.pane(right).unwrap();
+    assert_eq!(to.tabs().iter().map(|tab| tab.id).collect::<Vec<_>>()[1..], [a, h]);
+    assert_eq!(to.helpers_of(1), [2]);
+    assert_eq!(ws.pane(left).unwrap().tabs().len(), 1);
+}
+
+#[test]
 fn a_window_keeps_its_only_workspace() {
     assert!(Departure::PaneStays.allowed(1));
     assert!(Departure::PaneCloses.allowed(1));
@@ -402,23 +434,23 @@ fn a_window_keeps_its_only_workspace() {
 }
 
 #[test]
-fn take_tab_closes_the_emptied_pane_and_keeps_the_tab_id() {
+fn take_crew_closes_the_emptied_pane_and_keeps_the_tab_id() {
     let (mut ws, left) = workspace_with(&["a"]);
     let right = ws.split_pane(left, SplitDirection::Horizontal, Some("/tmp/r"), false).unwrap();
     ws.set_active_pane_id(left);
     let a = tab_id(&ws, left, 0);
-    assert_eq!(ws.take_tab(a).map(|tab| tab.id), Some(a));
+    assert_eq!(ws.take_crew(a).map(|crew| crew[0].id), Some(a));
     assert!(ws.pane(left).is_none());
     assert_eq!(ws.split_tree().leaf_ids(), [right]);
     assert_eq!(ws.active_pane_id(), right);
-    assert!(ws.take_tab(a).is_none());
+    assert!(ws.take_crew(a).is_none());
 }
 
 #[test]
-fn take_tab_of_the_last_tab_leaves_an_empty_workspace() {
+fn take_crew_of_the_last_tab_leaves_an_empty_workspace() {
     let (mut ws, pane) = workspace_with(&["a"]);
     let a = tab_id(&ws, pane, 0);
-    assert!(ws.take_tab(a).is_some());
+    assert!(ws.take_crew(a).is_some());
     assert_eq!(ws.total_tab_count(), 0);
     assert_eq!(ws.split_tree().leaf_ids(), [pane]);
 }

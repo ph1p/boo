@@ -50,6 +50,16 @@ fn helpers_show_only_through_their_parent() {
 }
 
 #[test]
+fn a_tab_with_helpers_alone_in_its_pane_shows_as_a_title() {
+    let mut p = pane(1);
+    let parent = p.tabs()[0].id;
+    p.add_helper("/tmp/h", parent).unwrap();
+    assert!(title::bare(&p));
+    p.add_tab("/tmp/x", None);
+    assert!(!title::bare(&p));
+}
+
+#[test]
 fn adjacent_groups_each_get_a_chip() {
     let mut p = pane(4);
     let a = p.create_group(&[0, 1]).unwrap();

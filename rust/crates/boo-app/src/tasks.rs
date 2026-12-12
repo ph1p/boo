@@ -361,20 +361,13 @@ pub fn remote_agents(
 }
 
 /// A helper tab in `pane`, nested in `caller`'s tab (its crew); the shown
-/// tab stays. Falls back to a split when the pane is gone.
+/// tab stays, so the helper waits in its tab's crew menu. Falls back to a
+/// split when the pane or the caller is gone.
 fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str) -> Option<(Id, Id)> {
-    let Some(pane) = workspace.pane_mut(pane_id) else {
-        return split_helper_pane(workspace, pane_id, cwd);
-    };
-    let shown = pane.active_tab_id();
-    let index = pane.add_tab(cwd, None);
-    let tab = pane.tabs()[index].id;
-    pane.nest_helper(tab, caller);
-    // The caller's view stays: the helper waits in its tab's crew menu.
-    if let Some(shown) = shown.and_then(|shown| pane.index_of(shown)) {
-        pane.set_active_tab(shown);
+    match workspace.pane_mut(pane_id).and_then(|pane| pane.add_helper(cwd, caller)) {
+        Some(tab) => Some((pane_id, tab)),
+        None => split_helper_pane(workspace, pane_id, cwd),
     }
-    Some((pane_id, tab))
 }
 
 /// A pane to the right of `anchor`, unfocused.

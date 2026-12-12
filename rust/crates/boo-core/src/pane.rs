@@ -132,7 +132,7 @@ impl Pane {
         );
         // Keep the active tab pointing at the same tab.
         self.restore_active(active);
-        self.prune_groups();
+        self.tidy();
     }
 
     pub fn remove_tab(&mut self, index: usize) {
@@ -348,7 +348,7 @@ impl Pane {
                 self.active = Some(active - 1);
             }
         }
-        self.prune_groups();
+        self.tidy();
         Some(tab)
     }
 
@@ -367,7 +367,7 @@ impl Pane {
         if let Some(gid) = self.tabs[at].group_id {
             self.update_group(gid, |group| group.is_collapsed = false);
         }
-        self.prune_groups();
+        self.tidy();
     }
 
     pub fn stop_all(&mut self) {

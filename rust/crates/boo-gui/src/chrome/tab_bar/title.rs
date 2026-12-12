@@ -1,13 +1,14 @@
 //! A pane with one tab shows no pill: its bar carries the tab's face as a
 //! plain title, the new-tab button after it and the pane's buttons at the
 //! end. The title drags the tab as its pill would, and its context menu is
-//! the tab's.
+//! the tab's. A tab with helpers counts as one: the title shows the crew
+//! member in view and ends in the crew badge.
 
 use super::*;
 
-/// Whether `pane` shows its tab as a title: it holds one tab.
+/// Whether `pane` shows its tab as a title: it holds one tab, helpers aside.
 pub(crate) fn bare(pane: &Pane) -> bool {
-    pane.tabs().len() == 1
+    pane.root_count() == 1
 }
 
 /// Draws the bar of `pane`, which holds one tab.
@@ -25,9 +26,11 @@ pub(crate) fn show(ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: boo
     let left = bar.left() + STRIP_PAD;
     let rect = egui::Rect::from_min_max(pos2(left, bar.top()), pos2((left + width).min(end).max(left), bar.bottom()));
     let response = ui.interact(rect, egui::Id::unique(("boo.pane_title", tab.id)), Sense::click_and_drag());
-    let face = face(pane, 0, cx);
+    let face = face(pane, pane.crew_shown(0), cx);
     let look = Look { active: false, focused };
-    paint_face(ui.painter(), rect, &face, look, rect.right() - Space::MD, cx);
+    let text_right =
+        crew_trailer(ui, rect.right() - Space::XS, mid, pane, 0, cx, &mut actions).unwrap_or(rect.right() - Space::MD);
+    paint_face(ui.painter(), rect, &face, look, text_right, cx);
     if response.clicked() && !crate::chrome::drag::any_active(&ctx) {
         actions.push(ChromeAction::FocusPane(pane.id));
     }

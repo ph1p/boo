@@ -67,7 +67,7 @@ impl Pane {
         before.append(&mut after);
         self.tabs = before;
         self.restore_active(active);
-        self.prune_groups();
+        self.tidy();
         Some(gid)
     }
 
@@ -86,7 +86,7 @@ impl Pane {
         let at = end.clamp(0, self.tabs.len() as isize) as usize;
         self.tabs.insert(at, tab);
         self.restore_active(active);
-        self.prune_groups();
+        self.tidy();
     }
 
     /// Moves a whole group so it starts at insertion index `index`. A spot
@@ -155,7 +155,7 @@ impl Pane {
         });
         self.tabs.splice(dest..dest, moved);
         self.active = Some(dest);
-        self.prune_groups();
+        self.tidy();
     }
 
     /// Takes the tab out of its group, moving it past the group's end.
@@ -171,14 +171,14 @@ impl Pane {
         let at = end.min(self.tabs.len());
         self.tabs.insert(at, tab);
         self.restore_active(active);
-        self.prune_groups();
+        self.tidy();
     }
 
     pub fn ungroup(&mut self, id: Id) {
         for tab in self.tabs.iter_mut().filter(|tab| tab.group_id == Some(id)) {
             tab.group_id = None;
         }
-        self.prune_groups();
+        self.tidy();
     }
 
     pub fn update_group(&mut self, id: Id, change: impl FnOnce(&mut TabGroup)) {
@@ -208,6 +208,7 @@ impl Pane {
         for (tab, gid) in self.tabs.iter_mut().zip(memberships) {
             tab.group_id = gid.filter(|gid| known.contains(gid));
         }
+        // Nesting is not saved, so restored tabs have no crews to tidy.
         self.prune_groups();
     }
 
@@ -234,10 +235,8 @@ impl Pane {
     }
 
     /// Drops groups that lost their tabs and splits a group whose tabs are no
-    /// longer one run, keeping the first run. Tidies crews first, so a
-    /// helper follows its parent into or out of a group.
+    /// longer one run, keeping the first run.
     pub(super) fn prune_groups(&mut self) {
-        self.tidy_crews();
         let mut ended: HashSet<Id> = HashSet::new();
         let mut previous: Option<Id> = None;
         for tab in &mut self.tabs {
