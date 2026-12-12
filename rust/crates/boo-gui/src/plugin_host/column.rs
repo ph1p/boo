@@ -211,15 +211,20 @@ impl PluginHost {
         (tabs, selected)
     }
 
-    /// An island's name and icon: a plugin's main panel or one of its
-    /// other islands. `None` for one no active plugin has.
+    /// An island's name and icon: a plugin's main panel, one of its
+    /// other islands, or an island window (Review, Timeline). `None` for
+    /// one no active plugin has.
     fn island_label(&self, id: &str) -> Option<(String, Icon)> {
-        self.panels.iter().find(|m| m.id == id).map(|m| (m.name.to_string(), icons::icon(m.icon))).or_else(|| {
-            self.islands
-                .iter()
-                .find(|(island, _, _)| island == id)
+        let panel = || self.panels.iter().find(|m| m.id == id).map(|m| (m.name.to_string(), icons::icon(m.icon)));
+        let island = || {
+            (self.islands.iter().find(|(island, _, _)| island == id))
                 .map(|(_, name, icon)| (name.clone(), icons::icon(icon)))
-        })
+        };
+        let window = || {
+            (self.registry.island_windows().into_iter().find(|(window, _, _)| *window == id))
+                .map(|(_, title, icon)| (title.to_string(), icons::icon(icon)))
+        };
+        panel().or_else(island).or_else(window)
     }
 
     /// The stack entries the column draws: the switcher when it is stacked,
