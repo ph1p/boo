@@ -127,9 +127,19 @@ impl Slot {
     }
 }
 
+/// `ratio` made safe to lay out: within 5%..95%, and even when it is not
+/// a number. Saved sessions and recipes can hold any value.
+pub fn sane_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() {
+        ratio.clamp(0.05, 0.95)
+    } else {
+        0.5
+    }
+}
+
 impl SplitTree {
     pub fn split(direction: SplitDirection, first: SplitTree, second: SplitTree, ratio: f64) -> Self {
-        SplitTree::Split { direction, first: Box::new(first), second: Box::new(second), ratio }
+        SplitTree::Split { direction, first: Box::new(first), second: Box::new(second), ratio: sane_ratio(ratio) }
     }
 
     /// Split the leaf with the given id, returning the new tree and the new
@@ -475,10 +485,23 @@ impl SplitTree {
     /// points toward `direction`, keeping both sides at least `minimum` wide.
     /// Unchanged when no ancestor split lies on that axis.
     pub fn resizing(&self, leaf: Id, direction: PaneDirection, amount: f64, size: Size, minimum: f64) -> SplitTree {
-        self.resized(leaf, direction, amount, size, minimum).unwrap_or_else(|| self.clone())
+        // The border on the pane's `direction` side moves first; a pane
+        // with none there (at the edge) moves the border behind it.
+        self.resized(leaf, direction, amount, size, minimum, true)
+            .or_else(|| self.resized(leaf, direction, amount, size, minimum, false))
+            .unwrap_or_else(|| self.clone())
     }
 
-    fn resized(&self, leaf: Id, toward: PaneDirection, amount: f64, size: Size, minimum: f64) -> Option<SplitTree> {
+    /// `facing`: only a border on the pane's `toward` side.
+    fn resized(
+        &self,
+        leaf: Id,
+        toward: PaneDirection,
+        amount: f64,
+        size: Size,
+        minimum: f64,
+        facing: bool,
+    ) -> Option<SplitTree> {
         let SplitTree::Split { direction, first, second, ratio } = self else { return None };
         if !self.contains(leaf) {
             return None;
@@ -487,14 +510,14 @@ impl SplitTree {
         let (first_size, second_size) = Self::child_sizes(size, *direction, *ratio);
         // The innermost matching split owns the divider next to the pane.
         let (child, child_size) = if in_first { (first, first_size) } else { (second, second_size) };
-        if let Some(inner) = child.resized(leaf, toward, amount, child_size, minimum) {
+        if let Some(inner) = child.resized(leaf, toward, amount, child_size, minimum, facing) {
             return Some(if in_first {
                 SplitTree::split(*direction, inner, (**second).clone(), *ratio)
             } else {
                 SplitTree::split(*direction, (**first).clone(), inner, *ratio)
             });
         }
-        if *direction != toward.axis() {
+        if *direction != toward.axis() || (facing && in_first != toward.is_forward()) {
             return None;
         }
         let length = if *direction == SplitDirection::Horizontal { size.width } else { size.height };
@@ -502,8 +525,10 @@ impl SplitTree {
             return Some(self.clone());
         }
         let delta = if toward.is_forward() { amount } else { -amount } / length;
-        let floor = (minimum / length).min(0.5);
-        let new_ratio = (ratio + delta).max(floor).min(1.0 - floor);
+        // Every pane a side stacks along the split keeps `minimum`.
+        let (a, b) = (first.weight(*direction) as f64, second.weight(*direction) as f64);
+        let (low, high) = (minimum * a / length, 1.0 - minimum * b / length);
+        let new_ratio = if low > high { a / (a + b) } else { (ratio + delta).clamp(low, high) };
         Some(SplitTree::split(*direction, (**first).clone(), (**second).clone(), new_ratio))
     }
 }
@@ -737,6 +762,13 @@ mod tests {
         assert!(close(ratio(&f.row().resizing(f.a, PaneDirection::Left, 100.0, size, 0.0)), 0.4));
         assert_eq!(f.row().resizing(f.a, PaneDirection::Up, 50.0, size, 0.0), f.row());
         assert!(close(ratio(&f.row().resizing(f.a, PaneDirection::Left, 10_000.0, size, 80.0)), 0.08));
+        // The border on the pane's own side wins over a nearer one behind it.
+        let left = f.row().resizing(f.b, PaneDirection::Left, 50.0, size, 0.0);
+        let SplitTree::Split { second, ratio: outer, .. } = &left else { panic!() };
+        assert!(close(*outer, 0.45));
+        assert!(close(ratio(second), 0.5));
+        // b and c each keep the minimum, so the outer border stops sooner.
+        assert!(close(ratio(&f.row().resizing(f.a, PaneDirection::Right, 10_000.0, size, 80.0)), 0.84));
     }
 
     #[test]

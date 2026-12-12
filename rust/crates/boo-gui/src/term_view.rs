@@ -292,7 +292,10 @@ fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &Terminal, style: &
     if style.background_alpha >= 1.0 {
         painter.rect_filled(rect, 0.0, color(background));
     }
-    let grid = Grid { origin: rect.left_top(), cell: style.cell };
+    // On a whole pixel, as the cells are: glyphs stay sharp in a pane
+    // whose frame falls between pixels.
+    let origin = egui::emath::GuiRounding::round_to_pixels(rect.left_top(), painter.pixels_per_point());
+    let grid = Grid { origin, cell: style.cell };
 
     let cache = row_cache(painter.ctx());
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());

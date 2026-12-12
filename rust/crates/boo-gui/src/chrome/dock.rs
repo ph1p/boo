@@ -500,6 +500,7 @@ mod tests {
             direction: SplitDirection::Horizontal,
             span: Rect::new(0.0, 0.0, 300.0, 100.0),
             position: 150.0,
+            weights: (1, 1),
         };
         assert_eq!(hole.divider(&d).position, 150.0);
         assert_eq!(hole.divider(&d).span.width, 410.0);

@@ -109,6 +109,9 @@ pub struct Divider {
     pub span: Rect,
     /// Where the border is: x for a horizontal split, y for a vertical one.
     pub position: f64,
+    /// Panes each side stacks along the split, each of which needs its
+    /// minimum: a side split the same way again gives way sooner.
+    pub weights: (usize, usize),
 }
 
 impl Divider {
@@ -121,7 +124,9 @@ impl Divider {
         }
     }
 
-    /// The ratio that puts the border at `x`/`y`, keeping each side at least `min` points.
+    /// The ratio that puts the border at `x`/`y`, keeping every pane on
+    /// each side at least `min` points. A span too small for that gets the
+    /// balanced ratio.
     pub fn ratio_at(&self, x: f64, y: f64, min: f64) -> f64 {
         let (start, length, at) = match self.direction {
             SplitDirection::Horizontal => (self.span.x, self.span.width, x),
@@ -130,8 +135,12 @@ impl Divider {
         if length <= 0.0 {
             return 0.5;
         }
-        let min = (min / length).min(0.5);
-        ((at - start) / length).clamp(min, 1.0 - min)
+        let (a, b) = (self.weights.0.max(1) as f64, self.weights.1.max(1) as f64);
+        let (low, high) = (min * a / length, 1.0 - min * b / length);
+        if low > high {
+            return a / (a + b);
+        }
+        ((at - start) / length).clamp(low, high)
     }
 }
 
@@ -152,7 +161,8 @@ pub fn dividers(tree: &SplitTree, outer: Rect) -> Vec<Divider> {
                 rect.y + a.height,
             ),
         };
-        out.push(Divider { path: path.clone(), direction: *direction, span: rect, position });
+        let weights = (first.weight(*direction), second.weight(*direction));
+        out.push(Divider { path: path.clone(), direction: *direction, span: rect, position, weights });
         path.push(false);
         walk(first, first_rect, path, out);
         path.pop();
@@ -176,8 +186,6 @@ pub fn with_ratio(tree: &SplitTree, path: &[bool], ratio: f64) -> SplitTree {
     }
 }
 
-/// Widths of `count` tabs sharing `available` points: each wants `preferred`,
-/// shrinks evenly down to `min`, and never grows past `preferred`.
 /// `tree` with the split at `path` set to its balanced ratio: every leaf
 /// along its direction gets the same share, as a double click on the divider
 /// asks.
@@ -193,6 +201,8 @@ pub fn balanced(tree: &SplitTree, path: &[bool]) -> SplitTree {
     }
 }
 
+/// Widths of `count` tabs sharing `available` points: each wants `preferred`,
+/// shrinks evenly down to `min`, and never grows past `preferred`.
 pub fn tab_width(available: f32, count: usize, preferred: f32, min: f32) -> f32 {
     if count == 0 {
         return preferred;

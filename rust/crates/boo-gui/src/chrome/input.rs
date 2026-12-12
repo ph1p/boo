@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use boo_core::{Id, SplitDirection};
+use boo_core::{Id, SplitDirection, SplitTree};
 use boo_term::{SelectionKind, Side, TermSize};
 use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2};
 
@@ -40,7 +40,10 @@ pub struct InputCx<'a> {
 /// What a held mouse button is doing.
 #[derive(Clone, Debug)]
 enum Drag {
-    Divider(Divider),
+    /// `grab`: how far from the border the press landed, along the split,
+    /// so the border does not jump under the pointer. `before`: the tree
+    /// Escape puts back.
+    Divider { divider: Divider, grab: f32, before: SplitTree },
     Select {
         tab: Id,
         inner: egui::Rect,
@@ -50,13 +53,7 @@ enum Drag {
         click: Option<CellHit>,
     },
     /// The program gets the mouse; `last` is the cell last reported.
-    Report {
-        tab: Id,
-        inner: egui::Rect,
-        cell: CellMetrics,
-        button: Button,
-        last: (usize, usize),
-    },
+    Report { tab: Id, inner: egui::Rect, cell: CellMetrics, button: Button, last: (usize, usize) },
 }
 
 /// Mouse state across frames.
@@ -101,6 +98,11 @@ impl InputRouter {
             Event::MouseWheel { .. } | Event::PointerButton { .. } | Event::PointerMoved(_) if gate.modal => Vec::new(),
             Event::MouseWheel { .. } if over_window(ctx.input(|i| i.pointer.latest_pos())) => Vec::new(),
             Event::PointerButton { pos, pressed: true, .. } if over_window(Some(pos)) => Vec::new(),
+            // Escape lets go of a dragged border where it was before.
+            Event::Key { key: egui::Key::Escape, pressed: true, .. } if self.dragging_divider() => {
+                let Some(Drag::Divider { before, .. }) = self.drag.take() else { return Vec::new() };
+                vec![ChromeAction::SetSplitTree(before)]
+            }
             Event::Key { key, physical_key, pressed: true, modifiers, .. } => {
                 vec![ChromeAction::Key { key, physical: physical_key, mods: modifiers, to_terminal: !gate.widget }]
             }
@@ -238,7 +240,13 @@ impl InputRouter {
                     return vec![ChromeAction::SetSplitTree(balanced(model.ws.split_tree(), &divider.path))];
                 }
                 self.divider_press = Some((cx.time, divider.path.clone()));
-                self.drag = Some(Drag::Divider(divider.clone()));
+                let along = match divider.direction {
+                    SplitDirection::Horizontal => pos.x,
+                    SplitDirection::Vertical => pos.y,
+                };
+                let grab = along - divider.position as f32;
+                self.drag =
+                    Some(Drag::Divider { divider: divider.clone(), grab, before: model.ws.split_tree().clone() });
                 return Vec::new();
             }
         }
@@ -316,7 +324,11 @@ impl InputRouter {
     fn pointer_moved(&mut self, pos: Pos2, mods: Modifiers, cx: &InputCx) -> Vec<ChromeAction> {
         let model = cx.model;
         match self.drag.clone() {
-            Some(Drag::Divider(divider)) => {
+            Some(Drag::Divider { divider, grab, .. }) => {
+                let pos = match divider.direction {
+                    SplitDirection::Horizontal => pos - egui::vec2(grab, 0.0),
+                    SplitDirection::Vertical => pos - egui::vec2(0.0, grab),
+                };
                 let tree = cx.layout.resize(model.ws.split_tree(), &divider, pos);
                 // A pane of only the workspace list keeps its minimum.
                 let list_only = |id: Id| {
@@ -386,8 +398,12 @@ impl InputRouter {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
-    /// The direction of the split border dragged or under the pointer, for
-    /// the resize cursor.
+    /// A split border is being dragged: terminals hold their grids until
+    /// it is let go, so the shells get one resize, not one per cell crossed.
+    pub fn dragging_divider(&self) -> bool {
+        matches!(self.drag, Some(Drag::Divider { .. }))
+    }
+
     /// The divider being dragged (`true`) or under the pointer (`false`),
     /// as laid out this frame.
     pub fn active_divider(
@@ -397,7 +413,7 @@ impl InputRouter {
         layout: &dyn PaneLayout,
     ) -> Option<(Divider, bool)> {
         match &self.drag {
-            Some(Drag::Divider(divider)) => {
+            Some(Drag::Divider { divider, .. }) => {
                 let now = model.dividers.iter().find(|d| d.path == divider.path).unwrap_or(divider);
                 Some((now.clone(), true))
             }
@@ -410,20 +426,15 @@ impl InputRouter {
         }
     }
 
+    /// The direction of the split border dragged or under the pointer, for
+    /// the resize cursor.
     pub fn divider_direction(
         &self,
         ctx: &egui::Context,
         model: &Model,
         layout: &dyn PaneLayout,
     ) -> Option<SplitDirection> {
-        match &self.drag {
-            Some(Drag::Divider(divider)) => Some(divider.direction),
-            _ => ctx
-                .input(|i| i.pointer.hover_pos())
-                .filter(|pos| !over_floating(model, *pos))
-                .and_then(|pos| layout.divider_at(&model.dividers, pos))
-                .map(|d| d.direction),
-        }
+        self.active_divider(ctx, model, layout).map(|(divider, _)| divider.direction)
     }
 }
 

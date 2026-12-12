@@ -153,7 +153,9 @@ impl Workspace {
     /// panes are left out while a pane is zoomed.
     pub fn neighbor_in(&self, from: Id, direction: PaneDirection, size: Size) -> Option<Id> {
         const EPSILON: f64 = 0.5;
-        let mut frames = self.displayed_tree().leaf_frames(Rect::new(0.0, 0.0, size.width, size.height));
+        // While zoomed the hidden panes still have their places: moving
+        // focus finds one there, and focusing it ends the zoom.
+        let mut frames = self.split_tree().leaf_frames(Rect::new(0.0, 0.0, size.width, size.height));
         if self.zoomed_pane_id.is_none() {
             frames.extend(self.floating.iter().map(|floating| {
                 let rect = floating.rect;
@@ -189,6 +191,9 @@ impl Workspace {
         let (_, source_end, source_mid) = along(&source);
         let (source_start, _, _) = along(&source);
         let (cross_start, cross_end, cross_mid) = across(&source);
+        // Among equally near panes the one focused last wins, so moving
+        // back returns to the pane focus came from.
+        let recency = |id: Id| self.focus_history().iter().position(|pane| *pane == id);
         let mut best: Option<(Id, f64, bool, f64)> = None;
         for (id, frame) in frames.iter().filter(|(id, _)| *id != from) {
             let (start, end, mid) = along(frame);
@@ -200,17 +205,18 @@ impl Workspace {
                 continue;
             }
             let centred = frame_start <= cross_mid && cross_mid <= frame_end;
-            if let Some((_, best_gap, best_centred, best_overlap)) = best {
+            if let Some((best_id, best_gap, best_centred, best_overlap)) = best {
                 if gap > best_gap + EPSILON {
                     continue;
                 }
-                if (gap - best_gap).abs() <= EPSILON {
-                    if best_centred && !centred {
-                        continue;
-                    }
-                    if best_centred == centred && best_overlap >= overlap {
-                        continue;
-                    }
+                let (seen, best_seen) = (recency(*id), recency(best_id));
+                let worse = if seen != best_seen {
+                    seen < best_seen
+                } else {
+                    (best_centred && !centred) || (best_centred == centred && best_overlap >= overlap)
+                };
+                if (gap - best_gap).abs() <= EPSILON && worse {
+                    continue;
                 }
             }
             best = Some((*id, gap, centred, overlap));

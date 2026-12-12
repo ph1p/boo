@@ -133,7 +133,7 @@ impl BooApp {
             }
             ChromeAction::FocusPane(pane) => self.control("focus_pane", json!({ "pane_id": pane.to_string() })),
             ChromeAction::SetSplitTree(tree) => {
-                self.core.set_split_tree(self.windows.restore(tree.clone()));
+                self.core.set_split_tree(self.model.ws.id, self.windows.restore(tree.clone()));
                 self.model.ws.set_split_tree(tree);
             }
             ChromeAction::Key { key, physical, mods, to_terminal } => self.key(ctx, key, physical, mods, to_terminal),

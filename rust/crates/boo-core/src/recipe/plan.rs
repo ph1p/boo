@@ -95,7 +95,7 @@ fn build(
             },
             first: Box::new(build(a, folder, home, panes, first)),
             second: Box::new(build(b, folder, home, panes, first)),
-            ratio: *ratio,
+            ratio: crate::split_tree::sane_ratio(*ratio),
         },
     }
 }

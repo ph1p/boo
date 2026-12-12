@@ -117,10 +117,12 @@ impl GuiCore {
         });
     }
 
-    /// Replaces the active workspace's split tree, e.g. after a divider drag.
-    pub fn set_split_tree(&self, tree: boo_core::split_tree::SplitTree) {
+    /// Replaces workspace `workspace`'s split tree, e.g. after a divider
+    /// drag. By id: the window dragged in need not be the active one.
+    pub fn set_split_tree(&self, workspace: Id, tree: boo_core::split_tree::SplitTree) {
         self.handler.with_state(|state| {
-            if let Some(ws) = state.active_workspace_mut() {
+            let all = state.windows.iter_mut().flat_map(|w| w.workspaces.iter_mut());
+            if let Some(ws) = all.into_iter().find(|ws| ws.id == workspace) {
                 ws.set_split_tree(tree);
             }
         });

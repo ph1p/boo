@@ -3,7 +3,7 @@
 
 use boo_core::pane::{Pane, Tab};
 use boo_core::workspace::{SidebarWorkspaceState, Workspace};
-use boo_core::{Id, PaneDirection, SplitDirection};
+use boo_core::{Id, SplitDirection};
 
 /// A workspace with one pane and one terminal tab in `folder`.
 pub fn new_workspace(folder: &str) -> Workspace {
@@ -106,17 +106,6 @@ pub fn cycle_tab(ws: &mut Workspace, delta: isize) {
     pane.set_active_tab(roots[(current + delta).rem_euclid(roots.len() as isize) as usize]);
 }
 
-/// Focuses the pane next to the focused one in `direction`; false at an edge.
-pub fn focus_neighbor(ws: &mut Workspace, direction: PaneDirection) -> bool {
-    match ws.split_tree().neighbor(ws.active_pane_id(), direction) {
-        Some(pane) => {
-            ws.set_active_pane_id(pane);
-            true
-        }
-        None => false,
-    }
-}
-
 /// Sets a tab's title; true when it changed (transient titles like `cd …` are skipped).
 pub fn set_title(ws: &mut Workspace, tab: Id, title: &str) -> bool {
     let Some((pane_id, index)) = find_tab(ws, tab) else {
@@ -216,10 +205,6 @@ mod tests {
         assert_eq!(ws.split_tree().leaf_ids(), vec![first_pane, new_pane]);
         assert_eq!(tab_ids(&ws).len(), 2);
         assert_eq!(ws.pane(new_pane).unwrap().active_tab().unwrap().working_directory(), "/srv");
-        assert!(focus_neighbor(&mut ws, PaneDirection::Left));
-        assert_eq!(ws.active_pane_id(), first_pane);
-        assert!(!focus_neighbor(&mut ws, PaneDirection::Left));
-        assert!(!focus_neighbor(&mut ws, PaneDirection::Up));
     }
 
     #[test]

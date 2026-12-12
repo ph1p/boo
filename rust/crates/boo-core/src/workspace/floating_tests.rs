@@ -171,6 +171,18 @@ fn directional_focus_matches_the_tree_for_tiled_panes() {
 }
 
 #[test]
+fn directional_focus_returns_to_the_pane_it_came_from() {
+    let (mut ws, a, b, c) = three();
+    // b and c both border a evenly: the last focused one wins.
+    ws.set_active_pane_id(c);
+    ws.set_active_pane_id(a);
+    assert_eq!(ws.neighbor_in(a, PaneDirection::Right, area()), Some(c));
+    ws.set_active_pane_id(b);
+    ws.set_active_pane_id(a);
+    assert_eq!(ws.neighbor_in(a, PaneDirection::Right, area()), Some(b));
+}
+
+#[test]
 fn directional_focus_reaches_floating_panes() {
     let (mut ws, a, b, c) = three();
     assert!(ws.float_pane(c));
@@ -190,7 +202,9 @@ fn directional_focus_skips_minimised_panes_and_floats_while_zoomed() {
     ws.set_floating_rect(c, FloatRect { x: 0.6, y: 0.6, width: 0.3, height: 0.3 });
     assert_eq!(ws.neighbor_in(b, PaneDirection::Down, area()), Some(c));
     ws.set_zoomed_pane_id(Some(a));
-    assert_eq!(ws.neighbor_in(a, PaneDirection::Right, area()), None);
+    // The hidden tiles keep their places; the floating pane is out of reach.
+    assert_eq!(ws.neighbor_in(a, PaneDirection::Right, area()), Some(b));
+    assert_eq!(ws.neighbor_in(b, PaneDirection::Down, area()), None);
     let (mut ws, _, b, c) = three();
     assert!(ws.minimise_pane(c));
     assert_eq!(ws.neighbor_in(b, PaneDirection::Down, area()), None);

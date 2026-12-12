@@ -95,7 +95,7 @@ impl BooApp {
         if window_resizing {
             ctx.request_repaint_after(settle_left);
         }
-        let resizing = self.chrome.resizing() || window_resizing;
+        let resizing = self.chrome.resizing() || self.input.dragging_divider() || window_resizing;
         let metrics = islands::Metrics::default();
         for (rect, card) in &arranged.cards {
             islands::paint_island(&painter, *rect, &islands::IslandStyle::of(card, &self.tokens, &metrics, false));
@@ -146,6 +146,8 @@ impl BooApp {
             tray
         });
         let outer = to_core(rest);
+        // Workspace drops land only in a main window: say this is one.
+        crate::chrome::drag::mark_main_window(&ctx);
         // The core sizes new panes and terminals of the key window.
         if self.key {
             self.core.set_container_size(boo_core::Size::new(outer.width, outer.height));
@@ -288,7 +290,16 @@ impl BooApp {
                 let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
                 self.chrome.pane_footer(&ctx, tab, &cx)
             };
-            let (term_body, footer) = split_footer(body, shown_tab.map_or(0.0, footer_of));
+            let keep = MIN_ROWS * pane_style.cell.height + 2.0 * pane_padding;
+            // The docked part slides in and out; the grids below are fitted
+            // to where it lands, so the terminal resizes once, not per frame.
+            let docked = boo_plugin::style::Motion::ease(
+                &ctx,
+                egui::Id::unique(("boo.pane_footer", pane_id)).with(ctx.viewport_id()),
+                shown_tab.map_or(0.0, footer_of),
+                boo_plugin::style::Motion::SLIDE,
+            );
+            let (term_body, footer) = split_footer(body, docked, keep);
             let inner = term_body.shrink(pane_padding);
             let area = PaneArea { pane: pane_id, bar, body, inner, footer };
             if floating {
@@ -308,8 +319,13 @@ impl BooApp {
                 if let Some(view) = self.model.views.get(&tab.id) {
                     let name = tab.state.profile.as_deref();
                     let (cell, pad) = self.looks.fit(&ctx, &self.core, name, style, zoom, padding);
-                    let tab_body = split_footer(body, footer_of(tab.id)).0;
+                    let tab_body = split_footer(body, footer_of(tab.id), MIN_ROWS * cell.height + 2.0 * pad).0;
                     let tab_inner = tab_body.shrink(pad);
+                    // A pane squeezed below a couple of cells keeps its
+                    // grid: a 1×1 terminal would rewrap the whole screen.
+                    if tab_inner.width() < 2.0 * cell.width || tab_inner.height() < cell.height {
+                        continue;
+                    }
                     let cell_px = ((cell.width * ppp).round() as u16, (cell.height * ppp).round() as u16);
                     view.fit(grid_size(tab_inner.width(), tab_inner.height(), cell), cell_px);
                 }
@@ -480,10 +496,15 @@ fn draw_content(
     }
 }
 
+/// Rows a docked part leaves the terminal, so the prompt it writes to
+/// stays in view in a short pane.
+const MIN_ROWS: f32 = 3.0;
+
 /// `body` split into the terminal's part and the `height` docked parts
-/// take under it, at most the whole body.
-fn split_footer(body: egui::Rect, height: f32) -> (egui::Rect, egui::Rect) {
-    let top = (body.max.y - height).max(body.min.y);
+/// take under it. The terminal keeps `keep` of the height while the body
+/// has it.
+fn split_footer(body: egui::Rect, height: f32, keep: f32) -> (egui::Rect, egui::Rect) {
+    let top = (body.max.y - height).max(body.min.y + keep).min(body.max.y);
     let (mut term, mut footer) = (body, body);
     term.max.y = top;
     footer.min.y = top;
