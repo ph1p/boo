@@ -1,184 +1,159 @@
 ---
-description: Boo tabs can hold a terminal, browser, code editor, image viewer, PDF viewer, markdown preview or recording. How each tab type works and how files open.
+description: Boo tabs can hold a terminal, browser, code editor, image, PDF, markdown preview, video or terminal recording. How each tab type works and how files open.
 ---
 
 # Multi-Content Tabs
 
-A tab is not only a terminal. It can also hold a browser, an editor, an image, a PDF, a markdown preview, a recording or a plugin view. Tabs of any type can sit side by side in one pane.
+A tab is not only a terminal. It can also hold a browser, an editor, an image, a PDF, a markdown preview, a video, a terminal recording or a plugin view. Tabs of any type can sit side by side in one pane.
 
 ## Content Types
 
-| Type              | Shows                                | SF Symbol        |
-| ----------------- | ------------------------------------ | ---------------- |
-| `terminal`        | Ghostty terminal (default)           | `terminal`       |
-| `browser`         | WebKit browser                       | `globe`          |
-| `editor`          | CodeMirror editor in a `WKWebView`  | `doc.text`       |
-| `imageViewer`     | Image preview                        | `photo`          |
-| `pdfViewer`       | PDF viewer (PDFKit)                  | `doc.text.image` |
-| `markdownPreview` | Rendered markdown                    | `doc.richtext`   |
-| `castPlayer`      | Terminal recording (`.cast`) player  | `play.rectangle` |
-| `pluginView`      | A plugin's SwiftUI view (not saved)  | `puzzlepiece`    |
+| Type | Shows |
+| --- | --- |
+| `terminal` | A terminal (default) |
+| `browser` | A web page |
+| `editor` | The built-in code editor |
+| `imageViewer` | An image, including SVG |
+| `pdfViewer` | A PDF |
+| `markdownPreview` | Rendered markdown |
+| `videoPlayer` | A video's poster frame and file details |
+| `castPlayer` | A terminal recording (`.cast`) |
+| `pluginView` | A plugin panel |
 
-Agent review and agent timeline tabs are `pluginView` tabs. See [Agents](/agents).
+The viewers are built-in plugins. A build without one of them (see [Installation](/installation#plugins-as-features)) cannot open that type.
 
 ## Opening Tabs
 
-- **File → New Terminal Tab** (⌘T)
-- **File → New Browser Tab** (⇧⌘T)
-- ⌘-click a URL in a terminal opens a browser tab. **Settings → Terminal → ⌘-click on a web link opens** can send it to your default browser instead.
-- ⌘-click a `file:line` link in terminal output opens the file in the editor. **Settings → Terminal → ⌘-click on a file opens** can pick the external editor instead. ⌘⌥-click opens the other one.
-- Opening a file from the file explorer picks the tab type from the file. See [File Opening Settings](#file-opening-settings).
+- **New Tab** (**Cmd+T** / **Ctrl+Shift+T**) opens a terminal tab.
+- **New Browser Tab** (**Cmd+Opt+T** / **Ctrl+Shift+Alt+T**) opens a browser tab.
+- **Cmd+click** (**Ctrl+click** on Linux and Windows) a link in a terminal to open it. **Settings → Terminal → Links → Click on a web link opens** picks a browser tab or your system browser.
+- **Settings → Terminal → Links → Click on a file opens** picks the built-in editor or an external editor (VS Code, Cursor, Zed, Sublime Text, Xcode, a terminal editor, or your own command).
+- Opening a file from the file tree picks the tab type from the file. See [File Opening Settings](#file-opening-settings).
+- A plugin panel can open as a tab next to the other tabs.
 
-## Plugin API
-
-Open any tab type with `openTab`:
-
-```swift
-actions.openTab?(.browser(url: url))
-actions.openTab?(.file(path: "/path/to/file.swift"))  // picks the right viewer
-actions.openTab?(.customView(title: "My Panel", icon: "star", view: AnyView(MyView())))
-```
-
-For a custom tab that should not open twice, register a factory once and open it by ID:
-
-```swift
-actions.registerMultiContentTab?("my-diff-view") { ctx in
-    AnyView(MyDiffView(context: ctx))
-}
-
-let ctx = PluginTabContext(title: "Diff", icon: "doc.badge.plus", key: filePath)
-actions.openMultiContentTab?("my-diff-view", ctx)
-```
-
-The same type ID and `context.key` focus the open tab in the active workspace instead of opening a new one. See [Plugin Development](/plugin-development).
+When you close a tab, Boo shows a toast with **Undo**. **Reopen Last Closed** (**Cmd+Shift+T** / **Ctrl+Shift+Alt+Z**) also brings it back.
 
 ## Browser
 
-- Swipe to go back and forward.
-- The address bar suggests URLs from your history.
-- History, link handling and close confirmation live in **Settings → Browser**.
+On macOS and Windows, the browser tab embeds a web view: WebKit on macOS, WebView2 on Windows. On Linux, the tab keeps the address and opens pages in your system browser.
+
+- The toolbar has back, forward, reload and an address bar. Type a URL or a search.
+- **Cmd+L** focuses the address bar, **Cmd+R** reloads, **Cmd+F** finds in the page. On Linux and Windows, use **Ctrl** instead of **Cmd**.
+- In the find bar, **Return** goes to the next match, **Shift+Return** to the previous one, and **Esc** closes it.
+- The toolbar also has **Copy URL** and **Open in system browser**.
+- **Settings → Browser** sets the home page and whether website data is kept.
+
+Coding agents can drive browser tabs through the socket and the MCP server. See [IPC Socket](/ipc-socket).
 
 ## Editor
 
-The editor is [CodeMirror 6](https://codemirror.net/), bundled into the app (`make editor`) and shown in a `WKWebView`. It follows the Boo theme.
+The editor is built into Boo. It colors syntax with tree-sitter for Rust, JavaScript, TypeScript, TSX, Python, JSON, TOML, Markdown, Shell, Go, CSS, HTML and YAML, and supports multiple cursors.
 
-- **Status bar** shows cursor position, indentation, encoding, line endings and language.
-- **Save** is ⌘S. **Save As…** is ⇧⌘S. New files ask for a path.
-- **Autosave** can be off, after a short delay, or when the editor loses focus.
-- **On save** it can trim trailing whitespace, add a final newline and format the file.
-- **Reload**: Boo watches the file on disk. A clean buffer reloads. A buffer with edits shows a Reload prompt instead. This can be turned off.
-- Files keep their encoding, permissions and symlinks when saved.
-- A binary or unreadable file opens read-only and empty.
-- **Format on save** uses js-beautify for JSON, JavaScript, CSS and HTML. Strict `.json` files are linted.
-- **Language servers**: when a language server is on your PATH, the editor gets completion, hover, signature help, diagnostics, go to definition (F12) and find references (⇧F12). Format on save uses the server for languages Boo can't format itself. One server runs per project and stops when its last tab closes. Without a server nothing changes.
+- The status strip shows the line and column, the number of cursors, the language and the encoding (UTF-8).
+- **Cmd+S** (**Ctrl+S**) saves. An editor tab without a file cannot save.
+- Boo checks the file on disk every 1.5 seconds. A tab without edits reloads. A tab with edits shows "The file changed on disk." with **Reveal**, **Keep my changes** and **Reload**.
+- Boo edits UTF-8 text only. It does not open binary files, files that are not UTF-8, files over 4 MB or folders. It says why and offers **Open with default app**.
 
-| Language                     | Server (first one found runs)                                  |
-| ---------------------------- | -------------------------------------------------------------- |
-| TypeScript, JavaScript       | `typescript-language-server`                                   |
-| CSS, SCSS, LESS, HTML, JSON  | `vscode-css/html/json-language-server`                         |
-| Python                       | `basedpyright-langserver`, `pyright-langserver`, `pylsp`       |
-| Rust                         | `rust-analyzer`                                                |
-| Go                           | `gopls`                                                        |
-| C, C++, Objective-C          | `clangd`                                                       |
-| Swift                        | `sourcekit-lsp`                                                |
-| Shell                        | `bash-language-server`                                         |
-| YAML                         | `yaml-language-server`                                         |
-| Lua                          | `lua-language-server`                                          |
-| Ruby                         | `ruby-lsp`, `solargraph`                                       |
-| PHP                          | `intelephense`, `phpactor`                                     |
-| Java                         | `jdtls`                                                        |
-| Kotlin                       | `kotlin-language-server`                                       |
-| C#                           | `csharp-ls`                                                    |
-| Dart                         | `dart language-server`                                         |
-| Haskell                      | `haskell-language-server-wrapper`                              |
-| Dockerfile                   | `docker-langserver`                                            |
-| TOML                         | `taplo`                                                        |
-| Markdown                     | `marksman`                                                     |
+Editor keys (**Cmd** on macOS, **Ctrl** on Linux and Windows):
 
-The web servers install with `pnpm add -g typescript typescript-language-server vscode-langservers-extracted`.
-
-Editor options live in **Settings → Editor**.
-
-File watching uses `WatchedFile` (`Boo/Services/WatchedFile.swift`). It watches the parent directory, so atomic saves (write temp file, then rename) still count. After Boo writes the file it calls `noteOwnWrite()` so its own save does not trigger a reload.
+| Key | Action |
+| --- | --- |
+| **Cmd+S** | Save |
+| **Cmd+F** | Find |
+| **Cmd+H** or **Cmd+Alt+F** | Find and replace |
+| **Cmd+/** | Toggle comment |
+| **Cmd+Shift+L** | Select all occurrences |
+| **Cmd+A** | Select all |
+| **Cmd+Z** / **Cmd+Shift+Z** | Undo / redo (also **Ctrl+Y** on Linux and Windows) |
 
 ### Find and Replace
 
-⌘F opens the find bar at the top of the editor. It looks like the find bar in terminal and browser tabs.
+The find bar sits at the top of the editor.
 
-| Key or control            | Action                                         |
-| ------------------------- | ---------------------------------------------- |
-| Return (find field)       | Next match                                     |
-| ⇧Return (find field)      | Previous match                                 |
-| ⌥Return (find field)      | Select all matches                             |
-| Return (replace field)    | Replace the current match                      |
-| ⌘Return (replace field)   | Replace all matches                            |
-| `Aa`                      | Match Case                                     |
-| `ab`                      | Whole Word                                     |
-| `.*`                      | Regular Expression                             |
-| Replace button            | Show or hide the replace field                 |
-| Esc or **Done**           | Close the find bar                             |
+- **Return** goes to the next match, **Shift+Return** to the previous one.
+- **Aa** matches case. **W** matches whole words.
+- The bar shows "n of m". It turns red when nothing matches.
+- In the replace field, **Return** replaces the current match. **Replace** and **All** replace one or every match.
+- **Esc** closes the bar.
 
-The field shows the match count as "n of m". It shows "No results" when nothing matches and "Invalid" for a bad regular expression. Counting stops at 9999. Read-only files have no replace field.
+## Image Viewer
+
+The image viewer fits the image to the tab. Zoom and pan with the mouse or the keys:
+
+| Key | Action |
+| --- | --- |
+| **Cmd+=** | Zoom in |
+| **Cmd+-** | Zoom out |
+| **Cmd+0** | Fit |
+| **Cmd+1** | Actual size |
+
+For SVG files, **Edit source** opens the file in the editor. The toolbar also has **Reload** and file actions.
 
 ## PDF Viewer
 
-PDFs open in a native PDFKit tab. A toolbar floats at the bottom, like the one in the image viewer:
+The PDF viewer needs the poppler tools `pdfinfo` and `pdftoppm` on your `PATH`.
 
-- Previous and next page, and a page field: type a number and press Return to jump.
-- Zoom out, zoom level (click for presets), zoom in.
-- **Fit** fits the page width. **1:1** shows actual size.
-- Reveal in Finder and open in the default app.
+- The toolbar at the top has previous and next page buttons, the page number, zoom, **Fit**, **Open with default app**, **Reveal in file manager**, **Copy path** and **Reload**.
+- **Left** / **Right** and **PageUp** / **PageDown** change the page.
+- **Cmd+=** zooms in, **Cmd+-** zooms out, **Cmd+0** fits the page. Zoom goes from 25% to 400%.
+- The tab remembers its page and zoom across restarts.
 
-| Key                 | Action               |
-| ------------------- | -------------------- |
-| ⌘F                  | Find in the document |
-| ⌘+ or +             | Zoom in              |
-| ⌘− or −             | Zoom out             |
-| ⌘0 or 0             | Fit to width         |
-| 1                   | Actual size          |
+## Markdown Preview
 
-The tab remembers its page and zoom across restarts.
+A markdown tab switches between **Preview** and **Edit**. Edit opens the code editor, and the preview follows your unsaved edits. **Reload** and **Open in editor** are in the toolbar.
+
+## Recordings
+
+A `.cast` tab plays a terminal recording.
+
+| Key | Action |
+| --- | --- |
+| **Space** | Play / pause |
+| **Left** / **Right** | Seek 5 seconds (1 second with **Shift**) |
+| **Home** / **End** | Jump to start / end |
+| **[** / **]** | Previous / next marker |
+| **-** / **+** | Speed |
+
+The toolbar also has **Reveal in file manager** and **Copy screen text**.
+
+## Video
+
+A video tab shows a poster frame and the file details. **Open in default player** plays it.
 
 ## File Opening Settings
 
-**Settings → Plugins → Files** decides what opens where.
+These settings are in **Settings → Plugins › Files**:
 
-| Setting                         | Values                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------- |
-| Open images as                  | Image Viewer (default), Inline (Kitty), External App                                |
-| Open text files as              | Editor (default), Terminal Editor (`$EDITOR`), External App                         |
-| Open markdown files as          | Markdown Preview (default), Editor, Terminal Editor (`$EDITOR`), External App       |
-| Open in editor (file patterns)  | File patterns that open as text files (`editorFilePatterns`). Built-in ones always apply |
-| Open PDF files in Boo           | On (default): PDFs open in a PDF viewer tab                                         |
-| Open HTML files in browser      | Off (default): HTML files open in the editor. On: they open in a browser tab        |
-
-In the settings file the markdown values are `preview`, `builtInEditor` (Boo's editor), `editor` (the terminal editor) and `external`.
+| Setting | Choices |
+| --- | --- |
+| Open images in | Image viewer, Kitty graphics in the terminal, or an external app |
+| Open text files in | Editor, terminal editor, or an external app |
+| Open Markdown in | Preview, built-in editor, editor, or an external app |
+| Editor file patterns | File names and patterns that always open as text |
+| Open HTML in the browser | Off by default |
+| Open PDF in Boo | On by default |
 
 ### Which Files Count as Text
 
-Boo checks a file in this order:
+Boo picks the tab type in this order:
 
-1. PDFs, images, markdown and `.cast` recordings open in their own tab type. PDFs open in their default app when **Open PDF files in Boo** is off. The file explorer context menu can still open a PDF in a browser tab. HTML opens in a browser tab when **Open HTML files in browser** is on.
-2. A file that matches a built-in pattern is a text file. The built-in patterns cover common source, config and data files (`swift`, `ts`, `py`, `go`, `rs`, `json`, `yaml`, `toml`, `html`, `css`, `sh`, `sql`, `txt`, `log` and more). They also cover names without an extension: `Dockerfile`, `Makefile`, `Justfile`, `Gemfile`, `LICENSE*`, `README*`, `CHANGELOG*`, `.gitignore`, `.editorconfig`, `.env*` and others.
-3. A file that matches a pattern from **Open in editor (file patterns)** is a text file. Patterns are comma-separated. They can be an extension (`svg`), a full file name (`.prettierrc`), a glob (`*.log`) or a brace group (`*.{ts,tsx}`).
-4. Any other local file with no extension, an unknown extension or a text extension is checked by content. Boo reads the first 8 KB. It counts as text when it has no NUL bytes and almost no control characters (at most 1%). Empty files and UTF-16 files with a byte order mark count as text.
-5. Everything else opens in its default app.
+1. PDF: the PDF viewer, or an external app when **Open PDF in Boo** is off.
+2. HTML: a browser tab, when **Open HTML in the browser** is on.
+3. Images, including `.svg` and `.svgz`: the image viewer.
+4. Markdown: the markdown preview.
+5. Video and `.cast` files: their viewers.
+6. Text: a file that matches a built-in or your own pattern, or a file whose first 8 KB are valid UTF-8 without NUL bytes, unless its extension marks it as binary.
+7. Anything else opens in an external app.
 
-Text files open as set in **Open text files as**. Archives, media, documents and images are never checked by content, so they do not open as text. This includes SVG, which is text-based. Add `svg` to **Open in editor (file patterns)** to edit SVG files.
+## Plugin API
 
-## Closing Tabs
+Plugins open tabs through the `Host` trait in `boo-plugin`:
 
-Boo asks before it closes:
+| Method | What it does |
+| --- | --- |
+| `open_tab(kind, target)` | Opens a tab of a content type in the focused pane, or focuses the tab that already shows `target`. |
+| `open_file(path)` | Picks the viewer from the file, the editor for text, else the system app. |
+| `open_file_at(path, line)` | Opens a file at a line. |
+| `open_island(panel, direction)` | Opens a plugin panel as a tab in a new split, or focuses it. |
 
-- an editor tab with unsaved changes,
-- a browser tab, unless you turned that off in **Settings → Browser**.
-
-Other tabs close at once.
-
-## Architecture
-
-- `TabState.contentType` (`ContentType`) and `TabState.contentState` (`ContentState`) describe a tab. See [Architecture](/architecture#state-model).
-- Each non-terminal view conforms to `ContentViewProtocol` (`Boo/Content/ContentView.swift`): `activate`, `deactivate`, `cleanup`, `saveState`, `restoreState` and `save`.
-- `ContentViewFactory.createView(for:)` builds the view from a `ContentState`.
-- Terminal tabs are the exception. `PaneView.startTerminalSession` hosts a `GhosttyView` directly.
-- Plugin views cannot be restored. After a restart they show a "Panel unavailable" placeholder.
+A plugin adds a new viewer with `Registry::add_viewer`. See [Plugin Development](/plugin-development).

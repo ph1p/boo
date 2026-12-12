@@ -1,31 +1,51 @@
 ---
-description: Boo detects SSH, Mosh, container, VM and device shells, then lists remote files and shows the remote host in the status bar and plugins.
+description: Connect to SSH hosts from the Hosts panel and keep Boo terminals running on a remote machine, so they survive a dropped connection or a restart.
 ---
 
 # Remote Sessions
 
-When a pane runs a remote shell, Boo detects it. The status bar and plugins then show the remote host and folder. In an SSH or Mosh session, the **Files (Remote)** tab also lists the remote files.
+Boo connects to the hosts in your SSH config and can keep terminals running on a remote machine. Remote terminals are available on macOS and Linux only.
 
-## Supported Sessions
+## Hosts Panel
 
-| Category   | Tools                                                 |
-| ---------- | ----------------------------------------------------- |
-| SSH        | `ssh`, `mosh`                                         |
-| Containers | `docker`, `podman`, `nerdctl`, `kubectl`, `oc`, `lxc` |
-| VMs        | `limactl`, `colima`, `vagrant`                        |
-| Toolboxes  | `distrobox`, `toolbox`                                |
-| Devices    | `adb shell`                                           |
+The **Hosts** sidebar panel lists the hosts from `~/.ssh/config`, grouped, including files it pulls in with `Include`. It rereads the config every 3 seconds. Type in **Filter hosts** to narrow the list. The header button **Edit ~/.ssh/config** opens the file.
 
-Only interactive sessions count. `docker exec myapp cat /etc/hosts` doesn't switch the pane, and neither does an `ssh` started in the background by a dev server or deploy tool.
+- Click a host to connect in a new tab.
+- ⌥-click a host to connect in a split to the right.
 
-## SSH
+Right-click a host for more:
 
-The file explorer opens its own SSH connection to the host and reuses it for every listing. For Mosh it connects over SSH to the same host. It needs key-based auth or an SSH agent. Boo reads `SSH_AUTH_SOCK` from your login shell, so agents like 1Password or Secretive work.
+| Item                   | What it does                                                         |
+| ---------------------- | -------------------------------------------------------------------- |
+| Connect in New Tab     | Run `ssh` to the host in a new tab                                   |
+| Connect in Split       | Run `ssh` to the host in a split                                     |
+| Go to Session          | Go to the tab that is already connected (shown when one is open)     |
+| Open Boo Terminal      | Open a terminal that runs on the host's Boo server (see below)       |
+| Attach Boo Server…     | List the host's running Boo terminals and open them                  |
+| Detach Boo Server      | Close the connection to the host's Boo server (shown when connected) |
+| Copy ssh Command       | Copy the `ssh` command line                                          |
+| Edit in Config         | Open `~/.ssh/config` to edit the host                               |
 
-If key auth fails, the explorer shows **Connect…**. It opens the connection and asks for a password, passphrase or 2FA code in a dialog.
+## Boo Terminals on a Remote Machine
 
-Coding agents running over `ssh` or `mosh` show up in the [Agent Inbox](/agents#agent-inbox).
+A plain `ssh` tab ends when the connection drops. A Boo terminal on a remote machine keeps running there. Boo reconnects and shows it again.
 
-## Working Directory
+This needs `boo-ptyd`, Boo's terminal daemon, on the remote machine's `PATH`. See [Installation](/installation).
 
-Ghostty only reports the local shell's folder. For remote sessions, Boo reads the folder from the terminal title (`user@host:path`) and from the session's processes.
+When you open a Boo terminal on a host, Boo starts one managed `ssh` connection to it:
+
+```sh
+ssh -T <host> 'boo-ptyd --ensure; exec cat'
+```
+
+This starts the daemon if needed and forwards it to a local socket at `~/.boo/run/remote/<host>.sock`. The folder is readable only by you. If the connection drops, Boo reconnects with a growing delay. When Boo quits, the connection ends, but the remote terminals keep running.
+
+**Attach Boo Server…** shows the list "Boo server on &lt;host&gt;". It says **Connecting…** while it connects and **No terminals running** when there are none. Choose a terminal to open it, **Open all** to open every one, or **New terminal** to start another.
+
+After a restart, Boo reattaches the remote terminals of your restored session through the same connection.
+
+Remote terminals get `BOO_TERM=1`. The other `BOO_*` variables and the control socket are local to your machine, so the `boo` CLI does not reach your Boo from a remote shell.
+
+## What Boo Does Not Detect
+
+Boo does not detect that a local tab runs `ssh`, `mosh`, a container or a VM. It does not list remote files, and rule conditions on host, container and remote folder do not match. See [Rules](/rules-and-profiles#conditions).

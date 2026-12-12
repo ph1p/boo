@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boo — a native macOS terminal for coding agents</title>
-<meta name="description" content="Boo is a native macOS terminal with workspaces, split panes, a file explorer and agent tools. Built on Ghostty for terminal emulation and Metal rendering.">
+<title>Boo — the terminal for coding agents, on macOS, Linux and Windows</title>
+<meta name="description" content="Boo is a terminal for working with coding agents. It sees every agent in your tabs, lets you answer, approve and review them from one place, and runs on macOS, Linux and Windows.">
 <link rel="canonical" href="https://ph1p.github.io/boo/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Boo">
 <meta property="og:url" content="https://ph1p.github.io/boo/">
-<meta property="og:title" content="Boo — a native macOS terminal for coding agents">
-<meta property="og:description" content="Workspaces, split panes, a file explorer and agent tools. Built on Ghostty.">
+<meta property="og:title" content="Boo — the terminal for coding agents">
+<meta property="og:description" content="Run Claude Code, Codex and friends side by side. Answer, approve and review them from one place. macOS, Linux and Windows.">
 <meta property="og:image" content="https://ph1p.github.io/boo/social-preview.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="Boo, a native macOS terminal for coding agents">
+<meta property="og:image:alt" content="Boo, the terminal for coding agents">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Boo — a native macOS terminal for coding agents">
-<meta name="twitter:description" content="Workspaces, split panes, a file explorer and agent tools. Built on Ghostty.">
+<meta name="twitter:title" content="Boo — the terminal for coding agents">
+<meta name="twitter:description" content="Run Claude Code, Codex and friends side by side. Answer, approve and review them from one place. macOS, Linux and Windows.">
 <meta name="twitter:image" content="https://ph1p.github.io/boo/social-preview.png">
 <link rel="icon" href="/boo/landing/img/icon-dark.png">
 <link rel="preload" as="image" href="/boo/landing/img/hero-light.webp" media="(prefers-color-scheme: light)" fetchpriority="high">
@@ -26,55 +26,33 @@
 <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
 <script>
   try { const t = localStorage.getItem('boo-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
-  // The hero is a <picture> that follows the system; a stored choice overrides its media query.
-  function booHeroShot() {
-    const source = document.querySelector('#hero-shot source'), t = document.documentElement.dataset.theme;
-    if (source) source.media = t === 'dark' ? 'all' : t === 'light' ? 'not all' : '(prefers-color-scheme: dark)';
+  // Screenshots are <picture>s that follow the system; a stored choice overrides their media query.
+  function booShots() {
+    const t = document.documentElement.dataset.theme;
+    document.querySelectorAll('picture.themed source').forEach((s) => {
+      s.media = t === 'dark' ? 'all' : t === 'light' ? 'not all' : '(prefers-color-scheme: dark)';
+    });
   }
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&family=JetBrains+Mono:wght@400..600&display=swap" rel="stylesheet">
 <style>
-/* Monochrome palette from the app icon: black and white. */
+/* Monochrome palette from the app icon, plus the three agent states. */
 :root {
-  --bg: #fafafa;
-  --bg2: #f0f0f0;
-  --card: #ffffff;
-  --line: rgba(0, 0, 0, .1);
-  --line2: rgba(0, 0, 0, .2);
-  --soft: rgba(0, 0, 0, .035);
-  --text: #0a0a0a;
-  --muted: #525252;
-  --dim: #8a8a8a;
-  --accent: #0a0a0a;
-  --on-accent: #ffffff;
-  --accent-hover: #262626;
-  --accent2: #404040;
-  --g1: #0a0a0a;
-  --g2: #737373;
-  --warn: #a8640a;
-  --ok: #1c7656;
-  --err: #b8382c;
-  --nav: rgba(250, 250, 250, .8);
-  --shadow: rgba(0, 0, 0, .16);
-  --glow: rgba(0, 0, 0, .06);
-  --glow2: rgba(0, 0, 0, .04);
-  --cap-top: #ffffff;
-  --cap-bot: #f0f0f0;
+  --bg: #fafafa; --bg2: #f0f0f0; --card: #ffffff;
+  --line: rgba(0, 0, 0, .1); --line2: rgba(0, 0, 0, .2); --soft: rgba(0, 0, 0, .035);
+  --text: #0a0a0a; --muted: #525252; --dim: #8a8a8a;
+  --accent: #0a0a0a; --on-accent: #ffffff; --accent-hover: #262626;
+  --warn: #a8640a; --ok: #1c7656; --busy: #3b5bdb; --err: #b8382c;
+  --nav: rgba(250, 250, 250, .8); --shadow: rgba(0, 0, 0, .16); --glow: rgba(0, 0, 0, .05);
+  --cap-top: #ffffff; --cap-bot: #f0f0f0;
   --radius: 16px;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --display: var(--sans);
-  --sans: Manrope, -apple-system, BlinkMacSystemFont, sans-serif;
+  --sans: Manrope, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   /* Terminal snippets stay black, like the app icon, in both modes. */
-  --term-bg: #0a0a0a;
-  --term-bar: #171717;
-  --term-line: rgba(255, 255, 255, .1);
-  --term-text: #f5f5f5;
-  --term-dim: #8a8a8a;
-  --term-key: #ffd59a;
-  --term-str: #8fe0b5;
-  --term-prompt: #ffffff;
+  --term-bg: #0a0a0a; --term-bar: #171717; --term-line: rgba(255, 255, 255, .1);
+  --term-text: #f5f5f5; --term-dim: #8a8a8a; --term-key: #ffd59a; --term-str: #8fe0b5; --term-tag: #b4c6ff;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -82,27 +60,21 @@
     --bg: #0a0a0a; --bg2: #111111; --card: #151515;
     --line: rgba(255, 255, 255, .1); --line2: rgba(255, 255, 255, .2); --soft: rgba(255, 255, 255, .04);
     --text: #f5f5f5; --muted: #a6a6a6; --dim: #737373;
-    --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5; --accent2: #d4d4d4;
-    --g1: #ffffff; --g2: #8c8c8c;
-    --warn: #f6b352; --ok: #7fd1a8; --err: #ff8a7a;
-    --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6);
-    --glow: rgba(255, 255, 255, .08); --glow2: rgba(255, 255, 255, .05);
+    --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5;
+    --warn: #f6b352; --ok: #7fd1a8; --busy: #91a7ff; --err: #ff8a7a;
+    --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6); --glow: rgba(255, 255, 255, .07);
     --cap-top: #262626; --cap-bot: #171717;
     --term-bg: #000000; --term-bar: #0d0d0d;
-    --boo-icon: url("/boo/landing/img/icon-dark.png");
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --boo-icon: url("/boo/landing/img/icon-dark.png");
   --bg: #0a0a0a; --bg2: #111111; --card: #151515;
   --line: rgba(255, 255, 255, .1); --line2: rgba(255, 255, 255, .2); --soft: rgba(255, 255, 255, .04);
   --text: #f5f5f5; --muted: #a6a6a6; --dim: #737373;
-  --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5; --accent2: #d4d4d4;
-  --g1: #ffffff; --g2: #8c8c8c;
-  --warn: #f6b352; --ok: #7fd1a8; --err: #ff8a7a;
-  --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6);
-  --glow: rgba(255, 255, 255, .08); --glow2: rgba(255, 255, 255, .05);
+  --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5;
+  --warn: #f6b352; --ok: #7fd1a8; --busy: #91a7ff; --err: #ff8a7a;
+  --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6); --glow: rgba(255, 255, 255, .07);
   --cap-top: #262626; --cap-bot: #171717;
   --term-bg: #000000; --term-bar: #0d0d0d;
   color-scheme: dark;
@@ -111,808 +83,559 @@
 html { scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.6 var(--sans);
-  -webkit-font-smoothing: antialiased;
+  font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased;
   transition: background-color .25s, color .25s;
 }
 a { color: inherit; }
-img { max-width: 100%; display: block; }
+img { max-width: 100%; display: block; height: auto; }
 code, kbd, pre { font-family: var(--mono); }
-code { font-size: .9em; }
-kbd {
-  display: inline-block; font-size: .85em; line-height: 1.5; padding: 1px 7px; border-radius: 6px;
-  color: var(--text); background: linear-gradient(var(--cap-top), var(--cap-bot));
-  border: 1px solid var(--line2); box-shadow: 0 1.5px 0 var(--line2);
-  white-space: nowrap; vertical-align: .08em;
+code { font-size: .88em; padding: 1px 5px; border-radius: 5px; background: var(--soft); border: 1px solid var(--line); }
+kbd, .cap {
+  display: inline-block; min-width: 1.7em; text-align: center; font: 500 .8em/1.6 var(--mono);
+  padding: 0 6px; border-radius: 6px; color: var(--text);
+  background: linear-gradient(var(--cap-top), var(--cap-bot));
+  border: 1px solid var(--line2); box-shadow: 0 1.5px 0 var(--line2); white-space: nowrap;
 }
 .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
-:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* nav */
 nav {
-  position: sticky; top: 0; z-index: 10;
+  position: sticky; top: 0; z-index: 10; border-bottom: 1px solid var(--line); background: var(--nav);
   backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px);
-  background: var(--nav); border-bottom: 1px solid var(--line);
 }
 nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
-.brand { display: flex; align-items: center; gap: 10px; font: 800 20px/1 var(--display); letter-spacing: -.02em; text-decoration: none; }
-.brand img { width: 30px; height: 30px; border-radius: 8px; }
-/* Page theme picks the app icon variant. */
-.boo-icon { content: var(--boo-icon, url("/boo/landing/img/icon-light.png")); }
-nav .links { display: flex; gap: 22px; margin-left: auto; font-size: 14px; color: var(--muted); }
-nav .links a { text-decoration: none; }
-nav .links a:hover { color: var(--text); }
+.brand { display: flex; align-items: center; gap: 10px; font: 800 20px/1 var(--sans); letter-spacing: -.02em; text-decoration: none; }
+.brand i { width: 30px; height: 30px; border-radius: 8px; background: url("/boo/landing/img/icon-light.png") center / cover; }
+:root[data-theme="dark"] .brand i { background-image: url("/boo/landing/img/icon-dark.png"); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand i { background-image: url("/boo/landing/img/icon-dark.png"); } }
+.links { display: flex; gap: 22px; margin-right: auto; font-size: 14.5px; font-weight: 600; }
+.links a { text-decoration: none; color: var(--muted); }
+.links a:hover { color: var(--text); }
 .theme-toggle {
-  display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 10px; cursor: pointer;
-  color: var(--muted); background: transparent; border: 1px solid var(--line);
+  width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--text);
 }
-.theme-toggle:hover { color: var(--text); border-color: var(--line2); }
-.theme-toggle svg { width: 17px; height: 17px; }
-.theme-toggle .sun { display: none; }
+.theme-toggle:hover { background: var(--soft); }
+.theme-toggle .sun, :root[data-theme="dark"] .theme-toggle .moon { display: none; }
 :root[data-theme="dark"] .theme-toggle .sun { display: block; }
-:root[data-theme="dark"] .theme-toggle .moon { display: none; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .theme-toggle .sun { display: block; }
   :root:not([data-theme="light"]) .theme-toggle .moon { display: none; }
+  :root:not([data-theme="light"]) .theme-toggle .sun { display: block; }
 }
 .btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 11px 20px; border-radius: 12px; font-weight: 600; font-size: 15px;
-  text-decoration: none; border: 1px solid var(--line2); background: var(--card); color: var(--text);
-  transition: background .15s, border-color .15s;
+  display: inline-flex; align-items: center; gap: 8px; font: 700 15px/1 var(--sans); text-decoration: none;
+  padding: 13px 20px; border-radius: 11px; border: 1px solid var(--line2); color: var(--text); background: var(--card);
+  transition: background-color .15s, transform .15s;
 }
-.btn:hover { border-color: var(--accent2); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .btn.primary:hover { background: var(--accent-hover); }
-.btn.sm { padding: 7px 14px; font-size: 13px; border-radius: 10px; }
-
-/* ghost hem: the zigzag at the bottom of the logo */
-.hem { --hem: var(--bg2); height: 14px; background: var(--hem);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 14 14 0l14 14z'/%3E%3C/svg%3E") repeat-x left bottom / 28px 14px;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 14 14 0l14 14z'/%3E%3C/svg%3E") repeat-x left bottom / 28px 14px; }
-.hem.down { transform: scaleY(-1); }
+.btn.sm { padding: 9px 14px; font-size: 14px; }
 
 /* hero */
-.hero { padding: 72px 0 40px; text-align: center; }
-.hero .logo {
-  width: 96px; height: 96px; margin: 0 auto 24px; border-radius: 22px;
-  box-shadow: 0 0 0 1px var(--line);
+.hero { padding: 84px 0 0; text-align: center; position: relative; overflow: hidden; }
+.hero::before {
+  content: ""; position: absolute; inset: -40% -20% auto; height: 900px; pointer-events: none;
+  background: radial-gradient(closest-side, var(--glow), transparent);
 }
-h1, h2 { font-family: var(--display); }
-h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.08; letter-spacing: -.025em; margin: 0 0 18px; font-weight: 700; }
-.lead { font-size: 18px; color: var(--muted); max-width: 640px; margin: 0 auto 28px; }
+.eyebrow {
+  display: inline-flex; gap: 10px; align-items: center; font: 600 13px/1 var(--sans); color: var(--muted);
+  padding: 7px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--card);
+}
+.eyebrow b { font-weight: 700; color: var(--text); }
+h1 {
+  font: 800 clamp(40px, 6.4vw, 76px)/1.02 var(--sans); letter-spacing: -.045em;
+  margin: 26px auto 22px; max-width: 900px; text-wrap: balance;
+}
+h1 em { font-style: normal; color: var(--dim); }
+.lede { font-size: clamp(17px, 2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 34px; text-wrap: pretty; }
 .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.req { margin-top: 14px; font-size: 13px; color: var(--dim); }
+.platforms { margin: 18px 0 0; font-size: 13.5px; color: var(--dim); }
+.platforms a { color: var(--muted); }
 .shot {
-  border-radius: 14px; overflow: hidden; background: var(--bg2);
-  box-shadow: 0 30px 80px -24px var(--shadow), 0 0 0 1px var(--line);
+  margin: 56px auto 0; max-width: 1180px; border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--line2); box-shadow: 0 40px 90px -30px var(--shadow), 0 0 0 6px var(--soft);
+  position: relative;
 }
-.shot img { width: 100%; height: auto; }
-/* Screenshots come in pairs; the page theme picks one. A hidden lazy image is never fetched. */
-.shot-dark { display: none; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .shot-light { display: none; }
-  :root:not([data-theme="light"]) .shot-dark { display: block; }
-}
-:root[data-theme="dark"] .shot-light { display: none; }
-:root[data-theme="dark"] .shot-dark { display: block; }
-.shot.missing { aspect-ratio: 16/10; display: grid; place-items: center; color: var(--dim); font: 13px var(--mono); }
-.hero .shot { margin: 56px auto 0; max-width: 1100px; }
+.hero .shot { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: 0; }
+
+/* agent strip */
+.agents-strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg2); }
+.agents-strip .wrap { display: flex; align-items: center; justify-content: center; gap: 12px 34px; flex-wrap: wrap; padding: 22px 24px; }
+.agents-strip span { font: 600 14px/1 var(--sans); color: var(--muted); }
+.agents-strip b { font-weight: 700; color: var(--text); }
 
 /* sections */
-section.feature { padding: 88px 0; border-top: 1px solid var(--line); }
-.split { display: grid; grid-template-columns: 5fr 7fr; gap: 56px; align-items: center; }
-.split.flip { grid-template-columns: 7fr 5fr; }
-.split.flip .text { order: 2; }
-.split > *, .grid > *, .plugs > *, .keys > * { min-width: 0; }
-h2 { font-size: clamp(26px, 3vw, 36px); line-height: 1.15; letter-spacing: -.02em; margin: 0 0 14px; font-weight: 700; }
-h3 { font-size: 17px; margin: 0 0 6px; }
-.text p { color: var(--muted); margin: 0 0 20px; }
-ul.points { list-style: none; padding: 0; margin: 0 0 22px; display: grid; gap: 10px; }
-ul.points li { position: relative; padding-left: 26px; color: var(--muted); font-size: 15px; }
-/* a tiny ghost as the bullet */
-ul.points li::before {
-  content: ""; position: absolute; left: 3px; top: .45em; width: 10px; height: 11px;
-  background: var(--accent2); border-radius: 5px 5px 0 0;
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 83% 82%, 67% 100%, 50% 82%, 33% 100%, 17% 82%, 0 100%);
-}
-ul.points b { color: var(--text); font-weight: 600; }
-.more { font-size: 14px; color: var(--accent2); text-decoration: none; font-weight: 600; }
-.more:hover { text-decoration: underline; }
+section { padding: 112px 0; }
+section.band { background: var(--bg2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.kicker { font: 700 12.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 0 0 16px; }
+h2 { font: 800 clamp(30px, 4vw, 46px)/1.08 var(--sans); letter-spacing: -.035em; margin: 0 0 18px; text-wrap: balance; }
+h3 { font: 750 19px/1.3 var(--sans); letter-spacing: -.015em; margin: 0 0 8px; }
+.head { max-width: 760px; margin-bottom: 56px; }
+.head p { color: var(--muted); font-size: 18px; margin: 0; }
+p { margin: 0 0 12px; }
+.muted { color: var(--muted); }
 
-/* bands sit on the cream/green with a ghost hem above and below */
-section.feature.band { background: var(--bg2); border-top: 0; position: relative; }
-section.feature.band::before, section.feature.band::after {
-  content: ""; position: absolute; left: 0; right: 0; height: 14px; background: var(--bg2);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 14 14 0l14 14z'/%3E%3C/svg%3E") repeat-x left bottom / 28px 14px;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='14'%3E%3Cpath d='M0 14 14 0l14 14z'/%3E%3C/svg%3E") repeat-x left bottom / 28px 14px;
+/* agent workflow */
+.flow { display: grid; grid-template-columns: 340px 1fr; gap: 48px; align-items: start; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; position: sticky; top: 84px; }
+.step {
+  width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  border: 1px solid transparent; border-radius: 14px; padding: 16px 18px; background: transparent;
+  display: grid; grid-template-columns: 28px 1fr; gap: 2px 12px;
 }
-section.feature.band::before { top: -13px; }
-section.feature.band::after { bottom: -13px; transform: scaleY(-1); }
-section.feature.band + section.feature { border-top: 0; }
-.band .card, .band .plug { background: var(--bg); }
-.center { text-align: center; max-width: 760px; margin: 0 auto 48px; }
-.center p { color: var(--muted); font-size: 18px; }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-.grid.two { grid-template-columns: repeat(2, 1fr); }
-.card {
-  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px;
-}
-.card p { color: var(--muted); font-size: 14.5px; margin: 0; }
-.card .ico {
-  width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 14px;
-  background: var(--accent); color: var(--on-accent); font: 600 15px var(--mono);
-}
-.card .shot { margin: -4px -4px 18px; border-radius: 10px; }
-.states { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 22px; }
-.state { font: 12px var(--mono); padding: 4px 10px; border-radius: 99px; border: 1px solid; background: var(--soft); }
-.state.w { color: var(--warn); }
-.state.e { color: var(--err); }
-.state.d { color: var(--ok); }
-.state.a { color: var(--text); }
+.step:hover { background: var(--soft); }
+.step[aria-selected="true"] { background: var(--card); border-color: var(--line); box-shadow: 0 10px 30px -18px var(--shadow); }
+.step .n { grid-row: span 2; font: 700 13px/28px var(--mono); color: var(--dim); }
+.step[aria-selected="true"] .n { color: var(--text); }
+.step b { font-size: 16.5px; letter-spacing: -.01em; }
+.step small { font-size: 14px; color: var(--muted); line-height: 1.45; }
+.stage { min-width: 0; }
+.panel[hidden] { display: none; }
+.panel .shot { margin: 0 0 24px; }
+.panel ul { margin: 0; padding-left: 20px; color: var(--muted); }
+.panel li { margin: 6px 0; }
+.panel li strong { color: var(--text); }
+.state { display: inline-flex; align-items: center; gap: 6px; font: 600 13px/1 var(--sans); padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); }
+.state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.state.busy { color: var(--busy); } .state.wait { color: var(--warn); } .state.done { color: var(--ok); }
 
 /* terminal snippet */
 .term {
-  position: relative; background: var(--term-bg); border: 1px solid var(--term-line); border-radius: 14px; overflow: hidden;
-  font: 13.5px/1.65 var(--mono); box-shadow: 0 24px 60px -24px var(--shadow); color: var(--term-text);
+  position: relative; border-radius: 12px; overflow: hidden; background: var(--term-bg);
+  border: 1px solid var(--line2); color: var(--term-text); text-align: left;
 }
-.term .bar { display: flex; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--term-line); background: var(--term-bar); }
-.term .bar i { width: 11px; height: 11px; border-radius: 50%; background: rgba(255,255,255,.25); }
-.term .bar i:nth-child(1) { background: #ff5f57; } .term .bar i:nth-child(2) { background: #febc2e; } .term .bar i:nth-child(3) { background: #28c840; }
-.term pre { margin: 0; padding: 16px 18px; overflow-x: auto; color: var(--term-text); }
-.term .p { color: var(--term-prompt); } .term .c { color: var(--term-dim); } .term .k { color: var(--term-key); } .term .s { color: var(--term-str); }
-
-/* install */
-.install { padding: 100px 0 120px; text-align: center; border-top: 1px solid var(--line); }
-.install .term { max-width: 640px; margin: 32px auto 0; text-align: left; }
-.install .logo { width: 76px; height: 76px; margin: 0 auto 18px; border-radius: 18px; box-shadow: 0 14px 40px -14px var(--shadow), 0 0 0 1px var(--line); }
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; max-width: 900px; margin: 40px auto 0; text-align: left; }
-.steps .card b { font: 600 13px var(--mono); color: var(--accent2); display: block; margin-bottom: 8px; }
-
-footer { border-top: 1px solid var(--line); padding: 32px 0; color: var(--dim); font-size: 14px; }
-footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; align-items: center; }
-footer .wrap > :last-child { margin-left: auto; }
-footer a { text-decoration: none; } footer a:hover { color: var(--text); }
-footer .brand { color: var(--text); font-size: 17px; }
-
-/* plugin list */
-.plugs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.plugs.wide { grid-template-columns: repeat(4, 1fr); margin-top: 28px; }
-#plugins .shot { max-width: 1100px; margin: 0 auto; }
-.plug {
-  display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px;
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-  transition: border-color .2s;
-}
-.plug:hover { border-color: var(--line2); }
-.plug b { font-size: 14.5px; }
-.plug p { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
-.plug .pi {
-  flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
-  background: var(--accent); color: var(--on-accent); font: 600 14px var(--mono);
-}
-.card .ico svg { width: 19px; height: 19px; }
-.plug .pi svg { width: 15px; height: 15px; }
-
-/* code tabs */
-.term.code .bar { align-items: center; }
-.ctabs { display: flex; gap: 2px; margin-left: 14px; }
-.ctabs button {
-  font: 12px var(--mono); color: var(--term-dim); background: none; border: 0; padding: 3px 10px; border-radius: 6px; cursor: pointer;
-}
-.ctabs button[aria-selected="true"] { color: var(--term-text); background: rgba(255,255,255,.1); }
-.term pre[hidden] { display: none; }
+.term .bar { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--term-bar); border-bottom: 1px solid var(--term-line); }
+.term .bar i { width: 10px; height: 10px; border-radius: 50%; background: #3a3a3a; }
+.term .bar span { margin-left: 8px; font: 500 12px/1 var(--mono); color: var(--term-dim); }
+.term pre { margin: 0; padding: 16px 18px; font-size: 13.5px; line-height: 1.7; overflow-x: auto; }
+.term .p { color: var(--term-dim); user-select: none; }
+.term .c { color: var(--term-dim); }
+.term .k { color: var(--term-key); }
+.term .s { color: var(--term-str); }
+.term .t { color: var(--term-tag); }
 .copy {
-  position: absolute; top: 6px; right: 8px; font: 11px var(--mono); color: var(--term-dim);
-  background: var(--term-bar); border: 1px solid var(--term-line); border-radius: 6px; padding: 3px 9px; cursor: pointer;
-  opacity: 0; transition: opacity .15s;
+  position: absolute; top: 7px; right: 8px; font: 600 11.5px/1 var(--mono); padding: 6px 9px; border-radius: 7px; cursor: pointer;
+  color: var(--term-dim); background: transparent; border: 1px solid var(--term-line);
 }
-.term:hover .copy, .copy:focus-visible { opacity: 1; }
-.copy.done { color: var(--term-str); }
-.examples { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); }
-.ex-h { padding: 10px 14px; font-size: 13px; color: var(--muted); background: var(--soft); border-bottom: 1px solid var(--line); }
-.ex-h a { color: var(--accent2); text-decoration: none; }
-.ex { display: flex; gap: 12px; padding: 9px 14px; font-size: 13.5px; border-top: 1px solid var(--line); }
-.ex:first-of-type { border-top: 0; }
-.ex code { color: var(--accent2); min-width: 150px; }
-.ex span { color: var(--muted); }
+.copy:hover, .copy.done { color: var(--term-text); }
+
+/* grids and cards */
+.grid { display: grid; gap: 18px; }
+.grid.three { grid-template-columns: repeat(3, 1fr); }
+.grid.two { grid-template-columns: repeat(2, 1fr); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; }
+.card p { color: var(--muted); font-size: 15.5px; margin: 0; }
+.card .ico { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 18px; border: 1px solid var(--line); background: var(--soft); }
+.card .ico svg { width: 19px; height: 19px; }
+.split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 56px; align-items: center; }
+.split.rev { grid-template-columns: 1.25fr 1fr; }
+.split.rev > :first-child { order: 2; }
+.checks { list-style: none; padding: 0; margin: 22px 0 0; display: grid; gap: 10px; }
+.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; color: var(--muted); }
+.checks li::before { content: "✓"; font-weight: 800; color: var(--text); }
+.checks strong { color: var(--text); }
+
+/* platforms */
+.os { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.os .card h3 { display: flex; align-items: center; gap: 10px; }
+.os .card h3 svg { width: 20px; height: 20px; }
+.os .files { margin: 14px 0 0; font: 500 12.5px/1.8 var(--mono); color: var(--dim); }
 
 /* shortcuts */
-.kbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 18px; }
-.kcats { display: flex; flex-wrap: wrap; gap: 6px; }
-.kcats button, .kseg button {
-  font: 500 14.5px var(--sans); color: var(--muted); background: var(--card); border: 1px solid var(--line);
-  padding: 8px 15px; border-radius: 99px; cursor: pointer;
+.kbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 22px; }
+.seg { display: inline-flex; padding: 3px; border-radius: 11px; border: 1px solid var(--line); background: var(--card); }
+.seg button {
+  font: 600 13.5px/1 var(--sans); padding: 8px 13px; border-radius: 8px; border: 0; cursor: pointer; color: var(--muted); background: transparent;
 }
-.kcats button:hover, .kseg button:hover { color: var(--text); border-color: var(--line2); }
-.kcats button[aria-pressed="true"], .kseg button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.ktools { display: flex; gap: 8px; align-items: center; }
-.kseg { display: flex; gap: 0; }
-.kseg button { border-radius: 0; }
-.kseg button:first-child { border-radius: 99px 0 0 99px; }
-.kseg button:last-child { border-radius: 0 99px 99px 0; margin-left: -1px; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .kfilter {
-  font: 15px var(--sans); color: var(--text); background: var(--card); border: 1px solid var(--line);
-  border-radius: 99px; padding: 8px 16px; width: 230px;
+  flex: 1; min-width: 180px; font: 500 14.5px/1 var(--sans); padding: 10px 14px; border-radius: 11px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
 }
-.kfilter::placeholder { color: var(--dim); }
-.kfilter:focus { outline: none; border-color: var(--accent2); }
-
 .ktry {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap; width: 100%; margin: 0 0 18px; padding: 16px 20px;
-  border: 1.5px dashed var(--line2); border-radius: var(--radius); background: var(--soft); color: var(--muted);
-  font: 16px var(--sans); text-align: left; cursor: pointer; min-height: 76px;
+  display: flex; align-items: center; gap: 14px; width: 100%; margin-bottom: 22px; padding: 16px 18px; border-radius: 14px; cursor: text;
+  border: 1px dashed var(--line2); background: transparent; color: var(--muted); font: 500 14.5px/1.4 var(--sans); text-align: left;
 }
-.ktry:hover { border-color: var(--accent2); }
-.ktry:focus { outline: none; border-style: solid; border-color: var(--accent2); background: var(--card); }
-.ktry .ghost { flex: none; width: 26px; height: 28px; color: var(--accent2); }
-.ktry .ktxt { flex: 1; min-width: 180px; }
-.ktry .ktxt b { color: var(--text); }
-.ktry .kout { display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--text); }
-.ktry.miss .kout { color: var(--dim); font-weight: 500; }
+.ktry:focus { border-style: solid; border-color: var(--text); outline: none; color: var(--text); }
+.ktry .kout { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; color: var(--text); }
+.ktry.miss .kout span:last-child { color: var(--dim); }
+.keys { columns: 3 300px; column-gap: 18px; }
+.kcol { break-inside: avoid; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px; }
+.kcol[hidden], .kr[hidden] { display: none; }
+.kcol h3 { font-size: 15px; display: flex; justify-content: space-between; margin-bottom: 8px; }
+.kcol h3 small { font: 500 12px/1.6 var(--mono); color: var(--dim); }
+.kr { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.kr:first-of-type { border-top: 0; }
+.kr .kk { display: inline-flex; gap: 3px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.kr .kk > span { color: var(--dim); font-size: 12px; margin: 0 3px; }
+.kr.hit { color: var(--text); background: var(--soft); border-radius: 8px; padding-left: 8px; padding-right: 8px; margin: 0 -8px; }
+.knone { color: var(--dim); }
 
-.keys { columns: 2 420px; column-gap: 20px; }
-.kcol { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 24px 14px; break-inside: avoid; margin-bottom: 20px; display: block }
-.kcol[hidden] { display: none; }
-.kcol h3 {
-  display: flex; align-items: center; gap: 8px; font: 600 13.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .08em;
-  color: var(--accent2); margin: 0 0 10px;
-}
-.kcol h3 small { margin-left: auto; color: var(--dim); font-weight: 400; letter-spacing: 0; text-transform: none; }
-.kr {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 11px 10px; margin: 0 -10px; border-radius: 10px; font-size: 16px; line-height: 1.35; color: var(--muted);
-  transition: background-color .3s, color .3s;
-}
-.kr + .kr { border-top: 1px solid var(--line); }
-.kr[hidden] { display: none; }
-.kr:hover { color: var(--text); }
-.kr.hit { background: var(--accent); color: var(--on-accent); border-top-color: transparent; }
-.kr.hit + .kr { border-top-color: transparent; }
-.kk { display: flex; align-items: center; gap: 5px; flex: none; color: var(--dim); font-size: 13.5px; }
-
-/* keycaps */
-.cap {
-  display: inline-grid; place-items: center; min-width: 32px; height: 32px; padding: 0 9px;
-  font: 500 15px/1 var(--mono); color: var(--text);
-  background: linear-gradient(var(--cap-top), var(--cap-bot));
-  border: 1px solid var(--line2); border-radius: 8px;
-  box-shadow: 0 2.5px 0 var(--line2), inset 0 1px 0 rgba(255,255,255,.35);
-}
-.cap.mod { font-size: 19px; }
-.cap.wide { padding: 0 11px; font-size: 13.5px; }
-.kr.hit .cap { color: var(--text); }
-.kr.hit .kk { color: var(--on-accent); }
-.kout .cap { min-width: 40px; height: 40px; font-size: 18px; border-radius: 10px; box-shadow: 0 3px 0 var(--line2); }
-.kout .cap.wide { font-size: 15px; }
-.kout .cap.down { transform: translateY(2px); box-shadow: 0 1px 0 var(--line2); }
-.knone { grid-column: 1 / -1; text-align: center; color: var(--dim); padding: 24px; }
-.knote { text-align: center; margin-top: 28px; color: var(--muted); font-size: 14px; }
+/* install */
+.tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); margin-bottom: 18px; }
+.tabs button { font: 650 14px/1 var(--sans); padding: 9px 14px; border-radius: 9px; border: 0; cursor: pointer; color: var(--muted); background: transparent; }
+.tabs button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+.install .term { max-width: 820px; }
+.install .note { color: var(--dim); font-size: 14px; margin-top: 14px; max-width: 820px; }
 
 /* faq */
-.faq { max-width: 820px; }
-.faq details { border: 1px solid var(--line); border-radius: 14px; background: var(--card); margin-bottom: 10px; }
-.faq summary {
-  cursor: pointer; list-style: none; padding: 17px 20px; font-weight: 600; display: flex; justify-content: space-between; gap: 16px;
-}
-.faq summary::-webkit-details-marker { display: none; }
-.faq summary::after { content: "+"; color: var(--accent2); font: 400 20px/1 var(--mono); transition: transform .2s; }
-.faq details[open] summary::after { transform: rotate(45deg); }
-.faq details p { margin: 0; padding: 0 20px 18px; color: var(--muted); }
+details { border-bottom: 1px solid var(--line); padding: 18px 0; }
+summary { cursor: pointer; font: 700 17px/1.4 var(--sans); list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+summary::after { content: "+"; color: var(--dim); font-weight: 500; }
+details[open] summary::after { content: "–"; }
+details p { color: var(--muted); margin: 10px 0 0; max-width: 780px; }
 
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+footer { border-top: 1px solid var(--line); padding: 34px 0 48px; color: var(--dim); font-size: 14px; }
+footer .wrap { display: flex; gap: 22px; flex-wrap: wrap; align-items: center; }
+footer a { color: var(--muted); text-decoration: none; }
+footer a:hover { color: var(--text); }
+footer .sp { margin-left: auto; }
 
-@media (max-width: 900px) {
-  .split, .split.flip { grid-template-columns: 1fr; gap: 32px; }
-  .split.flip .text { order: 0; }
-  .grid, .steps, .keys, .plugs.wide { grid-template-columns: 1fr 1fr; }
-  nav .links { display: none; }
-  nav .theme-toggle { margin-left: auto; }
+@media (max-width: 960px) {
+  .flow, .split, .split.rev { grid-template-columns: 1fr; gap: 32px; }
+  .split.rev > :first-child { order: 0; }
+  .steps { position: static; }
+  .grid.three, .os { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 600px) {
-  .wrap { padding: 0 16px; }
-  .grid, .grid.two, .steps, .keys, .plugs { grid-template-columns: 1fr; }
-  .ex { flex-direction: column; gap: 2px; }
-  section.feature { padding: 64px 0; }
+@media (max-width: 680px) {
+  .links { display: none; }
+  nav .wrap { justify-content: space-between; }
+  .grid.three, .grid.two, .os { grid-template-columns: 1fr; }
+  section { padding: 80px 0; }
   .hero { padding-top: 56px; }
-  .ktools, .kfilter { width: 100%; }
-  .kfilter { flex: 1; }
+  footer .sp { margin-left: 0; }
 }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
 </style>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "SoftwareApplication",
-      "name": "Boo",
-      "description": "Boo is a native macOS terminal with workspaces, split panes, a file explorer and agent tools. Built on Ghostty for terminal emulation and Metal rendering.",
-      "url": "https://ph1p.github.io/boo/",
-      "image": "https://ph1p.github.io/boo/social-preview.png",
-      "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "macOS 15 or later",
-      "downloadUrl": "https://github.com/ph1p/boo/releases/latest",
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-    },
-    {
-      "@type": "FAQPage",
-      "mainEntity": [
-        { "@type": "Question", "name": "How is Boo related to Ghostty?", "acceptedAnswer": { "@type": "Answer", "text": "Boo embeds Ghostty's terminal core through libghostty. Ghostty handles terminal emulation, fonts and Metal rendering; Boo builds the window, workspaces, sidebar, agent tools and everything else around it. Your Ghostty shaders and themes work in Boo." } },
-        { "@type": "Question", "name": "Which coding agents does it support?", "acceptedAnswer": { "@type": "Answer", "text": "Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi and Hermes are detected out of the box, including when they run behind ssh or mosh. Other AI CLIs show up in the Agents sidebar, and any agent can drive Boo through the MCP server or the boo CLI." } },
-        { "@type": "Question", "name": "Do I need agents to use Boo?", "acceptedAnswer": { "@type": "Answer", "text": "No. Workspaces, splits, the file explorer, quick select, copy mode, recording, tmux integration and plugins are all useful on their own. The agent features stay out of the way until a terminal runs one." } },
-        { "@type": "Question", "name": "Does it work on Intel Macs?", "acceptedAnswer": { "@type": "Answer", "text": "Release builds target macOS 15 or later on Apple Silicon. You can try building from source for other setups." } },
-        { "@type": "Question", "name": "Where does Boo keep my data?", "acceptedAnswer": { "@type": "Answer", "text": "Everything lives in ~/.boo, readable only by you: settings, session, history, notes, recipes, plugins and recordings. Nothing leaves your Mac unless you turn on settings sync to a folder you pick, or remote control on your LAN." } },
-        { "@type": "Question", "name": "How do updates work?", "acceptedAnswer": { "@type": "Answer", "text": "Boo updates itself through Sparkle. Releases are published on GitHub, so you can also download any version by hand." } }
-      ]
-    }
-  ]
+  "@type": "SoftwareApplication",
+  "name": "Boo",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux, Windows",
+  "description": "A terminal for working with coding agents: workspaces, split panes, an agent inbox, approvals, change review, git and a file tree.",
+  "url": "https://ph1p.github.io/boo/",
+  "downloadUrl": "https://github.com/ph1p/boo/releases/latest",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
 </head>
 <body>
-
 <nav>
   <div class="wrap">
-    <a class="brand" href="#top"><img class="boo-icon" src="/boo/landing/img/icon-dark.png" alt="" width="30" height="30">Boo</a>
+    <a class="brand" href="#top"><i aria-hidden="true"></i>Boo</a>
     <div class="links">
-      <a href="#workspaces">Workspaces</a>
       <a href="#agents">Agents</a>
-      <a href="#tools">Terminal tools</a>
-      <a href="#plugins">Plugins</a>
+      <a href="#workbench">Workbench</a>
       <a href="#shortcuts">Shortcuts</a>
+      <a href="#install">Install</a>
       <a href="/boo/getting-started">Docs</a>
       <a href="https://github.com/ph1p/boo">GitHub</a>
     </div>
     <button class="theme-toggle" type="button" id="theme" aria-label="Toggle light and dark mode" title="Toggle light / dark">
-      <svg class="lucide lucide-moon moon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-      <svg class="lucide lucide-sun sun" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      <svg class="moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
     </button>
-    <a class="btn primary sm" href="https://github.com/ph1p/boo/releases/latest">Download</a>
+    <a class="btn primary sm" href="#install">Download</a>
   </div>
 </nav>
 
 <header class="hero" id="top">
   <div class="wrap">
-    <img class="logo boo-icon" src="/boo/landing/img/icon-dark.png" alt="Boo logo" width="256" height="256">
-    <h1>A macOS terminal for working<br>with coding agents</h1>
-    <p class="lead">Boo is a native macOS terminal built on Ghostty. It adds workspaces, split panes, a file explorer, browser and editor tabs, and tools for running Claude Code, Codex and other agents side by side.</p>
+    <span class="eyebrow"><b>New</b> One Rust codebase for macOS, Linux and Windows</span>
+    <h1>The terminal that keeps an eye on your <em>coding agents</em></h1>
+    <p class="lede">Run Claude Code, Codex and the rest side by side. Boo sees which agent works, which one waits for you and which one is done, and lets you answer, approve and review them without hunting through tabs.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/ph1p/boo/releases/latest">Download for macOS</a>
-      <a class="btn" href="/boo/getting-started">Get started</a>
+      <a class="btn primary" id="dl" href="https://github.com/ph1p/boo/releases/latest">Download for <span id="dl-os">your system</span></a>
+      <a class="btn" href="/boo/getting-started">Read the docs</a>
     </div>
-    <div class="req">Free and open source (Apache-2.0) · macOS 15+ on Apple Silicon</div>
-    <div class="shot"><picture id="hero-shot"><source srcset="/boo/landing/img/hero-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/hero-light.webp" width="1720" height="1065" fetchpriority="high" decoding="async" alt="Boo with split panes, a file explorer sidebar and the workspace bar"></picture><script>booHeroShot()</script></div>
+    <p class="platforms">macOS (Apple Silicon) · Linux x86_64 and arm64 (.deb, .rpm, AppImage) · Windows x86_64 · <a href="#install">or build it with Cargo</a></p>
+    <div class="shot"><picture class="themed"><source srcset="/boo/landing/img/hero-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/hero-light.webp" width="1720" height="1075" fetchpriority="high" decoding="async" alt="Boo with three workspaces, a Claude Code session, a test run, a dev server, a file tree and a status bar that says Codex needs your input"></picture></div>
   </div>
 </header>
 
-<!-- Workspaces -->
-<section class="feature" id="workspaces">
-  <div class="wrap split">
-    <div class="text">
-      <h2>Workspaces and splits</h2>
-      <p>Open a folder as a workspace. Each workspace has its own color, file tree and pane layout, and each pane has its own tab bar. Boo restores all of it, scrollback included, when you start it again.</p>
-      <ul class="points">
-        <li>Split right with <kbd>⌘D</kbd> and down with <kbd>⇧⌘D</kbd>, or drag a tab onto the edge of a pane.</li>
-        <li>Group tabs by color, or show them in a vertical list with each agent's state.</li>
-        <li>Save a layout and its commands as a recipe and open it again in one step.</li>
-        <li>Tear tabs off into new windows and merge them back later.</li>
-      </ul>
-      <a class="more" href="/boo/windows-and-splits">Windows &amp; splits →</a>
-    </div>
-    <div class="shot"><img class="shot-light" src="/boo/landing/img/workspaces-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Boo with tab groups and several split panes"><img class="shot-dark" src="/boo/landing/img/workspaces-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Boo with tab groups and several split panes"></div>
-  </div>
-</section>
-
-<!-- Tabs -->
-<section class="feature" id="tabs">
-  <div class="wrap split flip">
-    <div class="text">
-      <h2>Tabs for more than terminals</h2>
-      <p>A tab can also hold a browser, a code editor, an image, a markdown preview or a recording. They share the tab bar with your shells, so the dev server can sit next to its logs.</p>
-      <ul class="points">
-        <li>Open a browser tab with <kbd>⇧⌘T</kbd>, or <kbd>⌘</kbd>-click a URL in the terminal.</li>
-        <li>The editor saves automatically, can format on save and reloads when the file changes on disk. <kbd>⌘F</kbd> opens find and replace.</li>
-        <li>Source files, scripts, dotfiles and files like <code>LICENSE</code> open in the editor. Binaries do not.</li>
-        <li>Progress reported with OSC 9;4 shows on the tab, the workspace and the Dock icon.</li>
-      </ul>
-      <a class="more" href="/boo/multi-content-tabs">Multi-content tabs →</a>
-    </div>
-    <div class="shot"><img class="shot-light" src="/boo/landing/img/tabs-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="A pane with a terminal, a browser tab and a markdown preview tab"><img class="shot-dark" src="/boo/landing/img/tabs-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="A pane with a terminal, a browser tab and a markdown preview tab"></div>
-  </div>
-</section>
-
-<!-- Explorer -->
-<section class="feature" id="explorer">
-  <div class="wrap split">
-    <div class="text">
-      <h2>Files and git, local or remote</h2>
-      <p>The file tree follows the active terminal. Local folders update through FSEvents. In a remote shell, Boo reuses the connection you already opened.</p>
-      <ul class="points">
-        <li>Browse files over SSH, Mosh, docker, podman, kubectl, lima, vagrant, adb and more.</li>
-        <li>Git status shows on files and folders. Ignored files are dimmed.</li>
-        <li>The Git panel lets you stage and unstage files. Switch branches from the status bar.</li>
-        <li>Press <kbd>/</kbd> to filter the tree. Rename, trash and multi-select work from the keyboard.</li>
-      </ul>
-      <a class="more" href="/boo/remote-sessions">Remote sessions →</a>
-    </div>
-    <div class="shot"><img class="shot-light" src="/boo/landing/img/git-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Boo showing a git diff and the Git sidebar"><img class="shot-dark" src="/boo/landing/img/git-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Boo showing a git diff and the Git sidebar"></div>
-  </div>
-</section>
-
-<!-- Agents -->
-<section class="feature band" id="agents">
+<div class="agents-strip" aria-label="Agents Boo detects">
   <div class="wrap">
-    <div class="center">
-      <h2>Agents</h2>
-      <p>Boo detects Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi and Hermes in any tab and shows what each one is doing, in every window. It tells you when an agent needs input, can give each task its own git worktree, and lets you review the diff before you merge.</p>
+    <span>Knows</span><b>Claude Code</b><b>Codex</b><b>opencode</b><b>Copilot</b><b>Pi</b><b>Hermes</b><span>and any agent that speaks OSC&nbsp;7501</span>
+  </div>
+</div>
+
+<section id="agents">
+  <div class="wrap">
+    <div class="head">
+      <p class="kicker">Agents</p>
+      <h2>Many agents, one place to answer them</h2>
+      <p>A terminal app sees every keystroke an agent waits for. Boo uses that: it tracks each agent's state, brings the ones that need you to the front, and gives you the tools to hand work out and check it.</p>
     </div>
-    <div class="split">
-      <div class="text">
-        <h3 style="font-size:22px;margin-bottom:10px">Agent inbox</h3>
-        <p>One list of every agent, colored by state and counted in the status bar. <kbd>⇧⌘J</kbd> jumps to the next agent that waits for input. You get a notification when an agent finishes in a tab you are not looking at.</p>
-        <div class="states">
-          <span class="state w">● needs input</span>
-          <span class="state a">● working</span>
-          <span class="state d">● done</span>
-          <span class="state e">● failed</span>
+    <div class="flow">
+      <ol class="steps" role="tablist" aria-label="Agent workflow">
+        <li><button class="step" role="tab" aria-selected="true" aria-controls="p-see" id="t-see"><span class="n">01</span><b>See every agent</b><small>Working, waiting or done, in the tab, the sidebar and the status bar.</small></button></li>
+        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-answer" id="t-answer"><span class="n">02</span><b>Answer from anywhere</b><small>Approve, deny or jump to the next agent that waits.</small></button></li>
+        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-crew" id="t-crew"><span class="n">03</span><b>Hand out work</b><small>Agents start helpers next to them and get their answers back.</small></button></li>
+        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-review" id="t-review"><span class="n">04</span><b>Review the changes</b><small>A diff of the folder, with comments that go back to the agent.</small></button></li>
+      </ol>
+      <div class="stage">
+        <div class="panel" role="tabpanel" id="p-see" aria-labelledby="t-see">
+          <div class="shot"><picture class="themed"><source srcset="/boo/landing/img/agents-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/agents-light.webp" width="1720" height="1075" loading="lazy" decoding="async" alt="The Agents panel beside a dev server: Codex is waiting with Approve and Deny buttons, Claude is working"></picture></div>
+          <ul>
+            <li><strong>States at a glance</strong>: <span class="state busy">Working</span> <span class="state wait">Waiting</span> <span class="state done">Done</span> on the tab, in the <strong>Agents</strong> panel and in the status bar.</li>
+            <li><strong>No setup</strong> for Claude Code, Codex, opencode, Copilot, Pi and Hermes. Other tools report their state with <code>boo status</code> or OSC 7501.</li>
+            <li><strong>Go to Anything</strong> (<kbd data-mac="⌘P" data-pc="Ctrl+Shift+G">⌘P</kbd>) lists the agents that need you first. Type <code>@</code> for agents only.</li>
+          </ul>
         </div>
-        <ul class="points">
-          <li>The Agents panel lists sessions, changed files, worktrees, config and skills.</li>
-          <li><kbd>⌥⌘↩</kbd> sends the selection or the last command's output to the nearest agent.</li>
-          <li>Agents behind ssh or mosh are tracked too.</li>
-        </ul>
-      </div>
-      <div class="shot"><img class="shot-light" src="/boo/landing/img/agents-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="The agent inbox with several Claude Code sessions in different states"><img class="shot-dark" src="/boo/landing/img/agents-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="The agent inbox with several Claude Code sessions in different states"></div>
-    </div>
-
-    <div class="grid" style="margin-top:56px">
-      <div class="card" id="tasks">
-        <div class="shot"><img class="shot-light" src="/boo/landing/img/review-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Review tab with inline comments on a diff"><img class="shot-dark" src="/boo/landing/img/review-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="Review tab with inline comments on a diff"></div>
-        <h3>Worktree tasks and review</h3>
-        <p><b>File → New Agent Task…</b> starts an agent on its own <code>boo/&lt;task&gt;</code> branch and worktree. Review the diff, comment on lines, send the comments with <kbd>⌘↩</kbd>, then merge or discard.</p>
-      </div>
-      <div class="card">
-        <div class="shot"><img src="/boo/landing/img/timeline.webp" width="1719" height="1064" loading="lazy" decoding="async" alt="Agent timeline with prompts, tool calls, tokens and cost" onerror="this.parentNode.classList.add('missing');this.replaceWith('/boo/landing/img/timeline.webp')"></div>
-        <h3>Timeline and cost</h3>
-        <p>Step through a Claude Code session: each prompt and tool call with its duration, tokens and cost, and the files it edited.</p>
-      </div>
-      <div class="card" id="orchestrator">
-        <div class="shot"><img src="/boo/landing/img/orchestrator.webp" width="1719" height="1064" loading="lazy" decoding="async" alt="The orchestrator drawer listing agents that need input" onerror="this.parentNode.classList.add('missing');this.replaceWith('/boo/landing/img/orchestrator.webp')"></div>
-        <h3>Orchestrator</h3>
-        <p><kbd>⌥⌘O</kbd> opens a Claude Code session that sees every agent. It can answer waiting agents and split work into parallel tasks. Merges and other risky steps wait for your approval.</p>
-      </div>
-    </div>
-
-    <div class="split" style="margin-top:56px">
-      <div class="text">
-        <h3 style="font-size:22px;margin-bottom:10px">Let agents use Boo</h3>
-        <p>Boo ships an MCP server and a <code>boo</code> CLI. With them, an agent can open a pane for the dev server, read test output from another pane, start helpers in their own worktrees and open a review for you.</p>
-        <a class="more" href="/boo/agents">Agents guide →</a>
-      </div>
-      <div class="term">
-        <div class="bar"><i></i><i></i><i></i></div>
-<pre><span class="c"># register once</span>
-<span class="p">❯</span> claude mcp add -s user boo -- ~/.boo/shell-integration/boo-mcp
-
-<span class="c"># from inside an agent: start a helper on its own branch</span>
-<span class="p">❯</span> <span class="k">boo run</span> "add tests for the parser"
-<span class="c">  ↳ new tab on its own git worktree and branch</span>
-<span class="p">❯</span> <span class="k">boo agents</span>
-<span class="p">❯</span> <span class="k">boo wait</span> t2
-<span class="p">❯</span> <span class="k">boo diff</span> t2 &amp;&amp; <span class="k">boo merge</span> t2</pre>
+        <div class="panel" role="tabpanel" id="p-answer" aria-labelledby="t-answer" hidden>
+          <div class="term"><div class="bar"><i></i><i></i><i></i><span>status bar</span></div><pre><span class="k">○ Codex needs your input</span>   <span class="c">4 panes · 00:17 ·</span> <span class="s">3 running</span></pre></div>
+          <ul style="margin-top:24px">
+            <li><strong>Approve or Deny</strong> straight from the Agents panel when an agent asks for a yes or no.</li>
+            <li><strong>Inbox</strong> lists every agent that waits. <strong>Jump to Next Waiting Agent</strong> takes you there.</li>
+            <li><strong>Remote Control</strong> serves the inbox and your terminals as a web page for your phone, on your own network, with a fresh token each time.</li>
+            <li><strong>Push notifications</strong> to an <a href="https://ntfy.sh">ntfy</a> topic when an agent finishes or gets stuck.</li>
+          </ul>
+        </div>
+        <div class="panel" role="tabpanel" id="p-crew" aria-labelledby="t-crew" hidden>
+          <div class="term"><div class="bar"><i></i><i></i><i></i><span>claude · parser</span></div><pre><span class="p">❯ </span>boo run --agent codex --name tests <span class="s">"Write property tests for the AND operator"</span>
+<span class="c">started t3 tests</span>
+<span class="p">❯ </span>boo agents
+<span class="c">t1  claude · parser   working   (you)</span>
+<span class="c">t3  codex · tests     working</span>
+<span class="p">❯ </span>boo wait t3
+<span class="t">&lt;boo from="t3 tests" state="done"&gt;</span>Added 6 property tests, all pass.<span class="t">&lt;/boo&gt;</span></pre></div>
+          <ul style="margin-top:24px">
+            <li><strong>Helpers in a tab beside you</strong>, in the same folder, grouped with the agent that started them. You can watch and talk to each one.</li>
+            <li><strong>They report back</strong> on their own: Boo types the answer into the caller's prompt when the helper finishes, asks or exits.</li>
+            <li><code>boo send</code>, <code>boo read</code>, <code>boo wait</code> and <code>boo close</code> for the rest. Git stays with you: Boo creates no branches.</li>
+          </ul>
+        </div>
+        <div class="panel" role="tabpanel" id="p-review" aria-labelledby="t-review" hidden>
+          <div class="shot"><picture class="themed"><source srcset="/boo/landing/img/git-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/git-light.webp" width="1720" height="1075" loading="lazy" decoding="async" alt="The Git panel beside a dev server, with two changed files ready to commit"></picture></div>
+          <ul>
+            <li><strong>Review Changes…</strong> opens a diff of the workspace folder. Comment on lines and send all comments to the agent as one message.</li>
+            <li><strong>Git panel</strong> to stage, commit, pull and push, and a branch picker in the status bar.</li>
+            <li><strong>Send to Agent</strong> (<kbd data-mac="⌥⌘↩" data-pc="Ctrl+Shift+Alt+Enter">⌥⌘↩</kbd>) passes a selection or a failed command's output to an agent.</li>
+          </ul>
+        </div>
       </div>
     </div>
   </div>
 </section>
 
-<!-- Palette -->
-<section class="feature" id="palette">
-  <div class="wrap split flip">
-    <div class="text">
-      <h2>Command palette</h2>
-      <p><kbd>⇧⌘P</kbd> searches menu commands, workspaces and tabs in every window, bookmarks, SSH hosts, themes, profiles and recipes. Recent picks rank higher.</p>
-      <ul class="points">
-        <li>Narrow the search with a prefix: <code>&gt;</code> commands, <code>@</code> workspaces, <code>@ssh</code> hosts, <code>@op</code> 1Password, <code>@tmux</code> sessions, <code>#</code> tabs, <code>%</code> panes, <code>:</code> themes and profiles, <code>!</code> history.</li>
-        <li>Highlight a theme to preview it. <kbd>Esc</kbd> reverts.</li>
-      </ul>
-      <a class="more" href="/boo/keyboard-shortcuts">Keyboard shortcuts →</a>
-    </div>
-    <div class="shot"><img class="shot-light" src="/boo/landing/img/palette-light.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="The command palette"><img class="shot-dark" src="/boo/landing/img/palette-dark.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="The command palette"></div>
-  </div>
-</section>
-
-<!-- Terminal tools -->
-<section class="feature" id="tools">
-  <div class="wrap">
-    <div class="center">
-      <h2>Terminal tools</h2>
-      <p>Shell integration marks every prompt, so Boo knows where each command and its output start and end.</p>
-    </div>
-    <div class="grid">
-      <div class="card">
-        <div class="shot"><img class="shot-light" src="/boo/landing/img/quick-select-light.webp" width="996" height="700" loading="lazy" decoding="async" alt="Quick select labels on URLs, paths and hashes"><img class="shot-dark" src="/boo/landing/img/quick-select-dark.webp" width="996" height="700" loading="lazy" decoding="async" alt="Quick select labels on URLs, paths and hashes"></div>
-        <h3>Quick select</h3>
-        <p><kbd>⇧⌘Space</kbd> labels every URL, path, git hash, IP and UUID on screen. Type a label to copy it. Hold <kbd>⇧</kbd> to paste it at the prompt.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-square-terminal" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg></div>
-        <h3>Command blocks</h3>
-        <p>A mark in the gutter for each prompt, red when the command failed. Jump between them with <kbd>⌘↑</kbd> and <kbd>⌘↓</kbd>. Right-click to copy the output, run it again or send it to an agent.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-text-select" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/><path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/><line x1="7" x2="15" y1="8" y2="8"/><line x1="7" x2="17" y1="12" y2="12"/><line x1="7" x2="13" y1="16" y2="16"/></svg></div>
-        <h3>Copy mode</h3>
-        <p><kbd>⇧⌘C</kbd> puts a keyboard cursor on the scrollback. Move with vi keys, select with <kbd>v</kbd>/<kbd>V</kbd>, yank with <kbd>y</kbd>.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-panel-top" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/></svg></div>
-        <h3>Quick terminal</h3>
-        <p><kbd>⌥Space</kbd> opens a terminal from the top of the screen in any app. Its tabs keep running while it is hidden.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-radio-tower" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"/><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"/><circle cx="12" cy="9" r="2"/><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"/><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"/><path d="M9.5 18h5"/><path d="m8 22 4-11 4 11"/></svg></div>
-        <h3>Broadcast input</h3>
-        <p>Type into every pane of a workspace at once, or <kbd>⌘</kbd>-click to pick panes. Panes that run an agent are skipped.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-history" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></div>
-        <h3>History everywhere</h3>
-        <p><kbd>⌃R</kbd> searches every command you ran in Boo, in all tabs, windows and hosts, with its folder, exit code and duration.</p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-circle-dot" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></svg></div>
-        <h3>Recording</h3>
-        <p>Record a pane as an asciicast file. Keystrokes are not recorded. Play it back in a tab, or export it as an MP4 in your theme and font.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/features#session-recording">Recording →</a></p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-columns-3" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/></svg></div>
-        <h3>tmux</h3>
-        <p>Run <code>tmux -CC</code> and each tmux window opens as a workspace, each tmux pane as a Boo pane. Focus, zoom and layout stay in sync.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/features#tmux">tmux →</a></p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-sliders-horizontal" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></svg></div>
-        <h3>Rules and profiles</h3>
-        <p>A profile changes the theme, font, shell or environment. A rule applies one by host, folder, container or process, so production can look different.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/rules-and-profiles">Rules and profiles →</a></p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Themes -->
-<section class="feature" id="themes">
+<section class="band" id="mcp">
   <div class="wrap split">
-    <div class="text">
-      <h2>Themes</h2>
-      <p>Boo has 12 built-in themes and can use every theme that comes with Ghostty. The sidebar, tabs and status bar take their colors from the terminal palette. Edit a theme and the app updates as you go, or import one from iTerm2 or Ghostty.</p>
-      <a class="more" href="/boo/theming">Theming →</a>
-    </div>
-    <div class="shot"><img src="/boo/landing/img/themes.webp" width="1720" height="1065" loading="lazy" decoding="async" alt="The same window in four themes" onerror="this.parentNode.classList.add('missing');this.replaceWith('/boo/landing/img/themes.webp')"></div>
-  </div>
-</section>
-
-<!-- Plugins -->
-<section class="feature band" id="plugins">
-  <div class="wrap">
-    <div class="center">
-      <h2>Sidebar plugins</h2>
-      <p>Built-in plugins sit in collapsible panels next to the terminal. Each one appears only where it applies: Git in a repository, Docker on your Mac, files over SSH. You can turn each one off in Settings.</p>
-    </div>
     <div>
-      <div class="shot"><img class="shot-light" src="/boo/landing/img/plugins-light.webp" width="2032" height="1430" loading="lazy" decoding="async" alt="Sidebar plugins: file explorer, Git, System and Tasks"><img class="shot-dark" src="/boo/landing/img/plugins-dark.webp" width="2032" height="1430" loading="lazy" decoding="async" alt="Sidebar plugins: file explorer, Git, System and Tasks"></div>
+      <p class="kicker">For the agents themselves</p>
+      <h2>Agents can drive Boo, too</h2>
+      <p class="muted">Every Boo terminal has the <code>boo</code> command and an MCP server, <code>boo-mcp</code>. An agent can open a pane for a dev server and read its output later, start a helper, message another agent, or open a saved layout.</p>
+      <ul class="checks">
+        <li><span><strong>Panes</strong>: read the layout, split, read and type into panes.</span></li>
+        <li><span><strong>Agents</strong>: start, list, message and close helpers, wait for events.</span></li>
+        <li><span><strong>Recipes</strong>: open a saved workspace layout in one call.</span></li>
+      </ul>
     </div>
-    <div class="plugs wide">
-        <div class="plug"><span class="pi"><svg class="lucide lucide-folder-tree" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/></svg></span><div><b>Files</b><p>Live tree, local via FSEvents or remote over SSH and Mosh</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-git-branch" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg></span><div><b>Git</b><p>Branch, ahead/behind, stage and unstage inline</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-bot" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></span><div><b>Agents</b><p>Sessions, changed files, worktrees, config and skills</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-play" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><polygon points="6 3 20 12 6 21 6 3"/></svg></span><div><b>Tasks</b><p>Run <code>package.json</code> scripts, make, just, cargo and swift tasks</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-container" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z"/><path d="M10 21.9V14L2.1 9.1"/><path d="m10 14 11.9-6.9"/><path d="M14 19.8v-8.1"/><path d="M18 17.5V9.4"/></svg></span><div><b>Docker</b><p>Containers with exec, logs, start, stop and restart</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-ship" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1 .6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M19.38 20A11.6 11.6 0 0 0 21 14l-9-4-9 4c0 2.9.94 5.34 2.81 7.76"/><path d="M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6"/><path d="M12 10v4"/><path d="M12 2v3"/></svg></span><div><b>Kubernetes</b><p>Pods, workloads, jobs, services, logs and port-forwards</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-server" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg></span><div><b>Hosts</b><p>Your <code>~/.ssh/config</code>, one click to connect</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-key-round" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg></span><div><b>1Password</b><p>Search items, copy or type secrets, insert <code>op://</code> references</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-star" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg></span><div><b>Bookmarks</b><p>Saved folders per host, <kbd>⌃1</kbd>–<kbd>⌃9</kbd> to jump</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-notebook-pen" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg></span><div><b>Notes</b><p>A markdown note per workspace</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-square-chevron-right" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m10 8 4 4-4 4"/></svg></span><div><b>Snippets</b><p>Saved commands to paste at the prompt</p></div></div>
-        <div class="plug"><span class="pi"><svg class="lucide lucide-activity" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span><div><b>System</b><p>CPU, memory, disk, battery, plus status bar readouts</p></div></div>
-      </div>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>terminal</span></div><pre><span class="c"># give Claude Code the Boo MCP server</span>
+<span class="p">❯ </span>claude mcp add boo -- boo-mcp
 
-    <div class="split" style="margin-top:88px" id="plugin-dev">
-      <div class="text">
-        <h2>Write your own plugin</h2>
-        <p>Put a <code>plugin.json</code> and a <code>main.js</code> in <code>~/.boo/plugins/&lt;name&gt;/</code>. There is no build step. Scripts run in JavaScriptCore, and Boo reloads the plugin when you save.</p>
-        <ul class="points">
-          <li><code>render(ctx)</code> returns stacks, labels, lists, buttons and badges. Colors follow the theme.</li>
-          <li><code>ctx</code> holds the folder, git state, running process, remote host and the plugin's settings.</li>
-          <li>Actions run commands, paste text, change folder, open tabs or panes, copy and notify.</li>
-          <li>A plugin can add status bar segments, a settings page and menu items with shortcuts.</li>
-          <li>A <code>when</code> clause such as <code>env.local</code> or <code>git.active</code> decides where the panel appears.</li>
-        </ul>
-        <a class="more" href="/boo/plugin-development">Plugin development guide →</a>
-      </div>
-      <div>
-        <div class="term code">
-          <div class="bar"><i></i><i></i><i></i>
-            <div class="ctabs" role="tablist">
-              <button role="tab" aria-selected="true" data-tab="pj">plugin.json</button>
-              <button role="tab" aria-selected="false" data-tab="mj">main.js</button>
-            </div>
-          </div>
-<pre data-pane="pj"><span class="c">// ~/.boo/plugins/make-targets/plugin.json</span>
-{
-  <span class="k">"id"</span>: <span class="s">"make-targets"</span>,
-  <span class="k">"name"</span>: <span class="s">"Make Targets"</span>,
-  <span class="k">"version"</span>: <span class="s">"1.0.0"</span>,
-  <span class="k">"icon"</span>: <span class="s">"hammer"</span>,
-  <span class="k">"when"</span>: <span class="s">"env.local"</span>,
-  <span class="k">"runtime"</span>: <span class="s">"js"</span>,
-  <span class="k">"capabilities"</span>: { <span class="k">"sidebarTab"</span>: true },
-  <span class="k">"statusBar"</span>: { <span class="k">"position"</span>: <span class="s">"left"</span>, <span class="k">"template"</span>: <span class="s">"make"</span> }
-}</pre>
-<pre data-pane="mj" hidden><span class="c">// ~/.boo/plugins/make-targets/main.js</span>
-<span class="k">function</span> render(ctx) {
-  <span class="k">var</span> src = readFile(<span class="s">"Makefile"</span>);
-  <span class="k">if</span> (!src) <span class="k">return</span> { type: <span class="s">"label"</span>, text: <span class="s">"No Makefile"</span>, style: <span class="s">"muted"</span> };
+<span class="c"># what the agent can then do, as tool calls</span>
+<span class="k">split_pane</span>       <span class="c">start "pnpm dev" in a pane beside it</span>
+<span class="k">read_pane</span>        <span class="c">check the dev server output later</span>
+<span class="k">new_agent_task</span>   <span class="c">start a helper with a first message</span>
+<span class="k">send_message</span>     <span class="c">steer a helper, or answer its parent</span>
+<span class="k">wait_for_events</span>  <span class="c">block until a helper finishes</span>
+<span class="k">open_review</span>      <span class="c">show you its changes, ready for comments</span>
+<span class="k">run_recipe</span>       <span class="c">open a saved workspace layout</span></pre></div>
+  </div>
+</section>
 
-  <span class="k">var</span> targets = src.split(<span class="s">"\n"</span>)
-    .map(<span class="k">function</span> (l) { <span class="k">return</span> (l.match(<span class="s">/^([a-zA-Z][\w-]*)\s*:/</span>) || [])[1]; })
-    .filter(Boolean);
-
-  <span class="k">return</span> {
-    type: <span class="s">"list"</span>,
-    items: targets.map(<span class="k">function</span> (t) {
-      <span class="k">return</span> { label: t, icon: <span class="s">"terminal"</span>,
-               action: { type: <span class="s">"exec"</span>, command: <span class="s">"make "</span> + t } };
-    })
-  };
-}</pre>
-        </div>
-        <div class="examples">
-          <div class="ex-h">Examples in <a href="https://github.com/ph1p/boo/tree/main/examples/plugins"><code>examples/plugins</code></a></div>
-          <div class="ex"><code>hello-world</code><span>the smallest plugin, two files</span></div>
-          <div class="ex"><code>make-targets</code><span>Makefile targets, click to run</span></div>
-          <div class="ex"><code>project-info</code><span>detects the project type and its key files</span></div>
-          <div class="ex"><code>node-project</code><span>scripts, dependencies and quick actions</span></div>
-          <div class="ex"><code>terminal-inspector</code><span>context fields, settings and actions</span></div>
-        </div>
-      </div>
+<section id="workbench">
+  <div class="wrap">
+    <div class="head">
+      <p class="kicker">Workbench</p>
+      <h2>Still a fast terminal first</h2>
+      <p>Workspaces per project, splits, tabs for more than shells, and a sidebar of tools. Everything an agent session needs around it.</p>
+    </div>
+    <div class="grid three">
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M12 12h9"/></svg></div><h3>Workspaces and splits</h3><p>A workspace per folder, with its own panes, tabs and color. Split, zoom, float, minimise or detach panes into their own window.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6"/></svg></div><h3>Tabs for more than shells</h3><p>Terminal, browser, editor, Markdown preview, image and PDF viewer, all as tabs in the same panes. Group and color them.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div><h3>Go to Anything</h3><p>One picker for workspaces, agents, files, tabs, closed tabs and commands. A command palette for everything else.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-11.5 5.5"/></svg></div><h3>Files and git</h3><p>A file tree with git badges, a Git panel and a branch picker. Browse files over SSH, Mosh, Docker, Kubernetes and more.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal tools</h3><p>Command blocks, copy last output, quick select, vi copy mode, compose script, asciicast recording and a quick terminal.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/></svg></div><h3>Survives a quit</h3><p>On macOS and Linux, shells and agents keep running in <code>boo-ptyd</code> when Boo quits, updates or crashes. Boo reconnects on the next launch.</p></div>
     </div>
   </div>
 </section>
 
-<!-- Remote / scripting / security -->
-<section class="feature" id="remote">
-  <div class="wrap">
-    <div class="center">
-      <h2>Scripting and remote access</h2>
-    </div>
-    <div class="grid two" id="scripting">
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-smartphone" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg></div>
-        <h3>Remote control</h3>
-        <p>An optional web page on your local network. From your phone you can watch panes, type, switch tabs and answer waiting agents. It stops after 30 minutes without use.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/remote-control">Remote control →</a></p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-plug" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg></div>
-        <h3>Unix socket</h3>
-        <p>Send JSON to <code>~/.boo/boo.sock</code> to read the layout, split panes, send text, read screens and subscribe to events such as <code>cmd_ended</code>.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/ipc-socket">IPC socket →</a></p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-folder-sync" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M9 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v.5"/><path d="M12 10v4h4"/><path d="m12 14 1.535-1.605a5 5 0 0 1 8 1.5"/><path d="M22 22v-4h-4"/><path d="m22 18-1.535 1.605a5 5 0 0 1-8-1.5"/></svg></div>
-        <h3>Settings sync</h3>
-        <p>Sync settings, profiles, rules, themes and recipes between Macs through a folder you choose. Boo warns you about conflicts.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/history-and-sync">History and sync →</a></p>
-      </div>
-      <div class="card">
-        <div class="ico"><svg class="lucide lucide-lock" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-        <h3>Security</h3>
-        <p>Secure Keyboard Entry, a prompt before risky pastes and clipboard reads, and a <code>~/.boo</code> folder only you can read.</p>
-        <p style="margin-top:12px"><a class="more" href="/boo/security">Security →</a></p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Shortcuts -->
-<section class="feature" id="shortcuts">
-  <div class="wrap">
-    <div class="center">
-      <h2>Keyboard shortcuts</h2>
-      <p>You can rebind every menu command in Settings. Bracket shortcuts follow your keyboard layout, so on QWERTZ they use <kbd>⌘ö</kbd> and <kbd>⌘ä</kbd>. If you are used to tmux, turn on the <kbd>⌃A</kbd> leader key.</p>
-    </div>
+<section class="band" id="make-it-yours">
+  <div class="wrap split rev">
     <div>
-      <button class="ktry" type="button" id="ktry">
-        <svg class="ghost" viewBox="0 0 26 28" aria-hidden="true"><path fill="currentColor" d="M13 0C5.8 0 0 5.8 0 13v15l4.3-3.5L8.7 28l4.3-3.5 4.3 3.5 4.4-3.5L26 28V13C26 5.8 20.2 0 13 0Z"/><rect x="7.5" y="8" width="3" height="8" rx="1.5" fill="var(--bg)"/><rect x="15.5" y="8" width="3" height="8" rx="1.5" fill="var(--bg)"/></svg>
-        <span class="ktxt"><b>Try it.</b> Click here and press a shortcut to find what it does in Boo.</span>
-        <span class="kout" id="kout" aria-live="polite"></span>
-      </button>
-      <div class="kbar">
-        <div class="kcats" id="kcats" role="group" aria-label="Category"></div>
-        <div class="ktools">
-          <div class="kseg" role="group" aria-label="Keyboard layout">
-            <button type="button" data-layout="us" aria-pressed="true">QWERTY</button>
-            <button type="button" data-layout="de" aria-pressed="false">QWERTZ</button>
-          </div>
-          <input class="kfilter" id="kfilter" type="search" placeholder="Filter shortcuts…" aria-label="Filter shortcuts">
-        </div>
+      <p class="kicker">Make it yours</p>
+      <h2>Themes, profiles and plugins</h2>
+      <p class="muted">Twelve built-in themes and the whole Ghostty theme catalog. Profiles give a tab its own theme, font, shell and environment, and rules pick one by host, folder, container or Kubernetes context.</p>
+      <ul class="checks">
+        <li><span><strong>Plugins</strong> for files, git, agents, Docker, Kubernetes, snippets, notes, tasks, bookmarks, hosts, system load and 1Password. Each is a Cargo feature.</span></li>
+        <li><span><strong>Islands</strong>: open any sidebar panel as a tab in a split, with <code>boo panel git</code>.</span></li>
+        <li><span><strong>Recipes</strong>: save a workspace layout with its commands and share it as a JSON file.</span></li>
+        <li><span><strong>Hooks</strong>: a script in <code>~/.boo/hooks/</code> runs on any Boo event.</span></li>
+      </ul>
+    </div>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>~/.boo/recipes/web.json</span></div><pre>{
+  <span class="k">"name"</span>: <span class="s">"web"</span>,
+  <span class="k">"folder"</span>: <span class="s">"~/code/app"</span>,
+  <span class="k">"layout"</span>: {
+    <span class="k">"split"</span>: <span class="s">"right"</span>, <span class="k">"ratio"</span>: 0.6,
+    <span class="k">"a"</span>: { <span class="k">"tabs"</span>: [{ <span class="k">"command"</span>: <span class="s">"claude"</span> }] },
+    <span class="k">"b"</span>: { <span class="k">"split"</span>: <span class="s">"down"</span>,
+      <span class="k">"a"</span>: { <span class="k">"tabs"</span>: [{ <span class="k">"command"</span>: <span class="s">"pnpm dev"</span> }] },
+      <span class="k">"b"</span>: { <span class="k">"tabs"</span>: [{ <span class="k">"command"</span>: <span class="s">"pnpm test --watch"</span> }] } }
+  }
+}</pre></div>
+  </div>
+</section>
+
+<section id="platforms">
+  <div class="wrap">
+    <div class="head">
+      <p class="kicker">Cross-platform</p>
+      <h2>One app on three systems</h2>
+      <p>Boo is written in Rust and draws its own interface, so it looks and works the same everywhere. Only the shortcut keys follow each system.</p>
+    </div>
+    <div class="os">
+      <div class="card"><h3><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.8s-2.6-1-2.6-4.3zM14 5.3c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z"/></svg>macOS</h3><p>Apple Silicon. Native menu bar, <kbd>⌘</kbd> shortcuts and the Permissions page for macOS privacy settings.</p><div class="files">aarch64-apple-darwin.tar.gz</div></div>
+      <div class="card"><h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c-2 0-3 1.8-3 4.5 0 1.6-.6 2.8-1.6 4.2C6 13.6 5 15.5 5 17.5 5 19.4 7 21 12 21s7-1.6 7-3.5c0-2-1-3.9-2.4-5.8-1-1.4-1.6-2.6-1.6-4.2C15 4.8 14 3 12 3z"/><circle cx="10.5" cy="7.5" r=".5"/><circle cx="13.5" cy="7.5" r=".5"/></svg>Linux</h3><p>x86_64 and arm64, Wayland and X11. <kbd>Ctrl</kbd><kbd>Shift</kbd> shortcuts, so <kbd>Ctrl</kbd><kbd>C</kbd> stays with the shell.</p><div class="files">.deb · .rpm · .AppImage · .tar.gz</div></div>
+      <div class="card"><h3><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7.1L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></svg>Windows</h3><p>x86_64 with ConPTY and a menu bar. Same <kbd>Ctrl</kbd><kbd>Shift</kbd> shortcuts as Linux.</p><div class="files">x86_64-pc-windows-msvc.zip</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="shortcuts">
+  <div class="wrap">
+    <div class="head">
+      <p class="kicker">Keyboard</p>
+      <h2>Shortcuts for every system</h2>
+      <p>Every command can be rebound in Settings → Shortcuts. Keys that other layouts move, like <code>[</code> and <code>]</code>, match by position, so they work on QWERTZ and AZERTY too.</p>
+    </div>
+    <div class="kbar">
+      <div class="seg" role="group" aria-label="System">
+        <button type="button" data-os="mac" aria-pressed="true">macOS</button>
+        <button type="button" data-os="pc" aria-pressed="false">Linux &amp; Windows</button>
       </div>
-      <div class="keys" id="keys"></div>
+      <div class="seg" id="kcats" role="group" aria-label="Category"></div>
+      <input class="kfilter" id="kfilter" type="search" placeholder="Filter shortcuts…" aria-label="Filter shortcuts">
     </div>
-    <p class="knote"><a class="more" href="/boo/keyboard-shortcuts">All shortcuts and how to rebind them →</a></p>
+    <button class="ktry" type="button" id="ktry">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>
+      <span>Click here and press a shortcut to find it</span>
+      <span class="kout" id="kout" aria-live="polite"></span>
+    </button>
+    <div class="keys" id="keys"></div>
   </div>
 </section>
 
-<!-- FAQ -->
-<section class="feature" id="faq">
-  <div class="wrap faq">
-    <div class="center" style="margin-bottom:36px">
-      <h2>FAQ</h2>
-    </div>
-    <details><summary>How is Boo related to Ghostty?</summary><p>Boo embeds Ghostty's terminal core through libghostty. Ghostty handles terminal emulation, fonts and Metal rendering; Boo builds the window, workspaces, sidebar, agent tools and everything else around it. Your Ghostty shaders and themes work in Boo.</p></details>
-    <details><summary>Which coding agents does it support?</summary><p>Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi and Hermes are detected out of the box, including when they run behind ssh or mosh. Other AI CLIs show up in the Agents sidebar, and any agent can drive Boo through the MCP server or the <code>boo</code> CLI.</p></details>
-    <details><summary>Do I need agents to use Boo?</summary><p>No. Workspaces, splits, the file explorer, quick select, copy mode, recording, tmux integration and plugins are all useful on their own. The agent features stay out of the way until a terminal runs one.</p></details>
-    <details><summary>Does it work on Intel Macs?</summary><p>Release builds target macOS 15 or later on Apple Silicon. You can try building from source for other setups.</p></details>
-    <details><summary>Where does Boo keep my data?</summary><p>Everything lives in <code>~/.boo</code>, readable only by you: settings, session, history, notes, recipes, plugins and recordings. Nothing leaves your Mac unless you turn on settings sync to a folder you pick, or remote control on your LAN.</p></details>
-    <details><summary>How do updates work?</summary><p>Boo updates itself through Sparkle. Releases are published on GitHub, so you can also download any version by hand.</p></details>
-  </div>
-</section>
-
-<!-- Install -->
 <section class="install" id="install">
   <div class="wrap">
-    <img class="boo-icon" src="/boo/landing/img/icon-dark.png" alt="" width="72" height="72" style="width:72px;height:72px;margin:0 auto 18px">
-    <h2>Get Boo</h2>
-    <p style="color:var(--muted);font-size:18px;margin:0 0 28px">Free and open source. macOS 15+ on Apple Silicon.</p>
-    <div class="cta">
-      <a class="btn primary" href="https://github.com/ph1p/boo/releases/latest">Download latest release</a>
-      <a class="btn" href="/boo/installation">Installation guide</a>
+    <div class="head">
+      <p class="kicker">Install</p>
+      <h2>Get Boo</h2>
+      <p>Free and open source under Apache-2.0. Every release has archives for each system, Linux packages and checksums. Release builds update themselves.</p>
     </div>
-    <div class="steps">
-      <div class="card"><b>1 · Download</b><p>Grab the zip from GitHub Releases and move Boo to Applications.</p></div>
-      <div class="card"><b>2 · Open a folder</b><p><kbd>⇧⌘O</kbd> opens a folder as a workspace with its file tree.</p></div>
-      <div class="card"><b>3 · Start an agent</b><p>Run <code>claude</code>, <code>codex</code> or another agent CLI in a tab. Boo starts tracking it right away.</p></div>
+    <div class="tabs" role="tablist" aria-label="System" id="itabs">
+      <button type="button" role="tab" data-i="mac" aria-selected="true">macOS</button>
+      <button type="button" role="tab" data-i="linux" aria-selected="false">Linux</button>
+      <button type="button" role="tab" data-i="win" aria-selected="false">Windows</button>
+      <button type="button" role="tab" data-i="src" aria-selected="false">From source</button>
     </div>
-    <div class="term">
-      <div class="bar"><i></i><i></i><i></i></div>
-<pre><span class="c"># "Boo cannot be opened"? Clear the quarantine flag:</span>
-<span class="p">❯</span> xattr -dr com.apple.quarantine /Applications/Boo.app
+    <div class="term" data-i="mac"><div class="bar"><i></i><i></i><i></i><span>macOS</span></div><pre><span class="c"># download boo-&lt;version&gt;-aarch64-apple-darwin.tar.gz from the releases page</span>
+<span class="p">❯ </span>tar xzf boo-*-aarch64-apple-darwin.tar.gz
+<span class="p">❯ </span>xattr -dr com.apple.quarantine boo-*-aarch64-apple-darwin
+<span class="p">❯ </span>./boo-*-aarch64-apple-darwin/boo-gui</pre></div>
+    <div class="term" data-i="linux" hidden><div class="bar"><i></i><i></i><i></i><span>Linux</span></div><pre><span class="c"># Debian, Ubuntu</span>
+<span class="p">❯ </span>sudo apt install ./boo_&lt;version&gt;_amd64.deb
+<span class="c"># Fedora, RHEL</span>
+<span class="p">❯ </span>sudo dnf install ./boo-&lt;version&gt;-1.x86_64.rpm
+<span class="c"># anywhere</span>
+<span class="p">❯ </span>chmod +x boo-&lt;version&gt;-x86_64.AppImage &amp;&amp; ./boo-&lt;version&gt;-x86_64.AppImage</pre></div>
+    <div class="term" data-i="win" hidden><div class="bar"><i></i><i></i><i></i><span>PowerShell</span></div><pre><span class="c"># download boo-&lt;version&gt;-x86_64-pc-windows-msvc.zip from the releases page</span>
+<span class="p">❯ </span>Expand-Archive boo-*-x86_64-pc-windows-msvc.zip -DestinationPath $HOME\boo
+<span class="p">❯ </span>&amp; $HOME\boo\boo-gui.exe</pre></div>
+    <div class="term" data-i="src" hidden><div class="bar"><i></i><i></i><i></i><span>Rust 1.85+</span></div><pre><span class="p">❯ </span>git clone https://github.com/ph1p/boo.git
+<span class="p">❯ </span>cd boo
+<span class="p">❯ </span>cargo run --release -p boo-gui</pre></div>
+    <p class="note">Put the unpacked folder on your <code>PATH</code> so <code>boo</code> and <code>boo-mcp</code> work in every shell, and keep <code>boo-ptyd</code> next to <code>boo-gui</code>. Details in <a href="/boo/installation">Installation</a>.</p>
+    <div class="cta" style="justify-content:flex-start;margin-top:28px">
+      <a class="btn primary" href="https://github.com/ph1p/boo/releases/latest">Latest release</a>
+      <a class="btn" href="/boo/getting-started">Getting started</a>
+    </div>
+  </div>
+</section>
 
-<span class="c"># or build from source</span>
-<span class="p">❯</span> git clone --recursive https://github.com/ph1p/boo.git
-<span class="p">❯</span> cd boo &amp;&amp; make setup &amp;&amp; make run</pre>
-    </div>
+<section class="band" id="faq">
+  <div class="wrap">
+    <div class="head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
+    <details><summary>Which agents does Boo work with?</summary><p>Boo detects Claude Code, Codex, opencode, Copilot, Pi and Hermes in its terminals without setup. Any other tool can report its state with <code>boo status working|blocked|done|error</code> or the OSC 7501 escape sequence.</p></details>
+    <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only, and push notifications go only to an ntfy URL you set.</p></details>
+    <details><summary>Does Boo create branches or worktrees for agents?</summary><p>No. Helpers start in the same folder as the agent that asked for them. Branches, commits and merges stay with you; Review Changes… shows you what changed.</p></details>
+    <details><summary>Do my terminals survive a restart?</summary><p>On macOS and Linux, yes: with <em>Keep terminals running in the background</em> on (the default), shells and agents run in <code>boo-ptyd</code> and Boo reconnects to them with their scrollback. Windows starts fresh shells.</p></details>
+    <details><summary>Can I write my own plugin?</summary><p>Yes, in Rust: a plugin is a crate that implements the <code>Plugin</code> trait and draws with egui. Boo compiles plugins in, so you add the crate and build. For lighter jobs, hooks and the <code>boo</code> socket cover a lot. See <a href="/boo/plugin-development">Plugin Development</a>.</p></details>
+    <details><summary>What happened to the Swift app?</summary><p>Boo started as a native macOS app in Swift. It is now one Rust codebase that runs on macOS, Linux and Windows.</p></details>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
-    <a class="brand" href="#top"><img class="boo-icon" src="/boo/landing/img/icon-dark.png" alt="" width="22" height="22" style="width:22px;height:22px">Boo</a>
-    <a href="/boo/getting-started">Documentation</a>
+    <a class="brand" href="#top" style="font-size:16px"><i aria-hidden="true" style="width:22px;height:22px;border-radius:6px"></i>Boo</a>
+    <a href="/boo/getting-started">Docs</a>
     <a href="https://github.com/ph1p/boo">GitHub</a>
     <a href="https://github.com/ph1p/boo/releases">Releases</a>
-    <a href="/boo/contributing">Contributing</a>
-    <span>Apache-2.0 licensed · built on <a href="https://github.com/ghostty-org/ghostty">Ghostty</a></span>
+    <span class="sp">Apache-2.0 · built with Rust and egui</span>
   </div>
 </footer>
 
 <script>
-  document.querySelectorAll('.ctabs').forEach((tabs) => {
-    const term = tabs.closest('.term');
-    tabs.addEventListener('click', (e) => {
-      const b = e.target.closest('button'); if (!b) return;
-      tabs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', x === b));
-      term.querySelectorAll('pre[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.tab; });
-    });
+  const root = document.documentElement;
+  booShots();
+
+  // Theme: follows the system until the visitor picks one.
+  document.getElementById('theme').addEventListener('click', () => {
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('boo-theme', root.dataset.theme); } catch {}
+    booShots();
   });
+
+  // Visitor's system: picks the download label, install tab and shortcut keys.
+  const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+  const sys = /mac/i.test(ua) ? 'mac' : /win/i.test(ua) ? 'win' : /linux|x11|cros/i.test(ua) ? 'linux' : null;
+  if (sys) document.getElementById('dl-os').textContent = { mac: 'macOS', win: 'Windows', linux: 'Linux' }[sys];
+
+  // Agent workflow steps.
+  const steps = [...document.querySelectorAll('.step')];
+  steps.forEach((s) => s.addEventListener('click', () => {
+    steps.forEach((x) => {
+      x.setAttribute('aria-selected', x === s);
+      document.getElementById(x.getAttribute('aria-controls')).hidden = x !== s;
+    });
+  }));
+
+  // Install tabs.
+  const itabs = [...document.querySelectorAll('#itabs button')];
+  function showInstall(id) {
+    itabs.forEach((b) => b.setAttribute('aria-selected', b.dataset.i === id));
+    document.querySelectorAll('.install .term').forEach((t) => { t.hidden = t.dataset.i !== id; });
+  }
+  itabs.forEach((b) => b.addEventListener('click', () => showInstall(b.dataset.i)));
+  if (sys) showInstall(sys);
+
+  // Copy buttons on terminal snippets: the commands only, without prompts and comments.
   document.querySelectorAll('.term').forEach((term) => {
     const btn = document.createElement('button');
     btn.className = 'copy'; btn.type = 'button'; btn.textContent = 'copy';
     btn.addEventListener('click', async () => {
-      const pre = [...term.querySelectorAll('pre')].find((p) => !p.hidden);
-      const text = pre.innerText.split('\n').map((l) => l.replace(/^\S*❯ /, '')).join('\n');
+      const lines = term.querySelector('pre').innerText.split('\n');
+      const cmds = lines.filter((l) => l.startsWith('❯ ')).map((l) => l.slice(2));
+      const text = (cmds.length ? cmds : lines).join('\n');
       try { await navigator.clipboard.writeText(text); btn.textContent = 'copied'; btn.classList.add('done'); }
       catch { btn.textContent = 'failed'; }
       setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('done'); }, 1400);
@@ -920,135 +643,103 @@ footer .brand { color: var(--text); font-size: 17px; }
     term.appendChild(btn);
   });
 
-  // Theme: follows the system until the visitor picks one.
-  const root = document.documentElement;
-  document.getElementById('theme').addEventListener('click', () => {
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('boo-theme', root.dataset.theme); } catch {}
-    booHeroShot();
-  });
-
-  // Shortcuts. Defaults from /boo/keyboard-shortcuts. "a / b" lists
-  // alternatives, "⌃A, %" is a leader sequence, [ and ] follow the layout.
+  // Shortcuts, from /boo/keyboard-shortcuts: [action, macOS keys, Linux & Windows keys].
+  // Keys are "+"-joined; " / " separates alternatives; "1–8" is a digit range.
   const SHORTCUTS = [
+    ['Agents', [
+      ['Go to Anything (agents first)', 'Cmd+P', 'Ctrl+Shift+G'],
+      ['Send selection or output to agent', 'Cmd+Opt+Return', 'Ctrl+Shift+Alt+Enter'],
+      ['Command palette', 'Cmd+Shift+P', 'Ctrl+Shift+P'],
+    ]],
     ['Panes', [
-      ['⌘D / ⇧⌘D', 'Split right / down'],
-      ['⇧⌘↩', 'Zoom pane'],
-      ['⌃⌘P', 'Pick a pane by label'],
-      ['⌥⌘] / ⌥⌘[', 'Next / previous pane'],
-      ['⌥⌘←→↑↓', 'Select pane in a direction'],
-      ['⌃⌘←→↑↓', 'Resize pane'],
-      ['⌃⇧⌘←→↑↓', 'Swap panes'],
-      ['⌃⌘=', 'Equalize splits'],
-      ['⌃⌘1-9', 'Go to pane N'],
-      ['⇧⌘W', 'Close pane'],
+      ['Split right', 'Cmd+D', 'Ctrl+Shift+D'],
+      ['Split down', 'Cmd+Shift+D / Cmd+E', 'Ctrl+Shift+E'],
+      ['Close pane', 'Cmd+Opt+W', 'Ctrl+Shift+Alt+W'],
+      ['Zoom pane', 'Cmd+Shift+Return', 'Ctrl+Shift+Enter'],
+      ['Equalize splits', 'Cmd+Opt+E', 'Ctrl+Shift+Alt+E'],
+      ['Focus pane in a direction', 'Cmd+←→↑↓', 'Ctrl+Shift+←→↑↓'],
+      ['Pick pane by label', 'Cmd+Opt+P', 'Ctrl+Shift+Alt+P'],
+      ['Broadcast input', 'Cmd+Opt+I', 'Ctrl+Shift+Alt+I'],
+      ['Detach pane to a window', 'Cmd+Shift+J', 'Ctrl+Shift+J'],
     ]],
     ['Tabs', [
-      ['⌘T', 'New terminal tab'],
-      ['⇧⌘T', 'New browser tab'],
-      ['⇧⌘] / ⇧⌘[', 'Next / previous tab'],
-      ['⌥⌘1-9', 'Go to tab N'],
-      ['⌘W', 'Close tab'],
-      ['⌥⌘Z', 'Reopen closed tab'],
+      ['New terminal tab', 'Cmd+T', 'Ctrl+Shift+T'],
+      ['New browser tab', 'Cmd+Opt+T', 'Ctrl+Shift+Alt+T'],
+      ['Close tab', 'Cmd+W', 'Ctrl+Shift+W'],
+      ['Next tab', 'Cmd+Shift+] / Cmd+Opt+→', 'Ctrl+Shift+PageDown / Ctrl+PageDown'],
+      ['Previous tab', 'Cmd+Shift+[ / Cmd+Opt+←', 'Ctrl+Shift+PageUp / Ctrl+PageUp'],
+      ['Tab 1–8', 'Cmd+Shift+1–8', 'Ctrl+Shift+1–8'],
+      ['Reopen last closed', 'Cmd+Shift+T', 'Ctrl+Shift+Alt+Z'],
     ]],
     ['Workspaces', [
-      ['⇧⌘N', 'New workspace'],
-      ['⇧⌘O', 'Open folder as workspace'],
-      ['⌘P', 'Go to workspace'],
-      ['⌘1-8', 'Workspace N'],
-      ['⌘9', 'Last workspace'],
-      ['⌃⌘] / ⌃⌘[', 'Next / previous workspace'],
-      ['⇧⌘B', 'Bookmark this folder'],
-      ['⌃1-9', 'Jump to bookmark N'],
-    ]],
-    ['View', [
-      ['⇧⌘P', 'Command palette'],
-      ['⌘] / ⌘[', 'Focus forward / back'],
-      ['⌘B', 'Toggle sidebar'],
-      ['⌘L', 'Open location'],
-      ['⌘↩', 'Full screen'],
-      ['⌥Space', 'Quick terminal, from any app'],
-      ['⌘N', 'New window'],
-      ['⌘,', 'Settings'],
+      ['New workspace', 'Cmd+Shift+N', 'Ctrl+Shift+N'],
+      ['Open folder as workspace', 'Cmd+Shift+O', 'Ctrl+Shift+O'],
+      ['Workspace 1–8', 'Cmd+1–8', 'Ctrl+1–8'],
+      ['Last workspace', 'Cmd+9', 'Ctrl+9'],
+      ['Recent workspaces', 'Ctrl+Tab', 'Ctrl+Tab'],
+      ['Toggle sidebar', 'Cmd+B', 'Ctrl+Shift+B'],
+      ['Quick terminal', 'Cmd+Shift+K', 'Ctrl+Shift+K'],
+      ['New window', 'Cmd+N', 'Ctrl+Shift+Alt+N'],
+      ['Settings', 'Cmd+,', 'Ctrl+Shift+,'],
     ]],
     ['Terminal', [
-      ['⌘↑ / ⌘↓', 'Previous / next prompt'],
-      ['⌥⌘C', 'Copy last output'],
-      ['⇧⌘Space', 'Quick select'],
-      ['⇧⌘C', 'Copy mode'],
-      ['⌃R', 'Search history'],
-      ['⌘K / ⇧⌘K', 'Clear screen / scrollback'],
-      ['⌘+ / ⌘-', 'Bigger / smaller font'],
-      ['⇧⌘M', 'Recording marker'],
-    ]],
-    ['Agents', [
-      ['⇧⌘J', 'Next waiting agent'],
-      ['⌥⇧⌘J', 'Agent that finished last'],
-      ['⌥⌘↩', 'Send selection or output to agent'],
-      ['⌥⌘O', 'Orchestrator'],
-      ['⌘↩', 'Send review comments, allow approval'],
-      ['Esc', 'Deny approval'],
-    ]],
-    ['tmux leader', '⌃A', [
-      ['% / "', 'Split right / down'],
-      ['h j k l', 'Select pane'],
-      ['z', 'Zoom pane'],
-      ['o', 'Next pane'],
-      ['q', 'Pick a pane'],
-      ['x', 'Close pane'],
-      ['c', 'New tab'],
-      ['n / p', 'Next / previous tab'],
-      ['[', 'Copy mode'],
-      ['?', 'Command palette'],
+      ['Copy / paste', 'Cmd+C / Cmd+V', 'Ctrl+Shift+C / Ctrl+Shift+V'],
+      ['Find', 'Cmd+F', 'Ctrl+Shift+F'],
+      ['Previous / next prompt', 'Cmd+Shift+↑ / Cmd+Shift+↓', 'Ctrl+Shift+Alt+↑ / Ctrl+Shift+Alt+↓'],
+      ['Copy last output', 'Cmd+Opt+C', 'Ctrl+Shift+Alt+C'],
+      ['Quick select', 'Cmd+Shift+Space', 'Ctrl+Shift+Space'],
+      ['Copy mode', 'Cmd+Shift+C', 'Ctrl+Shift+X'],
+      ['Compose script', 'Cmd+Shift+E', 'Ctrl+Shift+I'],
+      ['Clear screen', 'Cmd+K', 'Ctrl+Shift+Alt+L'],
+      ['Recording marker', 'Cmd+Opt+M', 'Ctrl+Shift+Alt+M'],
+      ['Bigger / smaller font', 'Cmd++ / Cmd+-', 'Ctrl+Shift+= / Ctrl+Shift+-'],
     ]],
   ];
-  const MODS = '⌃⌥⇧⌘';
-  const NAMES = { '↩': 'Return', 'Space': 'Space', 'Esc': 'Escape' };
-  let layout = 'us';
-  const bracket = (k) => (layout === 'de' ? { '[': 'ö', ']': 'ä' }[k] || k : k);
+  const MAC = { Cmd: '⌘', Opt: '⌥', Ctrl: '⌃', Shift: '⇧', Return: '↩' };
+  const MOD_ORDER = ['Ctrl', 'Opt', 'Alt', 'Shift', 'Cmd'];
+  let os = sys === 'mac' || !sys ? 'mac' : 'pc';
 
-  // "⌥⌘←→↑↓" → one combo per arrow; "⌃⌘1-9" → digits 1..9.
+  // "Cmd+Shift+]" → ["Cmd", "Shift", "]"]; a trailing "+" is the plus key.
+  const parts = (combo) => combo.endsWith('++') ? [...combo.slice(0, -2).split('+'), '+'] : combo.split('+');
+  // One combo per arrow and per digit, for press-to-find.
   function expand(combo) {
-    const mods = [...combo].filter((c) => MODS.includes(c)).join('');
-    const key = combo.slice(mods.length);
-    if (key === '←→↑↓') return [...key].map((k) => mods + k);
-    const range = key.match(/^(\d)-(\d)$/);
-    if (range) { const out = []; for (let i = +range[1]; i <= +range[2]; i++) out.push(mods + i); return out; }
+    const p = parts(combo), key = p.pop();
+    if (key === '←→↑↓') return [...key].map((k) => [...p, k].join('+'));
+    const r = key.match(/^(\d)–(\d)$/);
+    if (r) { const out = []; for (let i = +r[1]; i <= +r[2]; i++) out.push([...p, i].join('+')); return out; }
     return [combo];
   }
-  const capsHTML = (combo) => {
-    const mods = [...combo].filter((c) => MODS.includes(c));
-    const key = combo.slice(mods.length);
-    const keys = key.includes(' ') && key.length > 1 ? key.split(' ') : [key === '←→↑↓' ? '← → ↑ ↓' : key.replace(/^(\d)-(\d)$/, '$1–$2')];
-    return mods.map((m) => `<span class="cap mod">${m}</span>`).join('') +
-      keys.map((k) => `<span class="cap${k.length > 1 ? ' wide' : ''}"${NAMES[k] ? ` title="${NAMES[k]}"` : ''}>${bracket(k)}</span>`).join('');
-  };
-  
-  const rows = [];
+  const capsHTML = (combo) => parts(combo).map((k) => {
+    const label = os === 'mac' ? (MAC[k] || k) : k;
+    const shown = k === '←→↑↓' ? '← → ↑ ↓' : label;
+    return `<span class="cap">${shown}</span>`;
+  }).join('');
+
   const keysEl = document.getElementById('keys');
   const catsEl = document.getElementById('kcats');
+  const filterEl = document.getElementById('kfilter');
+  let rows = [], cat = 'All';
   function render() {
-    keysEl.innerHTML = ''; rows.length = 0;
-    for (const [group, ...rest] of SHORTCUTS) {
-      const list = rest.pop(), leader = rest[0];
+    keysEl.innerHTML = ''; rows = [];
+    for (const [group, list] of SHORTCUTS) {
       const col = document.createElement('div');
       col.className = 'kcol'; col.dataset.group = group;
-      col.innerHTML = `<h3>${group}<small>${leader ? `<span class="kk">${capsHTML(leader)}<span>then</span></span>` : list.length}</small></h3>`;
-      for (const [combos, label] of list) {
+      col.innerHTML = `<h3>${group}<small>${list.length}</small></h3>`;
+      for (const [label, mac, pc] of list) {
+        const combos = os === 'mac' ? mac : pc;
         const r = document.createElement('div');
         r.className = 'kr';
         r.innerHTML = `<span>${label}</span><span class="kk">${combos.split(' / ').map(capsHTML).join('<span>/</span>')}</span>`;
-        r.dataset.match = leader ? '' : combos.split(' / ').flatMap(expand).join('|');
-        r.dataset.text = (group + ' ' + label + ' ' + combos).toLowerCase();
+        r.dataset.match = combos.split(' / ').flatMap(expand).join('|');
+        r.dataset.text = `${group} ${label} ${mac} ${pc}`.toLowerCase();
         col.appendChild(r); rows.push(r);
       }
       keysEl.appendChild(col);
     }
+    // Inline <kbd>s in the page follow the chosen system too.
+    document.querySelectorAll('kbd[data-mac]').forEach((k) => { k.textContent = os === 'mac' ? k.dataset.mac : k.dataset.pc; });
     applyFilter();
   }
-
-  let cat = 'All';
   catsEl.innerHTML = ['All', ...SHORTCUTS.map((g) => g[0])]
     .map((c) => `<button type="button" aria-pressed="${c === cat}">${c}</button>`).join('');
   catsEl.addEventListener('click', (e) => {
@@ -1057,14 +748,13 @@ footer .brand { color: var(--text); font-size: 17px; }
     catsEl.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     applyFilter();
   });
-  const filterEl = document.getElementById('kfilter');
   filterEl.addEventListener('input', applyFilter);
   function applyFilter() {
     const q = filterEl.value.trim().toLowerCase();
     let shown = 0;
     keysEl.querySelectorAll('.kcol').forEach((col) => {
       let n = 0;
-      col.querySelectorAll('.kr').forEach((r) => { r.hidden = q && !r.dataset.text.includes(q); if (!r.hidden) n++; });
+      col.querySelectorAll('.kr').forEach((r) => { r.hidden = !!q && !r.dataset.text.includes(q); if (!r.hidden) n++; });
       col.hidden = !n || (cat !== 'All' && col.dataset.group !== cat);
       if (!col.hidden) shown++;
     });
@@ -1072,42 +762,38 @@ footer .brand { color: var(--text); font-size: 17px; }
     if (!shown && !none) { none = document.createElement('p'); none.className = 'knone'; keysEl.appendChild(none); }
     if (none) { none.hidden = !!shown; none.textContent = `Nothing matches “${filterEl.value}”.`; }
   }
-
-  document.querySelectorAll('.kseg button').forEach((b) => b.addEventListener('click', () => setLayout(b.dataset.layout)));
-  function setLayout(l) {
-    if (l === layout) return;
-    layout = l;
-    document.querySelectorAll('.kseg button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.layout === l));
+  const osButtons = [...document.querySelectorAll('[data-os]')];
+  function setOS(o) {
+    os = o;
+    osButtons.forEach((b) => b.setAttribute('aria-pressed', b.dataset.os === o));
     render();
   }
+  osButtons.forEach((b) => b.addEventListener('click', () => setOS(b.dataset.os)));
 
-  // Press-to-find: read the physical key so ⌥ and layouts don't change it.
+  // Press-to-find: reads the physical key, so Option and keyboard layouts don't change it.
   const tryEl = document.getElementById('ktry');
   const outEl = document.getElementById('kout');
-  const CODES = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Enter: '↩', Space: 'Space', Escape: 'Esc',
-    BracketLeft: '[', BracketRight: ']', Equal: '=', Minus: '-', Comma: ',' };
+  const CODES = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', Escape: 'Esc',
+    Tab: 'Tab', PageUp: 'PageUp', PageDown: 'PageDown', BracketLeft: '[', BracketRight: ']', Equal: '=', Minus: '-', Comma: ',' };
   function keyOf(e) {
     if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3);
     if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
-    if (e.key === 'ö' || e.key === 'Ö') { setLayout('de'); return '['; }
-    if (e.key === 'ä' || e.key === 'Ä') { setLayout('de'); return ']'; }
-    if ((e.key === '[' || e.key === ']') && !e.altKey) setLayout('us');
-    if ('+-=,[]'.includes(e.key)) return e.key;
+    if (e.code === 'Enter') return os === 'mac' ? 'Return' : 'Enter';
+    if (e.code === 'Equal' && e.shiftKey && os === 'mac') return '+';
     return CODES[e.code] || null;
   }
   let clearHit;
   tryEl.addEventListener('keydown', (e) => {
-    if (['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) {
-      const held = (e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + (e.metaKey ? '⌘' : '');
-      outEl.innerHTML = capsHTML(held).replace(/class="cap/g, 'class="cap down');
-      return;
-    }
+    if (['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) return;
     if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     const key = keyOf(e);
     if (!key) return;
     e.preventDefault();
-    const combo = (e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey && key !== '+' ? '⇧' : '') + (e.metaKey ? '⌘' : '') + key;
-    const hits = rows.filter((r) => r.dataset.match.split('|').includes(combo));
+    const mods = { Ctrl: e.ctrlKey, Opt: os === 'mac' && e.altKey, Alt: os !== 'mac' && e.altKey, Shift: e.shiftKey && key !== '+', Cmd: e.metaKey };
+    const combo = [...MOD_ORDER.filter((m) => mods[m]), key].join('+');
+    // Data lists modifiers in Cmd+Opt / Ctrl+Shift+Alt order: compare as sets.
+    const norm = (c) => { const p = parts(c), k = p.pop(); return [...p.sort(), k].join('+'); };
+    const hits = rows.filter((r) => r.dataset.match.split('|').map(norm).includes(norm(combo)));
     rows.forEach((r) => r.classList.toggle('hit', hits.includes(r)));
     if (hits.length) {
       cat = 'All'; filterEl.value = '';
@@ -1120,8 +806,7 @@ footer .brand { color: var(--text); font-size: 17px; }
     clearTimeout(clearHit);
     clearHit = setTimeout(() => rows.forEach((r) => r.classList.remove('hit')), 2400);
   });
-  tryEl.addEventListener('keyup', (e) => { outEl.querySelectorAll('.cap.down').forEach((c) => c.classList.remove('down')); });
-  render();
+  setOS(os);
 </script>
 </body>
 </html>

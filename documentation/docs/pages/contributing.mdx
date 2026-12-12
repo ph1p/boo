@@ -1,120 +1,160 @@
 ---
-description: Build Boo from source, run the tests and the linter, add a plugin, and follow the code style and commit conventions.
+description: How to build, test and lint Boo from source, work on the docs, and send a change. Rust toolchain, cargo and make targets, snapshot tests, the release flow and the license.
 ---
 
 # Contributing
 
 ## Prerequisites
 
-- macOS 15+ and the Xcode command line tools
-- [Zig](https://ziglang.org) 0.17.0 (`brew install zig`). It must match Ghostty's `minimum_zig_version` in `Vendor/ghostty/build.zig.zon`.
-- Rust (`rustup`), for the ironmark markdown parser
-- Node.js and **pnpm**, for the CodeMirror editor bundle. Use pnpm only, never npm or npx.
-- swift-format (`brew install swift-format`)
+- **Rust 1.85 or newer.** Install it with [rustup](https://rustup.rs). You need the `rustfmt` and `clippy` components:
+
+```sh
+rustup component add rustfmt clippy
+```
+
+- **On Linux**, the development packages for the window system:
+
+```sh
+# Debian / Ubuntu
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxi-dev libgl1-mesa-dev
+
+# Fedora
+sudo dnf install libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel \
+  libXrandr-devel libXi-devel mesa-libGL-devel
+```
+
+- **Optional:** [Zig](https://ziglang.org) 0.17.1, only to build the Ghostty terminal core. See [Terminal Engine](/terminal-engine).
+- **For the docs:** Node.js and [pnpm](https://pnpm.io).
 
 ## Setup
 
-1. Fork and clone the repository.
-2. `make setup` builds GhosttyKit, ironmark and Boo.
-3. `make test` checks that everything works.
-4. `make run` builds and launches a debug app.
-
-## Make Targets
-
-```bash
-make build    # Debug build (runs make editor first)
-make run      # Build, sign and launch .build/debug/Boo.app
-make test     # swift test --disable-swift-testing
-make editor   # Build the editor bundle (pnpm + Vite)
-make lint     # Check style; CI runs this
-make format   # Fix style
+```sh
+git clone https://github.com/ph1p/boo.git
+cd boo/rust
+cargo run -p boo-gui
 ```
 
-`make editor` runs `pnpm install --frozen-lockfile` in `Boo/Resources/EditorSource` and writes `Boo/Resources/EditorBundle` (gitignored). `make build`, `make test` and `make release` run it for you.
+The repository root is a cargo workspace. See [Architecture](/architecture) for the crates.
+
+:::warning
+A development build reads your real `~/.boo/settings.json` and `~/.boo/session.json`. It does not write the session unless you pass `--save`. If an installed Boo runs at the same time, give the development build its own socket: `cargo run -p boo-gui -- --socket ~/.boo/boo-dev.sock`.
+:::
+
+## Build, Test and Lint
+
+Run these in the repository root:
+
+| Command | Does |
+| --- | --- |
+| `cargo build` | Debug build of every crate |
+| `cargo run -p boo-gui` | Build and start the app |
+| `cargo run --release -p boo-gui` | The same, optimized |
+| `cargo test` | All tests |
+| `cargo test -p boo-core` | The tests of one crate |
+| `cargo test -p boo-core split_tree` | Tests whose name contains `split_tree` |
+| `cargo fmt --all` | Format the code |
+| `cargo fmt --all --check` | Check the format, as CI does |
+| `cargo clippy --all-targets -- -D warnings` | Lint, as CI does. Every warning is an error |
+
+From the repository root, `make` has shortcuts:
+
+| Target | Runs |
+| --- | --- |
+| `make build` | `cargo build` |
+| `make run` | `boo-gui` on the dev socket `~/.boo/boo-dev.sock` |
+| `make test` | `cargo test` |
+| `make lint` | `cargo fmt --all --check` and `cargo clippy --all-targets -- -D warnings` |
+| `make format` | `cargo fmt --all` |
+| `make dist` | A release build, packed into `dist/` (`RUST_TARGET` picks the target) |
+| `make linux-packages` | `.deb`, `.rpm` and AppImage of a glibc build. Needs `dpkg-deb`, `rpmbuild` and `appimagetool` |
+
+Static musl builds (`RUST_TARGET=x86_64-unknown-linux-musl make dist`) leave out `boo-gui`. Linux targets link with `zig cc` through `scripts/zig-cc`.
+
+### The Ghostty core
+
+To check a change to `boo-term` on the Ghostty core as well:
+
+```sh
+git submodule update --init --depth 1 Vendor/ghostty
+cargo clippy -p boo-term --no-default-features --features ghostty --all-targets -- -D warnings
+cargo test -p boo-term --no-default-features --features ghostty
+```
 
 ## Code Style
 
-- [swift-format](https://github.com/swiftlang/swift-format) with the config in `.swift-format`: 4-space indent, 120-char lines.
-- `make lint` runs `swift-format lint --strict` over `Boo/`, `BooApp/` and `Tests/`, plus the editor linter. Warnings fail it.
-- `make format` fixes Swift and editor files in place.
-- Zero compiler warnings. All UI work on the main thread.
+- `rustfmt.toml` sets `max_width = 120` and `use_small_heuristics = "Max"`. Run `cargo fmt --all` before you commit.
+- Clippy must be clean with `-D warnings`.
+- Keep slow work off the UI thread. Plugins use `boo_plugin::poll` for this. See [Plugin Development](/plugin-development#background-work).
+- Use the theme tokens for interface colors. See [Theming](/theming#tokens).
+- Shell scripts must run on bash 3.2: no associative arrays and no bash 4 features.
+- Use pnpm, not npm or npx.
+
+## Tests
+
+Most tests are plain unit tests next to the code, in `tests.rs` files or `mod tests` blocks.
+
+- **End to end:** `crates/boo-gui/tests/e2e.rs` runs the window's core without a window. It serves a socket in a temporary folder and drives it like the `boo` CLI and `boo-mcp` do. It never touches `~/.boo`.
+- **Settings in tests:** CI runs with default settings. A test that depends on a setting must set it itself.
+- **Plugins:** `boo_plugin::RecordingHost` records what a plugin asks the app to do. See [Plugin Development](/plugin-development#testing).
+
+### Snapshot tests
+
+`crates/boo-gui/src/chrome/snapshot.rs` renders parts of the interface offscreen and writes PNG files, so you can look at them without starting the app. They render with wgpu at 2x scale and need a GPU. CI has none, so these tests are ignored by default. Run them with:
+
+```sh
+BOO_SNAPSHOT_DIR=/tmp/boo-shots cargo test -p boo-gui snapshot -- --ignored
+```
+
+Without `BOO_SNAPSHOT_DIR`, the PNGs go to `target/snapshots`. The tests write images. They do not compare them against saved images, so look at the results yourself.
+
+### Frame benchmark
+
+The terminal frame benchmark prints how long a frame takes:
+
+```sh
+cargo test -p boo-gui --profile profiling frame_bench -- --ignored --nocapture
+```
+
+The `profiling` profile is a release build with symbols, for profilers like Instruments or samply.
 
 ## Making Changes
 
-1. Create a branch from `main`, for example `feat/plugin-name` or `fix/tab-close-crash`.
-2. Make your changes.
-3. Run `make format && make test && make lint`.
-4. Use [conventional commits](https://www.conventionalcommits.org) (`feat(editor): …`, `fix(git): …`). They decide the next version.
-5. Push and open a pull request.
+1. Create a branch.
+2. Make the change, with tests.
+3. Run `cargo fmt --all`, then `make lint` and `make test` from the repository root.
+4. Commit in conventional style: `type(scope): subject`, for example `fix(term): keep the cursor on resize`. Sign off with `git commit -s`.
+5. Open a pull request.
 
-### Adding a Plugin
+### Adding a plugin
 
-1. Create `Boo/Plugins/YourPlugin/YourPlugin.swift` that conforms to `BooPluginProtocol`.
-2. Register it in `PluginRegistry.registerBuiltins()`.
-3. Add tests in `Tests/BooTests/Plugins/YourPlugin/`.
+A plugin is a crate in `crates/plugins/`, turned on by a feature of `boo-gui`. See [Plugin Development](/plugin-development).
 
-See [Plugin Development](/plugin-development).
+## Documentation
 
-### Running One Test
+The docs site is built with [Vocs](https://vocs.dev) in `documentation/`. The pages are MDX files in `documentation/docs/pages/`.
 
-```bash
-swift test --disable-swift-testing --filter SystemInfoPluginTests
+```sh
+cd documentation
+pnpm install
+pnpm dev      # local server with live reload
+pnpm build    # production build into dist/
 ```
 
-## Ghostty
-
-```bash
-make ghostty           # Apply patches, build GhosttyKit if needed, sync ghostty.h
-make ghostty-patches   # Apply Vendor/patches/*.patch (safe to repeat)
-make clean-ghostty     # Force a full GhosttyKit rebuild
-make ghostty-wasm      # Rebuild ghostty-vt.wasm for the Remote Control web UI
-```
-
-`make ghostty` rebuilds when a patch or the submodule commit changes. It also copies `Vendor/ghostty/include/ghostty.h` to `CGhostty/include/`. See [Ghostty Integration](/ghostty-integration).
-
-## Code Signing
-
-`make run` signs the debug app with the first of these:
-
-1. `SIGNING_IDENTITY`, if set
-2. a `Boo Self-Signed` identity in your keychain
-3. ad-hoc
-
-Ad-hoc builds get a new signature on every build. macOS then forgets privacy grants (Full Disk Access, Automation, …) and asks again. Create a stable identity once:
-
-```bash
-scripts/create-signing-cert.sh          # or: scripts/create-signing-cert.sh "My Name"
-```
-
-It imports a self-signed certificate into your login keychain and stores the `.p12` and its password in `~/.boo/signing`. It also prints the values for the CI secrets `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD` and `SIGNING_IDENTITY`.
-
-## Debug vs Release Builds
-
-- `make run` removes `SUFeedURL` and `SUPublicEDKey` from the debug app. Debug builds never poll the production update feed.
-- `make app`, `make zip`, `make dmg` and `make dist` keep the Sparkle config and bundle `Sparkle.framework`.
-- Test update behavior with `make app`, `make zip` or `make dmg`, not `make run`.
+Run `pnpm build` before you push a docs change. It fails on broken MDX.
 
 ## Release
 
-On every push to `main`, CI runs [semantic-release](https://github.com/semantic-release/semantic-release) through `pnpm dlx`. It releases only when a commit needs it: `feat` for a minor version, `fix`, `perf` or `style` for a patch. CI skips every job, release included, when the newest pushed commit starts with `chore` or `docs`.
+On every push to `main`, CI runs [semantic-release](https://github.com/semantic-release/semantic-release) through `pnpm dlx`. It releases only when a commit needs it: `feat` gives a minor version, `fix`, `perf` or `style` a patch.
 
-1. semantic-release picks the next version from the commit messages.
-2. `scripts/prepare-release.sh` sets the version in `Boo/App/Info.plist` and builds the release app.
-3. It signs the app (ad-hoc without `SIGNING_IDENTITY`) and notarizes it when `APPLE_ID` is set.
-4. It zips the signed app.
-5. With `SPARKLE_PRIVATE_KEY` set, `scripts/update-appcast.sh` writes the Sparkle appcast.
-6. semantic-release commits the version bump and publishes the GitHub release.
-7. CI adds the appcast to the documentation site and deploys GitHub Pages.
+CI skips every job, release included, when the newest pushed commit starts with `chore` or `docs`. Push a `feat` or `fix` commit last if the push should release.
 
-Manual build: `make dist` (release build, sign, notarize, ZIP). It needs `SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_PASSWORD`. Steps with missing values are skipped.
+1. semantic-release picks the next version from the commit messages and publishes the GitHub release.
+2. The `publish` job builds Boo in release mode on Linux (x86_64 and arm64), macOS and Windows.
+3. It packs each build with `scripts/package.sh` into `boo-<version>-<target>.tar.gz` (`.zip` on Windows) with a `.sha256` file. On Linux it also builds `.deb`, `.rpm` and AppImage packages.
+4. It uploads the files to the GitHub release.
 
-## Conventions
-
-- `AppSettings.shared` for global settings. It posts `.settingsChanged` on change.
-- `AppSettings.shared.pluginBool` / `pluginString` / `pluginDouble` for plugin settings.
-- `TerminalColor.cgColor` / `.nsColor` for color conversion. Semantic tokens for UI colors (see [Theming](/theming)).
-- `RemoteExplorer.shellEscPath()` for remote paths.
-- Shell scripts must run on bash 3.2 (no associative arrays).
+The CI workflow is `.github/workflows/ci.yml`. Check a run with `gh run list --limit 3`, and read a failure with `gh run view <id> --log-failed`.
 
 ## License
 

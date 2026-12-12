@@ -1,143 +1,137 @@
 ---
-description: How Boo is built. Swift, AppKit and SwiftUI on top of GhosttyKit, with the app's layers, state model and data flow.
+description: How Boo is built. A Rust cargo workspace with a platform-independent core, an egui window, a PTY server, a control socket and plugin crates. Crates, binaries, state and data flow.
 ---
 
 # Architecture
 
+Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux and Windows, on x86_64 and arm64.
+
 ## Stack
 
-- **Swift** on macOS 15+. **AppKit** for the window and terminals, **SwiftUI** for the sidebar and settings.
-- **GhosttyKit**: terminal emulation with Metal rendering, through its C API. See [Ghostty Integration](/ghostty-integration).
-- **PTY**: owned by Ghostty. Each `GhosttyView` surface spawns and drives its own shell.
-- **CodeMirror 6** in a `WKWebView` for the editor. See [Multi-Content Tabs](/multi-content-tabs#editor).
+| Layer | Built with |
+| --- | --- |
+| Window and interface | [egui](https://github.com/emilk/egui) and eframe 0.38, drawn with wgpu |
+| Terminal emulation | `alacritty_terminal` (default) or libghostty-vt. See [Terminal Engine](/terminal-engine) |
+| PTY | A cross-platform PTY in `boo-term`, optionally hosted by the `boo-ptyd` server |
+| Control | Newline-delimited JSON over a Unix socket, or a named pipe on Windows |
+| Plugins | Rust crates compiled into the app, against the `boo-plugin` API |
 
-Build commands are in [Contributing](/contributing).
+## Crates
 
-## Project Structure
+| Crate | Job |
+| --- | --- |
+| `boo-core` | The model: ids, the split tree of panes, workspaces, tabs, settings, profiles, rules and the session file. No UI and no I/O beyond its own files |
+| `boo-ipc` | Client and server for the control socket |
+| `boo-term` | The PTY, the terminal emulator and the `Session` that ties both together |
+| `boo-ptyd` | A PTY server that keeps terminals running while the app quits, updates or crashes |
+| `boo-app` | The application core without a UI: windows, workspaces, the control commands, events, hooks, agents and themes |
+| `boo-plugin` | The plugin API. Plugin crates depend on it, never on `boo-gui` |
+| `boo-gui` | The window: tabs, splits, sidebar, status bar and terminal drawing, with egui |
+| `boo-cli` | The `boo` command-line tool |
+| `boo-mcp` | The MCP server for coding agents |
+| `boo-update` | Self-update from GitHub Releases |
+| `crates/plugins/*` | The built-in plugins, one crate each. See [Plugins](/plugins) |
 
-```
-Boo/                Library target (all app code)
-  App/              AppDelegate, AppStore, WindowManager, MainWindowController (+extensions),
-                    SidebarController, WindowStateCoordinator
-  Content/          Tab content: browser, editor, image viewer, markdown, cast player, plugin tabs
-  Ghostty/          GhosttyRuntime, GhosttyView, TerminalScrollView, CopyMode, QuickSelect,
-                    TmuxGatewayTap
-  Models/           Workspace, Pane (+ TabState), SplitTree, AppSettings (Settings.swift), Theme
-  Plugin/           Plugin framework: protocol, registry, runtime, ViewDSL
-  Plugins/          Built-in plugins: Agents, Bookmarks, Debug, Docker, FileTree, Git, Hosts,
-                    Kube, Notes, OnePassword, RemoteExplorer, Snippets, SystemInfo, Tasks
-  Views/            PaneView, SplitContainerView, StatusBarView, ToolbarView, SettingsWindow
-  Services/         TerminalBridge, SessionStore, socket server (BooSocketServer, UnixSocket),
-                    BooMCPServer, RemoteControlServer, AgentInbox, Orchestrator*,
-                    CapabilityTokens, ProcessTree, WatchedFile, SparkleUpdater, …
-  Resources/        EditorSource → EditorBundle, Remote Control web UI (ghostty-vt.wasm),
-                    orchestrator prompt, shaders
-BooApp/             Executable entry point (calls BooMain.run())
-CGhostty/           C module wrapping ghostty.h
-CGhosttyVT/         C module for libghostty-vt (recording video export)
-CIronmark/          C module wrapping ironmark (Rust markdown parser)
-CObjCSafe/          Obj-C shim that catches AppKit exceptions around string drawing
-Resources/          Shell integration (boo.zsh, boo.bash, boo.fish) and agent hooks
-Vendor/             ghostty and ironmark submodules, patches/ (local Ghostty patches)
-```
-
-A plugin keeps all its files in one folder under `Boo/Plugins/`. Tests mirror this under `Tests/BooTests/Plugins/`.
-
-## Hierarchy
+### Dependency graph
 
 ```
-WindowManager → MainWindowController[] → Workspace[] → SplitTree → Pane[] → Tab[] → TabState
+boo-gui ──┬── boo-app ──┬── boo-core
+          │             ├── boo-ipc
+          │             ├── boo-term ── boo-ptyd
+          │             └── boo-ptyd
+          ├── boo-plugin ──┬── boo-core
+          │                └── boo-ipc
+          ├── boo-term
+          └── plugin crates (optional features) ── boo-plugin
+
+boo-cli ──┬── boo-ipc
+          └── boo-core
+
+boo-mcp ── boo-ipc
 ```
 
-Each split pane has its own tab bar. Each window has its own workspaces, sidebar and plugin registry. Settings, themes and bookmarks are global.
+- `boo-core`, `boo-ipc` and `boo-ptyd` depend on no other Boo crate.
+- Every plugin crate depends on `boo-plugin`. Some also use `boo-core`. The media viewer uses `boo-term` and the updater uses `boo-update`.
+- `boo-gui` turns each plugin on with a cargo feature. `all-plugins` turns on all of them.
 
-## State Model
+## Binaries
 
-| Scope      | Type                     | Holds |
-| ---------- | ------------------------ | ----- |
-| Global     | `AppSettings.shared`     | Theme, font, layout, status bar, plugin settings. Posts `.settingsChanged`. |
-| Per tab    | `TabState`               | Everything about one tab (below) |
-| SwiftUI    | `AppStore.shared`        | Current `TerminalContext`, theme snapshot, sidebar visibility. Updated after each plugin cycle. |
+| Binary | Crate | What it is |
+| --- | --- | --- |
+| `boo-gui` | `boo-gui` | The app |
+| `boo` | `boo-cli` | Runs one command against the control socket and exits |
+| `boo-mcp` | `boo-mcp` | MCP server over stdio. Forwards each tool call to the socket |
+| `boo-ptyd` | `boo-ptyd` | The PTY server. Unix only. The app starts it when it needs it |
+| `boo-headless` | `boo-app` | The app model and the socket, with no window and no real terminals |
 
-`TabState` (in `Models/Pane.swift`) is the source of truth for a tab:
+`boo-gui` takes these options:
 
-- **Content**: `contentType`, `contentState`
-- **Terminal**: `workingDirectory`, `remoteSession`, `remoteWorkingDirectory`, `shellPID`, `title`
-- **Process**: `foregroundProcess` with its PID, category and metadata; `agentSessionID`
-- **Status**: `hasActivity`, `isCommandRunning`, `progress` (OSC 9;4), `isRecording`, `triggerMark`
-- **Profile**: `profile`, `profileOverride` (see [Rules and Profiles](/rules-and-profiles))
-- **Sidebar UI**: expanded plugins, collapsed sections, section heights, scroll offsets, section order, selected plugin tab, and sidebar visibility and width (when the sidebar state is remembered per tab)
+```sh
+boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]
+```
 
-When you add state, decide first whether it is global (`AppSettings`) or per tab (`TabState`).
+## Model
+
+```
+AppState → Window[] → Workspace[] → SplitTree → Pane[] → Tab[] → TabState
+```
+
+- `AppState` (`boo-app/src/state.rs`) holds the windows, the settings, profiles, rules, the status registry, recently closed items and the quick terminal and detached panes.
+- A `Window` holds its workspaces and which one shows.
+- A `Workspace` (`boo-core/src/workspace.rs`) holds a `SplitTree` of panes.
+- Each `Pane` has its own tab bar. A `Tab` carries a content type: terminal, browser, editor, image, PDF, Markdown preview, recording player, video or a plugin view.
+- `TabState` (`boo-core/src/pane/tab.rs`) holds what Boo knows about one tab: folder, title, process, remote session, progress and profile.
+
+Settings are global and live in `AppSettings`. When you add state, decide first whether it is global (`AppSettings`) or per tab (`TabState`).
 
 ## Data Flow
 
+`GuiCore` (`boo-gui/src/core.rs`) is the app behind the window. It is a `boo_app::AppHandler` that serves the control socket with real terminals. The window draws from it and sends its own actions through it. So the socket and the window always see one model.
+
 ```
-Ghostty action → GhosttyView → PaneView delegate → MainWindowController
-  → TerminalBridge (heuristics, remote detection)
-  → WindowStateCoordinator.syncBridgeToTab() → TabState
-  → runPluginCycle(reason:) → TerminalContext (frozen snapshot)
-  → PluginRuntime (enrich → freeze → react) → sidebar and status bar
+keyboard, mouse ──► boo-gui ──► AppHandler ──► AppState (boo-app, boo-core)
+socket, boo, boo-mcp ───────────►     │
+                                      ▼
+                                 Frontend (PTYs) ──► boo-term Session
+                                                       │
+                     PTY output ◄── shell or agent ◄───┘
+                         │
+                         ▼
+               Terminal (alacritty or ghostty) ──► term_view draws cells with egui
+                         │
+                         ▼
+         events: folder, process, command start/end ──► plugin host ──► plugins
+                                                     ──► socket subscribers, hooks
 ```
 
-| Component                  | Job |
-| -------------------------- | --- |
-| **WindowManager**          | Owns all windows, routes app-wide commands, saves the session |
-| **MainWindowController**   | Window lifecycle, menu actions, high-level coordination |
-| **WindowStateCoordinator** | Syncs bridge ↔ tab, saves and restores plugin state |
-| **TerminalBridge**         | Parses events, runs heuristics, detects remote sessions. Its `BridgeState` is live but transient. |
-| **SidebarController**      | Panel visibility, tab selection, heights |
+1. **Input.** Keys and mouse events go to the focused terminal or to the chrome part that holds focus. App actions (split, new tab, close) go through the handler, the same path a socket command takes.
+2. **Terminals.** Each terminal tab is a `boo-term` `Session`: a PTY plus a `Terminal`. A thread feeds PTY output into the terminal and writes query replies back. With **Keep terminals running in the background** (`persistentTerminals`, on by default on Unix) the PTY lives in `boo-ptyd` instead, so shells and agents outlive the app.
+3. **Drawing.** `term_view` reads the visible cells. `render.rs` turns each row into background spans, text runs and lines, and egui's painter draws them. The window repaints when a terminal has new output.
+4. **Events.** Shell integration and the PTY report the folder, the foreground process and command starts and ends. `AppState` records them. The socket sends them to subscribers, and hooks in `~/.boo/hooks/` run for them.
+5. **Plugins.** Each frame, the plugin host builds a `TerminalContext` for the focused terminal and hands new events to the plugins. Plugins draw the sidebar, status items and content viewers, and act on the app only through `Host`. Most `Host` methods are thin wrappers over control commands.
 
-## Command Routing
+## Control Socket
 
-Socket and Remote Control commands go through `WindowManager.dispatchCommand`. The MCP server is a separate process that talks to the socket.
+The socket is `~/.boo/boo.sock`. On Windows it is a named pipe derived from that path. The protocol is one JSON object per line, and every reply carries `"ok"`. The `boo` CLI, the MCP server, Remote Control and plugins all use the same commands. See [IPC Socket](/ipc-socket).
 
-1. `agent_timeline`, `wait_for_events`, the crew commands (`agent_send`, `agent_messages`, `agent_collected`, `agent_close`) and the agent inbox commands (`agent_event`, `agent_inbox`, `agent_respond`, `agent_jump`) go to the app-wide agent services.
-2. Commands addressed by `tab_id` (`get_screen`, task commands), browser commands and `get_layout` with `scope: "app"` are handled app-wide.
-3. A command with the orchestrator's `pane_id` goes to the orchestrator. Any other `pane_id` goes to the window that owns the pane.
-4. Anything else goes to the active window.
+## Files
 
-Socket commands pass `dispatchGated` first. It checks [capability tokens](/ipc-socket#capability-tokens) for sensitive commands. Remote Control has its own bearer token and skips this check. See [IPC Socket](/ipc-socket).
+Boo keeps its files under `~/.boo/`:
 
-## State Contracts
+| Path | Holds |
+| --- | --- |
+| `settings.json` | Global settings and plugin settings (`pluginSettings`) |
+| `session.json` | Windows, workspaces, panes and tabs |
+| `profiles.json`, `rules.json` | [Profiles and rules](/rules-and-profiles) |
+| `boo.sock` | The control socket |
+| `run/` | Runtime files |
+| `hooks/` | Scripts that run on events |
+| `recipes/`, `layouts/` | Saved workspace layouts |
+| `recordings/` | Session recordings (`*.cast`) |
+| `AGENTS.md` | Notes for coding agents on how to change Boo's configuration |
 
-| Data                  | Source of truth        | Saved in                           | Sync |
-| --------------------- | ---------------------- | ---------------------------------- | ---- |
-| Working directory     | BridgeState (live)     | TabState                           | On tab switch |
-| Remote session        | BridgeState (live)     | Not saved                          | Re-detected on restore from the process tree |
-| Remote CWD            | BridgeState (live)     | TabState                           | On tab switch |
-| Foreground process    | BridgeState (live)     | TabState                           | On tab switch |
-| Terminal title        | BridgeState (live)     | TabState                           | On tab switch |
-| Shell PID             | TabState               | SessionStore                       | Set once when the terminal starts |
-| Agent session ID      | TabState               | SessionStore                       | Set by plugin detection |
-| Expanded plugins      | WindowStateCoordinator | TabState                           | On tab switch |
-| Active plugin tab     | WindowStateCoordinator | TabState                           | On tab switch |
-| Section heights       | SidebarPanelView       | TabState + `AppSettings.__sidebar` | On tab switch and quit |
-| Section order         | WindowStateCoordinator | `AppSettings.__sidebar`            | On reorder and quit |
-| Scroll offsets        | SidebarPanelView       | TabState                           | On tab switch |
-| Theme                 | AppSettings            | UserDefaults + `~/.boo/settings.json` | At once |
-| Sidebar visible, width | SidebarController     | `AppSettings`, `Workspace` or TabState, by **Remember width and visibility per** | On change |
+`boo-gui` reads `session.json` at start. It writes the session only with `--save`, so a trial build does not overwrite your session.
 
-`SidebarPanelView` lives in `Views/DetailPanelView.swift`.
+## The Chrome
 
-### Rules
-
-1. Sync `BridgeState` to `TabState` with `syncBridgeToTab()` before every tab switch.
-2. Never save the remote session. It is always re-detected.
-3. Plugin settings live under `pluginSettings[pluginID][key]`.
-4. Every `AppSettings` change posts `.settingsChanged`.
-
-### Tab Switch
-
-1. `syncBridgeToTab(pane:tabIndex:)` saves bridge → old tab.
-2. `savePluginState(to:tabIndex:)` saves plugin UI → old tab.
-3. `restorePluginState(from:)` restores plugin UI ← new tab.
-4. `TerminalBridge.restoreTabState` restores bridge ← new tab.
-
-### App Quit
-
-`WindowManager.saveSessionForTermination()`:
-
-1. For each window, `saveSidebarStateToSettings()` writes heights, order and global sidebar state to `AppSettings.__sidebar`. `prepareSessionSave()` writes pane content, sidebar and plugin state into the model.
-2. With **Restore scrollback** on, Boo writes each terminal's scrollback.
-3. `SessionStore` saves one `SessionSnapshot` with a `SessionWindow` per window, the `keyWindowIndex`, and the orchestrator and quick terminal state.
+Everything on screen around the terminals is a part in `boo-gui/src/chrome/`: the status bar, header, sidebar, tab bars, pane layout, find bar and dialogs. A part draws in the rect it gets, reads state through `Cx` and answers with `ChromeAction`s. The app applies the actions after the part has drawn. Parts never change the app directly. `crates/boo-gui/README.md` lists every part and the cargo feature that turns it on.

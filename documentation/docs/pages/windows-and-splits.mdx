@@ -1,69 +1,90 @@
 ---
-description: Work with several Boo windows, split panes in any direction, drag tabs and workspaces between windows, and use native tmux windows.
+description: Work with several Boo windows, split panes in any direction, float, minimise or detach panes, and drag tabs and workspaces between panes and windows.
 ---
 
 # Windows & Splits
 
-Each window has its own workspaces, sidebar and plugins. Settings, themes and bookmarks are shared. Inside a workspace, panes split the terminal area, and each pane has its own tabs.
+Each window has its own workspaces. Inside a workspace, panes split the terminal area, and each pane has its own tabs.
+
+Shortcuts below are given as macOS / Linux & Windows. See [Keyboard Shortcuts](/keyboard-shortcuts) for the full list.
 
 ## Windows
 
-| Action             | Shortcut / Menu                                                                                    |
-| ------------------ | -------------------------------------------------------------------------------------------------- |
-| New window         | ⌘N (**File → New Window**)                                                                         |
-| New workspace      | ⇧⌘N (**File → New Workspace**)                                                                     |
-| Move workspace out | **Window → Move Workspace to New Window**, or **Move to New Window** in a workspace's context menu |
-| Merge windows      | **Window → Merge All Windows**                                                                     |
+- **New Window** (**Cmd+N** / **Ctrl+Shift+Alt+N**) opens a new window.
+- **Next Window** and **Previous Window** cycle through the open windows.
+- **Move Workspace to New Window** moves the current workspace into a window of its own. It does not move a pinned workspace or a window's last workspace.
+- **Merge All Windows** moves every workspace into one window.
 
-**Merge All Windows** moves every workspace into the current window and closes the others. Pinned workspaces, and a window's only workspace, can't be moved out.
+These commands are in the **Window** menu on macOS and Windows, and in the command palette on every system.
 
 ### Dragging between windows
 
-- **Workspaces**: drag a workspace pill onto another window to move it there. Drop it outside any window to open it in a new window.
-- **Tabs**: drag a tab onto a pane in another window to move it. Drop it outside every window to open it in a new window.
-- Hover a workspace pill for half a second to switch to it, then drop.
-- A window left without workspaces closes. Moving a workspace's last tab asks first.
+- Drag a workspace onto another window to move it there. Drop it outside every window to open it in a new window.
+- Drag a tab out of every window to tear it off into a new window.
+- While you drag, rest on a workspace for a moment (0.6 s) to switch to it.
+- A window left without workspaces closes.
 
 ### Session restore
 
-On quit, Boo saves every window with its workspaces, frame, full-screen state and sidebar. On launch they all come back. Windows whose folders no longer exist are dropped.
+When Boo saves its session, it keeps each window with its workspaces, panes, tabs, frame and full screen state. Sidebar visibility is kept per workspace. Workspaces whose folder no longer exists are dropped.
+
+Boo writes the session only when it runs with `--save`. See [Installation](/installation#command-line-options).
 
 ## Splits
 
-| Action                     | Shortcut   | Menu                                      |
-| -------------------------- | ---------- | ----------------------------------------- |
-| Split right                | ⌘D         | **Terminal → Split Right**                |
-| Split down                 | ⇧⌘D        | **Terminal → Split Down**                 |
-| Select pane in a direction | ⌥⌘ arrows  | **Terminal → Select Pane**                |
-| Next / previous pane       | ⌥⌘] / ⌥⌘[  | **Terminal → Focus Next / Previous Pane** |
-| Resize pane                | ⌃⌘ arrows  | **Terminal → Resize Pane**                |
-| Move (swap) pane           | ⌃⇧⌘ arrows | **Terminal → Move Pane**                  |
-| Zoom pane                  | ⇧⌘↩        | **Terminal → Zoom Pane**                  |
-| Equalize splits            | ⌃⌘=        | **Terminal → Equalize Splits**            |
-| Close pane                 | ⇧⌘W        | **File → Close Pane**                     |
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| Split right | **Cmd+D** | **Ctrl+Shift+D** |
+| Split down | **Cmd+Shift+D** | **Ctrl+Shift+E** |
+| Close pane | **Cmd+Opt+W** | **Ctrl+Shift+Alt+W** |
+| Focus pane in a direction | **Cmd+Arrows** | **Ctrl+Shift+Arrows** |
+| Focus next / previous pane | **Cmd+Opt+PageDown** / **PageUp** | **Ctrl+Shift+Alt+PageDown** / **PageUp** |
+| Zoom pane | **Cmd+Shift+Return** | **Ctrl+Shift+Enter** |
+| Equalize splits | **Cmd+Opt+E** | **Ctrl+Shift+Alt+E** |
 
-The arrow shortcuts match Ghostty's defaults. Resize moves the divider 10 points per step. Move swaps the pane with its neighbor, and focus follows.
+- Drag a divider to resize the panes next to it.
+- **Zoom Pane** fills the workspace with one pane. Run it again to go back. Adding, closing or moving a pane also ends the zoom.
+- **Equalize Splits** gives all panes the same size.
+- The **…** button at the end of a pane's tab bar has New Tab, Split Right, Split Down, Zoom Pane, Equalize Splits, Detach Pane and Close Tab.
+- Right-click a terminal for Copy, Paste, Split Right, Split Down, Find, Compose Script, Record and Close Tab.
 
-**Zoom** fills the workspace with the active pane. While zoomed, an unzoom button sits at the end of the pane's tab bar. Click it or press ⇧⌘↩ again to show all panes. Selecting a hidden pane also ends zoom.
+### Moving focus
+
+- **Pick Pane...** (**Cmd+Opt+P** / **Ctrl+Shift+Alt+P**) shows a label on each pane. Type a label to focus that pane.
+- **Focus Back** and **Focus Forward** (**Cmd+Ctrl+Left** / **Right**, or **Ctrl+Shift+Alt+Left** / **Right**) walk through the places you focused before.
 
 ### Drag to split
 
-| Drop target                  | Result                                         |
-| ---------------------------- | ---------------------------------------------- |
-| Tab bar                      | Inserts the tab there                          |
-| Middle of a pane             | Adds the tab to that pane                      |
-| Edge of a pane               | Splits that pane; the tab becomes the new pane |
-| Outer edge of the workspace  | New pane along that whole side                 |
-| Middle of a pane, holding ⌥  | Swaps the two panes                            |
+Drag a tab and drop it:
 
-A pane left without tabs closes.
+| Drop target | Result |
+| --- | --- |
+| A tab bar | Moves the tab into that pane, at that position. |
+| The middle of a pane | Moves the tab into that pane. |
+| The edge of a pane | Splits that pane and puts the tab in the new half. |
+| The outer edge of the workspace | Splits the whole workspace. |
+| The middle of another tab | Groups the two tabs. |
 
-## tmux
+Hold **Alt** (**Opt** on macOS) while you drop on a pane to swap the two panes.
 
-Run `tmux -CC` (or `tmux -CC attach`) and Boo shows the session natively: each tmux window becomes a workspace, and each tmux pane a Boo pane. Splits and new tabs in such a workspace go through tmux. Quitting Boo leaves the tmux session running. Plain `tmux` can open the same way: set **Typing `tmux` opens it as tabs and splits** to **Always**, **Ask** (the default) or **Never**.
+## Floating and minimised panes
 
-Turn it off with **Settings → Terminal → Sessions → Native tmux windows**. The change applies to terminals opened afterwards.
+- **Float Pane** takes the pane out of the layout. It floats above the other panes. Drag it to move it, and drag its edges to resize it.
+- **Dock Pane** puts a floating pane back into the layout.
+- **Minimise Pane** folds the pane away. Minimised panes show as chips in a strip below the layout.
+- **Restore Minimised Panes** brings them all back.
 
-## Scripting
+Floating and minimised panes are saved with the session. These commands have no default shortcut. Run them from the command palette, or bind them in **Settings → Shortcuts**.
 
-Every action here is also available over the [IPC socket](/ipc-socket#pane-layout) and to agents through the [MCP server](/ipc-socket#mcp-server).
+## Detached panes
+
+- **Detach Pane** (**Cmd+Shift+J** / **Ctrl+Shift+J**) shows the pane in a window of its own. It still belongs to its workspace.
+- **Attach Pane** (**Cmd+Shift+M** / **Ctrl+Shift+M**) puts it back.
+
+## Broadcast input
+
+**Broadcast Input to All Panes** (**Cmd+Opt+I** / **Ctrl+Shift+Alt+I**) sends your typing to every terminal pane in the workspace, including panes you split off later. Panes that run a coding agent are left out. Run the command again to stop.
+
+## Frame HUD
+
+**Toggle Frame HUD** (**Cmd+Opt+F** / **Ctrl+Shift+Alt+F**) shows frame times over the window. It helps when you look into slow drawing.

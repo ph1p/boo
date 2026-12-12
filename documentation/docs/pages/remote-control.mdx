@@ -1,72 +1,59 @@
 ---
-description: Control Boo from a phone, tablet or second computer. A small web page shows live pane output, sends input and approves waiting agents.
+description: Control Boo from a phone, tablet or second computer on your network. A small web page shows a pane's screen, sends input and answers waiting agents.
 ---
 
 # Remote Control
 
-Boo can serve a small web page that controls the terminal from a phone, tablet or second computer on your network.
+Remote Control serves a small web page from Boo. Open it on a phone, tablet or second computer in the same network to read a terminal, type into it and answer agents that wait for you.
 
 ## Starting the Server
 
-**Terminal → Start Remote Control Server** starts the server on port `8899` and shows a URL like:
+Choose **Terminal → Start/Stop Remote Control Server**. Boo shows the alert "Remote Control Server Running" with the page's address and a **Copy URL** button. While the server runs, the status bar shows **◉ Remote**. Click it to copy the URL or stop the server. **Terminal → Copy Remote Control URL** copies the URL too. Choose **Start/Stop Remote Control Server** again to stop it.
 
+The URL looks like this:
+
+```text
+http://192.168.1.20:8899/#3f9c…
 ```
-http://192.168.1.20:8899/#<session-token>
-```
 
-Open it on any device in your network. **Terminal → Copy Remote Control URL** copies it again. If the port is in use, Boo shows an error.
+The part after `#` is the access token. Boo makes a new token each time the server starts.
 
-While the server runs, the status bar shows an orange **◉ Remote** segment. Click it to copy the URL or stop the server. The menu item then reads **Stop Remote Control Server**.
+The server listens on port 8899 on all network interfaces. Change the port with **Remote control port** in Settings › General › Advanced (1024–65535). The change applies after a restart. If the port is in use, Boo shows the error in a toast.
 
-The server stops by itself after **30 minutes without use**, and a toast says so. A restart creates a new token, so open the new URL.
+The server stops on its own after 30 minutes without a request.
 
 ## What You Can Do
 
-- See the active terminal, in the same colors and layout as the app
-- See every split pane of the active workspace at once, laid out like on the Mac
-- Type text and send keys (arrows, Return, Tab, Esc, ⌃C, ⌃D, ⌃R, Page Up/Down…)
-- Switch workspaces, panes and tabs, and open a new tab
-- Split, zoom and close panes
-- Answer waiting agents
+The page lists your agents and terminals. Open one to see its screen. Boo draws the screen with the same terminal engine as the app; if that fails, the page shows plain text.
 
-## Split View and Focus
+- **Fit** fits the screen to the width of your device.
+- **Aa** changes the font size (9 to 18).
+- The key bar sends Esc, Tab, Ctrl+C, Ctrl+D, the arrow keys and Return.
+- Type in **Message or command** and press **Send**. Turn on **No Enter** to send the text without pressing Return.
 
-On a window at least 700 px wide, the page opens in **split view**: all panes of the active workspace, in their real arrangement. A narrower window, such as a phone, opens in focus view. The pane you type into has an accent border. Tap a pane to make it active.
-
-- **Double-tap** a pane, or tap the layout button in the top bar, to switch to **focus view**. It shows only the active pane, at a readable size.
-- In focus view, **swipe left or right** to move to the next or previous pane. The small map in the top bar shows where you are.
-- The pane bar above the keys can **split right**, **split down**, **zoom** (like **Terminal → Zoom Pane**, ⇧⌘↩, on the Mac) and **close** the active pane. Closing asks first.
-- **Fit width** shrinks the text so a whole line fits the screen. Turn it off to keep a fixed size and scroll sideways.
-
-Both choices are remembered on the device.
-
-Terminal panes on screen update live. Boo streams their output to the page as it happens, and the page renders it with Ghostty's own terminal parser. Up to four panes stream at once, the active one first. Other panes, and browsers that can't stream, fall back to snapshots: the page fetches only panes whose content changed, fast right after you type and slower when the terminal is quiet. Streaming and fetching both stop while the page is in the background.
-
-Workspaces in a [group](/features#workspaces) appear together in the workspace strip, under the group name.
+The page asks Boo for updates several times per second while things change, and less often when they do not. It cannot resize the terminal.
 
 ## Answering Agents
 
-When an agent waits for permission (see [Agent Inbox](/agents#agent-inbox)), a card shows the agent, its workspace and the end of its screen. The page title counts waiting agents, and the phone vibrates on each new request.
+The page groups agents into **Needs you**, **Failed**, **Done** and **Working**. The page title shows how many wait, such as "(2) Boo Remote". The phone vibrates when a new request arrives, where the browser allows it.
 
-- **Approve** presses Return, choosing the prompt's default "Yes".
-- **Deny** presses Esc, which cancels the request.
-- **Open** brings the agent's tab to the front.
-
-When the agent asks a question instead of asking for permission, the card shows only **Open**.
-
-The agent's tab doesn't need to be in front on the Mac. If the agent has asked something new since the card appeared, the answer is refused.
+A row that waits for a permission shows **Approve** and **Deny**. A question has to be answered in the terminal: open the agent and type the answer. Opening an agent whose tab is in the background brings that tab to the front in Boo. If the tab is gone, the page says "That agent's terminal is not open."
 
 ## Add to Home Screen
 
-Use **Share → Add to Home Screen** (iOS) or **Install app** (Android) while the `#token` URL is open. The page then gets its own icon and a full-screen window. Add it again after the server restarts, since the token changes.
+The page has app icons. Add it to your home screen to open it like an app.
 
 ## Security
 
-- Every request must carry the session token. Requests without it are rejected.
-- The token is new on every start and sits in the URL fragment (`#…`), which browsers never send over the network.
-
 :::warning
-Anyone with the URL can control your terminal. Treat it like a password and stop the server when you're done.
+The page uses plain HTTP. Anyone on the same network who can read your traffic can see the token and the screen. Use Remote Control only on a network you trust, and stop the server when you are done.
+:::
 
-The connection is **plain HTTP**. Anyone on the same network can read the token and the terminal in transit. Use Remote Control only on a network you trust, never on public Wi-Fi.
+- Every request must carry the token. Boo compares it in constant time.
+- The page can only read state and screens, send text and keys, and answer or jump to agents. It cannot run other socket commands.
+- At most 32 devices can be connected at once. A request body may be up to 64 KiB.
+- The address in the URL is your first non-loopback IPv4 address.
+
+:::note
+On Windows the URL shows `127.0.0.1`, although the server listens on all interfaces. Replace it with your machine's address. Windows also lacks the random source Boo uses on macOS and Linux, so the token there is weaker. Do not use Remote Control on Windows on a network you do not trust.
 :::

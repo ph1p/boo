@@ -1,87 +1,43 @@
 ---
-description: Search the commands you ran in every Boo tab, window and host with Ctrl+R, and sync settings, profiles, rules, themes and recipes between Macs.
+description: Search the commands you ran in Boo and in your shell history files, with the folder each one ran in and how it ended. Settings sync is not available yet.
 ---
 
-# History & Sync
+# Command History
 
-## Shell History
+Boo records every command that ends in one of its terminals, and lets you search those together with your shell's own history.
 
-Boo keeps a searchable history of the commands you run in all tabs, windows and hosts. Each entry has the command, folder, exit code, duration, host and workspace. It is stored in `~/.boo/history.db`.
+## What Boo Records
 
-Commands are recorded through Boo's shell integration (see [Command Blocks](/features#command-blocks)).
+When a command ends, Boo appends it to `~/.boo/command-history.jsonl` with:
 
-### Searching history
+- the command line (up to 4096 bytes)
+- the folder it ran in
+- its exit code
+- the time it ended
 
-Press **Ctrl+R** at a shell prompt to open the history search. Type to fuzzy-filter. Recent, frequent and same-folder commands rank first.
+When the file grows past 10,000 commands, Boo cuts it back to the newest 5,000. Recording needs [shell integration](/terminal-engine), because Boo learns about commands from it.
 
-| Key | Action |
-| --- | --- |
-| **Return** | Put the command on the prompt, without running it |
-| **Cmd+Return** | Run the command |
-| **Cmd+C** | Copy the command |
-| **Cmd+Delete** | Remove the entry from history |
-| **Up** / **Down** | Move the selection |
-| **Ctrl+R** / **Ctrl+S** | Move to an older / newer match, like the shell's own search |
-| **Esc** | Close |
+`command-history.jsonl` can hold secrets that you typed on a command line. It is created with your default file permissions. See [Security](/security).
 
-Four chips narrow the results; toggle them with **Cmd+1** to **Cmd+4**:
+## Searching History
 
-- **This workspace**
-- **Failed**: non-zero exit codes only
-- the current host, or **Local**
-- the current folder
+**Edit → Search Command History** opens the search window. It has no default shortcut.
 
-Boo takes over **Ctrl+R** only at a prompt with Boo's shell integration. Elsewhere, such as inside vim, the key goes to the program as usual.
+The window merges Boo's records with your shell history files:
 
-The [command palette](/features#command-palette) searches the same history with the `!` prefix.
+- zsh: `~/.zsh_history`
+- bash: `~/.bash_history`
+- fish: `fish/fish_history` in your XDG data folder (`~/.local/share` by default)
+- the file in `$HISTFILE`, if it is another one
 
-### History settings
+Each command appears once, newest first. Commands from the current folder come first, under **This Folder**. The rest follow under **All History**.
 
-**Settings → Terminal → Command History**:
+| Key                                      | Action                                   |
+| ---------------------------------------- | ---------------------------------------- |
+| Enter                                    | Type the command at the prompt           |
+| ⌘Enter (macOS), Ctrl+Enter (elsewhere)   | Run the command                          |
+| Tab                                      | Show the command in full, with details   |
 
-| Setting | Default | Description |
-| --- | --- | --- |
-| Record commands | On | Save finished commands to `~/.boo/history.db` |
-| ⌃R opens history search | On | Off leaves **Ctrl+R** to the shell |
-| Ignore pattern | `^\s\|(?i)(token\|secret\|password\|passwd\|api_key\|apikey)=` | Commands matching this regex are never saved. Empty saves everything. **Default** restores it |
-| Keep for | 365 days | Older commands are removed at launch. 0 keeps them forever |
+## Settings Sync
 
-**Clear History…** deletes every saved command. This can't be undone.
-
-The default pattern skips commands that start with a space and commands that set a secret-looking variable, such as `API_KEY=… curl …`.
-
-## Sync
-
-Sync keeps Boo's configuration the same on several Macs through a shared folder, such as one in iCloud Drive. Boo copies files between `~/.boo` and that folder; there is no server.
-
-### Turning it on
-
-1. Open **Settings → General → Sync**.
-2. Click **Choose…** next to **Sync folder** and pick a folder that all your Macs can see.
-3. Do the same on your other Macs, with the same folder.
-
-**Sync Now** syncs right away. **Turn Off** stops syncing; the files already in the folder stay.
-
-### What syncs
-
-| Synced | Stays on each Mac |
-| --- | --- |
-| Appearance, editor, status bar, plugin and history settings, and custom themes (from `settings.json`) | Folders, paths and window layout |
-| `profiles.json`, `rules.json` | Session, bookmarks, history database, recordings |
-| `keytables.json`, `snippets.json` | |
-| `themes/`, `recipes/` | |
-
-### Conflicts
-
-Boo watches both `~/.boo` and the sync folder:
-
-- A file changed or deleted on one side only is copied or deleted on the other.
-- A file changed on both sides since the last sync is a **conflict**. So is a file that differs on the first sync. Neither side is overwritten.
-
-Conflicts show in the status bar as **⚠ Sync conflict** (or **⚠ N sync conflicts**). Click it and pick, for each file:
-
-- **Keep Mine**: your Mac's version wins
-- **Take Theirs**: the sync folder's version wins
-- **Show Diff**: compare the two first
-
-Files that iCloud hasn't downloaded yet (`.icloud` placeholders) are skipped until they arrive.
+Settings sync is not available in this version of Boo. The **Settings sync folder** setting has no effect.

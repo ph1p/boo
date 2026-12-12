@@ -120,7 +120,7 @@ for example the `TextField` inside an `.alert`.
 ## Workspace strip
 
 The title bar's workspace switcher in the Rust app
-(`rust/crates/boo-gui/src/chrome/workspace_row.rs`). The status glyphs live
+(`crates/boo-gui/src/chrome/workspace_row.rs`). The status glyphs live
 in `chrome/agent_status.rs` and are shared with the sidebar, the rail and
 the quick switcher.
 
@@ -224,7 +224,7 @@ the quick switcher.
 
 A small modal that edits one thing: Rename, New Group, Save as Recipe. In
 the Rust app it is `boo_plugin::ui::Dialog`
-(`rust/crates/boo-plugin/src/ui/dialog.rs`); its doc comment holds the same
+(`crates/boo-plugin/src/ui/dialog.rs`); its doc comment holds the same
 rules. Confirmations with no input (close workspace, discard changes) stay
 native alerts.
 

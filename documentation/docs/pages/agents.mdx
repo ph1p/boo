@@ -1,151 +1,188 @@
 ---
-description: Run Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi and Hermes side by side in Boo. Track agent state, give each task a git worktree, review changes and see session cost.
+description: Run Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi and Hermes side by side in Boo. Track agent state in one inbox, start helper agents, review their changes and resume them after a crash.
 ---
 
 # Agents
 
-Boo runs coding agents (Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi, Hermes) side by side. It tracks their state across all windows, gives each task its own git worktree, lets you review what they changed, and shows what a session cost.
+Boo runs coding agents (Claude Code, Codex, OpenCode, GitHub Copilot CLI, pi, Hermes) side by side. It keeps one list of their states across all windows, lets agents start and message helper agents, and shows what an agent changed.
+
+The integration is the `agents` plugin. Turn it off in Settings › Plugins to hide the panel, the status item and the menu commands.
 
 ## Agents Sidebar
 
-The **Agents** sidebar tab has three sections:
+The **Agents** sidebar panel lists the agents in every window. Its header button, **New agent task…**, opens the [New Agent Task](#agent-tasks) window. The panel has three parts:
 
-| Section   | What it shows                                                                                           |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| Agents    | The crew: every agent in every window. Click to focus; right-click to resume, send a message, review changes, merge or discard its worktree, open the timeline or transcript, or copy the handle or session ID |
-| Worktrees | The repository's worktrees. Click one to open it in a new tab                                           |
-| Config    | The agent's config files                                                                                |
+| Section   | What it shows                                                                                                                       |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Agents    | The crew: every agent with its state. Click a row to go to its tab. Right-click for **Jump to Tab**, **Timeline** and **Review Task** |
+| Worktrees | The project's linked git worktrees, folded by default. Right-click for **Open in New Tab**, **Reveal in Finder** and **Copy Path**     |
+| Config    | Agent config files of the project and your global ones, such as `.claude/settings.json`, `AGENTS.md` and `CLAUDE.md`                |
 
-The crew is grouped by workspace, with the active workspace first. A row's state is **Working**, **Needs you**, **Done**, **Error** or **Stopped**. Right-click a stopped agent and choose **Resume Agent** to continue its session. **Only Show This Workspace** in a group header limits the crew to that workspace. The header counts the agents that wait for you. With no agent running, the section shows a form that starts one in a new tab or on its own worktree.
-
-The **Agents** menu starts agents too: **New Agent…** (⌥⌘N), **New &lt;Agent&gt; Tab** for each installed CLI, and **Show Crew** (⌥⌘A). The agents switch in Settings turns the whole integration off: the menu hides and Boo's hooks stay silent.
+A row that waits for a permission shows **Approve** and **Deny**. They answer the agent's permission prompt with yes or no.
 
 ## Agent Inbox
 
-Boo keeps one list of agents across all windows: working, waiting for input, done or failed. A status bar segment sums it up ("Claude needs your input", "2 agents waiting"), colored by state:
+The inbox is the list of agents and their states:
 
-| Color   | State                   |
-| ------- | ----------------------- |
-| Warning | Needs input             |
-| Error   | Failed                  |
-| Success | Done, not yet looked at |
-| Accent  | Working                 |
+| State       | Meaning                              |
+| ----------- | ------------------------------------ |
+| Working     | The agent is busy                    |
+| Needs input | It waits for a permission or answer  |
+| Done        | It finished its turn                 |
+| Error       | It failed                            |
 
-Click the segment to list every agent and jump to it or open its timeline. **Agents → Jump to Next Waiting Agent** (⇧⌘J) goes to the next agent that needs you. **Agents → Jump to Last Finished Agent** (⌥⇧⌘J) goes to the agent that finished most recently. When an agent starts waiting or finishes in a tab you are not looking at, Boo sends a notification.
+The status bar shows an **Agents** item. Click it to open the inbox. A tab with an agent also gets its own item; click it to open that agent's timeline.
 
-Claude Code reports through a hook. On launch, Boo adds `~/.boo/shell-integration/boo-claude-hook` to `~/.claude/settings.json` and keeps your own hooks. If the file is missing but `~/.claude` exists, Boo creates it. A `settings.json` that is not valid JSON is left alone. The other agents report the same way while their config folder exists: Codex through hooks in `~/.codex/hooks.json` (review them once with `/hooks` in Codex; until then only `notify` in `~/.codex/config.toml` reports finished turns, and only when no other program holds it), OpenCode through a plugin, Copilot through `~/.copilot/hooks/boo.json`, pi through `~/.pi/agent/extensions/boo.ts`, and Hermes through `~/.hermes/plugins/boo`. Hermes has no flag that starts a chat with a prompt, so Boo's plugin types the first prompt in. Agents running behind `ssh` or `mosh` are tracked from their terminal title and bell. For other agents, see [Agent Inbox](/ipc-socket#agent-inbox).
+The command palette has **Agents: Show Inbox** and **Agents: Jump to Next Waiting Agent**. Settings › Agents › Quick Access sets **Jump to waiting agent**, a system-wide hotkey for the same jump. It is empty (off) by default. It beeps when no agent waits.
+
+### How Boo learns an agent's state
+
+Boo recognizes `claude`, `codex`, `opencode`, `copilot`, `pi` and `hermes` as agent processes. A running process alone does not create an inbox row. Rows come from these sources:
+
+- Agents Boo starts itself, through [New Agent Task](#agent-tasks), `boo run` or the MCP server.
+- Programs that print [OSC 7501](#osc-7501-program-status) status sequences.
+- `boo status` and the `agent_event` socket command (see [IPC Socket](/ipc-socket#agent-inbox)).
+
+Boo installs no hooks into the agents' own config files. To report a Claude Code session that you start by hand, call `boo status` from a Claude Code hook, or use a tool that prints OSC 7501.
+
+### OSC 7501 (program status)
+
+A program reports its state by printing an OSC 7501 sequence. Boo follows the [program status spec](https://www.superlogical.com/rex/docs/build/program-status):
+
+```text
+ESC ] 7501 ; state=working:app=myagent:progress=40 ESC \
+```
+
+| Key        | Value                                                                    |
+| ---------- | ------------------------------------------------------------------------ |
+| `state`    | `idle`, `working`, `done`, `blocked`, `error` or `clear`                 |
+| `id`       | Optional record ID, up to 128 characters. Separate levels with dots       |
+| `kind`     | `permission`, `question` or `auth`. Only with `blocked`                  |
+| `progress` | Optional, with `working` or `blocked`                                    |
+| `app`      | The program's name, up to 32 characters                                  |
+| `title`    | Base64 text, up to 192 bytes decoded                                     |
+| `msg`      | Base64 text                                                              |
+
+Boo maps `working` to Working, `blocked` to Needs input, `done` to Done and `error` to Error. `idle` counts as Done and already seen. Clearing the last record removes the row. A sequence body may be up to 4096 bytes.
+
+A program can ask what Boo supports with `ESC ] 7501 ; ? ESC \`. Boo answers `?:states=idle,working,done,blocked,error:kinds=permission,question,auth`.
+
+OSC 7501 works only while the agents plugin is on.
+
+### Notifications
+
+Boo sends a system notification when an agent needs input, finishes or fails. The switches are in Settings › Notifications:
+
+- **Command notifications** (group Activity) turns all of them on or off.
+- **Agent needs input**, **Agent finished** and **Agent failed** (group Agents) pick the states.
+- **Play a sound** plays a system sound. On Linux Boo uses `canberra-gtk-play` and falls back to `paplay`.
+- **Badge the Dock icon** counts the agents that wait for you.
+- **Only when Boo is in the background** skips notifications while Boo is in front.
+- **Group bursts** joins notifications that arrive within 2 seconds.
+- **Push URL** also sends each notification to a [ntfy](https://ntfy.sh) topic, for example `https://ntfy.sh/your-topic`.
 
 [Remote Control](/remote-control#answering-agents) can approve or deny a waiting agent from another device.
 
 ## Agent Tasks
 
-**File → New Agent Task…** starts an agent in its own checkout, so several agents can work on one repository without clashing. Enter a task name, an optional first message and the agent. Boo creates branch `boo/<task>` in `~/.boo/worktrees/<repo>/<task>`, opens it as a workspace and starts the agent with your message.
-
-A task that an agent starts with [`boo run`](#boo-cli) opens in that agent's workspace instead. Each helper opens as a tab right after the agent's tab, in a crew group. The group's chip shows ✦ and the most urgent state in the crew. Only the agent's helpers join the group, and it dissolves when the last helper closes.
-
-Task settings are in **Settings › Agents**, group **Tasks**:
-
-- **Setup command** runs in each new worktree before its agent starts, for example `pnpm install`.
-- **Worktree folder** sets where new worktrees go, one folder per repository. Empty means `~/.boo/worktrees`.
-
-If the repository has a `.worktreeinclude` file, Boo copies the untracked and ignored files it matches (such as `.env`) into each new worktree.
-
-Right-click the task's workspace:
-
-- **Review Changes…** opens the review (below).
-- **Merge Worktree…** runs `git merge --no-ff` into the branch checked out in the main repository. It refuses while there are uncommitted changes and aborts on conflicts. By default it then removes the worktree and closes the workspace.
-- **Discard Worktree…** deletes the worktree and its branch, after a warning about unmerged or uncommitted work.
+**File → Agents: New Agent Task…** opens a window with three fields: **Task name**, **First message** (optional) and **Agent**. **Start** opens the agent in a pane beside the current terminal, in the same folder, and sends it your message. Boo does not create branches or worktrees. That stays with you.
 
 ## Reviewing Changes
 
-**File → Review Changes…** opens a diff tab. For an agent task it shows every commit since the branch was created, plus uncommitted and untracked files. Elsewhere it shows changes since the last commit.
+**File → Agents: Review Changes…** opens the review window. It lists the tasks and the files each one changed. For an agent on a linked git worktree, it compares with the branch the agent started from. Otherwise it compares with `HEAD`.
 
-Click a line to comment, add an optional overall note, then press **Send to Agent** (⌘↩). Boo pastes all comments as one numbered message into the workspace's agent and presses Return. For a task, the header also has **Merge…** and **Discard…**.
+The diff is colored and unified. **Refresh** reloads it and **Wrap lines** wraps long lines. Click a line to add a comment, write an optional note, then press **Send to Agent**. Boo sends the comments to the agent as one message. Committing and merging stay with you.
 
 ## Sending Context to an Agent
 
-**Terminal → Send to Agent** (⌥⌘↩) pastes the selection, or else the last command's output, into the nearest agent's prompt and brings its tab to the front. It does not press Return. An agent in the same workspace wins, then the most recently active one.
+**Terminal → Send to Agent** (⌘⌥↩ on macOS, Ctrl+Alt+Enter elsewhere) sends the selection, or else the last command's output, to the prompt of the nearest coding agent. A toast confirms "Sent to …". With nothing selected and no finished command, it says "Nothing to send: select text or run a command first". Last-command output needs shell integration.
 
-Right-click a terminal for **Send Selection to …** and **Send Output of “…” to …**. Last-command output needs shell integration.
+When a command fails, its block shows an **Ask agent** pill. It offers the open agents and **Fix with New Claude Code Agent**. Turn the pill off with **Offer an agent when a command fails** in Settings.
 
 ## Agent Timeline
 
-**File → Agent Timeline**, or **Show Timeline** in the sidebar or the status bar menu, opens a tab with what a Claude Code session did: each prompt with its tool calls, duration, tokens and cost, the reply and the edited files. Calls repeated three or more times in a row are folded and highlighted, so loops stand out.
+**Agents: Show Timeline of This Tab** in the command palette, **Timeline** in the sidebar or a click on a tab's agent status item opens the timeline. It shows a summary of the session and three panels:
 
-Cost is Claude Code's own figure once the session ends. While it runs, Boo estimates it from token counts and marks it with ≈.
+- **Events**: the agent's state changes.
+- **Files**: the files it touched.
+- **Turns**: each turn with its tool calls. Repeated calls (loops) and failures stand out.
+
+## Recovering Agents After a Crash
+
+Boo saves which agent ran in each tab, with its session ID. After a crash or force quit, it can start them again. Settings › Agents › Recovery sets **After a crash or force quit, agents**: **Resume**, **Ask** or **Stay closed**.
+
+Boo types the resume command once the shell is ready:
+
+| Agent    | Command                 |
+| -------- | ----------------------- |
+| Claude   | `claude --resume <id>`  |
+| Codex    | `codex resume <id>`     |
+| OpenCode | `opencode --session <id>` |
+| Copilot  | `copilot --resume <id>` |
+
+pi and Hermes have no resume command. Boo skips a tab whose terminal kept running in the background (see [persistent terminals](/features#session-restore)) or that has its own program resume record.
+
+:::note
+**Ask** currently behaves like **Resume**.
+:::
 
 ## boo CLI
 
-Every Boo terminal has `boo` on its `PATH` (`~/.boo/bin/boo`, which runs `Boo --cli`). An agent or a script uses it to start helper agents, message them and collect their answers. Each agent has a short handle such as `t3`. Commands that take an agent accept a handle, `parent` or a tab ID.
+`boo` is a command-line program that ships with Boo (see [Installation](/installation) to put it on your `PATH`). Inside a Boo terminal it knows its tab from `BOO_TAB_ID`, `BOO_PANE_ID` and `BOO_TOKEN`. An agent or a script uses it to start helper agents, message them and collect their answers.
 
-| Command                                                     | What it does                                                                                     |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `boo agents` (or `ls`)                                      | Lists agents in every window, with handles. `(you)` marks your own tab                           |
-| `boo run [--here] [--agent A] [--name N] [--model M] [--base B] <prompt>` | Starts an agent that reports back to this tab. Without `--here` it gets its own worktree on branch `boo/<name>`, started from `--base` (default `HEAD`). With `--here` it opens in a tab next to yours, in the same folder. `--agent` is `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes` |
-| `boo send <to> <text>`                                      | Messages an agent. It is delivered when the agent finishes its current turn                     |
-| `boo inbox`                                                 | Prints and clears the messages waiting for this tab                                              |
-| `boo wait <agent> [--timeout S]`                            | Blocks until the agent finishes its turn, asks or exits, then prints its answer                  |
-| `boo read <agent> [--lines N]`                              | Prints the agent's screen (default 60 lines)                                                     |
-| `boo close <agent>`                                         | Closes a helper you started with `run --here`                                                    |
-| `boo status <state> [message]`                              | Reports this tab's state: `working`, `blocked`, `done` or `error`                                |
-| `boo tmux mode [always\|ask\|never]`                        | Prints or sets what a plain `tmux` does in a Boo shell                                           |
-| `boo diff <agent> [--stat]`                                 | Prints what a `boo run` task changed                                                             |
-| `boo merge <agent> [--keep]`                                | Merges the task's branch into the main checkout's branch and closes the task. `--keep` keeps the tab and worktree |
-| `boo discard <agent>`                                       | Closes the task and deletes its worktree and branch                                              |
+Each agent has a short handle such as `t3`. Commands that take an agent accept a handle, `parent` or a tab ID.
 
-`boo wait` exits with 0 when the agent is done, 1 on an error or exit, 3 when the agent asks a question, and 124 when it is still working after the timeout. The default timeout is 540 seconds; `0` waits forever.
+| Command                                  | What it does                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `boo agents`                             | Agents in every window, with their handles                                                       |
+| `boo run [options] <prompt>`             | Start a helper agent in a tab next to this one, in this folder. It reports back to this tab      |
+| `boo send <to> <text>`                   | Message an agent. Delivered when it finishes its current turn                                   |
+| `boo inbox`                              | Read and clear the messages waiting for this tab                                                 |
+| `boo wait <agent> [--timeout S]`         | Block until the agent finishes its turn, asks or exits. Prints its answer                       |
+| `boo read <agent> [--lines N]`           | Print the agent's screen (default 60 lines)                                                      |
+| `boo close <agent>`                      | Close a helper you started with `run`                                                            |
+| `boo status <state> [message]`           | Report this tab's state: `working`, `blocked`, `done` or `error`                                 |
+| `boo tmux mode [always\|ask\|never]`     | Print or set what a plain `tmux` in a Boo shell does                                             |
+| `boo shortcuts [--json]`                 | The running Boo's keyboard shortcuts                                                             |
+| `boo panel <name> [--direction D] [--focus]` | Show a sidebar panel as an island beside this pane. `D` is `right` (default), `down`, `left`, `up` or `auto` |
+| `boo layout save\|forget [--global]`     | New workspaces in this folder (`--global`: in any folder) open with this layout                  |
+| `boo recipe list\|path\|export\|import`  | Manage saved workspace layouts ([recipes](/features#recipes))                                    |
 
-`boo browser` drives Boo's built-in browser, for checking a web app you build. It needs agent access turned on in **Settings › Browser**:
+`boo run` options:
 
-| Command                                              | What it does                                                    |
-| ---------------------------------------------------- | --------------------------------------------------------------- |
-| `boo browser open <url> [--show] [--viewport V]`     | Opens a page in a tab behind yours and waits for it to load     |
-| `boo browser go <url>\|back\|forward\|reload`        | Navigates the tab                                               |
-| `boo browser read [selector] [--html] [--max N]`     | Prints the page's text, or its HTML                             |
-| `boo browser shot [file.png] [--full]`               | Saves a screenshot and prints its path. `--full`: the whole page |
-| `boo browser viewport [V] [--mobile]`                | Sets the simulated screen size (see below)                      |
-| `boo browser console [--clear]`                      | Prints console output and uncaught errors since the page loaded |
-| `boo browser click <selector>`                       | Clicks an element. `--text <label>` clicks a link or button     |
-| `boo browser type [--selector S] [--submit] <text>`  | Fills an input (default: the focused one)                       |
-| `boo browser eval <js>`                              | Runs JavaScript in the page and prints the value                |
-| `boo browser ls`                                     | Lists browser tabs. `*` marks the ones you opened               |
-| `boo browser close`                                  | Closes a tab you opened                                         |
+- `--agent` picks `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`.
+- `--name` names the helper's tab.
+- `--model` passes a model to the agent.
+- `--profile` sets the [profile](/rules-and-profiles#profiles) of the helper's terminal.
 
-Each browser command takes `--tab <id>`. The default is the tab you used last. A tab you did not open needs your approval in Boo.
+`boo wait` exits with `0` when the agent is done, `1` on error or exit, `3` when it asks a question and `124` when it still works after the timeout. The timeout defaults to 540 seconds. `0` waits forever.
 
-Agent tabs open behind yours, often in a narrow pane, so they render at a simulated viewport of 1280×800 instead of the pane size. A smaller pane shows the page scaled down. `V` is a preset (`mobile`, `mobile-small`, `mobile-large`, `tablet`, `tablet-landscape`, `laptop`, `desktop`, `desktop-hd`), `WIDTHxHEIGHT`, or `fill` for the pane size. The phone and tablet presets, and `--mobile`, send a mobile Safari user agent. The zoom badge in the address bar shows the viewport; click it to reset.
+`boo status` reports as the program in the `BOO_AGENT` variable, or `script` when it is unset.
 
-`boo` talks to the [socket](/ipc-socket) and reads `BOO_SOCK`, `BOO_PANE_ID`, `BOO_TAB_ID` and `BOO_TOKEN` from the environment Boo sets in each terminal.
+### Crews and messages
+
+Helpers that an agent starts join its crew and close when the parent's tab closes. When a helper finishes, asks a question or exits, Boo types its report into the parent's prompt:
+
+```text
+<boo from="t3 tests" state="done">All 214 tests pass.</boo>
+```
+
+Messages from `boo send` arrive the same way. Boo stops a message loop: two agents may send each other at most 8 messages in 10 minutes.
 
 ## MCP Server
 
-Boo is also an [MCP](https://modelcontextprotocol.io) server, so an agent inside Boo can arrange its own workspace. Register it once:
+`boo-mcp` is an MCP server for agents that run inside Boo. Register it once in Claude Code:
 
-```bash
-claude mcp add -s user boo -- ~/.boo/shell-integration/boo-mcp
-codex mcp add boo -- ~/.boo/shell-integration/boo-mcp
+```sh
+claude mcp add -s user boo -- boo-mcp
 ```
 
-The agent can then read the layout, open a pane for a dev server or tests, read and type into other panes, start parallel tasks and open the review for you. It never types into or closes its own pane. Tool list: [MCP Server](/ipc-socket#mcp-server).
+It offers the tools `get_layout`, `split_pane`, `open_panel`, `read_pane`, `send_text`, `focus_pane`, `close_pane`, `list_agents`, `new_agent_task`, `send_message`, `read_messages`, `wait_for_events`, `agent_respond`, `close_agent`, `open_review` and `run_recipe`. Outside a Boo terminal it lists no tools. See [IPC Socket](/ipc-socket#mcp-server) for details.
 
-## Orchestrator
+:::note
+`boo-mcp` and `boo help` also list `browser_*` tools and `boo browser` commands. The current Boo has no built-in browser and refuses them.
+:::
 
-The orchestrator is one Claude Code session that sees every window, workspace and agent. It answers waiting agents, splits work into parallel agent tasks, and reviews and merges finished tasks.
+## Agent Instructions File
 
-Open it with **Window → Toggle Orchestrator** (⌥⌘O) or the **Orchestrator** status bar segment. It opens in a drawer on the right edge of the front window. The drawer lists all agents (tagged **owned** when the orchestrator started them), then approval cards, then the orchestrator's terminal. Drag its left edge to resize. The session keeps running while the drawer is closed.
-
-It needs [Claude Code](https://claude.ai/code) installed; the drawer shows the install command if it is missing. **Resume** continues the last conversation after you quit, and **New Conversation** starts over.
-
-### Approvals
-
-The orchestrator can read everything. It writes freely only into its own agent tasks. Anything else waits on an approval card in the drawer:
-
-- answering an agent, or typing into an agent or a remote session (SSH, container, VM)
-- closing an agent's pane
-- merging or discarding a task (always, even its own)
-
-Each card shows the action, the target and the exact text. Choose **Allow** (⌘↩), **Deny** (Esc) or **Allow for this pane** (for the rest of the session; not offered for merge or discard). If the target changes state before you decide, the card turns stale and nothing is sent. A card that arrives while the drawer is hidden triggers a notification.
-
-If the orchestrator has written to the same agent three times without the agent changing state, the next write waits on a **Possible loop** card.
-
-Before merging, it asks the agent to commit or rebase if needed. If your main checkout has uncommitted changes, it tells you and waits. It never stashes, resets or checks out anything there.
+Boo writes `~/.boo/AGENTS.md`. It tells agents where Boo keeps its settings, layouts, themes, hooks and plugins, and how to change them. Boo updates the file when it changes. If you remove the version marker at its top, Boo treats the file as yours and leaves it alone.

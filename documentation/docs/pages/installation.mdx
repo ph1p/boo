@@ -1,76 +1,162 @@
 ---
-description: Download Boo for macOS 15 on Apple Silicon or build it from source. Covers permissions, code signing and uninstalling.
+description: Download Boo for macOS, Linux or Windows, install the Linux packages, or build it from source with Cargo. Covers the bundled programs, data folders and uninstalling.
 ---
 
 # Installation
 
+Boo runs on macOS, Linux and Windows.
+
 ## Download
 
-Boo needs macOS 15 (Sequoia) or later on Apple Silicon.
+Every release on [GitHub Releases](https://github.com/ph1p/boo/releases) has these files:
 
-1. Download `Boo-x.x.x.zip` from [GitHub Releases](https://github.com/ph1p/boo/releases)
-2. Unzip it
-3. Move **Boo.app** to **Applications**
-4. Open Boo
+| System | File |
+| --- | --- |
+| macOS (Apple Silicon) | `boo-<version>-aarch64-apple-darwin.tar.gz` |
+| Linux (x86_64) | `boo-<version>-x86_64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage` |
+| Linux (arm64) | `boo-<version>-aarch64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage` |
+| Windows (x86_64) | `boo-<version>-x86_64-pc-windows-msvc.zip` |
+
+Each file has a `.sha256` file next to it with its checksum.
+
+For other systems and architectures, [build from source](#build-from-source).
+
+### Archives
+
+The `.tar.gz` and `.zip` archives hold these programs, plus `LICENSE` and `README.txt`:
+
+| Program | What it does |
+| --- | --- |
+| `boo-gui` | The Boo window. Start this one. |
+| `boo` | The command line tool. It drives a running Boo: tabs, panes, agents. |
+| `boo-mcp` | The MCP server for coding agents. |
+| `boo-ptyd` | Keeps terminals running when Boo quits (macOS and Linux). `boo-gui` starts it. Keep it in the same folder as `boo-gui`. |
+| `boo-headless` | Boo without a window. It serves the socket only. |
+
+Unpack the archive and put the folder on your `PATH`, so that `boo` and `boo-mcp` work in any shell. Then run `boo-gui`.
 
 :::note
-If macOS says Boo cannot be opened, run:
+The macOS archive holds plain programs, not an app bundle, and they are not notarized. If macOS blocks them after a browser download, remove the quarantine flag from the unpacked folder:
 
-```bash
-xattr -dr com.apple.quarantine /Applications/Boo.app
+```sh
+xattr -dr com.apple.quarantine <folder>
 ```
 :::
 
-Boo checks for updates on its own. See [Updates](/updates).
+### Linux packages
+
+The `.deb` and `.rpm` packages install the programs to `/usr/bin`, with a desktop entry and icons:
+
+```sh
+# Debian, Ubuntu
+sudo apt install ./boo_<version>_amd64.deb
+
+# Fedora, RHEL
+sudo dnf install ./boo-<version>-1.x86_64.rpm
+```
+
+The AppImage needs no install. Make it executable and run it:
+
+```sh
+chmod +x boo-<version>-x86_64.AppImage
+./boo-<version>-x86_64.AppImage
+```
+
+It starts `boo-gui`. A symlink to the AppImage named `boo`, `boo-mcp` or `boo-headless` runs that program instead.
+
+Boo on Linux needs a few system libraries: xkbcommon, Wayland, X11 (Xcursor, Xrandr, Xi), fontconfig, and OpenGL or Vulkan. The packages pull them in.
+
+## Build from source
+
+You need Rust 1.85 or newer. Install it with [rustup](https://rustup.rs).
+
+On Linux, install the window system headers first:
+
+```sh
+# Debian, Ubuntu
+sudo apt install libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+# Fedora
+sudo dnf install libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel mesa-libGL-devel
+```
+
+Then build and run:
+
+```sh
+git clone https://github.com/ph1p/boo.git
+cd boo/rust
+cargo run --release -p boo-gui
+```
+
+To build all programs without running them:
+
+```sh
+cargo build --release
+```
+
+They land in `target/release/`. Copy `boo-gui`, `boo-ptyd`, `boo` and `boo-mcp` to a folder on your `PATH`, and keep `boo-ptyd` next to `boo-gui`.
+
+A build from source reports its crate version and never updates itself. See [Updates](/updates).
+
+### Plugins as features
+
+Every built-in plugin is a Cargo feature, and all of them are on by default. To build with only some of them, turn the defaults off and list the ones you want:
+
+```sh
+cargo run --release -p boo-gui --no-default-features --features git,file-tree,viewer-editor
+```
+
+The feature names are in `crates/boo-gui/Cargo.toml`.
+
+### Make targets
+
+From the repository root:
+
+| Command | What it does |
+| --- | --- |
+| `make build` | Build the programs (debug). |
+| `make run` | Run the window app on a dev socket (`~/.boo/boo-dev.sock`). |
+| `make test` | Run the tests. |
+| `make lint` | Check the format and run clippy. |
+| `make format` | Format the code. |
+| `make dist RUST_TARGET=<target>` | Build a release archive for one target. |
+
+`scripts/package.sh [target]` builds the release archive. `scripts/package-linux.sh <deb|rpm|appimage|all> [target]` builds the Linux packages. It needs `dpkg-deb`, `rpmbuild` or `appimagetool`.
+
+## Command line options
+
+```text
+boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]
+```
+
+| Option | What it does |
+| --- | --- |
+| `--socket <path>` | The socket to serve. Default: `~/.boo/boo.sock`. The `BOO_SOCK` variable picks the socket for `boo` and `boo-mcp`. |
+| `--session <file>` | The session file. Default: `~/.boo/session.json`. |
+| `--save` | Write session and settings changes to disk. Without it, Boo reads them but writes nothing under `~/.boo/`. |
+| `--shell <program>` | The shell for new terminals. |
 
 ## Permissions
 
-**Settings → Permissions** shows who signed the running app and whether Boo has Full Disk Access. It has **Open…** buttons for the Full Disk Access, Files and Folders, Developer Tools and Automation panes of System Settings.
+On macOS, programs you run in a Boo terminal ask for privacy permissions in Boo's name. **Settings → Permissions** shows:
 
-Programs you run in Boo inherit its grants. Giving Boo Full Disk Access stops the folder prompts from shells and tools. A grant applies to programs started after it.
+- who signed the running Boo. An ad-hoc signature means macOS resets the permissions on every update.
+- whether Boo has Full Disk Access.
+- buttons that open the matching System Settings panes: Full Disk Access, Files and Folders, Developer Tools and Automation.
 
-Releases keep the same signature, so macOS keeps your grants across updates.
+## Where Boo keeps its data
 
-## Build from Source
+Boo keeps settings, the session and its other files in `~/.boo/`. On Windows, that is `.boo` in your user folder (`%USERPROFILE%`).
 
-**Prerequisites:** Xcode 26 / Swift 6.2 (or the Command Line Tools), Zig 0.17.1 (`brew install zig`), Rust (`rustup`), Node.js + pnpm, and the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
-
-```bash
-git clone --recursive https://github.com/ph1p/boo.git
-cd boo
-make setup    # Builds GhosttyKit, ironmark, the editor bundle and Boo
-make run      # Build and launch
-```
-
-If you cloned without `--recursive`, run `git submodule update --init --depth 1`.
-
-The first build takes a few minutes. Later builds are cached.
-
-`make run` builds a debug app with Sparkle turned off, so it never checks the release update feed.
-
-### Keep permissions across builds
-
-A plain build is signed ad hoc, and that signature changes every build. macOS then forgets Boo's privacy grants and asks again. Create a stable signing identity once:
-
-```bash
-scripts/create-signing-cert.sh
-```
-
-It adds a self-signed **Boo Self-Signed** certificate to your login keychain. `make run` signs with it whenever it is there. Keep `~/.boo/signing` backed up: a new certificate resets the grants once.
-
-### Release build and tests
-
-```bash
-make app      # Optimized .app bundle
-make zip      # Distributable ZIP
-make dmg      # Distributable DMG
-make test     # Run the tests
-```
-
-Release bundles keep the Sparkle feed settings from `Boo/App/Info.plist`.
+| File | Content |
+| --- | --- |
+| `settings.json` | Settings |
+| `session.json` | Windows, workspaces, panes and tabs |
+| `profiles.json` | Terminal profiles |
+| `boo.sock` | The socket for `boo` and `boo-mcp`. On Windows, a named pipe. |
 
 ## Uninstall
 
-1. Quit Boo
-2. Delete `Boo.app` from Applications
-3. Optionally remove your settings and data: `rm -rf ~/.boo`
+1. Quit Boo.
+2. Remove the programs: delete the unpacked folder, or run `sudo apt remove boo` or `sudo dnf remove boo`.
+3. Optional: remove `~/.boo` to delete settings, sessions and history.

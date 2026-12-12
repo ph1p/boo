@@ -1,212 +1,159 @@
 ---
-description: The default keyboard shortcuts of Boo for windows, tabs, panes, the terminal, agents and the file explorer, and how to rebind them.
+description: The default keyboard shortcuts of Boo on macOS, Linux and Windows for windows, workspaces, tabs, panes and the terminal, and how to rebind them.
 ---
 
 # Keyboard Shortcuts
 
-**Settings → Shortcuts** lists every menu command, with or without a shortcut, and has a filter.
+Boo uses one set of commands on every system. The keys differ:
 
-**Rebinding**: click a shortcut and press the new keys. A shortcut needs ⌘, ⌃ or ⌥, or an F key. Delete removes it, Esc cancels, and the ↩ button restores the default. If another command already uses the keys, that command loses them and the page says which. Changes are saved in `~/.boo/settings.json` (`shortcutOverrides`) and sync with your other settings.
+- On macOS, most shortcuts use **Cmd**.
+- On Linux and Windows, the same shortcuts use **Ctrl+Shift**. Plain **Ctrl** stays with the shell, so **Ctrl+C**, **Ctrl+D** and **Ctrl+R** reach the program in the terminal.
+- A macOS shortcut with **Cmd+Opt** is **Ctrl+Shift+Alt** on Linux and Windows.
 
-The tables below list the defaults.
+Modifiers match exactly: **Cmd+D** and **Cmd+Shift+D** are two different shortcuts.
 
-## App & Window
+## Rebinding
 
-| Shortcut        | Action                               |
-| --------------- | ------------------------------------ |
-| **Cmd+N**       | New window                           |
-| **Cmd+Shift+N** | New workspace                        |
-| **Cmd+Shift+O** | Open folder as workspace             |
-| **Cmd+1-8**     | Switch to workspace N                |
-| **Cmd+9**       | Switch to the last workspace         |
-| **Cmd+M**       | Minimize window                      |
-| **Opt+Space**   | Toggle quick terminal (from any app) |
-| **Cmd+,**       | Settings                             |
-| **Cmd+Q**       | Quit Boo                             |
+**Settings → Shortcuts** lists every command, with or without a shortcut. The search field at the top of the settings window filters it.
 
-Change the quick terminal key in **Settings → Terminal → Quick Terminal**.
+- Click a shortcut and press the new keys. A shortcut needs a modifier key or a function key, so typing in the terminal keeps working.
+- **Esc** cancels. **Backspace** removes the shortcut.
+- A changed row has a reset button. **Reset all** restores every default.
+- When two commands share the same keys, both rows show it in red ("Also used by ...").
 
-## Tabs & Files
+Changes are saved in `~/.boo/settings.json`, in `shortcutOverrides`.
 
-| Shortcut                             | Action                               |
-| ------------------------------------ | ------------------------------------ |
-| **Cmd+T**                            | New terminal tab                     |
-| **Cmd+Shift+T**                      | New browser tab                      |
-| **Cmd+Opt+1-9** or **Cmd+Shift+1-9** | Switch to tab N in the active pane   |
-| **Cmd+Shift+]** / **Cmd+Shift+[**    | Next / previous tab (also **Ctrl+Tab** / **Ctrl+Shift+Tab**) |
-| **Cmd+W**                            | Close (tab, then pane, then workspace) |
-| **Cmd+Opt+Z**                        | Undo close (tab, pane, workspace)    |
-| **Cmd+S**                            | Save (editor)                        |
-| **Cmd+Shift+S**                      | Save As (editor)                     |
+## Windows and Workspaces
+
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| New window | **Cmd+N** | **Ctrl+Shift+Alt+N** |
+| Close window | **Cmd+Shift+W** | **Ctrl+Shift+Q** |
+| New workspace | **Cmd+Shift+N** | **Ctrl+Shift+N** |
+| Open folder as workspace | **Cmd+Shift+O** | **Ctrl+Shift+O** |
+| Go to Anything | **Cmd+P** | **Ctrl+Shift+G** |
+| Command palette | **Cmd+Shift+P** | **Ctrl+Shift+P** |
+| Workspace 1–8 | **Cmd+1–8** | **Ctrl+1–8** |
+| Last workspace | **Cmd+9** | **Ctrl+9** |
+| Back to previous workspace | **Cmd+0** | **Ctrl+0** |
+| Next / previous recent workspace | **Ctrl+Tab** / **Ctrl+Shift+Tab** | **Ctrl+Tab** / **Ctrl+Shift+Tab** |
+| Next / previous workspace | **Ctrl+Alt+PageDown** / **PageUp** | **Ctrl+Alt+PageDown** / **PageUp** |
+| Move workspace up / down | **Cmd+Opt+Up** / **Down** | **Ctrl+Alt+Up** / **Down** |
+| Reopen last closed | **Cmd+Shift+T** or **Cmd+Opt+Z** | **Ctrl+Shift+Alt+Z** |
+| Toggle sidebar | **Cmd+B** | **Ctrl+Shift+B** |
+| Toggle full screen | **Cmd+Ctrl+F** | **F11** |
+| Toggle quick terminal | **Cmd+Shift+K** | **Ctrl+Shift+K** |
+| Keyboard shortcuts cheatsheet | **Cmd+Shift+H** | **Ctrl+Shift+H** |
+| Settings | **Cmd+,** | **Ctrl+Shift+,** |
+| Quit | **Cmd+Q** | – |
+
+Quit has no default shortcut on Linux and Windows. On Windows, use **File → Exit**.
+
+## Tabs
+
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| New terminal tab | **Cmd+T** | **Ctrl+Shift+T** |
+| New browser tab | **Cmd+Opt+T** | **Ctrl+Shift+Alt+T** |
+| Close tab | **Cmd+W** | **Ctrl+Shift+W** |
+| Next tab | **Cmd+Shift+]**, **Cmd+Opt+Right** or **Cmd+PageDown** | **Ctrl+Shift+PageDown** or **Ctrl+PageDown** |
+| Previous tab | **Cmd+Shift+[**, **Cmd+Opt+Left** or **Cmd+PageUp** | **Ctrl+Shift+PageUp** or **Ctrl+PageUp** |
+| Tab 1–8 | **Cmd+Shift+1–8** or **Cmd+Opt+1–8** | **Ctrl+Shift+1–8** or **Ctrl+Shift+Alt+1–8** |
+| Last tab | **Cmd+Shift+9** or **Cmd+Opt+9** | **Ctrl+Shift+9** or **Ctrl+Shift+Alt+9** |
+
+### Digit keys
+
+**Settings → Shortcuts → ⌘1–9 selects** decides what the digit shortcuts pick:
+
+- **Workspaces**: the plain digit keys pick workspaces and the Shift digit keys pick tabs, as in the tables.
+- **Tabs**: the other way round.
+- **Automatic** (default): tabs while the pane has several tabs or the pointer is on a tab bar, workspaces while the pointer is on the workspace strip or the sidebar. The Shift digit keys pick the other one.
+
+**Cmd+Opt+1–9** (**Ctrl+Shift+Alt+1–9**) always picks a tab.
 
 ## Panes
 
-| Shortcut                  | Action                         |
-| ------------------------- | ------------------------------ |
-| **Cmd+D**                 | Split right                    |
-| **Cmd+Shift+D**           | Split down                     |
-| **Cmd+Shift+W**           | Close pane                     |
-| **Cmd+Opt+]** / **Cmd+Opt+[** | Focus next / previous pane |
-| **Cmd+Ctrl+1-9**          | Focus pane N (split order)     |
-| **Cmd+Ctrl+P**            | Pick pane: type its label to jump; Tab swaps instead |
-| **Cmd+Opt+Arrows**        | Select pane in that direction  |
-| **Cmd+Ctrl+Arrows**       | Resize pane in that direction  |
-| **Cmd+Ctrl+Shift+Arrows** | Move (swap) pane               |
-| **Cmd+Shift+Return**      | Zoom pane (toggle)             |
-| **Cmd+Ctrl+=**            | Equalize splits                |
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| Split right | **Cmd+D** | **Ctrl+Shift+D** |
+| Split down | **Cmd+Shift+D** or **Cmd+E** | **Ctrl+Shift+E** |
+| Close pane | **Cmd+Opt+W** | **Ctrl+Shift+Alt+W** |
+| Zoom pane | **Cmd+Shift+Return** | **Ctrl+Shift+Enter** |
+| Equalize splits | **Cmd+Opt+E** | **Ctrl+Shift+Alt+E** |
+| Focus pane in a direction | **Cmd+Arrows** | **Ctrl+Shift+Arrows** |
+| Focus next / previous pane | **Cmd+Opt+PageDown** / **PageUp** | **Ctrl+Shift+Alt+PageDown** / **PageUp** |
+| Pick pane | **Cmd+Opt+P** | **Ctrl+Shift+Alt+P** |
+| Focus back / forward | **Cmd+Ctrl+Left** / **Right** | **Ctrl+Shift+Alt+Left** / **Right** |
+| Broadcast input to all panes | **Cmd+Opt+I** | **Ctrl+Shift+Alt+I** |
+| Detach pane to a new window | **Cmd+Shift+J** | **Ctrl+Shift+J** |
+| Attach pane to another window | **Cmd+Shift+M** | **Ctrl+Shift+M** |
+| Frame HUD | **Cmd+Opt+F** | **Ctrl+Shift+Alt+F** |
+
+Float, dock and minimise a pane, restore minimised panes, move a workspace to a new window and merge all windows have no default shortcut. Run them from the command palette or bind them in **Settings → Shortcuts**.
 
 See [Windows & Splits](/windows-and-splits).
 
 ## Terminal
 
-| Shortcut                | Action                                     |
-| ----------------------- | ------------------------------------------ |
-| **Cmd+K**               | Clear screen                               |
-| **Cmd+Shift+K**         | Clear scrollback                           |
-| **Cmd+Up** / **Cmd+Down** | Previous / next prompt                   |
-| **Cmd+Opt+C**           | Copy last command's output                 |
-| **Cmd+Shift+Space**     | Quick select                               |
-| **Cmd+Shift+C**         | Copy mode                                  |
-| **Cmd+Shift+M**         | Add recording marker                       |
-| **Cmd++** / **Cmd+-**   | Increase / decrease font size              |
-| **Cmd+0**               | Reset font size                            |
-| **Ctrl+R**              | [History search](/history-and-sync#searching-history) (at a prompt) |
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| Copy | **Cmd+C** | **Ctrl+Shift+C** |
+| Paste | **Cmd+V** or **Shift+Insert** | **Ctrl+Shift+V** or **Shift+Insert** |
+| Find | **Cmd+F** | **Ctrl+Shift+F** |
+| Compose script | **Cmd+Shift+E** | **Ctrl+Shift+I** |
+| Clear screen | **Cmd+K** | **Ctrl+Shift+Alt+L** |
+| Clear scrollback | **Cmd+Opt+K** | **Ctrl+Shift+Alt+K** |
+| Previous / next prompt | **Cmd+Shift+Up** / **Down** | **Ctrl+Shift+Alt+Up** / **Down** |
+| Scroll a page up / down | **Shift+PageUp** / **PageDown** | **Shift+PageUp** / **PageDown** |
+| Scroll to top / bottom | **Cmd+Home** / **End** | **Ctrl+Shift+Home** / **End** |
+| Copy last output | **Cmd+Opt+C** | **Ctrl+Shift+Alt+C** |
+| Copy mode | **Cmd+Shift+C** | **Ctrl+Shift+X** |
+| Quick select | **Cmd+Shift+Space** | **Ctrl+Shift+Space** |
+| Add recording marker | **Cmd+Opt+M** | **Ctrl+Shift+Alt+M** |
+| Send to agent | **Cmd+Opt+Return** | **Ctrl+Shift+Alt+Enter** |
+| Bigger font | **Cmd++** | **Ctrl+Shift+=** |
+| Smaller font | **Cmd+-** | **Ctrl+Shift+-** |
+| Reset font size | **Cmd+Shift+0** | **Ctrl+Shift+0** |
 
-## Edit
-
-| Shortcut        | Action     |
-| --------------- | ---------- |
-| **Cmd+Z**       | Undo       |
-| **Cmd+Shift+Z** | Redo       |
-| **Cmd+X**       | Cut        |
-| **Cmd+C**       | Copy       |
-| **Cmd+V**       | Paste      |
-| **Cmd+A**       | Select all |
-| **Cmd+F**       | Find       |
-
-## View
-
-| Shortcut                         | Action                         |
-| -------------------------------- | ------------------------------ |
-| **Cmd+Shift+P**                  | Command palette                |
-| **Cmd+P**                        | Go to workspace (palette filtered to `@`) |
-| **Cmd+Ctrl+]** / **Cmd+Ctrl+[**  | Next / previous workspace (also **Ctrl+Opt+Tab** / **Ctrl+Opt+Shift+Tab**) |
-| **Cmd+Ctrl+Opt+]** / **Cmd+Ctrl+Opt+[** | Move workspace down / up |
-| **Cmd+]** / **Cmd+[**            | Focus forward / back: walks the panes, tabs and workspaces you visited |
-| **Cmd+B**                        | Toggle sidebar                 |
-| **Cmd+Return** or **Cmd+Ctrl+F** | Toggle full screen             |
-| **Cmd+L**                        | Open location (browser tab)    |
-| **Cmd+R**                        | Reload page (browser tab)      |
-
-In the command palette, `%` lists panes, `#` tabs and `@` workspaces. **Ctrl+N** / **Ctrl+P** move the selection like the arrow keys.
-
-### German and other layouts
-
-Shortcuts with `[`, `]`, `{` and `}` follow your keyboard layout. On a German (QWERTZ) keyboard, macOS shows and matches them as `ö`, `ä`, `Ö` and `Ä`: **Cmd+ö** is focus back, **Cmd+ä** is focus forward. The menus show the key your layout uses.
+**Edit → Search Command History**, or the command palette, opens the command history. It has no default shortcut, and **Ctrl+R** stays with the shell. The setting **⌃R opens history search** in **Settings → Terminal** has no effect yet. See [History & Sync](/history-and-sync).
 
 ## Bookmarks
 
-| Shortcut        | Action                     |
-| --------------- | -------------------------- |
-| **Cmd+Shift+B** | Bookmark current directory |
-| **Ctrl+1-9**    | Jump to bookmark N         |
+| Action | macOS | Linux & Windows |
+| --- | --- | --- |
+| Bookmark current folder | **Cmd+Opt+B** | **Ctrl+Shift+Alt+B** |
+| Jump to bookmark 1–9 | **Ctrl+1–9** | – |
 
-## Agents
+The bookmark jumps are on macOS only, where **Settings → Shortcuts → ⌃1–9 jumps to bookmarks** turns them on or off. On Linux and Windows, **Ctrl+1–9** pick workspaces.
 
-| Shortcut           | Action                                          |
-| ------------------ | ----------------------------------------------- |
-| **Cmd+Opt+Return** | Send selection or last output to agent          |
-| **Cmd+Shift+J**    | Jump to next waiting agent                      |
-| **Cmd+Opt+Shift+J** | Jump to the agent that finished last           |
-| **Cmd+Opt+N**      | New agent…                                      |
-| **Cmd+Opt+A**      | Show crew                                       |
-| **Cmd+Opt+O**      | Toggle orchestrator                             |
-| **Cmd+Return**     | Send comments to agent (review tab)             |
-| **Cmd+Return**     | Allow the first approval card (orchestrator drawer focused) |
-| **Esc**            | Deny the first approval card (orchestrator drawer focused)  |
-
-See [Agents](/agents).
-
-## Editor Find Bar
-
-**Cmd+F** in an editor tab opens the find bar. In the bar:
-
-| Shortcut                           | Action                       |
-| ---------------------------------- | ---------------------------- |
-| **Return** / **Shift+Return**      | Next / previous match        |
-| **Opt+Return**                     | Select all matches           |
-| **Return** (replace field)         | Replace the current match    |
-| **Cmd+Return** (replace field)     | Replace all matches          |
-| **Esc**                            | Close the find bar           |
-
-See [Find and Replace](/multi-content-tabs#find-and-replace).
-
-## File Explorer
+## File Tree
 
 When the file tree has focus:
 
-| Shortcut                        | Action                                              |
-| ------------------------------- | --------------------------------------------------- |
-| **Up** / **Down**               | Move selection (**Shift** extends it)               |
-| **Right** / **Left**            | Expand / collapse folder, or go to parent           |
-| **Return**                      | Open file or toggle folder (first match while filtering) |
-| **Esc**                         | Clear filter, then selection                        |
-| **Cmd+Delete**                  | Move to Trash                                       |
-| **F2**                          | Rename                                              |
-| **/**                           | Focus filter bar (when shown)                       |
-| Type letters                    | Jump to matching name                               |
-| **Cmd+click** / **Shift+click** | Toggle / extend selection                           |
+| Key | Action |
+| --- | --- |
+| **Up** / **Down**, **PageUp** / **PageDown**, **Home** / **End** | Move the selection |
+| **Right** / **Left** | Expand / collapse a folder |
+| **Return** | Rename |
+| **Space** | Quick Look |
+| Letters | Jump to a matching name |
+| **Cmd+C** (macOS) / **Ctrl+C** | Copy the path |
 
-With the navigation bar shown, **Opt+Up** goes to the parent folder, **Opt+Down** opens the selected folder, **Opt+Left** / **Opt+Right** go back / forward, and **Delete** goes up.
+In the filter field, **Return** opens the first match and **Esc** clears the filter.
 
-## Key Tables
+## Global Hotkeys
 
-Key tables add tmux-style leader keys. Turn on **Settings → Shortcuts → tmux-style leader key** for tmux's defaults behind **Ctrl+A**:
+Two hotkeys can work while Boo is in the background. They are part of the `quick-terminal-global-hotkey` build feature, which is off by default. Without it, the settings below have no effect. Build Boo with `cargo build --release -p boo-gui --features quick-terminal-global-hotkey` to turn them on.
 
-| Key after Ctrl+A        | Action                          |
-| ----------------------- | ------------------------------- |
-| `%` / `"`               | Split right / down              |
-| `x`                     | Close pane                      |
-| `z`                     | Zoom pane                       |
-| `o` / `;`               | Next pane / previous place      |
-| `q`                     | Pick pane                       |
-| `h` `j` `k` `l`, arrows | Select pane in that direction   |
-| `{` / `}`               | Move pane left / right          |
-| `=`                     | Equalize splits                 |
-| `[`                     | Copy mode                       |
-| `c`                     | New terminal tab                |
-| `n` / `p`               | Next / previous tab             |
-| `s` or `w`              | Go to workspace                 |
-| `(` / `)`               | Previous / next workspace       |
-| `?`                     | Command palette                 |
+| Hotkey | Default | Where to set it |
+| --- | --- | --- |
+| Quick terminal | **Opt+Space** (macOS), **Alt+Space** | **Settings → Shortcuts → Quick Terminal** |
+| Jump to waiting agent | Off | **Settings → Agents** |
 
-For your own tables, create `~/.boo/keytables.json`. The file replaces the built-in set:
+With the feature on, global hotkeys work on macOS, Windows and X11. They do not work on Wayland. There, use the in-app shortcut or the command palette.
 
-```json
-{
-  "leader": "ctrl+a",
-  "timeout": 2,
-  "tables": {
-    "root": {
-      "v": "Terminal/Split Right",
-      "s": "Terminal/Split Down",
-      "z": "Terminal/Zoom Pane",
-      "k": "send:kubectl get pods\n",
-      "w": { "table": "window" }
-    },
-    "window": {
-      "n": "Window/Merge All Windows"
-    }
-  }
-}
-```
+## Other Keyboard Layouts
 
-Press the leader, then a key from `root`. The status bar shows the mode (**⌃A …**, or **⌃A → window** in a chained table). A value is one of:
+Shortcuts with keys that other layouts move, such as `[ ] \ ; ' `` ` `` / = -`, match by their position on a US keyboard. On a German (QWERTZ) keyboard, **Cmd+Shift+]** is the key right of `Ü`. **AltGr+8** types `[` and is never a shortcut.
 
-- a menu command, as its menu path joined with `/` (`Terminal/Broadcast Input to/All Panes in Workspace`)
-- `send:<text>`, which types text into the terminal
-- `{ "table": "<name>" }`, which waits for a key from another table
-
-Esc, an unbound key, or `timeout` seconds (default 2) end the mode. Pressing the leader twice types the leader itself.
-
-Write keys as `v`, `V` (or `shift+v`), `ctrl+w` or `cmd+opt+left`. Named keys are `escape`, `tab`, `return`, `space`, `backspace` and the arrows. When Boo becomes active, it reloads a changed file and lists unknown commands, tables or keys in one alert.
+Digit shortcuts also match by position, so layouts that need Shift for digits (AZERTY) still work.

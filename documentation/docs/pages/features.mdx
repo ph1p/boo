@@ -1,45 +1,57 @@
 ---
-description: Every Boo feature in one place. Command palette, workspaces, recipes, split panes, quick terminal, tmux, recording, themes, sidebar plugins, status bar and settings.
+description: Every Boo feature in one place. Go to Anything, the command palette, workspaces, recipes, panes, the quick terminal, command blocks, recording, the file tree, themes, plugins, agents and settings.
 ---
 
 # Features
 
+Boo runs on macOS, Linux and Windows. Shortcuts below show the macOS keys first. See [Keyboard Shortcuts](/keyboard-shortcuts) for the keys on Linux and Windows.
+
+## Go to Anything
+
+**Cmd+P** (**Ctrl+Shift+G** on Linux and Windows) opens one picker for the window's workspaces, agents, files, tabs, recently closed items and commands.
+
+- An empty search lists recent workspaces first, then agents that need you, recently opened files, tabs, closed tabs and workspaces, commands and every file in the folder. Git-ignored files are left out.
+- Typing ranks all of them together.
+- A leading character narrows the list to one kind: `>` commands, `@` agents, `#` tabs, `/` files.
+- **Ctrl+Tab** opens it with workspaces only. Hold **Ctrl** and press **Tab** to step through them. Release **Ctrl** to switch.
+
 ## Command Palette
 
-**Cmd+Shift+P** opens a search over every menu command (plugin commands included), the workspaces and tabs of all windows, bookmarks, SSH hosts, 1Password items, tmux sessions, themes, profiles and [recipes](#recipes). It also lists the project tasks of the focused local terminal (pick one to run it in a new tab) and, when agents are on, rows to message, merge or discard a crew agent. Matching is fuzzy, and recent picks rank higher. Each command shows its shortcut. Commands that can't run right now are dimmed.
+**Cmd+Shift+P** opens a fuzzy search over every command.
 
-- **Prefixes**: `>` commands, `@` workspaces, `@ssh` SSH hosts, `@op` 1Password items, `@tmux` tmux sessions, `#` tabs, `%` panes, `:` themes and [profiles](/rules-and-profiles#profiles), `!` [command history](/history-and-sync#shell-history)
-- **Theme preview**: Highlighting a theme previews it live; **Esc** reverts
-- **Keys**: **Up**/**Down** move, **Return** runs, **Esc** closes
+- Commands are grouped by menu. Recently run commands come first.
+- Each command shows its shortcut. The search matches the title, the menu and the shortcut.
+- Commands that cannot run right now are dimmed.
+- **Up** and **Down** move, **Return** runs, **Esc** closes.
+
+On Linux there is no menu bar, so the command palette is the way to reach menu commands. macOS and Windows have a menu bar with the menus **File**, **Edit**, **View**, **Workspace**, **Pane**, **Window** and **Help** (macOS adds **Boo**).
 
 ## Workspaces
 
-A workspace is a folder with its own panes, tabs and file tree. **Cmd+Shift+N** opens a new workspace (home directory) and **Cmd+Shift+O** opens a folder you choose. Each workspace has its own name and color.
+A workspace is a folder with its own panes, tabs, file tree and color. **Cmd+Shift+N** opens a new workspace. **Cmd+Shift+O** opens a folder you choose as a workspace.
 
-- **Workspace colors**: Pick a preset or custom color per workspace
-- **Pinning**: Pin workspaces you use often
-- **Groups**: Right-click a workspace and choose **Group → New Group…** to put it in a named group, or pick an existing group. Members of a group sit together in the workspace bar under a small header. Click the header to collapse the group into one pill that shows how many workspaces it holds. The active workspace stays visible. Right-click the header to rename or ungroup it. Dragging a workspace between two members of a group adds it to the group. Dragging it away from its group removes it. Groups belong to the workspace folders and apply to all windows.
-- **Color by project**: With **Settings → Layout → Color new workspaces by project**, each new workspace gets a color derived from its repository (or folder). The same project gets the same color every time; a color you pick wins.
-- **Renaming**: Double-click a workspace pill to rename it, or use the right-click context menu
-- **Session persistence**: Workspace names, colors, split layouts, tab paths, and split pane ratios are saved to `~/.boo/session.json` and restored on next launch. Remote connections are not restored; tabs reopen at their local working directory.
-- **Scrollback restore**: On quit and every few minutes, each terminal's screen and scrollback (up to 2 MB per tab, colors included) is saved to `~/.boo/scrollback/` and replayed into the tab on next launch. The files are owner-only and deleted once replayed. Turn it off with **Settings → Terminal → Sessions → Restore scrollback**.
-- **Drag to switch workspace**: While dragging a tab, hover over a workspace pill for ~500 ms to spring-load into that workspace, then drop the tab onto any pane there.
+- **Right-click a workspace** for **Rename…**, **Color**, **Duplicate**, **Move Up**, **Move Down**, **Group** and **Close Workspace**.
+- **Colors**: pick one of the preset colors. With **Settings → Layout → Color new workspaces by project**, each new workspace gets a color from its project. The same project gets the same color every time.
+- **Groups**: **Group → New Group…** puts a workspace in a named group. Group members sit together under a header. Right-click the header to expand or collapse the group, rename it or ungroup it.
+- **Where workspaces show**: **Settings → Layout → Workspaces in** puts them in the title bar, the sidebar or a rail.
+- **Drag to switch**: while you drag a tab, hold it over a workspace for 0.6 seconds to switch to that workspace. Then drop the tab on a pane there.
+- **Layouts per folder**: **Workspace → Save Layout for This Folder** makes new workspaces in that folder open with the current layout. **Save Layout as Default** does the same for every folder without its own layout. `boo layout save` and `boo layout forget` (add `--global` for the default) do the same from a terminal.
+
+### Session restore
+
+Boo saves your windows, workspaces, layouts and tab folders in `~/.boo/session.json` and opens them again on the next launch.
+
+On macOS and Linux, **Settings → Terminal → Keep terminals running in the background** is on by default. Shells and agents then run in `boo-ptyd`, a small background server. They keep running when you close Boo, and Boo reconnects to them on the next launch, with up to 10,000 lines of scrollback. The setting applies after a restart.
+
+**Settings → Terminal → Resume programs after a restart** (Always, Ask or Off) starts programs again in their terminal when they support it (OSC 7577).
 
 ### Workspace settings
 
-A workspace can override a few app settings. Right-click a workspace and choose **Workspace Settings…**, or use **Settings…** in the workspace's rename popover. Every field starts on **Inherit**, which follows the app settings:
-
-- **Default profile**: the [profile](/rules-and-profiles#which-profile-a-tab-uses) for tabs that no rule claims
-- **Theme**, **Font** and **Font size**: for the terminals of this workspace. With **Settings → Theme → Match system dark/light mode** on, **Theme in light mode** names a second theme for light mode. The window's own colors (tab bars, sidebar, status bar, workspace bar) follow the theme of the workspace you are in; the built-in editor, browser and other non-terminal tabs keep the app theme. A tab's profile still wins for its terminal, field by field. **Cmd++**, **Cmd+-** and **Cmd+0** change the workspace's font size when it has one, else the app's
-- **Sidebar position** and **Tabs** (scroll, wrap, vertical)
-- **Sidebar tab**: the plugin tab shown first
-- **Status bar segments**: once switched on, the workspace has its own list of shown segments, and the status bar's right-click menu edits that list
-
-Changes apply at once and are saved with the session. tmux workspaces have no settings.
+The session file can hold settings for a single workspace, such as a default [profile](/rules-and-profiles#profiles), a theme, the sidebar position and the tab overflow mode. Boo has no editor for them yet. New workspaces use the app settings.
 
 ## Recipes
 
-A recipe is a workspace you can open again: a folder plus a layout of panes, each with tabs that start in a given directory and can run a command. Recipes are JSON files in `~/.boo/recipes/`; open one from **File → Recipes**, the command palette, or `run_recipe` over the socket and MCP.
+A recipe is a workspace you can open again: a folder plus a layout of panes. Each pane has tabs that start in a given folder and can run a command. Recipes are JSON files in `~/.boo/recipes/`.
 
 ```json
 {
@@ -54,322 +66,195 @@ A recipe is a workspace you can open again: a folder plus a layout of panes, eac
 }
 ```
 
-A node is either a pane (`tabs`, empty for one plain shell) or a split: `"right"` puts `a` left of `b`, `"down"` puts it above, and `ratio` (default 0.5) is `a`'s share. A tab's `cwd` is absolute, `~/…`, or relative to `folder`. **File → Recipes → Save Workspace as Recipe…** writes the current layout and tab folders. It never stores commands to run: each tab's last command is kept as `lastCommand`, so copy it into `command` if the tab should run it. A recipe whose folder no longer exists opens nothing and says why.
+- A node is a pane (`tabs`, empty for one plain shell) or a split. `"right"` puts `a` left of `b`. `"down"` puts `a` above `b`. `ratio` (default 0.5) is the share of `a`.
+- A tab's `cwd` is absolute, `~/…`, or relative to `folder`.
+- **Workspace → Save Workspace as Recipe** asks for a name and saves the current layout and tab folders. It does not save commands to run. Each tab's last command is kept as `lastCommand`. Copy it to `command` if the tab should run it.
+- Agents open a recipe with the `run_recipe` tool over [MCP](/agents) or the [socket](/ipc-socket).
 
-## Split Panes
+Share recipes with the `boo` command:
 
-- **Cmd+D**: Split right
-- **Cmd+Shift+D**: Split down
-- **Cmd+Opt+]** / **Cmd+Opt+[**: Focus next / previous pane. **Cmd+]** / **Cmd+[** go forward and back through recently focused places
-- **Cmd+Opt+Arrows**: Select the pane in that direction
-- **Cmd+Ctrl+Arrows** / **Cmd+Ctrl+Shift+Arrows**: Resize / move panes
-- **Cmd+Shift+Return**: Zoom the active pane
-- **Cmd+Ctrl+=**: Equalize splits
+```bash
+boo recipe list                      # saved recipes
+boo recipe export web web.json       # write a recipe to a file (- or nothing prints it)
+boo recipe import <file|url|->       # save a recipe from a file, a link or stdin
+boo recipe path                      # the recipes folder
+```
 
-Each pane has its own tab bar and terminal sessions. Drag the divider between panes to resize them, or drag a tab onto a pane edge to split. Split ratios are restored on the next launch.
+`import` takes `--name N` to rename the recipe and `--force` to replace one with the same name.
 
-### Broadcast Input
+## Panes and Windows
 
-**Terminal → Broadcast Input to → All Panes in Workspace** sends what you type in one pane to every other terminal pane of the workspace, for running the same command on several hosts. **Selected Panes…** starts with the active pane; ⌘-click other panes to add or remove them. Broadcasting panes have an orange border and the status bar reads "Broadcasting to N panes" (click it to stop). Keys and pastes are mirrored; Boo shortcuts are not. Panes running an agent never receive broadcast input, even if one starts later. Broadcast stops when you switch workspaces or only one pane is left in the group.
+- **Splits**: **Cmd+D** splits right, **Cmd+Shift+D** splits down. Drag a tab onto a pane edge to split there.
+- **Zoom**: **Cmd+Shift+Return** fills the window with one pane.
+- **Pick Pane**: **Cmd+Opt+P** labels every pane. Type a label to focus that pane.
+- **Floating and minimised panes**: **Pane → Float Pane** lifts a pane above the layout. **Minimise Pane** turns it into a chip below the layout.
+- **Detached panes**: **Window → Detach Pane** (**Cmd+Shift+J**) moves a pane into its own window. **Attach Pane** puts it back.
+- **Broadcast input**: **Pane → Broadcast Input to All Panes** (**Cmd+Opt+I**) sends your typing to every terminal pane of the workspace. Agent tabs are left out.
+- **Windows**: **Window → Move Workspace to New Window** and **Merge All Windows**.
 
-## Multiple Windows
-
-**Cmd+N** opens a new window. Drag a tab out of the window to tear it off, move a workspace with **Window → Move Workspace to New Window** (or the workspace context menu), or bring everything back with **Window → Merge All Windows**. All windows are restored on next launch.
-
-See [Windows & Splits](/windows-and-splits) for the full guide.
+See [Windows & Splits](/windows-and-splits).
 
 ## Quick Terminal
 
-Press **Opt+Space** from any app to drop a terminal down from the top of the screen; press it again to hide it. The shells keep running while it is hidden, and its tabs come back on the next launch.
+**Window → Toggle Quick Terminal** (**Cmd+Shift+K**) drops a terminal down over the window. It has one shell and no tabs.
 
-- **Tabs**: **Cmd+T** opens a tab in the current directory, **Cmd+W** closes it, **Cmd+Opt+1-9** switches. Click a tab to select it, middle-click to close
-- **Hides on focus loss**: Clicking another window hides it; turn off **Hide when it loses focus** in Settings → Terminal → Quick Terminal
-- **Settings → Terminal → Quick Terminal**: change the hotkey (like `` ctrl+` ``, `cmd+shift+t` or `f12`), the height, or turn the hotkey off. **Window → Toggle Quick Terminal** works either way
+**Settings → Shortcuts → Quick Terminal** sets its height and whether it hides when it loses focus. A global hotkey that opens it from any app needs a build with the `quick-terminal-global-hotkey` feature. See [Global Hotkeys](/keyboard-shortcuts#global-hotkeys).
 
-The quick terminal has no splits. While the hotkey is on, Opt+Space no longer types a non-breaking space in other apps.
+## Tabs
 
-## Per-Pane Tabs
+Each pane has its own tabs. A tab can be a terminal, a browser, an editor or a viewer. See [Multi-Content Tabs](/multi-content-tabs).
 
-Each pane has its own tab bar. Create new terminal tabs with **Cmd+T** (browser tabs with **Cmd+Shift+T**), close with **Cmd+W**, and switch with **Cmd+Opt+1-9** or **Cmd+Shift+1-9**. A closed tab comes back with **Cmd+Opt+Z** (see [Undo Close](#undo-close)). Tabs can also hold a browser, the editor, an image viewer, a PDF viewer, a markdown preview or a recording player. See [Multi-Content Tabs](/multi-content-tabs).
-
-Editor tabs have a status strip (line and column, indentation, encoding, line endings, language), **Save As…** (**Cmd+Shift+S**) and autosave. They reload a file that changed on disk. With unsaved edits, Boo asks which version to keep. Set these in **Settings → Editor**. **Cmd+F** opens a find and replace bar with match case, whole word and regular expression options. See [Editor](/multi-content-tabs#editor).
-
-**Cmd+W** closes the tab. Closing the last tab closes the pane, and closing the last pane closes the workspace.
+- **Right-click a tab** for **Close Tab**, **Move to Workspace**, **New Group**, **Add to Group**, **Remove from Group**, **Vertical Tabs** and **Tabs on Right**.
+- **Tab groups**: a group has a name and a color. Click its chip to rename it, change its color, collapse it, ungroup it or close it.
+- **Overflow**: **Settings → Layout → When tabs overflow** chooses **Scroll**, **Wrap** or **Vertical**.
 
 ### Undo Close
 
-A tab, pane or workspace you close keeps running for 10 seconds. In that time **File → Undo Close** (**Cmd+Opt+Z**), or **Undo** in the toast that appears, brings it back as it was: same shell, same running command, same scrollback, same place in the layout. Repeat the shortcut to walk back through up to 20 closes.
+Closing a tab, pane or workspace shows an undo toast. **Cmd+Shift+T** reopens the last closed item. **File → Recently Closed** lists the last 20.
 
-After the 10 seconds the sessions end. **Undo Close** then opens a new shell in the closed tab's or pane's folder; a workspace can no longer be brought back.
-
-- Set the time in **Settings → General → Closing → Undo close**. **Off** ends sessions at once
-- A tab whose shell already exited, a tmux tab, and a browser, editor or other non-terminal tab closed on its own are not kept running
-- Closing a window, or its last workspace, is final
-- If a shell exits while its tab is closed, that close reopens as a new shell
-
-- **Right-click a tab**: Context menu with "Close Tab" (or "Close Workspace" when it's the only tab) and a "Move Tab to Workspace →" submenu listing all other open workspaces.
-- **Drag tabs across workspaces**: Drag a tab to a different pane or split zone in the current workspace, or use the workspace pill hover to move it to another workspace entirely. Moving the last tab out of a workspace prompts to close that workspace.
-- **Tab groups**: Drag a tab onto the middle of another tab in the same pane, or right-click → **Add to New Group**, to group them under a colored chip named after the folder. Click the chip to collapse the group to the chip alone (it shows the tab count); picking a hidden tab by shortcut or palette opens it again. Right-click a grouped tab to rename, recolor, collapse, remove it from the group or ungroup. Dragging a tab between two tabs of a group adds it; dragging it out removes it. Groups are saved with the session.
-- **Vertical tabs**: Settings → Layout → Tab Overflow → **Vertical** moves each pane's tabs into a column on its left (up to 168pt, at most 40% of a narrow pane). Each row shows the title and, under it, the agent status (with its color) or the folder of a running program. Groups get a header row with their chip. Rows scroll with the trackpad; drag to reorder, onto a row's middle to group.
-- **Progress bars**: Programs that report progress with OSC 9;4 (cargo, winget, systemd and others) show a thin bar on their tab. The workspace pill shows its furthest-along bar and the Dock icon shows one for all windows. Errors are red, paused is yellow, and an indeterminate report fills the bar. Bars clear when the command finishes or after 15 minutes without a report. Try `printf '\e]9;4;1;50\a'`.
+**Settings → General → Closing** sets how long the toast stays (off, or 5 to 60 seconds; default 10) and how long closed items are kept.
 
 ## Command Blocks
 
-Boo's shell integration marks each prompt (OSC 133), so the terminal knows where every command and its output begin and end.
+With shell integration (OSC 133), Boo knows where each prompt, command and output starts.
 
-- **Gutter marks**: A thin tick at the left edge of each prompt; red when the command failed
-- **Jump**: **Cmd+Up** / **Cmd+Down** scroll to the previous / next prompt
-- **Right-click a command**: Copy Command, Copy Output, Re-run, or send its output to an agent
-- **Copy Last Output**: **Cmd+Opt+C** copies the output of the last command
+- **Cmd+Shift+Up** and **Cmd+Shift+Down** jump to the previous or next prompt.
+- **Pane → Copy Last Output** (**Cmd+Opt+C**) copies the output of the last command.
+- When a command fails, an **Ask agent** button can appear next to it. It sends the failure to an agent. **Settings → Notifications → Offer an agent when a command fails** turns it on or off.
 
-## tmux
+## Compose Script
 
-Run `tmux -CC` (or `tmux -CC attach`) in a Boo terminal, and the tmux session opens as native Boo workspaces. Each tmux window becomes a workspace, and each tmux pane a Boo pane. Splits and new tabs in those workspaces go through tmux. Turn it off with **Settings → Terminal → Sessions → Native tmux windows**. The change applies to terminals opened afterwards.
-
-Plain `tmux` can open the same way. **Typing `tmux` opens it as tabs and splits** sets this to **Always**, **Ask** (the default, a one-line prompt in the shell) or **Never**. The `@tmux` palette prefix starts or attaches sessions at any time.
-
-Boo and tmux stay in step both ways:
-
-- **Focus**: clicking a pane or a workspace selects that pane or window in tmux, and a change made in tmux (or by another client) moves the focus in Boo
-- **Zoom, navigation**: zooming a pane and moving between panes use tmux's `resize-pane -Z` and `select-pane`, so other clients see the same state
-- **Rename and reorder**: renaming a workspace renames the tmux window; dragging workspaces reorders the windows (tmux 3.2 or newer)
-- **Working directory and command**: each pane shows the folder and program tmux reports for it (tmux 3.2 or newer)
-- **Errors**: a tmux command that fails shows its message briefly
-
-The session chip's menu opens windows that are not shown yet, switches to another session on the same server, and runs any tmux command (**Run tmux Command…**, also on the gateway terminal).
-
-Settings for native tmux windows (shown when the option is on):
-
-- **Open other clients' windows in the background**: on by default. Windows made outside Boo (by another client or a script) join the session without taking focus
-- **Scrollback on attach**: how many lines of each pane's history Boo copies when it opens
-- **Ask which windows to open**: a session with more windows than this asks which to open; the rest stay in the chip menu
-- **Pause panes that fall behind**: tmux pauses a pane whose output Boo has not read for that long, so a flood of output cannot stall the session. A bar on the pane unpauses it; **Unpause right away** does that automatically
-- **Copy tmux buffers to the clipboard**: text copied in tmux (copy mode, `set-buffer`) lands on the macOS clipboard
-- **Reattach sessions on launch**: sessions attached when Boo quit open again at the next launch
-
-## Images in the terminal
-
-Programs that use the Kitty graphics protocol show images inline. The file explorer can also show images this way (see [File Explorer](#file-explorer)).
+**Pane → Compose Script** (**Cmd+Shift+E**) opens a multiline editor at the bottom of the terminal. Write or paste a script. **Cmd+Return** (**Ctrl+Return** elsewhere) sends it as one paste plus Enter, so the shell runs it as one command. **Esc** closes the editor. The draft stays with the tab until you send it.
 
 ## Quick Select
 
-**Terminal → Quick Select** (**Cmd+Shift+Space**) puts a short label on every URL, file path, git hash, IP address, UUID and hex number on screen. Type a label to copy that text; type it with **Shift** to insert it at the prompt instead. **Delete** removes the last typed letter, and **Esc**, a click or scrolling cancels. Identical matches share a label, and the newest output gets the shortest labels.
-
+**Cmd+Shift+Space** labels URLs, file paths, git hashes, IP addresses, UUIDs and hex numbers on screen. Type a label to copy the match. Hold **Shift** to type the match into the terminal instead.
 
 ## Copy Mode
 
-**Terminal → Copy Mode** (**Cmd+Shift+C**) puts a keyboard cursor on the terminal, starting at the shell cursor. Move it through the whole scrollback with vi keys; the view scrolls along.
+**Cmd+Shift+C** (**Ctrl+Shift+X** elsewhere) selects text with the keyboard, vi style:
 
 | Keys | Action |
-| ---- | ------ |
-| **h j k l** / arrows | Move one cell or line |
-| **w** / **b** / **e** | Next word / previous word / end of word |
-| **0** / **^** / **$** | Line start / first non-blank / line end |
-| **g** / **G** | Top / bottom of the scrollback |
-| **Ctrl+U** / **Ctrl+D**, **Ctrl+B** / **Ctrl+F** | Half page / full page up and down |
-| **v** / **V** | Start (or stop) a character / line selection |
-| **y** or **Return** | Copy the selection (the cursor's line if none) and leave |
-| **Esc** | Clear the selection, then leave |
-
-A number before a motion repeats it (**5j**). **Cmd+C** copies the selection without leaving. Leaving scrolls the view back to where it was.
+| --- | --- |
+| `h` `j` `k` `l` | Move |
+| `w` `b` `e` | Next word, previous word, end of word |
+| `0` `^` `$` | Start of line, first character, end of line |
+| `g` `G` | Top, bottom |
+| **Ctrl+U** / **Ctrl+D**, **Ctrl+B** / **Ctrl+F** | Half page, full page up / down |
+| `v` `V` | Select characters, select lines |
+| `y` | Copy and leave |
+| `q` | Leave |
 
 ## Session Recording
 
-**Terminal → Record Session**, or **Start Recording** in the **⋯** menu of a pane's tab bar, records the terminal's output as an [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/) file. **Record All Panes** in the same menu records every terminal pane at once. The tab shows a red dot while recording, and the pane gets a red frame. Choose the item again to stop. Only output and resizes are recorded, never keystrokes. Closing the tab also stops the recording.
+Boo records a terminal as an [asciicast](https://docs.asciinema.org/manual/asciicast/v2/) file.
 
-**Terminal → Add Recording Marker** (**Cmd+Shift+M**) drops a chapter mark into the running recording; the player can jump between marks.
+- **Pane → Record Session** starts and stops a recording of the focused terminal.
+- **Record All Panes** and **Stop All Recordings** work on every pane.
+- **Add Recording Marker** (**Cmd+Opt+M**) marks a moment.
+- **Open Recording…** plays a recording in a player tab.
 
-### Recordings settings
+**Settings → Recordings** sets the folder, the file name, how far long pauses are shortened, whether the recording pane is highlighted and what happens when a recording stops. It also lists your recordings, with **Play**, **Reveal**, **Copy Path**, **Rename…** and **Delete…**.
 
-**Settings → Recordings**:
+## File Tree
 
-| Setting | Default | Description |
-| --- | --- | --- |
-| Folder | `~/.boo/recordings` | Where new recordings are saved. **Choose…**, **Reveal**, **Reset** |
-| File name | `{date}-{time}-{title}` | Template with `{title}`, `{date}`, `{time}` and `{dir}`. A number is appended when the name is taken |
-| Idle time limit | Shorten pauses, 2 s | Pauses longer than this (0.5–60 s) are shortened on playback. Written into each file's header, so other players honour it too |
-| Highlight recording panes | On | Red frame around every pane being recorded |
-| When a recording stops | Show Toast | **Show Toast**, **Reveal in Finder** or **Nothing** |
+The **Files** sidebar shows the workspace folder.
 
-The **Library** section lists your recordings. Right-click one to **Play**, **Export Video…**, **Reveal in Finder**, **Copy Path**, **Rename…** or **Move to Trash…**.
+- Git status badges. Ignored files can be dimmed.
+- A **Filter files** field.
+- Arrow keys, **PageUp**/**PageDown**, **Home**/**End** and **Return** move and open. See [Keyboard Shortcuts](/keyboard-shortcuts#file-tree).
+- The tree refreshes every second.
+- **Settings → Plugins › Files** chooses what a click opens: Markdown in the preview or an editor, images in the image viewer, with `kitten icat` in a terminal or in another app, PDF in Boo, HTML in the browser tab. See [File Opening Settings](/multi-content-tabs#file-opening-settings).
 
-### Player
+The **Files (Remote)** sidebar browses files over SSH and Mosh, and inside containers and machines: Docker, Podman, nerdctl, Kubernetes (`kubectl`, `oc`), LXC, Lima, Colima, Distrobox, Toolbox, Vagrant and Android (`adb`).
 
-**Terminal → Open Recording…**, or opening any `.cast` file (from Finder or by dropping it on Boo), plays it in a player tab:
+## Git
 
-| Key | Action |
-| --- | --- |
-| **Space** or **K** | Play / pause |
-| **Left** / **Right** | Back / forward 5 seconds (**Shift**: 1 second) |
-| **J** / **L** | Back / forward 10 seconds |
-| **[** / **]** | Previous / next marker |
-| **-** / **+** | Slower / faster: 0.25×, 0.5×, 1×, 1.5×, 2×, 4× |
-| **0** or **Home** | Restart |
-| **End** | Jump to the end |
-| **1**–**9** | Jump to 10%–90% |
-
-- **Seek**: drag the position slider
-- Pauses are shortened to the file's `idle_time_limit`, or to the **Idle time limit** setting if the file has none
-- The terminal keeps the recorded size; if the tab is smaller, the edges are cut off
-
-### Export to MP4
-
-**Export Video…** in the player (or the Library's right-click menu) renders the recording to an H.264 MP4 file, faster than real time and with your current theme and terminal font. Pick where to save it (next to the `.cast` file by default); a progress panel shows while it renders, and Finder shows the video when it's done.
-
-## File Explorer
-
-Toggle the sidebar with **Cmd+B**. The explorer shows a live-updating file tree for the current workspace.
-
-**Settings → Layout → Remember width and visibility per** decides what keeps the sidebar's width and whether it is shown: the **Window** (one state for all workspaces), each **Workspace**, or each **Tab**. With **Tab**, switching tabs or panes shows the sidebar the way that tab left it, and a new tab starts with the current state.
-
-- **Local workspaces**: Uses FSEvents for real-time file system watching
-- **Remote SSH / Mosh**: Auto-detects SSH-style sessions and reuses shared connections for file listing when possible
-- **Remote containers / VMs / devices**: Auto-detects interactive `docker`, `podman`, `nerdctl`, `kubectl`, `oc`, `lxc`, `limactl`, `colima`, `distrobox`, `toolbox`, `vagrant`, and `adb shell` sessions and runs the appropriate listing command for each tool
-
-**Local explorer:**
-
-- **Multi-select**: **Cmd+click** toggles, **Shift+click** / **Shift+↑↓** extends a range
-- **Keyboard navigation**: Arrows, **Return** to open, **F2** rename, **Cmd+Delete** to Trash, type-ahead to jump (see [shortcuts](/keyboard-shortcuts#file-explorer))
-- **Filter bar**: Fuzzy-filter the whole tree; press **/** to focus it
-- **Git status**: VS Code–style badges (M, A, D, R, U, !) on files, rolled up to folders; git-ignored files are dimmed
-
-**File click behavior** (local files):
-
-- **Text files**: Editor tab. Text files are source and config files, names like `Dockerfile`, `Makefile`, `LICENSE` and `.env`, your own patterns, and any other file whose content looks like text. **Open text files as** can pick your terminal editor or an external app instead. See [Which Files Count as Text](/multi-content-tabs#which-files-count-as-text)
-- **Images**: Image viewer tab. **Open images as** can pick inline display (Kitty graphics protocol) or the default macOS app
-- **Markdown**: Rendered preview tab. **Open markdown files as** can pick the editor, your terminal editor or an external app
-- **PDF**: PDF viewer tab (**Open PDF files in Boo**, on by default)
-- **HTML**: Editor tab, or a browser tab when **Open HTML files in browser** is on (off by default)
-- **Other files**: The default macOS app
-
-Configure all of this in **Settings → Plugins → Files**. See [Multi-Content Tabs](/multi-content-tabs#file-opening-settings).
+The **Git** sidebar shows changed files. Its commands stage and unstage everything, commit, fetch, pull, push, stash and pop the stash. The branch in the status bar opens a branch picker with recent, local and remote branches, where you can also create a branch.
 
 ## Themes
 
-Boo ships 12 themes: a dark and a light variant of six families, so each theme has a partner for the system dark/light switch.
+**Settings → Theme** has 12 built-in themes: Boo Dark, Boo Light, Catppuccin Mocha, Catppuccin Latte, Tokyo Night, Tokyo Night Day, Rosé Pine, Rosé Pine Dawn, Gruvbox Dark, Gruvbox Light, GitHub Dark and GitHub Light.
 
-| Theme       | Variants                   |
-| ----------- | -------------------------- |
-| Boo         | Dark, Light (the defaults) |
-| Catppuccin  | Mocha, Latte               |
-| Tokyo Night | Night, Day                 |
-| Rosé Pine   | Main, Dawn                 |
-| Gruvbox     | Dark, Light                |
-| GitHub      | Dark, Light                |
+- **Custom Themes** searches Ghostty themes by name and adds them. **Import…** reads `.itermcolors` files and Ghostty theme files. **New Theme…** opens the theme editor.
+- **Match system dark/light mode** switches between a dark and a light theme.
+- Interface contrast, interface size, window material, translucent terminals and the app icon are also here.
 
-**Browse Themes…** in Settings → Theme opens a searchable gallery of the more than 900 themes Ghostty bundles. Click one to use it.
-
-A theme only sets the terminal colors. Boo generates the interface colors from them: the sidebar, tab bars and status bar step one shade away from the terminal background, and text and accent are adjusted until they are readable. **Interface contrast** (Subtle, Balanced, Strong) sets how far the interface steps away, for every theme. See [Theming](/theming).
-
-**Import Theme…** in Settings → Theme reads an iTerm2 `.itermcolors` file or a Ghostty theme file. The imported colors open in the theme editor, so you can adjust and save them as a custom theme. Missing colors come from the default theme. The editor sets the terminal colors and, optionally, the accent; the interface colors are generated.
-
-## Sidebar Plugins
-
-The sidebar shows stacked, collapsible panels. Each one is a [plugin](/plugins):
-
-- **Files**: Live file tree for the current directory. Supports local (FSEvents) and remote (SSH, Mosh, containers, VMs, and device shells) browsing. Click to open, right-click for context menu.
-- **Git**: Branch name, staged/unstaged/untracked files, ahead/behind. Inline stage/unstage buttons. Refreshes when files change.
-- **Agents**: Agent Center for Claude Code, Codex, OpenCode, Copilot, pi and Hermes: open sessions, config, and diffs. **Show Timeline** replays a Claude Code session: prompts, tool calls, tokens, cost and edited files.
-- **Snippets**: Saved commands. Click one to run it in the terminal. Right-click to paste it without running, edit or remove it.
-- **Docker**: Running containers with exec, logs, start/stop/restart. Live updates via `docker events` stream. Local sessions only.
-- **Bookmarks**: Saved directory shortcuts with per-host namespacing for remote sessions.
-- **System**: CPU, memory, disk, network, load, uptime and battery, with quick `df -h` / `top` / `netstat` / `uptime` actions. Optional status bar readouts.
-- **Hosts**: The `Host` entries of `~/.ssh/config` (including `Include`d files), with the last connection and the number of open sessions. Click to connect in a new tab, **Opt+click** to connect in a split; right-click to **Go to Session**, **Copy ssh Command** or **Edit in Config**.
-- **Notes**: One markdown note per workspace plus a global **Scratch** note, stored in `~/.boo/notes/` and saved as you type. Search all notes, switch between edit and preview, or open a note in an editor tab. **Terminal → Append Selection to Note** adds the selection (or the last command's output) to the workspace's note.
-- **Kubernetes**: Off by default; turn it on in **Settings → Plugins**. Pods, workloads, jobs, cronjobs, services and ingresses of the current context and namespace, watched only while their section is expanded. Pods offer **Exec Shell**, **Follow Logs** (or double-click), port-forwarding, **Previous Logs** and **Delete Pod…**; every resource has **Describe**, **View YAML**, **Edit…** and **Copy Name**; deployments, statefulsets and daemonsets add **Scale…** and **Rollout Restart…**, and cronjobs **Run Now…**.
-- **Tasks**: The project's `package.json` scripts and make, just, cargo and swift tasks. Click one to run it.
-- **1Password**: Off by default; needs the `op` CLI. Search items, copy or type secrets, and insert `op://` references.
-- **Debug**: Live log of plugin lifecycle events and current terminal state, for plugin authors.
-
-Turn panels on or off in **Settings → Plugins**, or extend with [custom plugins](/plugin-development).
-
-## Agents
-
-Boo tracks coding agents running in your terminals across all windows:
-
-- **Agent inbox**: See which agents are working or waiting; **Cmd+Shift+J** jumps to the next waiting one
-- **Agent tasks**: **File → New Agent Task…** starts an agent in its own git worktree
-- **Review mode**: **File → Review Changes…** opens a diff tab where you comment on lines and send feedback back (**Cmd+Return**)
-- **Handoff**: **Cmd+Opt+Return** sends the terminal selection or last command output to the nearest agent
-- **Timeline**: **File → Agent Timeline** replays a session with tokens and estimated cost
-- **Remote approve**: Approve or deny waiting agents from the [remote control](/remote-control) page
-
-See [Agents](/agents) for the full guide.
-
-## MCP Server
-
-`Boo --mcp` runs a stdio [MCP](https://modelcontextprotocol.io) server that lets agents read the pane layout, split panes, read or type into other panes, list agents, start agent tasks and open reviews. See [Agents](/agents).
-
-## Git Integration
-
-The status bar shows the current git branch name. Click it to open a branch switcher showing both local and remote branches. The Git sidebar panel shows changed files with inline stage/unstage actions.
+See [Theming](/theming).
 
 ## Status Bar
 
-The status bar at the bottom of the window shows these segments:
+The status bar shows the connection, the folder, the running process, listening ports, pane info and a clock. Plugins add items such as the git branch, Docker, Kubernetes, system load, agents and updates.
 
-- **Environment**: Colored dot + label showing the active environment (`local`, `ssh`, `mosh`, `docker`, `kubectl`, and other supported remote types)
-- **Git branch**: Current branch name with switcher popup
-- **Path**: Current working directory
-- **Running process**: Foreground process (zsh, node, vim, etc.)
-- **Plugin icons**: Toggle sidebar panels
-- **Pane count**: Number of active panes and tabs
-- **Clock**: Current time
-- **Listening ports**: Ports opened by processes in the workspace's terminals. Click a port to open it in a browser tab or your default browser, copy its URL, go to its pane, or stop the process. Boo notifies you when a new port opens (**Settings → Notifications**)
-- **Kube**: `⎈ context/namespace` while the Kubernetes plugin is on; click to switch context or namespace. Red when a [rule](/rules-and-profiles#rules) assigns a profile to that context
-- **Sync conflicts**: `⚠ Sync conflict` when a file changed both here and in the [sync folder](/history-and-sync#conflicts)
-- **◉ Remote**: while the [Remote Control](/remote-control) server runs
+- Click a port to open it in a browser, copy its URL or stop it.
+- Right-click the status bar and choose **Customize Status Bar…**, or open **Settings → Status Bar**. There you turn items on and off, and set the clock format, the path style, the longest branch name and separators. **Reset to Default** restores the layout.
 
-**Settings → Status Bar** lists every segment, built-in or added by a plugin or `statusbar.set`, under **Left Side** and **Right Side**. For each one you can:
+## Plugins
 
-- show or hide it
-- move it within its side with the arrow buttons
-- send it to the other side
+Most of Boo is built as plugins. Each one is a Cargo feature, so a build can leave any of them out. On by default: Files, Files (Remote), Git, Agents, Snippets, Docker, Bookmarks, System, Hosts, Notes, Tasks, Updates and Welcome. Off by default: Kubernetes, 1Password and Debug. Turn them on or off in **Settings → Plugins**.
 
-**Reset Layout** restores the built-in order. **Appearance** sets the clock format (24-hour, with seconds, 12-hour, or date and time), the path style (full, folder name only, or compact `~/d/g/boo`), how long a branch name may get, and whether separators show between left-side segments.
+A sidebar plugin can also open as an island: a tab of its own in a split beside the pane (`boo panel <name>`).
 
-Right-click the status bar for the same controls in place: hide the segment under the pointer, move it to the other side, or check segments on and off.
+See [Plugins](/plugins) and [Plugin Development](/plugin-development).
 
-When the window is too narrow for everything, segments step aside in order of importance: the pane count, clock and running process go first, while agents, recording, broadcast and remote control always stay.
+## Agents
+
+Boo finds coding agents in its terminals: Claude Code, Codex, opencode, Copilot, Pi and Hermes.
+
+- **Start a helper**: **File → New Agent Task…** or `boo run "<prompt>"` starts an agent in a tab beside yours, in the same folder. It reports back to the tab that started it. Boo creates no branch or worktree.
+- **Review**: **File → Review Changes…** shows the changes in the workspace folder as a diff. Comment on lines and send the comments to the agent as one message. Committing and merging stay with you.
+- **Approve or deny**: an agent that waits for a yes or no gets **Approve** and **Deny** buttons in the **Agents** sidebar.
+- **Inbox**: **Agents: Show Inbox** lists agents that wait for you. **Agents: Jump to Next Waiting Agent** goes to the next one.
+- **Timeline**: **Agents: Show Timeline of This Tab**.
+- **Send to Agent** (**Cmd+Opt+Return**) sends the selection or the last output to an agent.
+- **Recovery**: **Settings → Agents** chooses whether agents resume after a crash or quit.
+
+See [Agents](/agents).
+
+## MCP Server
+
+`boo-mcp` is an [MCP](https://modelcontextprotocol.io) server for agents. Its tools read the pane layout, split panes, read and type into panes, start and close agent tasks, open reviews, send messages between agents and run recipes. See [Agents](/agents).
+
+## Remote Control and Notifications
+
+- **Remote Control**: **Pane → Start Remote Control Server** serves a web page for a phone or another computer on your network. It shows the agent inbox and the terminals. See [Remote Control](/remote-control).
+- **Push notifications**: **Settings → Notifications → Push URL** sends notifications to an [ntfy](https://ntfy.sh) topic.
+- **Remote machines**: tabs can run shells on another machine. Boo opens an SSH tunnel to `boo-ptyd` on that machine. See [Remote Sessions](/remote-sessions).
+
+## Hooks
+
+An executable file `~/.boo/hooks/<event>`, or any file in `~/.boo/hooks/<event>.d/`, runs when Boo emits that event. `any` runs for every event. The script gets the event as JSON on stdin and its name in `BOO_EVENT`. See [IPC Socket](/ipc-socket).
 
 ## Rules, Profiles and Shaders
 
-Profiles give a tab its own theme, font, shader, shell and environment; rules pick a profile by host, folder, container, kube context or process, or react to output. See [Rules & Profiles](/rules-and-profiles).
+Profiles give a tab its own theme, font, shader, shell and environment. Rules pick a profile by host, folder, container, Kubernetes context or process. See [Rules & Profiles](/rules-and-profiles).
 
-## History and Sync
+## Command History
 
-**Ctrl+R** at a shell prompt searches every command you ran in Boo, across tabs, windows and hosts. Sync keeps your settings, profiles, rules, themes and recipes the same on several Macs through a shared folder. See [History & Sync](/history-and-sync).
+Boo records the commands you run in `~/.boo/command-history.jsonl`. **Edit → Search Command History**, or the command palette, searches them. See [History & Sync](/history-and-sync).
 
-## Accessibility
+## Security and Accessibility
 
-VoiceOver can read the visible terminal text, and the drawn tab bars, workspace pills and their **+** buttons are exposed as buttons you can press. Animations follow **Reduce Motion** in System Settings.
+- **Secure Keyboard Entry** (macOS) is in the **Boo** menu and in **Settings → General → Privacy**.
+- Animations follow the system's Reduce Motion setting.
 
-## Security
-
-Secure Keyboard Entry, paste and clipboard-read confirmations, and the owner-only `~/.boo` folder are described in [Security](/security).
+See [Security](/security).
 
 ## Settings
 
-Open with **Cmd+,**. The sidebar groups the tabs under **General**, **Terminal**, **Appearance**, **Apps** and **Plugins**. The search field above it filters tabs by name and by what they contain (try "font", "sync" or "iterm2"); Return opens the first match.
+Open the settings with **Cmd+,** (**Ctrl+Shift+,** elsewhere). The search field filters the pages.
 
-| Tab               | Options |
-| ----------------- | ------- |
-| **General**       | Folders for new workspaces, file tree, [sync](/history-and-sync#sync), advanced |
-| **Shortcuts**     | Searchable list of every menu command; click a shortcut to rebind it. tmux-style leader key |
-| **Notifications** | Command notifications, new port notifications, minimum duration, grouping bursts, removal |
-| **Permissions**   | Code signature, Full Disk Access status, links to privacy settings ([Installation](/installation#permissions)) |
-| **Terminal**      | Cursor style and [shader](/rules-and-profiles#shaders); sessions (folder for new tabs and panes, scrollback restore, bringing agents back after a crash, native tmux windows); quick terminal hotkey; what ⌘-click on a file or web link opens; [command history](/history-and-sync#history-settings) |
-| **Profiles**      | [Profiles](/rules-and-profiles#profiles) and the default for new tabs |
-| **Rules**         | [Rules](/rules-and-profiles#settings--rules) editor, regex tester, `sendText` approvals |
-| **Recordings**    | [Recording](#recordings-settings) folder, file names, idle limit, stop action, library |
-| **Theme**         | Follow the system's dark or light mode, 12 built-in themes and the Ghostty theme gallery, interface contrast, app icon, custom theme editor (the UI updates while you edit) |
-| **Fonts**         | One font everywhere (toggle), terminal font (family, size), editor font (family, size, ligatures), sidebar font (family, size), app font (family, for tab bars, toolbar, status bar, palette) |
-| **Layout**        | Sidebar position (toggle with Cmd+B), workspace bar, tab groups, pane controls, tab overflow mode (scroll/wrap/vertical) |
-| **Status Bar**    | Preview, built-in segments (connection, path, clock, pane & tab count, listening ports), plugin segments |
-| **Editor**        | Editing, display, cursor, saving (autosave, format on save, reload on disk change) |
-| **Browser**       | Browser tab behavior, whether agents may use the browser, history |
-| **Plugins**       | Enable/disable plugins, per-plugin settings (file explorer icons/hidden files, git settings) |
+| Group | Pages |
+| --- | --- |
+| **General** | General, Notifications, Permissions |
+| **Keyboard** | Shortcuts |
+| **Terminal** | Terminal, Profiles, Rules, Recordings |
+| **Appearance** | Theme, Fonts, Layout, Status Bar |
+| **Apps** | Editor, Browser |
+| **Plugins** | Agents, Plugins |
 
-## Welcome Window
+Settings are saved in `~/.boo/settings.json`.
 
-The first launch of a fresh install opens **Welcome to Boo**: a few starter themes to pick from (with a link to the full list and theme import), and the shortcuts for the command palette, opening a folder, splits, quick select, copy mode and settings. The shortcuts shown follow your rebindings. Reopen it with **Help → Welcome to Boo**; **Help → Boo Documentation** opens these docs.
+## Welcome
+
+The first launch shows a short splash, a **Welcome to Boo** card and a tour of the window. **Help → Show Welcome Tour** shows the tour again. **Help → Boo Documentation** opens these docs.

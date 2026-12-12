@@ -1,54 +1,103 @@
 ---
-description: How Boo plugins fill the sidebar and status bar. Built-in and external plugins, the plugin lifecycle and when plugins refresh.
+description: How Boo plugins fill the sidebar, the status bar and content tabs. The built-in plugins, turning them on and off, and what you can extend without writing a plugin.
 ---
 
 # Plugin System
 
-Plugins fill the sidebar and the status bar. Each plugin gets its own sidebar tab, and some also add a status bar segment.
+Almost every feature beyond the terminal is a plugin. Plugins fill the sidebar, add status bar items and commands, open files in content tabs and draw windows such as Settings.
 
-There are two kinds:
+## What a Plugin Can Add
 
-1. **Built-in**: Swift classes in `Boo/Plugins/`, compiled into the app.
-2. **External**: JavaScript in `~/.boo/plugins/<name>/`, loaded at runtime. Save a file and the plugin reloads.
-
-To write your own, see [Plugin Development](/plugin-development).
+| Part | What it is |
+| --- | --- |
+| Sidebar panel | A tab in the sidebar with the plugin's own UI |
+| Islands | Extra parts of a panel that stay open on their own, in the sidebar column or as a pane tab |
+| Status bar items | A text or icon segment, with an optional menu or popover |
+| Commands | Entries in the command palette and the menu bar, with an optional shortcut |
+| Content viewers | What a content tab shows for a file type (editor, Markdown, image, media, browser) |
+| Windows | Separate windows such as Settings, the command palette, History or Agent review |
+| Settings | Fields in Settings → Plugins, stored per plugin |
 
 ## Built-in Plugins
 
-| Plugin         | ID                                    | Shown when                       | Description                                                  |
-| -------------- | ------------------------------------- | -------------------------------- | ------------------------------------------------------------ |
-| **Files**      | `file-tree-local`, `file-tree-remote` | local / SSH or Mosh              | File explorer: local (FSEvents) and remote browsing          |
-| **Git**        | `git-panel`                           | local git repo                   | Branch, staged/unstaged/untracked files, ahead/behind        |
-| **Agents**     | `agents`                              | local                            | Crew, worktrees and agent config for Claude Code, Codex, OpenCode, Copilot, pi and Hermes |
-| **Docker**     | `docker`                              | local                            | Containers with exec, logs, start/stop/restart               |
-| **Bookmarks**  | `bookmarks`                           | always                           | Saved directories, namespaced per host                       |
-| **Hosts**      | `hosts`                               | always                           | `Host` entries from `~/.ssh/config`; click to connect        |
-| **Kubernetes** | `kube`                                | always (**off by default**)      | Pods, workloads, jobs, services and ingresses                |
-| **1Password**  | `1password`                           | always (**off by default**)      | Search items, copy or type secrets, insert `op://` references. Needs the `op` CLI |
-| **Tasks**      | `tasks`                               | always                           | Run `package.json` scripts and make, just, cargo and swift tasks |
-| **Notes**      | `notes`                               | always                           | Markdown note per workspace, saved to `~/.boo/notes`         |
-| **Snippets**   | `snippets`                            | always                           | Saved commands to paste into the terminal                    |
-| **System**     | `system-info`                         | local                            | CPU, memory, disk, battery; optional status bar readouts     |
-| **Debug**      | `debug`                               | always                           | Live plugin event log and terminal state, for plugin authors |
+| Plugin | ID | What it does | Notes |
+| --- | --- | --- | --- |
+| Files | `file-tree-local` | Browse and open the files of the terminal's folder | Local terminals |
+| Files (Remote) | `file-tree-remote` | File explorer for remote sessions | SSH, Docker and kubectl sessions |
+| Git | `git-panel` | Branch, status and changed files | The folder is in a git work tree, locally |
+| Docker | `docker` | Running Docker containers | Local terminals |
+| Kubernetes | `kube` | Pods, workloads, jobs, services and ingresses of the current kube context | Starts disabled |
+| System | `system-info` | CPU, memory and disk usage | Local terminals |
+| Bookmarks | `bookmarks` | Saved directory bookmarks | Always |
+| Hosts | `hosts` | SSH hosts from `~/.ssh/config` | Always |
+| Snippets | `snippets` | Save and paste frequent terminal commands | Always |
+| Notes | `notes` | Markdown notes per workspace, saved to `~/.boo/notes` | Always |
+| Tasks | `tasks` | Run `package.json` scripts, make, just, cargo and swift tasks | Always |
+| 1Password | `1password` | Search items, copy or type secrets, insert `op://` references | Starts disabled; needs the `op` CLI |
+| Agents | `agents` | Agent inbox, task review and timelines | Always |
+| Debug | `debug` | Logs every plugin event and shows the live terminal state | Always |
 
-Agents, Docker, Git and System also add a status bar segment.
+Some plugins have no sidebar panel. They add commands, status items or windows only:
 
-## Enabling and Configuring
+- **Updates** (`updater`): Check for Updates. See [Updates](/updates).
+- **Browser** (`browser`): commands for browser tabs.
+- **Recording** (`recording`): shows live session recordings in the status bar.
+- **Remote Control** (`remote-control`): serves the window to a browser. See [Remote Control](/remote-control).
+- **Command History** (`command-history`): remembers where each command ran and how it ended, for the history search.
+- **Welcome** (`welcome`): shows the welcome window on first launch.
 
-**Settings → Plugins** turns each plugin on or off and shows its settings. Kubernetes and 1Password start disabled; enable them there. The Agents plugin has its own settings page.
+The content viewers come from the `viewer-editor`, `viewer-markdown`, `viewer-image`, `viewer-media` (video, PDF and asciinema casts) and `viewer-browser` plugin crates. See [Multi-Content Tabs](/multi-content-tabs).
 
-## How It Works
+## Turning Plugins On and Off
 
-Each terminal state change runs one **plugin cycle**. Triggers: pane focus, working directory, title, foreground process, remote session start/end, and workspace switch.
+Open **Settings → Plugins**. The **Installed** group lists every plugin with a switch. Below it, each plugin with settings has its own group. A disabled plugin keeps its group, greyed out.
 
-1. **Enrich**: Plugins add shared data (e.g. git status).
-2. **Freeze**: The data becomes an immutable `TerminalContext` snapshot.
-3. **React**: Plugins read the snapshot.
-4. **Evaluate**: Each plugin's `when` clause decides whether it is visible.
-5. **Rebuild**: The sidebar and status bar update.
+Boo stores the list of disabled plugins as `disabledPluginIDs` in `~/.boo/settings.json`. Kubernetes and 1Password start disabled on a new install.
 
-A cycle should finish in under 16 ms. Boo logs a warning when one takes longer. Plugins whose data changes in the background (Docker events, a git commit) request a new cycle themselves.
+A plugin's settings live under `pluginSettings.<plugin id>.<key>` in the same file.
 
-## Plugins Menu
+## When a Panel Shows
 
-Plugins can add items to the **Plugins** menu in the menu bar, with optional keyboard shortcuts. Shortcuts that clash with built-in ones are skipped.
+The sidebar shows a panel when three things are true:
+
+1. The plugin is enabled.
+2. The plugin has a sidebar panel.
+3. The plugin is available for the focused terminal. Git, for example, hides outside a git work tree, and the local Files panel hides in a remote session.
+
+Panels are sorted by their order number, then by name.
+
+## When Plugins Refresh
+
+Plugins draw every frame, but they do not fetch data every frame. Each plugin reacts to events from the focused terminal:
+
+| Event | When |
+| --- | --- |
+| `CwdChanged` | The terminal's folder changes |
+| `RemoteSessionChanged` | An SSH, Docker or kubectl session starts or ends |
+| `ProcessChanged` | The foreground process changes |
+| `TerminalCreated` / `TerminalClosed` | A terminal opens or closes |
+| `FocusChanged` | Another tab gets focus |
+| `CommandStarted` / `CommandEnded` | A shell command starts or ends |
+| `WorkspaceChanged` | The workspace folder changes |
+
+Slow work, such as running `git` or `docker`, runs on a background thread. The plugin draws its last result until the new one arrives.
+
+## Third-Party Plugins
+
+Plugins are Rust crates compiled into Boo. Boo does not load plugins at runtime: there is no plugin folder and no script engine. To add a plugin, you add a crate to the Boo source tree and build Boo. See [Plugin Development](/plugin-development).
+
+You can still extend Boo without a plugin:
+
+- **Hook scripts.** An executable file `~/.boo/hooks/<event>` runs when Boo emits that event. Files in `~/.boo/hooks/<event>.d/` run too, and `any` or `any.d/` match every event. The script gets the event as JSON on stdin and its name in `BOO_EVENT`. Hooks run detached and are killed after 30 seconds.
+- **The control socket.** Scripts and tools drive Boo with the `boo` CLI or the JSON socket. See [IPC Socket](/ipc-socket).
+- **MCP.** Coding agents drive Boo through `boo-mcp`. See [Agents](/agents).
+
+## Building Without Some Plugins
+
+Each plugin is a cargo feature of the `boo-gui` crate. All are on by default. Build a slim app with only the ones you want:
+
+```bash
+cargo run --release -p boo-gui --no-default-features --features git,file-tree,viewer-editor
+```
+
+`--no-default-features` also drops the optional chrome parts, such as copy mode, the find bar and tab dragging. Add the ones you want, or `all-chrome` for all of them. The feature names are in `crates/boo-gui/Cargo.toml`.
