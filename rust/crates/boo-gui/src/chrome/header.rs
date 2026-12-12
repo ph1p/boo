@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use boo_app::themes::chrome::metrics;
 use boo_core::settings::WorkspacesSlot;
-use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Radius, Size, Space, Type};
-use eframe::egui::{self, pos2, vec2, Color32, Galley, Rect};
+use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Size, Space, Type};
+use eframe::egui::{self, pos2, vec2, Galley, Rect};
 
 use super::text::{cap_top, drawable};
 use super::workspace_dock;
@@ -25,9 +25,12 @@ use crate::keys::Action;
 use crate::native::window::{leading_inset, DragArea};
 use crate::plugin_host::PluginHost;
 
+mod branch;
+
 #[derive(Debug, Default)]
 pub struct Header {
     row: Row,
+    branch: branch::Switcher,
 }
 
 impl Part for Header {
@@ -42,6 +45,8 @@ impl Part for Header {
     fn keyboard(&self, _cx: &Cx) -> Keyboard {
         if self.row.renaming() {
             Keyboard::Exclusive
+        } else if self.branch.is_open() {
+            Keyboard::Field
         } else {
             Keyboard::None
         }
@@ -57,6 +62,7 @@ impl Part for Header {
         let drag = DragArea::new(ui, rect, egui::Id::unique("boo.header"));
         let mut occupied = Vec::new();
         let mut actions = Vec::new();
+        self.branch.poll(plugins, &mut actions);
         // The plugin switcher, when the sidebar layout puts it here: at the
         // end, the row in what is left.
         let mut rect = rect;
@@ -71,6 +77,7 @@ impl Part for Header {
         }
         let elsewhere = cx.model.workspaces_in_pane();
         if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) && !elsewhere {
+            self.branch.close(ui.ctx());
             show_row(&mut self.row, ui, rect, cx, &mut occupied, &mut actions);
         } else {
             self.row.stop_renaming();
@@ -79,7 +86,10 @@ impl Part for Header {
             let button = jump(ui, rect, cx, &mut actions);
             occupied.push(button);
             rect.max.x = (button.left() - Space::SM).max(rect.left());
-            paint_title(ui, rect, cx);
+            match paint_title(ui, rect, cx) {
+                Some(at) => occupied.extend(self.branch.show(ui, rect, at, cx, || branch::folder(cx))),
+                None => self.branch.close(ui.ctx()),
+            }
         }
         // The title is not a control: a drag on it still moves the window.
         // The row's pills and buttons are.
@@ -126,20 +136,20 @@ fn show_row(
 }
 
 /// The shown workspace's colour and name, from the leading edge clear of
-/// the traffic lights, and its branch chip.
-fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
+/// the traffic lights. Returns where its branch chip goes, if it has one.
+fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) -> Option<branch::ChipAt> {
     let model = cx.model;
     let tokens = cx.tokens;
-    let Some(ws) = model.active.and_then(|i| model.workspaces.get(i)) else { return };
+    let ws = model.active.and_then(|i| model.workspaces.get(i))?;
     let ctx = ui.ctx();
     let painter = ui.painter().with_clip_rect(rect);
     let mid = rect.center().y;
 
     let font = Type::ControlStrong.font();
     let name = painter.layout_no_wrap(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
-    let branch = ws.branch.as_deref().map(|branch| branch_label(ui, branch, cx));
+    let branch = ws.branch.as_deref().map(|branch| branch::chip_label(ui, branch));
     // Centred in the window when it fits, else from the leading edge.
-    let chip = branch.as_ref().map_or(0.0, |label| Space::MD + branch_width(label));
+    let chip = branch.as_ref().map_or(0.0, |label| Space::MD + branch::chip_width(label));
     let total = IconSize::LARGE + Space::SM + name.size().x + chip;
     let start = leading(ctx, rect);
     let mut x = (ui.ctx().content_rect().center().x - total / 2.0).min(rect.right() - Space::LG - total).max(start);
@@ -159,10 +169,7 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) {
 
     painter.galley(pos2(x, cap_top(&name, Type::ControlStrong.size(), mid)), name, tokens.text);
     x += name_width + Space::MD;
-
-    if let Some(label) = branch {
-        paint_branch(&painter, rect, x, label, cx);
-    }
+    branch.map(|label| branch::ChipAt { x, label })
 }
 
 /// The jump button at the end of `rect`: opens the quick switcher.
@@ -199,41 +206,6 @@ fn fit(painter: &egui::Painter, galley: Arc<Galley>, room: f32) -> Arc<Galley> {
     let mut job = (*galley.job).clone();
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
     painter.layout_job(job)
-}
-
-/// The branch chip's full width for `label`.
-fn branch_width(label: &Galley) -> f32 {
-    IconSize::INLINE + Space::XS + label.size().x + 2.0 * Space::SM
-}
-
-/// A branch name laid out for its chip.
-fn branch_label(ui: &egui::Ui, branch: &str, cx: &Cx) -> Arc<Galley> {
-    let font = Type::Caption.font();
-    ui.painter().layout_no_wrap(drawable(ui.ctx(), &font, branch).into_owned(), font, cx.tokens.text_muted)
-}
-
-/// The branch chip at `x`, cut to the header's end.
-fn paint_branch(painter: &egui::Painter, rect: Rect, x: f32, label: Arc<Galley>, cx: &Cx) {
-    let tokens = cx.tokens;
-    let mid = rect.center().y;
-    let width = branch_width(&label);
-    let room = rect.right() - Space::LG - x;
-    if room < IconSize::INLINE + 2.0 * Space::SM {
-        return;
-    }
-    let chip = Rect::from_min_size(pos2(x, mid - Size::CONTROL_SM / 2.0), vec2(width.min(room), Size::CONTROL_SM));
-    painter.rect_filled(chip, Radius::SM, tokens.theme.subtle_fill);
-    let icon_x = chip.left() + Space::SM + IconSize::INLINE / 2.0;
-    paint_icon(painter, pos2(icon_x, mid), Icon::GitBranch, IconSize::INLINE, tokens.text_muted);
-    let text_x = chip.left() + Space::SM + IconSize::INLINE + Space::XS;
-    let clip = Rect::from_min_max(pos2(text_x, chip.top()), pos2(chip.right() - Space::SM, chip.bottom()));
-    // A chip cut short by the header's end shows "…" on its name.
-    let label = fit(painter, label, clip.width());
-    painter.with_clip_rect(clip.intersect(rect)).galley(
-        pos2(text_x, cap_top(&label, Type::Caption.size(), mid)),
-        label,
-        Color32::PLACEHOLDER,
-    );
 }
 
 #[cfg(test)]
@@ -412,5 +384,70 @@ mod snapshots {
             }
         }
         snapshot::core().write_settings(|s| s.set_workspace_groups(&[]));
+    }
+}
+
+/// Pictures of the title with its branch chip, at rest, hovered, cut
+/// short, and with the switcher open on many branches; `#[ignore]`d (they
+/// need a GPU), see [`super::snapshot`].
+#[cfg(test)]
+mod branch_snapshots {
+    use boo_core::git_branches::Branch;
+    use boo_core::Id;
+    use eframe::egui::{pos2, vec2, Rect};
+
+    use super::super::snapshot::{self, Shot};
+    use super::*;
+    use crate::workspaces::WorkspaceInfo;
+
+    #[test]
+    #[ignore]
+    fn snapshot_header_branch_chip() {
+        let height = metrics::COMPACT_TOOLBAR_HEIGHT;
+        let names = ["main", "feat/branch-switcher", "fix/toast-wrap", "release/1.78", "docs/header", "spike/egui"];
+        let branches: Vec<Branch> = names
+            .iter()
+            .chain(["chore/deps", "feat/rail", "fix/drag", "perf/render", "wip/ssh"].iter())
+            .enumerate()
+            .map(|(i, name)| Branch { name: (*name).into(), current: i == 1 })
+            .collect();
+        // (case, branch, width, height, pointer, open)
+        type Case = (&'static str, &'static str, f32, f32, Option<egui::Pos2>, bool);
+        let cases: [Case; 4] = [
+            ("rest", "feat/branch-switcher", 720.0, height, None, false),
+            ("hover", "feat/branch-switcher", 720.0, height, Some(pos2(420.0, height / 2.0)), false),
+            ("narrow", "feature/a-very-long-branch-name-that-does-not-fit", 360.0, height, None, false),
+            ("open", "feat/branch-switcher", 720.0, 360.0, None, true),
+        ];
+        for (case, branch, width, tall, pointer, open) in cases {
+            for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+                let mut model = snapshot::model();
+                model.workspaces = vec![WorkspaceInfo {
+                    id: Id::new(),
+                    name: "boo".into(),
+                    color: Some([0x4c, 0x8d, 0xf6]),
+                    pinned: false,
+                    branch: Some(branch.into()),
+                    panes: 1,
+                    tabs: vec![Id::new()],
+                    folder: "/tmp".into(),
+                }];
+                model.active = Some(0);
+                let name = format!("header-branch-{case}-{suffix}");
+                let shot = Shot { name: &name, theme, size: vec2(width, tall), pointer };
+                let mut switcher: Option<branch::Switcher> = None;
+                let path = shot.render(&model, |ui, cx| {
+                    let switcher = switcher.get_or_insert_with(|| match open {
+                        true => branch::Switcher::opened(branches.clone(), ui.ctx()),
+                        false => branch::Switcher::default(),
+                    });
+                    let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
+                    if let Some(at) = paint_title(ui, rect, cx) {
+                        switcher.show(ui, rect, at, cx, String::new);
+                    }
+                });
+                eprintln!("{}", path.display());
+            }
+        }
     }
 }

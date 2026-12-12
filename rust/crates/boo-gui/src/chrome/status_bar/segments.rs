@@ -80,7 +80,7 @@ pub(super) fn port_action(action: PortAction, ctx: &egui::Context) {
 }
 
 /// The frame of popovers: the menus' floating surface.
-pub(super) fn popover_frame(theme: &Theme, ctx: &egui::Context) -> Frame {
+pub(in crate::chrome) fn popover_frame(theme: &Theme, ctx: &egui::Context) -> Frame {
     Frame::new()
         .fill(theme.floating)
         .stroke(Stroke::new(1.0, theme.border))

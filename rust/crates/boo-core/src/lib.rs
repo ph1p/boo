@@ -6,6 +6,7 @@ pub mod broadcast;
 pub mod closed;
 pub mod content;
 pub mod focus_history;
+pub mod git_branches;
 pub mod git_head;
 pub mod id;
 pub mod orchestrator_events;

@@ -35,9 +35,10 @@ mod text;
 
 use arrange::{arranged, bar_action, bar_menu, catalog, finish_drag, paint_chip, Drawn};
 pub use segments::live_keys;
+pub(super) use segments::popover_frame;
 use segments::{
-    connection_segment, external_segments, folder_action, folder_menu, lift, plugin_menu, plugin_segment,
-    popover_frame, port_action, ports_menu, terminal_shell_pids,
+    connection_segment, external_segments, folder_action, folder_menu, lift, plugin_menu, plugin_segment, port_action,
+    ports_menu, terminal_shell_pids,
 };
 use text::{
     clock_text, display_path, fit_end, fit_left, fit_middle, pane_info_text, shown_process, styled_path, until_tick,

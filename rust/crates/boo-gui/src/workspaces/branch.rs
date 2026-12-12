@@ -12,13 +12,22 @@ const TTL: Duration = Duration::from_secs(3);
 /// Each folder's branch, and when it was read.
 type Cache = HashMap<String, (Instant, Option<String>)>;
 
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// Drops every looked-up branch, so the next lookup reads HEAD again: a
+/// branch switch Boo ran shows at once.
+pub fn forget() {
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
+    }
+}
+
 /// The branch checked out in the repository holding `folder`, or a short
 /// commit hash when HEAD is detached. None outside a repository.
 pub fn git_branch(folder: &str) -> Option<String> {
     if folder.is_empty() {
         return None;
     }
-    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let now = Instant::now();
     let mut cache = CACHE.lock().ok()?;
     let cache = cache.get_or_insert_with(HashMap::new);
