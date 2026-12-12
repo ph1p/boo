@@ -925,7 +925,11 @@ pub fn paint_window_ghost(
             let center = egui::pos2(bar.left() + Space::MD + 2.0 + i as f32 * 11.0, bar.center().y);
             painter.circle_filled(center, 3.5, ink(tokens.text_faint));
         }
-        painter.text(bar.center(), egui::Align2::CENTER_CENTER, title, font, tokens.text);
+        // Centred between the traffic lights and a matching right inset.
+        let lights = Space::MD + 2.0 + 2.0 * 11.0 + 3.5 + Space::SM;
+        let galley = painter.layout_no_wrap(title, font, tokens.text);
+        let galley = super::text::fit(&painter, galley, bar.width() - 2.0 * lights);
+        painter.galley(bar.center() - galley.size() / 2.0, galley, tokens.text);
         // A prompt and a line of output, faint.
         let left = rect.left() + Space::MD;
         for (row, width) in [(0.0, 0.45), (1.0, 0.7)] {

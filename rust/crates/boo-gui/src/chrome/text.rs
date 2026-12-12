@@ -3,9 +3,10 @@
 //! passes its label through [`drawable`] before it paints it.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use boo_plugin::icons::display_text;
-use eframe::egui::{Context, FontId, Galley};
+use eframe::egui::{Context, FontId, Galley, Painter};
 
 /// Cap height as a share of the font size (SF Pro and Inter sit near 0.7).
 const CAP_RATIO: f32 = 0.7;
@@ -20,6 +21,16 @@ pub fn cap_top(galley: &Galley, size: f32, mid_y: f32) -> f32 {
         .and_then(|row| row.row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
         .unwrap_or(galley.size().y * 0.8);
     (mid_y + size * CAP_RATIO / 2.0 - baseline).round()
+}
+
+/// `galley` cut to `room` points with a trailing ellipsis, when it is wider.
+pub fn fit(painter: &Painter, galley: Arc<Galley>, room: f32) -> Arc<Galley> {
+    if galley.size().x <= room + 0.5 {
+        return galley;
+    }
+    let mut job = (*galley.job).clone();
+    job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+    painter.layout_job(job)
 }
 
 /// `text` without invisible selectors and without characters `font` has no

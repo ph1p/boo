@@ -9,12 +9,10 @@
 //! ([`super::workspace_row`]): pinned pills, recents, group trays, "N more",
 //! the jump button and "+". The active pill carries its own branch.
 
-use std::sync::Arc;
-
 use boo_app::themes::chrome::metrics;
 use boo_core::settings::WorkspacesSlot;
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Size, Space, Type};
-use eframe::egui::{self, pos2, vec2, Galley, Rect};
+use eframe::egui::{self, pos2, vec2, Rect};
 
 use super::text::{cap_top, drawable};
 use super::workspace_dock;
@@ -199,14 +197,7 @@ fn jump(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>)
 /// `galley`, or when it is wider than `room` laid out again to end in "…"
 /// within it: a hard clip cuts a glyph in half and hides that text is
 /// missing.
-fn fit(painter: &egui::Painter, galley: Arc<Galley>, room: f32) -> Arc<Galley> {
-    if galley.size().x <= room + 0.5 {
-        return galley;
-    }
-    let mut job = (*galley.job).clone();
-    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
-    painter.layout_job(job)
-}
+use super::text::fit;
 
 #[cfg(test)]
 mod tests {
