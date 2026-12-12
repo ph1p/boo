@@ -47,6 +47,7 @@ fn menu(selection: bool, mac: bool) -> ActionMenu<ChromeAction> {
     item(&mut menu, Action::SplitDown, Icon::Rows2, true);
     menu.separator();
     item(&mut menu, Action::Find, Icon::Search, true);
+    item(&mut menu, Action::ComposeScript, Icon::SquareTerminal, true);
     item(&mut menu, Action::ToggleRecording, Icon::CircleDot, true);
     menu.separator();
     item(&mut menu, Action::CloseTab, Icon::X, true);

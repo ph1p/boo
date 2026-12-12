@@ -146,6 +146,8 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
     ("app.copy", "Copy", "Edit", same("Primary+C"), Action::Copy),
     ("app.paste", "Paste", "Edit", same("Primary+V"), Action::Paste),
     ("app.find", "Find...", "Edit", same("Primary+F"), Action::Find),
+    // Elsewhere Ctrl+Shift+E is Split Down.
+    ("app.compose_script", "Compose Script...", "Edit", per("Primary+Shift+E", "Primary+I"), Action::ComposeScript),
     ("app.split_right", "Split Right", "Terminal", same("Primary+D"), Action::SplitRight),
     ("app.split_down", "Split Down", "Terminal", per("Primary+Shift+D", "Primary+E"), Action::SplitDown),
     ("app.close_pane", "Close Pane", "Window", hud!("W"), Action::ClosePane),

@@ -94,10 +94,12 @@ muda = { version = "0.22", default-features = false }
 default = ["all-plugins", "all-chrome"]
 # Every optional chrome part. The core chrome (tab bar, pane layout, status
 # bar, sidebar frame, dialogs) is always built.
-all-chrome = ["copy-mode", "quick-select", "find-bar", "detached-panes", "quick-terminal", "tab-drag", "vertical-tabs", "tab-groups", "vibrancy"]
+all-chrome = ["copy-mode", "quick-select", "find-bar", "compose", "detached-panes", "quick-terminal", "tab-drag", "vertical-tabs", "tab-groups", "vibrancy"]
 copy-mode = []
 quick-select = []
 find-bar = []
+# A multiline editor that sends a script to the focused terminal.
+compose = []
 # Pop a pane out into its own window and back (Window > Detach Pane).
 detached-panes = []
 # A drop-down terminal on top of every window, toggled by a shortcut.

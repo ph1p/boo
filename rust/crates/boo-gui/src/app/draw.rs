@@ -281,7 +281,10 @@ impl BooApp {
             let profiled = self.looks.style(&ctx, &self.core, profile, style, zoom);
             let pane_style = profiled.as_ref().unwrap_or(style);
             let pane_padding = self.looks.fit(&ctx, &self.core, profile, style, zoom, padding).1;
-            let inner = body.shrink(pane_padding);
+            // The compose editor docks under the terminal: the grid keeps
+            // clear of it, so the prompt stays in view.
+            let term_body = compose_dock(&ctx, body, shown_tab);
+            let inner = term_body.shrink(pane_padding);
             let area = PaneArea { pane: pane_id, bar, body, inner };
             if floating {
                 floating_areas.push(area);
@@ -300,7 +303,8 @@ impl BooApp {
                 if let Some(view) = self.model.views.get(&tab.id) {
                     let name = tab.state.profile.as_deref();
                     let (cell, pad) = self.looks.fit(&ctx, &self.core, name, style, zoom, padding);
-                    let tab_inner = body.shrink(pad);
+                    let tab_body = compose_dock(&ctx, body, Some(tab.id));
+                    let tab_inner = tab_body.shrink(pad);
                     let cell_px = ((cell.width * ppp).round() as u16, (cell.height * ppp).round() as u16);
                     view.fit(grid_size(tab_inner.width(), tab_inner.height(), cell), cell_px);
                 }
@@ -469,4 +473,18 @@ fn draw_content(
         Body::External { kind, target } => content_view::show_external(&mut child, kind, &target),
         Body::Message(text) => paint_message(ui.painter(), inner, &text, style),
     }
+}
+
+/// `body` without the rows the compose editor takes under `tab`.
+fn compose_dock(ctx: &egui::Context, body: egui::Rect, tab: Option<Id>) -> egui::Rect {
+    #[cfg(feature = "compose")]
+    let height = crate::chrome::compose::docked(ctx, tab);
+    #[cfg(not(feature = "compose"))]
+    let height = {
+        let _ = (ctx, tab);
+        0.0
+    };
+    let mut body = body;
+    body.max.y = (body.max.y - height).max(body.min.y);
+    body
 }

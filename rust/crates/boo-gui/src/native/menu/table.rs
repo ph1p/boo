@@ -60,6 +60,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         Native(NativeItem::SelectAll),
         Separator,
         action(mac, Action::Find),
+        action(mac, Action::ComposeScript),
         // No shortcut: Ctrl+R reaches the shell first.
         command("Search Command History", MenuCommand::Command(HISTORY), None),
     ];

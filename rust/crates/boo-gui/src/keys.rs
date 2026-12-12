@@ -184,6 +184,8 @@ pub enum Action {
     OpenFolder,
     /// Search the focused terminal's output.
     Find,
+    /// Write a multiline script over the focused terminal, then run it.
+    ComposeScript,
     /// Show the workspace for Ctrl/Cmd+digit `1..=9` (see `workspaces::workspace_for_digit`).
     SwitchWorkspace(u8),
     /// Show the workspace shown before this one; again toggles back.

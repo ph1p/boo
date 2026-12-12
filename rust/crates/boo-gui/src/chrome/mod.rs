@@ -66,6 +66,8 @@ pub mod workspace_ops;
 pub mod workspace_row;
 pub mod workspace_section;
 
+#[cfg(feature = "compose")]
+pub mod compose;
 #[cfg(feature = "find-bar")]
 pub mod find_bar;
 #[cfg(feature = "tab-drag")]
@@ -293,6 +295,8 @@ impl Chrome {
         parts.push(Box::<aside::Aside>::default());
         #[cfg(feature = "find-bar")]
         parts.push(Box::new(find_bar::FindBar::default()));
+        #[cfg(feature = "compose")]
+        parts.push(Box::<compose::Compose>::default());
         parts.push(Box::new(quick_switcher::QuickSwitcher::default()));
         parts.push(Box::new(cheatsheet::Cheatsheet::default()));
         parts.push(Box::new(dialogs::ConfirmClose));

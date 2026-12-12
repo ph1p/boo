@@ -84,6 +84,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::ToggleSidebar
         | Action::OpenFolder
         | Action::Find
+        | Action::ComposeScript
         | Action::SwitchWorkspace(_)
         | Action::WorkspaceBack
         | Action::CopyMode
@@ -415,6 +416,7 @@ mod tests {
             Action::SplitRight,
             Action::Focus(PaneDirection::Left),
             Action::Find,
+            Action::ComposeScript,
             Action::SwitchWorkspace(2),
             Action::DetachPane,
         ] {

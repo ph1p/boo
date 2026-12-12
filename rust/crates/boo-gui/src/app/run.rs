@@ -125,6 +125,7 @@ impl BooApp {
             }
             Action::OpenFolder
             | Action::Find
+            | Action::ComposeScript
             | Action::CopyMode
             | Action::QuickSelect
             | Action::QuickSwitcher
