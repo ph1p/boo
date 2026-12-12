@@ -19,7 +19,6 @@ fn is_nav(action: Action) -> bool {
             | Action::UndoClose
             | Action::PickPane
             | Action::BookmarkFolder
-            | Action::ToggleAllAgents
             | Action::NewWindow
             | Action::CyclePanes { .. }
             | Action::FocusHistory { .. }

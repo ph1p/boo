@@ -1,6 +1,6 @@
 //! Window and focus navigation: windows, Undo Close, Broadcast Input, Pick
 //! Pane, pane and workspace stepping, focus history, tab digits, bookmarks,
-//! Save as Recipe and the All Agents window.
+//! Save as Recipe.
 //!
 //! Every core window is an OS window (`crate::main_windows`): New Window and
 //! Move to New Window add one and the app opens it; Next / Previous Window
@@ -23,8 +23,6 @@ use crate::core::GuiCore;
 use crate::keys::Action;
 use crate::plugin_host::PluginHost;
 
-/// The agents plugin's All Agents window.
-const ALL_AGENTS: &str = "agents.all";
 /// The bookmarks plugin's toggle command.
 const BOOKMARK_TOGGLE: &str = "bookmarks.toggle";
 
@@ -330,11 +328,6 @@ impl Nav {
             Action::RevertLayout => {
                 core.control("revert_layout", json!({}));
                 plugins.toast("Reverted the sidebar layout");
-                return true;
-            }
-            Action::ToggleAllAgents => {
-                // An island: opens its tab, or focuses the one showing it.
-                plugins.open_window(ALL_AGENTS, core, ctx);
                 return true;
             }
             Action::BookmarkFolder => return plugins.run_command(BOOKMARK_TOGGLE, core, ctx).1,

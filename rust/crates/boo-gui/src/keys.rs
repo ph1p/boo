@@ -295,8 +295,6 @@ pub enum Action {
     /// Put the sidebar column back as last saved, for this folder and the
     /// global one.
     RevertLayout,
-    /// Show or hide the All Agents window.
-    ToggleAllAgents,
     /// Bookmark the focused terminal's folder, or remove its bookmark.
     BookmarkFolder,
     /// Open bookmark `1..=9` (bookmarks plugin).

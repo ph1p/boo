@@ -1,6 +1,6 @@
 [package]
 name = "boo-plugin-agents"
-description = "Boo plugin: agent review, timeline and All Agents windows"
+description = "Boo plugin: agent review, timeline and new task windows"
 edition.workspace = true
 license.workspace = true
 version.workspace = true

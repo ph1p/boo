@@ -277,7 +277,7 @@ pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
     Ok(tabs)
 }
 
-/// An agent with the workspace it runs in, for the All Agents window.
+/// An agent with the workspace it runs in, for the sidebar list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentRow {
     pub item: InboxItem,

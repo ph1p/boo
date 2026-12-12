@@ -12,14 +12,14 @@ use std::time::Duration;
 
 use boo_plugin::egui::Ui;
 use boo_plugin::poll::{waker, Poller};
-use boo_plugin::style::{Icon, Space};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Space};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::{crew_summary, AgentRow};
+use crate::model::{crew_summary, AgentRow, AgentState};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row, empty_state};
-use crate::{show_review, show_timeline, ALL_AGENTS_WINDOW, NEW_TASK_WINDOW};
+use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
 const SCAN_EVERY: Duration = Duration::from_secs(10);
@@ -29,8 +29,9 @@ enum Intent {
     Jump(String),
     Timeline(String),
     Review(String),
+    /// Approve (true) or deny a permission prompt, as of `updated_at`.
+    Answer(String, bool, f64),
     NewTask,
-    AllAgents,
     OpenWorktree(String),
     OpenFile(String),
     Reveal(String),
@@ -57,9 +58,6 @@ impl Sidebar {
         ui::Header::new("Agents").context(&summary, Some("Agents in every window")).show(ui, cx.theme, |actions| {
             if actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
                 intent = Some(Intent::NewTask);
-            }
-            if actions.button(Icon::Users, "Open the Agents window").clicked() {
-                intent = Some(Intent::AllAgents);
             }
         });
         if let Some(intent) = intent {
@@ -167,8 +165,12 @@ impl Sidebar {
             }
             Intent::Timeline(tab) => show_timeline(&self.shared, cx, &tab),
             Intent::Review(workspace) => show_review(&self.shared, cx, &workspace),
+            Intent::Answer(tab, approve, updated_at) => {
+                if let Err(error) = self.shared.borrow_mut().answer(cx.host, &tab, approve, updated_at) {
+                    cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
+                }
+            }
             Intent::NewTask => cx.host.open_window(NEW_TASK_WINDOW),
-            Intent::AllAgents => cx.host.open_window(ALL_AGENTS_WINDOW),
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
             Intent::Reveal(path) => cx.host.reveal(&path),
@@ -198,7 +200,32 @@ fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&
             }
         }
     });
+    if item.state == AgentState::NeedsInput {
+        if let Some(answer) = answer_buttons(ui) {
+            intent = Some(Intent::Answer(item.tab_id.clone(), answer, item.updated_at));
+        }
+    }
     intent
+}
+
+/// Approve and Deny under a blocked agent's row, lined up with its name:
+/// answers its permission prompt without leaving the current tab.
+fn answer_buttons(ui: &mut Ui) -> Option<bool> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.add_space(Space::SM + IconSize::STANDARD + Space::ICON_GAP);
+        let approve =
+            Button::secondary("Approve").size(ButtonSize::Sm).tooltip("Answer the permission prompt with yes");
+        if ui.add(approve).clicked() {
+            answer = Some(true);
+        }
+        let deny = Button::destructive("Deny").size(ButtonSize::Sm).tooltip("Answer the permission prompt with no");
+        if ui.add(deny).clicked() {
+            answer = Some(false);
+        }
+    });
+    ui.add_space(Space::XS);
+    answer
 }
 
 /// The linked worktrees of the terminal's project.

@@ -131,7 +131,8 @@ impl Agents {
         model::reply_error(&reply).map_or(Ok(()), Err)
     }
 
-    /// Answers a permission prompt.
+    /// Answers a permission prompt. `updated_at` is the state the user saw:
+    /// Boo refuses the answer when the prompt changed since.
     pub fn answer(&mut self, host: &mut dyn Host, tab_id: &str, approve: bool, updated_at: f64) -> Result<(), String> {
         let response = if approve { "approve" } else { "deny" };
         let reply =
