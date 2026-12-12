@@ -75,7 +75,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         titled(mac, "Actual Font Size", Action::FontReset),
         Separator,
         action(mac, Action::ToggleFrameHud),
-        action(mac, Action::ToggleOrchestrator),
+        action(mac, Action::ToggleAllAgents),
     ];
     if !mac {
         // macOS has its own item in the Window menu.

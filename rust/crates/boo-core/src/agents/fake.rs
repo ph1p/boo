@@ -1,9 +1,8 @@
 //! A host for tests: open tabs, terminals and processes in memory, and a
-//! record of what the agent code typed, closed and posted.
+//! record of what the agent code typed and closed.
 
 use super::{AgentHost, Processes, Response, TabLocation, Terminals, Windows};
 use crate::Id;
-use serde_json::Value;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,15 +19,12 @@ pub(crate) struct FakeHost {
     pub remote: bool,
     pub screens: BTreeMap<Id, String>,
     pub recent: BTreeMap<Id, String>,
-    pub orchestrator: Option<Id>,
-    pub orchestrator_pane: Option<Id>,
     pub enabled: bool,
     pub focused: Option<Id>,
     pub typed: Vec<(Id, String)>,
     pub responses: Vec<(Id, Response)>,
     pub signals: Vec<(Id, String)>,
     pub closed: Vec<Id>,
-    pub events: Vec<(String, Value)>,
     /// Unix seconds; each `now()` moves it a millisecond on, so events keep their order.
     pub clock: Cell<f64>,
 }
@@ -45,15 +41,12 @@ impl Default for FakeHost {
             remote: false,
             screens: BTreeMap::new(),
             recent: BTreeMap::new(),
-            orchestrator: None,
-            orchestrator_pane: None,
             enabled: true,
             focused: None,
             typed: Vec::new(),
             responses: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
-            events: Vec::new(),
             clock: Cell::new(1_000_000.0),
         }
     }
@@ -167,18 +160,6 @@ impl Windows for FakeHost {
 impl AgentHost for FakeHost {
     fn agents_enabled(&self) -> bool {
         self.enabled
-    }
-
-    fn orchestrator_tab(&self) -> Option<Id> {
-        self.orchestrator
-    }
-
-    fn orchestrator_pane(&self) -> Option<Id> {
-        self.orchestrator_pane
-    }
-
-    fn post_event(&mut self, name: &str, payload: Value) {
-        self.events.push((name.to_string(), payload));
     }
 
     fn now(&self) -> f64 {

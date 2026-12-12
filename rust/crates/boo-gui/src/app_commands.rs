@@ -267,7 +267,7 @@ const TABLE: &[(&str, &str, &str, Spec, Action)] = &[
     ("app.jump_bookmark_7", "Jump to Bookmark 7", "Workspace", bookmark("Ctrl+7"), Action::JumpToBookmark(7)),
     ("app.jump_bookmark_8", "Jump to Bookmark 8", "Workspace", bookmark("Ctrl+8"), Action::JumpToBookmark(8)),
     ("app.jump_bookmark_9", "Jump to Bookmark 9", "Workspace", bookmark("Ctrl+9"), Action::JumpToBookmark(9)),
-    ("app.toggle_orchestrator", "Toggle Orchestrator", "View", hud!("O"), Action::ToggleOrchestrator),
+    ("app.toggle_all_agents", "Toggle All Agents", "View", hud!("O"), Action::ToggleAllAgents),
     // Elsewhere Ctrl+Shift+K is the quick terminal and plain Ctrl+L the shell's.
     ("app.clear_screen", "Clear Screen", "Terminal", per("Primary+K", "Primary+Alt+L"), Action::ClearScreen),
     // Swift: Cmd+Shift+K, the quick terminal here.

@@ -127,18 +127,6 @@ pub trait AgentHost: Terminals + Processes + Windows {
     fn agents_enabled(&self) -> bool {
         true
     }
-    /// The orchestrator's tab: its events stay out of the inbox and messages
-    /// for it go to its event stream.
-    fn orchestrator_tab(&self) -> Option<Id> {
-        None
-    }
-    fn orchestrator_pane(&self) -> Option<Id> {
-        None
-    }
-    /// An event for the orchestrator's event stream.
-    fn post_event(&mut self, name: &str, payload: Value) {
-        let _ = (name, payload);
-    }
     /// Unix seconds.
     fn now(&self) -> f64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)

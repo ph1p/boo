@@ -468,7 +468,7 @@ impl Window for ReviewWindow {
         let key = key.join("\n");
         self.tasks.poll(&key, waker.clone(), move |_| fetch::load_tasks(candidates));
 
-        // A focus request from the orchestrator picks its workspace's task.
+        // A focus request from All Agents picks its workspace's task.
         let focus = self.shared.borrow_mut().review_focus.take();
         if let (Some(focus), Some(tasks)) = (focus.as_deref(), self.tasks.value()) {
             if let Some(task) = tasks.iter().find(|task| task.candidate.workspace_id == focus) {

@@ -312,7 +312,6 @@ impl Control<'_> {
         reply.insert("scope".into(), json!("app"));
         reply.insert("windows".into(), json!(windows));
         reply.insert("attention".into(), json!(0));
-        reply.insert("orchestrator".into(), json!({ "running": false, "pane_id": null, "tab_id": null }));
         reply
     }
 

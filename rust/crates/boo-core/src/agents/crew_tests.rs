@@ -302,21 +302,6 @@ fn a_closed_helper_is_not_reported_as_unstarted() {
 }
 
 #[test]
-fn orchestrator_gets_an_event_instead_of_typing() {
-    let mut w = World::new();
-    let parent = w.tab();
-    w.host.orchestrator = Some(parent);
-    let child = w.tab();
-    w.link(child, parent, "docs");
-    w.apply(child, Event::new("stop").reply("Done."));
-    assert!(w.host.typed.is_empty());
-    let (name, payload) = &w.host.events[0];
-    assert_eq!(name, "agent_message");
-    assert_eq!(payload["from"], json!("t2 docs"));
-    assert_eq!(payload["state"], json!("done"));
-}
-
-#[test]
 fn scripts_are_never_typed_into_and_read_their_inbox() {
     let mut w = World::new();
     let script = w.tab();

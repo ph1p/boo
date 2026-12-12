@@ -165,7 +165,7 @@ impl BooApp {
             | Action::SaveLayout { .. }
             | Action::ForgetLayout { .. }
             | Action::RevertLayout
-            | Action::ToggleOrchestrator
+            | Action::ToggleAllAgents
             | Action::BookmarkFolder
             | Action::JumpToBookmark(_) => {
                 if self.nav.run(action, &self.model, &self.core, &mut self.plugins, ctx) {

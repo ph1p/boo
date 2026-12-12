@@ -124,7 +124,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::SaveLayout { .. }
         | Action::ForgetLayout { .. }
         | Action::RevertLayout
-        | Action::ToggleOrchestrator
+        | Action::ToggleAllAgents
         | Action::BookmarkFolder
         | Action::JumpToBookmark(_) => KeyRoute::Swallow,
     }

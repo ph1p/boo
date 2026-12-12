@@ -22,10 +22,6 @@ impl AgentInbox {
         base.tool = non_empty(json.get("tool"));
         base.session_id = non_empty(json.get("session_id"));
         base.cwd = non_empty(json.get("cwd"));
-        if let Some(tab) = Self::orchestrator_tab(json, host) {
-            self.apply_orchestrator(tab, base, now);
-            return json!({ "ok": true, "state": self.orchestrator.as_ref().map(|item| item.state.raw_value()) });
-        }
         let Some(tab) = Self::resolve_tab(json, host) else {
             return json!({ "ok": false, "error": "tab not found" });
         };
@@ -46,7 +42,7 @@ impl AgentInbox {
     /// still runs but wants nothing, so it keeps its row without a badge.
     /// Signals attention like [`handle_socket_event`](Self::handle_socket_event).
     pub fn handle_program_status(&mut self, tab: Id, report: Option<ProgramReport<'_>>, host: &mut dyn AgentHost) {
-        if !host.agents_enabled() || host.orchestrator_tab() == Some(tab) {
+        if !host.agents_enabled() {
             return;
         }
         let Some(ProgramReport { state, app, message }) = report else {
@@ -82,17 +78,6 @@ impl AgentInbox {
         self.changed();
         if attention {
             self.signal_attention(tab, host);
-        }
-    }
-
-    fn orchestrator_tab(json: &Map<String, Value>, host: &dyn AgentHost) -> Option<Id> {
-        let tab = host.orchestrator_tab()?;
-        if json_id(json.get("tab_id")) == Some(tab) {
-            return Some(tab);
-        }
-        match host.orchestrator_pane() {
-            Some(pane) if json_id(json.get("pane_id")) == Some(pane) => Some(tab),
-            _ => None,
         }
     }
 

@@ -384,8 +384,8 @@ impl AgentRuntime {
 
     /// An inbox change: `state_changed` into the
     /// event log and `agent_state_changed` to subscribers, plus
-    /// `task_finished` for an owned agent that stopped. Without an
-    /// orchestrator tab, `owned` means started by `new_agent_task`.
+    /// `task_finished` for an owned agent that stopped: one started by
+    /// `new_agent_task`.
     fn emit_state_changes(&mut self, events: &Events) {
         let mut items = self.agents.inbox.sorted_items();
         items.sort_by(|a, b| a.updated_at.total_cmp(&b.updated_at));
@@ -567,12 +567,6 @@ impl Windows for Host<'_> {
 impl AgentHost for Host<'_> {
     fn agents_enabled(&self) -> bool {
         self.state.settings.agents_enabled()
-    }
-
-    fn post_event(&mut self, name: &str, payload: Value) {
-        if let Value::Object(map) = payload {
-            self.events.emit(name, map);
-        }
     }
 }
 

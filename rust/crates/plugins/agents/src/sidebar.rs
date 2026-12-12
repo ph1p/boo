@@ -19,7 +19,7 @@ use crate::model::{crew_summary, AgentRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row, empty_state};
-use crate::{show_review, show_timeline, NEW_TASK_WINDOW, ORCHESTRATOR_WINDOW};
+use crate::{show_review, show_timeline, ALL_AGENTS_WINDOW, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
 const SCAN_EVERY: Duration = Duration::from_secs(10);
@@ -30,7 +30,7 @@ enum Intent {
     Timeline(String),
     Review(String),
     NewTask,
-    Orchestrator,
+    AllAgents,
     OpenWorktree(String),
     OpenFile(String),
     Reveal(String),
@@ -59,7 +59,7 @@ impl Sidebar {
                 intent = Some(Intent::NewTask);
             }
             if actions.button(Icon::Users, "Open the Agents window").clicked() {
-                intent = Some(Intent::Orchestrator);
+                intent = Some(Intent::AllAgents);
             }
         });
         if let Some(intent) = intent {
@@ -168,7 +168,7 @@ impl Sidebar {
             Intent::Timeline(tab) => show_timeline(&self.shared, cx, &tab),
             Intent::Review(workspace) => show_review(&self.shared, cx, &workspace),
             Intent::NewTask => cx.host.open_window(NEW_TASK_WINDOW),
-            Intent::Orchestrator => cx.host.open_window(ORCHESTRATOR_WINDOW),
+            Intent::AllAgents => cx.host.open_window(ALL_AGENTS_WINDOW),
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
             Intent::Reveal(path) => cx.host.reveal(&path),

@@ -205,35 +205,6 @@ fn a_stale_tab_id_falls_back_to_the_pane() {
 }
 
 #[test]
-fn orchestrator_events_stay_out_of_the_agent_list() {
-    let mut host = FakeHost::new();
-    let mut inbox = AgentInbox::new();
-    let (tab, pane) = (Id::new(), Id::new());
-    host.orchestrator = Some(tab);
-    host.orchestrator_pane = Some(pane);
-
-    let by_tab =
-        inbox.handle_socket_event(&object(json!({ "tab_id": tab.to_string(), "event": "permission" })), &mut host);
-    assert_eq!(by_tab["ok"], json!(true), "its tab is in no window but still resolves");
-    assert_eq!(inbox.orchestrator.as_ref().map(|item| item.state), Some(State::NeedsInput));
-    assert!(inbox.items.is_empty());
-    assert_eq!(inbox.attention_count(), 0);
-
-    let json = object(json!({ "pane_id": pane.to_string(), "event": "tool", "tool": "Bash" }));
-    inbox.handle_socket_event(&json, &mut host);
-    let orchestrator = inbox.orchestrator.as_ref().unwrap();
-    assert_eq!(orchestrator.state, State::Working);
-    assert_eq!(orchestrator.tool.as_deref(), Some("Bash"));
-
-    let listed = inbox.handle_socket_command("agent_inbox", &Map::new(), &mut host).unwrap();
-    assert_eq!(listed["items"].as_array().map(Vec::len), Some(0));
-    assert!(!inbox.jump_to_next_attention(&mut host));
-
-    inbox.handle_socket_event(&object(json!({ "tab_id": tab.to_string(), "event": "end" })), &mut host);
-    assert!(inbox.orchestrator.is_none());
-}
-
-#[test]
 fn agents_off_ignores_hook_events() {
     let mut host = FakeHost::new();
     host.enabled = false;

@@ -1,4 +1,4 @@
-//! Agent tasks, recipes and the orchestrator's reads: `new_agent_task`,
+//! Agent tasks, recipes and agent reads: `new_agent_task`,
 //! `run_recipe`, `list_recipes`, `get_view`, `agent_timeline` and
 //! `wait_for_events`. Reply keys and error texts match Swift's.
 //!

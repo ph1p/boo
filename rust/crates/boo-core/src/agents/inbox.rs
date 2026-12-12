@@ -13,14 +13,11 @@ use super::AgentHost;
 use crate::Id;
 use std::collections::BTreeMap;
 
-/// Every agent Boo knows, by tab, plus the orchestrator's own state (kept
-/// out of the list). `revision` counts changes: what the app's
+/// Every agent Boo knows, by tab. `revision` counts changes: what the app's
 /// `agentInboxChanged` notification announces.
 #[derive(Debug, Default, Clone)]
 pub struct AgentInbox {
     pub items: BTreeMap<Id, Item>,
-    /// The orchestrator's agent: not listed, not counted.
-    pub orchestrator: Option<Item>,
     revision: u64,
 }
 
@@ -225,21 +222,6 @@ impl AgentInbox {
         pid != known
     }
 
-    /// The orchestrator's own events: kept apart from the list.
-    pub fn apply_orchestrator(&mut self, tab: Id, event: Event, now: f64) {
-        if event.name == "end" {
-            if self.orchestrator.is_none() {
-                return;
-            }
-            self.orchestrator = None;
-        } else {
-            let event = Event { agent: "claude".to_string(), reply: None, ..event };
-            let Some(item) = Self::updated(self.orchestrator.clone(), tab, event, now) else { return };
-            self.orchestrator = Some(item);
-        }
-        self.changed();
-    }
-
     fn updated(existing: Option<Item>, tab: Id, event: Event, now: f64) -> Option<Item> {
         let state = match event.name.as_str() {
             "prompt" | "tool" | "working" => State::Working,
@@ -312,13 +294,12 @@ impl AgentInbox {
         self.mark_seen(tab);
     }
 
-    /// Forgets every agent and the orchestrator: the agents switch went off.
+    /// Forgets every agent: the agents switch went off.
     pub fn clear(&mut self) {
-        if self.items.is_empty() && self.orchestrator.is_none() {
+        if self.items.is_empty() {
             return;
         }
         self.items.clear();
-        self.orchestrator = None;
         self.changed();
     }
 

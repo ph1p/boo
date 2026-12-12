@@ -151,7 +151,6 @@ impl<S: SettingsStore> AppSettings<S> {
         editor_font_size / set_editor_font_size = "editorFontSize", 13.0;
         // `boo_plugin::style::Size::SIDEBAR_DEFAULT` (the GUI checks they agree).
         sidebar_width / set_sidebar_width = "sidebarWidth", 260.0;
-        orchestrator_drawer_width / set_orchestrator_drawer_width = "orchestratorDrawerWidth", 420.0;
     }
 
     string_settings! {

@@ -1,15 +1,15 @@
 //! Agent features: the inbox status item, the task review, per-agent
-//! timelines and the orchestrator overview of every agent in every window.
+//! timelines and an overview of every agent in every window.
 //!
 //! Layers: [`model`] parses control replies and formats what the views draw
 //! (pure, tested); [`state`] reads the backend through `Host::control` at
 //! most once per interval; [`fetch`] runs git and transcript reads off the UI
 //! thread; the window modules are thin egui views over both.
 
+mod all_agents;
 pub mod fetch;
 pub mod model;
 mod new_task;
-mod orchestrator;
 mod review;
 pub mod scan;
 mod sidebar;
@@ -23,14 +23,14 @@ use boo_plugin::{Command, IslandSpec, Manifest, Plugin, PluginContext, Registry,
 use crate::state::{Agents, Need, Shared};
 
 pub const ID: &str = "agents";
-/// Opens the orchestrator, which doubles as the inbox.
+/// Opens All Agents, which doubles as the inbox.
 pub const INBOX: &str = "agents.inbox";
 /// Opens the timeline of the agent in the active tab (the status item's click).
 pub const SHOW_TIMELINE: &str = "agents.showTimeline";
 pub const JUMP_NEXT: &str = "agents.jumpNext";
 pub const REVIEW_WINDOW: &str = "agents.review";
 pub const TIMELINE_WINDOW: &str = "agents.timeline";
-pub const ORCHESTRATOR_WINDOW: &str = "agents.orchestrator";
+pub const ALL_AGENTS_WINDOW: &str = "agents.all";
 /// New Agent Task… (File menu).
 pub const NEW_TASK_WINDOW: &str = "agents.newTask";
 /// Review Changes… (File menu): the review of the active workspace's task.
@@ -46,7 +46,7 @@ pub fn register(registry: &mut Registry) {
     registry.add_plugin(AgentsPlugin::new(shared.clone()));
     registry.add_window(review::ReviewWindow::new(shared.clone()));
     registry.add_window(timeline::TimelineWindow::new(shared.clone()));
-    registry.add_window(orchestrator::OrchestratorWindow::new(shared));
+    registry.add_window(all_agents::AllAgentsWindow::new(shared));
     registry.add_window(new_task::NewTaskWindow::new());
 }
 
@@ -134,7 +134,7 @@ impl Plugin for AgentsPlugin {
 
     fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
         match id {
-            INBOX => cx.host.open_window(ORCHESTRATOR_WINDOW),
+            INBOX => cx.host.open_window(ALL_AGENTS_WINDOW),
             SHOW_TIMELINE => match cx.terminal.tab {
                 Some(tab) => show_timeline(&self.shared, cx, &tab.to_string()),
                 None => cx.host.toast_kind("No tab to show", boo_plugin::ToastKind::Warning),
@@ -293,7 +293,7 @@ mod tests {
         assert!(plugin.run_command(INBOX, &mut cx));
         assert!(plugin.run_command(JUMP_NEXT, &mut cx));
         assert!(!plugin.run_command("other", &mut cx));
-        assert!(host.calls.iter().any(|call| call == "open_window agents.orchestrator"));
+        assert!(host.calls.iter().any(|call| call == "open_window agents.all"));
         assert!(host.calls.iter().any(|call| call == "control agent_jump {}"));
     }
 
@@ -339,7 +339,7 @@ mod tests {
     fn registers_plugin_and_windows() {
         let mut registry = Registry::new();
         register(&mut registry);
-        assert_eq!(registry.window_ids(), [REVIEW_WINDOW, TIMELINE_WINDOW, ORCHESTRATOR_WINDOW, NEW_TASK_WINDOW]);
+        assert_eq!(registry.window_ids(), [REVIEW_WINDOW, TIMELINE_WINDOW, ALL_AGENTS_WINDOW, NEW_TASK_WINDOW]);
         assert_eq!(registry.manifests()[0].id, ID);
     }
 }

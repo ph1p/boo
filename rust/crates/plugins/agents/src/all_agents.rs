@@ -14,7 +14,7 @@ use boo_plugin::{ui, NativeFrame, NativeWindow, PluginContext, Window};
 use crate::model::{relative_time, waiting_count, AgentRow, AgentState};
 use crate::state::{Need, Shared};
 use crate::widgets::{badge, dim, empty_state, feedback, now, state_color};
-use crate::{show_review, show_timeline, NEW_TASK_WINDOW, ORCHESTRATOR_WINDOW};
+use crate::{show_review, show_timeline, ALL_AGENTS_WINDOW, NEW_TASK_WINDOW};
 
 /// The size the window opens at, and the smallest it gets.
 const SIZE: [f32; 2] = [620.0, 560.0];
@@ -22,7 +22,7 @@ const MIN_SIZE: [f32; 2] = [420.0, 320.0];
 /// About the height of the empty state, to center it in the window.
 const EMPTY_HEIGHT: f32 = 160.0;
 
-pub struct OrchestratorWindow {
+pub struct AllAgentsWindow {
     shared: Shared,
     /// Unsent messages per tab.
     drafts: HashMap<String, String>,
@@ -38,9 +38,9 @@ enum Action {
     Review(String),
 }
 
-impl OrchestratorWindow {
+impl AllAgentsWindow {
     pub fn new(shared: Shared) -> Self {
-        OrchestratorWindow { shared, drafts: HashMap::new(), result: None }
+        AllAgentsWindow { shared, drafts: HashMap::new(), result: None }
     }
 
     fn row(&mut self, ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace_id: Option<&str>) -> Option<Action> {
@@ -151,9 +151,9 @@ impl OrchestratorWindow {
     }
 }
 
-impl Window for OrchestratorWindow {
+impl Window for AllAgentsWindow {
     fn id(&self) -> &'static str {
-        ORCHESTRATOR_WINDOW
+        ALL_AGENTS_WINDOW
     }
 
     fn title(&self) -> &'static str {
@@ -238,7 +238,7 @@ impl Window for OrchestratorWindow {
                 }
                 return;
             }
-            egui::ScrollArea::vertical().id_salt("agents.orchestrator").auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("agents.all").auto_shrink([false, false]).show(ui, |ui| {
                 let mut group: Option<&str> = None;
                 for row in &rows {
                     let name = row.workspace.as_deref().unwrap_or("Other");

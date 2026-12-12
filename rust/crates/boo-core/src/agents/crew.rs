@@ -266,11 +266,6 @@ impl AgentCrew {
             None => "user".to_string(),
         };
         let message = Message { from: label, state: state.map(str::to_string), text: text.to_string(), from_tab: from };
-        if host.orchestrator_tab() == Some(to) {
-            let payload = json!({ "to": to.to_string(), "from": message.from, "state": state, "text": text });
-            host.post_event("agent_message", payload);
-            return Delivery::Delivered;
-        }
         self.outbox.entry(to).or_default().push(message);
         self.changed();
         if self.flush(to, inbox, host) {
