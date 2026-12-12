@@ -232,6 +232,10 @@ fn pane_buttons(
         menu.separator();
         item(&mut menu, Action::SplitRight, Icon::Columns2);
         item(&mut menu, Action::SplitDown, Icon::Rows2);
+        if cx.model.ws.split_tree().leaf_count() > 1 {
+            item(&mut menu, Action::ZoomPane, Icon::Maximize);
+            item(&mut menu, Action::EqualizeSplits, Icon::LayoutGrid);
+        }
         #[cfg(feature = "detached-panes")]
         item(&mut menu, Action::DetachPane, Icon::AppWindow);
         if pane.active_tab().is_some() {

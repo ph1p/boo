@@ -322,6 +322,7 @@ impl BrowserTab {
         let mut close = false;
         bar_row(ui, |ui| {
             let response = ui.add(bar_field(&mut self.find.query, "Find in page").desired_width(FIND_FIELD_WIDTH));
+            boo_plugin::style::focus_ring(ui, &response);
             if std::mem::take(&mut self.find.focus) {
                 response.request_focus();
             }
@@ -514,7 +515,9 @@ impl BrowserTab {
             .desired_width(text_rect.width())
             .min_size(text_rect.size())
             .layouter(&mut layouter);
-        ui.put(text_rect, edit)
+        let response = ui.put(text_rect, edit);
+        boo_plugin::style::focus_ring_at(ui, &response, rect, radius);
+        response
     }
 
     /// What the body says when no page is drawn here.

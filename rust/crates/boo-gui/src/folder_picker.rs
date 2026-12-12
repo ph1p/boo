@@ -53,6 +53,7 @@ impl FolderPicker {
             ui.label("Opens the folder as a new workspace.");
             ui.add_space(Space::SM);
             let field = ui.add(egui::TextEdit::singleline(&mut self.input).desired_width(f32::INFINITY));
+            boo_plugin::style::focus_ring(ui, &field);
             if !self.focused {
                 field.request_focus();
                 self.focused = true;

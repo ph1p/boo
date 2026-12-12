@@ -101,6 +101,7 @@ impl Part for FindBar {
                                 .desired_width(FIELD_WIDTH)
                                 .text_color_opt(bar.missing.then_some(miss)),
                         );
+                        boo_plugin::style::focus_ring(ui, &field);
                         if bar.focus {
                             field.request_focus();
                             bar.focus = false;

@@ -170,7 +170,7 @@ impl Frame<'_> {
     ) {
         let tokens = self.cx.tokens;
         if on > 0.0 {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.tab_active.gamma_multiply(on));
+            painter.rect_filled(rect, Radius::CONTROL, tokens.selected.gamma_multiply(on));
         }
         if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));

@@ -442,7 +442,7 @@ fn span_y(rest: Rect, cross: f32, x0: f32, x1: f32) -> Rect {
 }
 
 /// The focused pane's border width, in points.
-const FOCUS_BORDER: f32 = 1.5;
+const FOCUS_BORDER: f32 = boo_plugin::style::Size::FOCUS_RING;
 
 /// How [`paint_island`] draws one card.
 #[derive(Clone, Copy, Debug, PartialEq)]

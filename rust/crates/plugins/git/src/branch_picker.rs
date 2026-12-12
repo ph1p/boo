@@ -187,6 +187,7 @@ pub fn show(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &mut PickerS
             .margin(Space::margin_xy(Space::SM, Space::XS))
             .desired_width(f32::INFINITY),
     );
+    boo_plugin::style::focus_ring(ui, &search);
     if fresh {
         search.request_focus();
     }

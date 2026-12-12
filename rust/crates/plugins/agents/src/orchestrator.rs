@@ -107,6 +107,7 @@ impl OrchestratorWindow {
                     let edit = ui.add(
                         egui::TextEdit::singleline(draft).hint_text("Message the agent").desired_width(f32::INFINITY),
                     );
+                    boo_plugin::style::focus_ring(ui, &edit);
                     if edit.lost_focus()
                         && ui.input(|input| input.key_pressed(egui::Key::Enter))
                         && !draft.trim().is_empty()

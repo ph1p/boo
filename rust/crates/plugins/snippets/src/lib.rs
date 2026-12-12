@@ -124,15 +124,19 @@ impl SnippetsPlugin {
         let Some(form) = self.form.as_mut() else { return };
         ui::section(ui, theme, if form.id.is_some() { "Edit Snippet" } else { "New Snippet" });
         let width = ui.available_width();
-        ui.add(TextEdit::singleline(&mut form.name).hint_text("Name").desired_width(width));
-        ui.add(
+        let name = ui.add(TextEdit::singleline(&mut form.name).hint_text("Name").desired_width(width));
+        boo_plugin::style::focus_ring(ui, &name);
+        let command = ui.add(
             TextEdit::multiline(&mut form.command)
                 .hint_text("Command")
                 .font(egui::TextStyle::Monospace)
                 .desired_rows(2)
                 .desired_width(width),
         );
-        ui.add(TextEdit::singleline(&mut form.description).hint_text("Description (optional)").desired_width(width));
+        boo_plugin::style::focus_ring(ui, &command);
+        let description = ui
+            .add(TextEdit::singleline(&mut form.description).hint_text("Description (optional)").desired_width(width));
+        boo_plugin::style::focus_ring(ui, &description);
         let valid = model::can_save(&form.name, &form.command);
         let mut save = false;
         let mut cancel = false;

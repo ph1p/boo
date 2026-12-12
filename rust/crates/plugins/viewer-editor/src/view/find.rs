@@ -51,6 +51,7 @@ impl EditorTab {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.find.query.text).hint_text("Find").desired_width(FIND_FIELD_WIDTH),
             );
+            boo_plugin::style::focus_ring(ui, &response);
             if self.find.focus_query {
                 response.request_focus();
                 self.find.focus_query = false;
@@ -103,6 +104,7 @@ impl EditorTab {
                         .hint_text("Replace")
                         .desired_width(FIND_FIELD_WIDTH),
                 );
+                boo_plugin::style::focus_ring(ui, &response);
                 if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     replace_one = true;
                     response.request_focus();

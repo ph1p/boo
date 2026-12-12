@@ -321,6 +321,7 @@ pub fn prompt(ui: &mut Ui, theme: &Theme, prompt: &mut Prompt, out: &mut Vec<Int
         let mut submit = false;
         if prompt.has_text() {
             let edit = ui.add(egui::TextEdit::singleline(&mut prompt.text).desired_width(f32::INFINITY));
+            boo_plugin::style::focus_ring(ui, &edit);
             if prompt.focus {
                 edit.request_focus();
                 prompt.focus = false;

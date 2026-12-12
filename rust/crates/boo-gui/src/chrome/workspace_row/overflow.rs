@@ -391,6 +391,7 @@ fn filter_field(ui: &mut egui::Ui, pop: &mut Popover, width: f32, tokens: &Token
         .align(egui::Align2::LEFT_CENTER)
         .desired_width(text.width());
     let response = ui.put(text, edit);
+    boo_plugin::style::focus_ring_at(ui, &response, field, Radius::corners(Radius::CONTROL));
     if std::mem::take(&mut pop.focus) {
         response.request_focus();
     }

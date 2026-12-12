@@ -41,6 +41,7 @@
 //! fall back to the regular face, never to a drawn-twice faux bold.
 
 mod button;
+mod focus;
 mod icon;
 mod select;
 mod slider;
@@ -49,6 +50,7 @@ pub use button::{
     on_color, segment_width, submit_hint, Button, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Segmented,
     Switch,
 };
+pub use focus::{focus_ring, focus_ring_at};
 pub use icon::{paint_icon, paint_icon_rotated, Icon, IconSize, UiExt};
 pub use select::{chevron_box, paint_chevron_box, Select};
 pub use slider::Slider;
@@ -322,6 +324,8 @@ impl Size {
     pub const DROP_LINE: f32 = 2.0;
     /// A workspace tile in the rail.
     pub const RAIL_TILE: f32 = 36.0;
+    /// The ring around a focused pane or text field.
+    pub const FOCUS_RING: f32 = 1.5;
     /// The ring around the shown workspace's rail tile.
     pub const ACTIVE_RING: f32 = 2.0;
     /// A workspace colour dot, or an attention badge.

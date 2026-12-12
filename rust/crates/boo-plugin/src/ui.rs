@@ -575,13 +575,15 @@ fn remaining_height(bottom: f32, top: f32) -> f32 {
 
 /// A search box that fills the width; returns its response.
 pub fn search(ui: &mut Ui, query: &mut String, hint: &str) -> Response {
-    ui.add(
+    let response = ui.add(
         egui::TextEdit::singleline(query)
             .hint_text(Type::Body.rich(hint))
             .font(Type::Body.font())
             .margin(Space::margin_xy(Space::SM, Space::XS))
             .desired_width(f32::INFINITY),
-    )
+    );
+    crate::style::focus_ring(ui, &response);
+    response
 }
 
 /// A toolbar icon button ([`UiExt::icon_button`]).

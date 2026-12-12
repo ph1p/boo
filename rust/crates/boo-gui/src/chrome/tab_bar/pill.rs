@@ -32,7 +32,7 @@ pub(crate) fn pill_rect(slot: egui::Rect, vertical: bool) -> egui::Rect {
     }
 }
 
-/// Paints a tab's pill: the active one filled and outlined, an idle one
+/// Paints a tab's pill: the active one filled, an idle one
 /// with the hover fill faded in by `hover` (0 to 1). Either keeps its
 /// group's tint (if any).
 pub(crate) fn paint_pill(
@@ -95,10 +95,6 @@ fn paint_pill_eased(
     }
     if hover > 0.0 {
         painter.rect_filled(pill, Radius::CONTROL, tokens.tab_hover.gamma_multiply(hover));
-    }
-    if look.on > 0.0 {
-        let edge = Stroke::new(Size::HAIRLINE, tokens.border.gamma_multiply(look.on));
-        painter.rect_stroke(pill, Radius::CONTROL, edge, egui::StrokeKind::Inside);
     }
 }
 
@@ -166,8 +162,15 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     let close_response = ui.interact(close_hit, egui::Id::unique(("close", tab.id)), Sense::CLICK);
     let face = face(pane, shown, cx);
     // The profile's tab color along the pill's bottom edge, as Swift draws it.
-    // Swift yields the spot to a progress bar; this bar draws none.
-    if let Some(accent) = face.accent {
+    // Swift yields the spot to a progress bar; this bar draws none. Without
+    // one the active tab underlines in the accent, quieter than the
+    // workspace pill's tint and dimmed with an unfocused pane; a grouped
+    // tab leaves the edge to its group's line.
+    let underline = face.accent.or_else(|| {
+        let strength = eased.on * (UNFOCUSED + (1.0 - UNFOCUSED) * eased.lit);
+        (!vertical && group.is_none() && strength > 0.0).then(|| tokens.accent.gamma_multiply(strength))
+    });
+    if let Some(accent) = underline {
         let bar = egui::Rect::from_min_max(
             pos2(pill.left() + Space::MD, pill.bottom() - 2.5),
             pos2(pill.right() - Space::MD, pill.bottom() - 1.0),

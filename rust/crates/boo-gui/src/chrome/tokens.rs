@@ -47,7 +47,8 @@ pub struct Tokens {
     pub hover: Color32,
     /// A hovered button.
     pub hover_strong: Color32,
-    /// The shown workspace's pill.
+    /// The shown workspace's pill: the active tab's fill tinted toward the
+    /// accent, so it outranks the active tab beneath it.
     pub selected: Color32,
     /// Separator lines.
     pub border: Color32,
@@ -106,7 +107,11 @@ impl Tokens {
             material: Material::OPAQUE,
             hover: theme.row_hover,
             hover_strong: theme.hover_fill,
-            selected: theme.tab_active,
+            selected: mix(
+                theme.tab_active,
+                theme.accent,
+                if theme.dark { SELECTED_TINT_DARK } else { SELECTED_TINT_LIGHT },
+            ),
             border: theme.separator,
             border_pane: theme.border_pane,
             focus_border: theme.focus_border,
@@ -176,6 +181,11 @@ impl Default for Tokens {
         Self::from_theme(&Theme::default())
     }
 }
+
+/// How far the shown workspace's pill leans from the tab fill to the
+/// accent; a light fill takes less to read as tinted.
+const SELECTED_TINT_DARK: f32 = 0.2;
+const SELECTED_TINT_LIGHT: f32 = 0.12;
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);

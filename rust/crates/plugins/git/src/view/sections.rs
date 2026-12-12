@@ -150,6 +150,7 @@ pub(super) fn commit_box(
             .desired_rows(2)
             .desired_width(f32::INFINITY),
     );
+    boo_plugin::style::focus_ring(ui, &edit);
     if state.focus_commit {
         edit.request_focus();
         state.focus_commit = false;
@@ -392,6 +393,7 @@ pub(super) fn branches(ui: &mut Ui, theme: &Theme, snapshot: &Snapshot, state: &
                 .margin(Space::margin_xy(Space::SM, Space::XS))
                 .desired_width(ui.available_width() - CREATE_BUTTON_WIDTH - Space::XS),
         );
+        boo_plugin::style::focus_ring(ui, &edit);
         let name = state.new_branch.trim().to_string();
         let valid = model::valid_branch_name(&name);
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));

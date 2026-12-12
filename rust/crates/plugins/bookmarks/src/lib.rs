@@ -183,6 +183,7 @@ impl BookmarksPlugin {
                     .margin(Space::margin_xy(Space::SM, Space::XS))
                     .desired_width(f32::INFINITY),
             );
+            boo_plugin::style::focus_ring(ui, &response);
             if !rename.focused {
                 response.request_focus();
                 rename.focused = true;

@@ -8,8 +8,8 @@ use std::borrow::Cow;
 
 use boo_core::Id;
 use boo_plugin::icons::display_text;
-use boo_plugin::style::{Radius, Space, Type};
-use eframe::egui::{self, vec2, Color32, Rect, Stroke, StrokeKind};
+use boo_plugin::style::{focus_ring_at, Radius, Space, Type};
+use eframe::egui::{self, vec2, Color32, Rect, StrokeKind};
 
 use super::workspace_ops::WorkspaceOp;
 use super::ChromeAction;
@@ -98,8 +98,8 @@ impl Rename {
         let margin = if look.backdrop { Space::XS } else { 0.0 };
         if look.backdrop {
             let visuals = ui.visuals();
-            let ring = Stroke::new(1.0, visuals.text_cursor.stroke.color);
-            ui.painter().rect(rect, Radius::CONTROL, visuals.extreme_bg_color, ring, StrokeKind::Inside);
+            let border = visuals.widgets.inactive.bg_stroke;
+            ui.painter().rect(rect, Radius::CONTROL, visuals.extreme_bg_color, border, StrokeKind::Inside);
         }
         let mut edit = egui::TextEdit::singleline(&mut self.text)
             .font(look.font)
@@ -111,6 +111,9 @@ impl Rename {
             edit = edit.text_color(ink);
         }
         let response = ui.put(rect, edit);
+        if look.backdrop {
+            focus_ring_at(ui, &response, rect, Radius::corners(Radius::CONTROL));
+        }
         if !self.focused {
             response.request_focus();
             self.focused = true;

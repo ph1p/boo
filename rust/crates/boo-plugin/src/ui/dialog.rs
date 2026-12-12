@@ -391,20 +391,22 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     if let std::borrow::Cow::Owned(shown) = crate::icons::display_text(text) {
         *text = shown;
     }
-    ui.add(
+    let response = ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(Type::Control.rich(hint))
             .font(Type::Control.font())
             .margin(Space::margin_xy(Space::MD, Space::SM))
             .min_size(vec2(0.0, Size::CONTROL))
             .desired_width(f32::INFINITY),
-    )
+    );
+    crate::style::focus_ring(ui, &response);
+    response
 }
 
 /// A multi-line text input, full width, `rows` lines tall. Return stays the
 /// dialog's (it confirms); Shift+Return types a newline.
 pub fn text_area(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> Response {
-    ui.add(
+    let response = ui.add(
         egui::TextEdit::multiline(text)
             .hint_text(Type::Control.rich(hint))
             .font(Type::Control.font())
@@ -412,7 +414,9 @@ pub fn text_area(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> Res
             .desired_rows(rows)
             .desired_width(f32::INFINITY)
             .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)),
-    )
+    );
+    crate::style::focus_ring(ui, &response);
+    response
 }
 
 /// A colour to pick: a filled dot, ringed when `selected`. `None` is "no
