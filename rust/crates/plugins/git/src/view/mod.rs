@@ -179,11 +179,7 @@ fn commit_tip(staged: usize, amend: bool, has_message: bool, has_commits: bool) 
 
 /// The commit shortcut as the platform writes it.
 fn shortcut_hint() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "\u{2318}\u{21B5}"
-    } else {
-        "Ctrl+\u{21B5}"
-    }
+    boo_plugin::style::submit_hint(cfg!(target_os = "macos"))
 }
 
 /// What a sync pill in the branch header means; picks its color.

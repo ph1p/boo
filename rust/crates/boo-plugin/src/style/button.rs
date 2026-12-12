@@ -42,6 +42,16 @@ pub enum ButtonVariant {
     Destructive,
 }
 
+/// The submit shortcut (Cmd+Enter on macOS, Ctrl+Enter elsewhere) as a
+/// [`Button::shortcut`] hint.
+pub const fn submit_hint(mac: bool) -> &'static str {
+    if mac {
+        "\u{2318}\u{21B5}"
+    } else {
+        "Ctrl+\u{21B5}"
+    }
+}
+
 /// The height of a control.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ButtonSize {

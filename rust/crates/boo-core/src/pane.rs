@@ -354,7 +354,14 @@ impl Pane {
 
     /// Inserts an existing tab at `index`, clamped into range, and makes it
     /// active. A tab from another pane arrives ungrouped.
-    pub fn insert_tab(&mut self, mut tab: Tab, index: isize) {
+    pub fn insert_tab(&mut self, tab: Tab, index: isize) {
+        self.place(tab, index);
+        self.tidy();
+    }
+
+    /// `insert_tab` without the tidying, for callers that insert more first.
+    /// Returns where the tab went.
+    fn place(&mut self, mut tab: Tab, index: isize) -> usize {
         if self.group(tab.group_id).is_none() {
             tab.group_id = None;
         }
@@ -367,7 +374,7 @@ impl Pane {
         if let Some(gid) = self.tabs[at].group_id {
             self.update_group(gid, |group| group.is_collapsed = false);
         }
-        self.tidy();
+        at
     }
 
     pub fn stop_all(&mut self) {

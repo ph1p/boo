@@ -63,9 +63,7 @@ impl Pane {
     pub fn insert_crew(&mut self, crew: Vec<Tab>, index: isize) {
         let mut crew = crew.into_iter();
         let Some(tab) = crew.next() else { return };
-        let id = tab.id;
-        self.insert_tab(tab, index);
-        let Some(at) = self.index_of(id) else { return };
+        let at = self.place(tab, index);
         self.tabs.splice(at + 1..at + 1, crew);
         self.tidy();
     }
