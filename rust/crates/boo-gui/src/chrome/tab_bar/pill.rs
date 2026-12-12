@@ -87,7 +87,26 @@ fn paint_pill_eased(
     if look.on > 0.0 {
         // An unfocused pane keeps its active pill, faded toward the pane.
         let strength = UNFOCUSED + (1.0 - UNFOCUSED) * look.lit;
-        painter.rect_filled(pill, Radius::CONTROL, tokens.tab_active.gamma_multiply(strength * look.on));
+        let alpha = strength * look.on;
+        // A raised chip: the fill, a hairline edge and a faint drop below,
+        // no accent. It reads as the tab in front, the way a segmented
+        // control shows its pick.
+        // On a light bar the chip is near white, lifted by its shadow; on a
+        // dark one a lighter step, which a shadow would not show.
+        let (fill, shade) = if tokens.theme.dark {
+            (tokens.tab_active, 0)
+        } else {
+            (tokens.terminal.lerp_to_gamma(Color32::WHITE, 0.85), 22)
+        };
+        let drop = pill.translate(vec2(0.0, Size::HAIRLINE));
+        painter.rect_filled(drop, Radius::CONTROL, Color32::from_black_alpha(shade).gamma_multiply(alpha));
+        painter.rect_filled(pill, Radius::CONTROL, fill.gamma_multiply(alpha));
+        painter.rect_stroke(
+            pill,
+            Radius::CONTROL,
+            egui::Stroke::new(Size::HAIRLINE, tokens.border.gamma_multiply(alpha)),
+            egui::StrokeKind::Inside,
+        );
     }
     // Over the active fill too: the active tab of a group keeps its color.
     if let Some(group) = group {
@@ -162,15 +181,9 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     let close_response = ui.interact(close_hit, egui::Id::unique(("close", tab.id)), Sense::CLICK);
     let face = face(pane, shown, cx);
     // The profile's tab color along the pill's bottom edge, as Swift draws it.
-    // Swift yields the spot to a progress bar; this bar draws none. Without
-    // one the active tab underlines in the accent, quieter than the
-    // workspace pill's tint and dimmed with an unfocused pane; a grouped
-    // tab leaves the edge to its group's line.
-    let underline = face.accent.or_else(|| {
-        let strength = eased.on * (UNFOCUSED + (1.0 - UNFOCUSED) * eased.lit);
-        (!vertical && group.is_none() && strength > 0.0).then(|| tokens.accent.gamma_multiply(strength))
-    });
-    if let Some(accent) = underline {
+    // Swift yields the spot to a progress bar; this bar draws none. The
+    // active tab itself carries no accent: its raised fill marks it.
+    if let Some(accent) = face.accent {
         let bar = egui::Rect::from_min_max(
             pos2(pill.left() + Space::MD, pill.bottom() - 2.5),
             pos2(pill.right() - Space::MD, pill.bottom() - 1.0),
@@ -325,9 +338,10 @@ fn paint_face_eased(painter: &egui::Painter, pill: egui::Rect, face: &Face, look
             }
         },
     }
-    // Style guide `tab-title`: body, a real semibold when selected.
-    let kind = if look.active { Type::BodyStrong } else { Type::Body };
-    let font = kind.font();
+    // Style guide `tab-title`: body, one step heavier (medium) when
+    // selected, so the pick reads without the title jumping in width.
+    let kind = Type::Body;
+    let font = if look.active { title_font() } else { kind.font() };
     let label = crate::chrome::text::drawable(painter.ctx(), &font, &face.label).into_owned();
     let left = icon_center.x + IconSize::INLINE / 2.0 + Space::ICON_GAP;
     // The badge keeps its full width; the title gives way to it.
@@ -358,7 +372,7 @@ fn paint_face_eased(painter: &egui::Painter, pill: egui::Rect, face: &Face, look
 pub(super) fn natural_width(ui: &egui::Ui, pane: &Pane, index: usize, cx: &Cx) -> f32 {
     let Face { label, badge, .. } = face(pane, index, cx);
     let badge_w = badge.as_deref().map_or(0.0, |badge| badge_advance(ui.painter(), badge));
-    let font = Type::BodyStrong.font();
+    let font = title_font();
     let label = crate::chrome::text::drawable(ui.ctx(), &font, &label).into_owned();
     let title = ui.painter().layout_no_wrap(label, font, Color32::WHITE).size().x;
     let active = pane.crew_shows(index);
@@ -466,4 +480,10 @@ fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
 fn paint_spinner(painter: &egui::Painter, center: Pos2, color: Color32, track: Color32) {
     let radius = Size::DOT / 2.0 + Size::HAIRLINE;
     crate::chrome::agent_status::paint_spinner(painter, center, radius, Stroke::new(1.5, color), track);
+}
+
+/// The active tab's title font: body size, medium weight. Tabs size to it,
+/// so selecting one never widens it.
+fn title_font() -> egui::FontId {
+    egui::FontId::new(Type::Body.size(), boo_plugin::style::Weight::Medium.family())
 }
