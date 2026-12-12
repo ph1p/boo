@@ -69,6 +69,9 @@ pub struct PaneGeometry {
     pub slots: Vec<TabSlot>,
     /// Tabs in the pane, hidden ones included.
     pub tab_count: usize,
+    /// Tabs that are no helper: each one leads a crew. A pane with one
+    /// root holds a single crew, which a drop back onto it leaves as is.
+    pub roots: usize,
     /// The strip is a vertical column (vertical tabs).
     pub vertical: bool,
 }
@@ -109,7 +112,34 @@ pub fn resolve_drop(query: &DropQuery) -> Option<DropTarget> {
 
 fn is_no_op(pane: &PaneGeometry, query: &DropQuery, zone: DropZone) -> bool {
     let from_here = query.source.is_some_and(|(source, _)| source == pane.pane);
-    from_here && pane.tab_count == 1 && !matches!(zone, DropZone::WorkspaceEdge(_))
+    // The middle of its own pane would only move the tab to the end, which
+    // nobody aims for by dropping it where it already is.
+    let own_middle = from_here && zone == DropZone::Center;
+    own_middle || (from_here && pane.roots <= 1 && !matches!(zone, DropZone::WorkspaceEdge(_)))
+}
+
+impl PaneGeometry {
+    /// Where the strip shows the tab at `index` while the tab at `source`
+    /// is dragged out of it: tabs after the source slide back over its
+    /// place. Wrapped rows don't slide, so they keep their rects.
+    pub fn closed_slot(&self, source: Option<usize>, index: usize) -> Option<Rect> {
+        let at = self.slots.iter().position(|slot| slot.index == index)?;
+        let mut rect = self.slots[at].rect;
+        let wrapped = !self.vertical && self.slots.iter().any(|slot| slot.rect.y != rect.y);
+        let from = source.and_then(|source| self.slots.iter().position(|slot| slot.index == source));
+        match from {
+            Some(from) if at > from && !wrapped => {
+                let gap = self.slots[from].rect;
+                if self.vertical {
+                    rect.y -= gap.height;
+                } else {
+                    rect.x -= gap.width;
+                }
+                Some(rect)
+            }
+            _ => Some(rect),
+        }
+    }
 }
 
 fn zone_in(pane: &PaneGeometry, query: &DropQuery) -> DropZone {
@@ -147,11 +177,12 @@ fn bar_zone(pane: &PaneGeometry, query: &DropQuery) -> DropZone {
     let along = |rect: &Rect| if pane.vertical { (y, rect.y, rect.height) } else { (x, rect.x, rect.width) };
     let source = query.source.filter(|(source, _)| *source == pane.pane).map(|(_, index)| index);
     if let Some(source) = source {
-        let middle = pane.slots.iter().find(|slot| {
-            let (at, start, size) = along(&slot.rect);
-            slot.index != source && contains(&slot.rect, query.point) && {
-                at > start + size / 3.0 && at < start + size - size / 3.0
-            }
+        // The strip draws its tabs with the source's place closed, so the
+        // group target is the tab shown under the pointer.
+        let middle = pane.slots.iter().filter(|slot| slot.index != source).find(|slot| {
+            let rect = pane.closed_slot(Some(source), slot.index).unwrap_or(slot.rect);
+            let (at, start, size) = along(&rect);
+            contains(&rect, query.point) && at > start + size / 3.0 && at < start + size - size / 3.0
         });
         if let Some(slot) = middle {
             return DropZone::Group(slot.index);
@@ -285,8 +316,13 @@ impl Workspace {
     }
 
     /// Swaps two panes' places in the split tree.
+    /// Floating panes sit outside the tree and refuse.
     pub fn swap_panes(&mut self, a: Id, b: Id) -> bool {
         if a == b || self.pane(a).is_none() || self.pane(b).is_none() {
+            return false;
+        }
+        let tree = self.split_tree();
+        if !tree.contains(a) || !tree.contains(b) {
             return false;
         }
         let tree = self.split_tree().swapping_leaves(a, b);

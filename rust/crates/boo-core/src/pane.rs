@@ -123,7 +123,11 @@ impl Pane {
         let own = tab.group_id;
         let id = tab.id;
         self.tabs.insert(destination, tab);
-        let alone = !self.tabs.iter().any(|other| other.id != id && other.group_id.is_some() && other.group_id == own);
+        // Its own helpers move with it and share its group; they don't make
+        // it less alone there.
+        let alone = !self.tabs.iter().any(|other| {
+            other.id != id && other.crew_parent != Some(id) && other.group_id.is_some() && other.group_id == own
+        });
         self.tabs[destination].group_id = Self::group_after_move(
             own,
             self.gid_at(destination as isize - 1),

@@ -13,7 +13,7 @@ fn horizontal(pane: Id, frame: Rect, tabs: usize) -> PaneGeometry {
     let slots = (0..tabs)
         .map(|index| TabSlot { index, rect: rect(frame.x + index as f64 * 100.0, frame.y, 100.0, 26.0) })
         .collect();
-    PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, vertical: false }
+    PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, roots: tabs, vertical: false }
 }
 
 /// A pane at `frame` with a 160pt vertical column of 36pt rows.
@@ -23,7 +23,7 @@ fn vertical(pane: Id, frame: Rect, tabs: usize) -> PaneGeometry {
     let slots = (0..tabs)
         .map(|index| TabSlot { index, rect: rect(frame.x, frame.y + index as f64 * 36.0, 160.0, 36.0) })
         .collect();
-    PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, vertical: true }
+    PaneGeometry { pane, frame, bar, body, slots, tab_count: tabs, roots: tabs, vertical: true }
 }
 
 struct Layout {
@@ -68,13 +68,45 @@ fn strip_inserts_before_the_slot_past_the_pointer() {
 #[test]
 fn middle_third_of_a_tab_in_the_same_pane_groups() {
     let layout = two_panes();
-    let source = Some((layout.a, 0));
+    // The last tab drags, so the tabs before it keep their places.
+    let source = Some((layout.a, 2));
     assert_eq!(zone(&layout, (150.0, 10.0), source), Some(DropZone::Group(1)));
     // Outer thirds insert.
     assert_eq!(zone(&layout, (110.0, 10.0), source), Some(DropZone::Insert(1)));
     assert_eq!(zone(&layout, (190.0, 10.0), source), Some(DropZone::Insert(2)));
     // Not onto itself.
-    assert_eq!(zone(&layout, (50.0, 10.0), source), Some(DropZone::Insert(1)));
+    assert_eq!(zone(&layout, (250.0, 10.0), source), Some(DropZone::Insert(3)));
+}
+
+#[test]
+fn grouping_aims_at_the_tabs_as_shown_with_the_source_gap_closed() {
+    let layout = two_panes();
+    // Tab 0 drags: tab 1 shows at 0..100 and tab 2 at 100..200.
+    let source = Some((layout.a, 0));
+    assert_eq!(zone(&layout, (50.0, 10.0), source), Some(DropZone::Group(1)));
+    assert_eq!(zone(&layout, (150.0, 10.0), source), Some(DropZone::Group(2)));
+    assert_eq!(zone(&layout, (10.0, 10.0), source), Some(DropZone::Insert(0)));
+    let pane = &layout.panes[0];
+    assert_eq!(pane.closed_slot(Some(0), 2), Some(rect(100.0, 0.0, 100.0, 26.0)));
+    assert_eq!(pane.closed_slot(Some(2), 1), Some(rect(100.0, 0.0, 100.0, 26.0)));
+    assert_eq!(pane.closed_slot(None, 1), Some(rect(100.0, 0.0, 100.0, 26.0)));
+}
+
+#[test]
+fn a_scrolled_strip_resolves_tabs_past_the_bars_end() {
+    // Six 100pt tabs scrolled 250pt left in a 300pt bar: tab 3 shows at
+    // 50..150 and tab 5 runs off the end.
+    let (a, b) = (Id::new(), Id::new());
+    let mut pane = horizontal(a, rect(0.0, 0.0, 300.0, 400.0), 6);
+    for slot in &mut pane.slots {
+        slot.rect.x -= 250.0;
+    }
+    let layout = Layout { a, b, panes: vec![pane, horizontal(b, rect(300.0, 0.0, 500.0, 400.0), 1)] };
+    let source = Some((b, 0));
+    assert_eq!(zone(&layout, (60.0, 10.0), source), Some(DropZone::Insert(3)));
+    assert_eq!(zone(&layout, (120.0, 10.0), source), Some(DropZone::Insert(4)));
+    // Tab 5 starts at 250, off the bar's view but still in the strip.
+    assert_eq!(zone(&layout, (260.0, 10.0), source), Some(DropZone::Insert(5)));
 }
 
 #[test]
@@ -93,11 +125,13 @@ fn vertical_strip_uses_the_y_axis() {
     };
     let source = Some((a, 0));
     assert_eq!(zone(&layout, (80.0, 5.0), source), Some(DropZone::Insert(0)));
-    assert_eq!(zone(&layout, (80.0, 54.0), source), Some(DropZone::Group(1)));
+    // Tab 0 drags, so tab 1 shows at 0..36 and tab 2 at 36..72.
+    assert_eq!(zone(&layout, (80.0, 18.0), source), Some(DropZone::Group(1)));
+    assert_eq!(zone(&layout, (80.0, 54.0), source), Some(DropZone::Group(2)));
     assert_eq!(zone(&layout, (80.0, 40.0), source), Some(DropZone::Insert(1)));
     assert_eq!(zone(&layout, (80.0, 300.0), source), Some(DropZone::Insert(3)));
     // The body starts right of the column.
-    assert_eq!(zone(&layout, (330.0, 200.0), source), Some(DropZone::Center));
+    assert_eq!(zone(&layout, (330.0, 200.0), Some((b, 0))), Some(DropZone::Center));
 }
 
 #[test]
@@ -177,8 +211,8 @@ fn swap_modifier_over_another_pane_middle_swaps() {
     let layout = two_panes();
     let target = drop_at(&layout, (750.0, 210.0), Some((layout.a, 0)), true);
     assert_eq!(target, Some(DropTarget { pane: layout.b, zone: DropZone::SwapPanes }));
-    // Never with the source pane itself.
-    assert_eq!(drop_at(&layout, (250.0, 210.0), Some((layout.a, 0)), true).map(|t| t.zone), Some(DropZone::Center));
+    // Never with the source pane itself, whose middle is no target at all.
+    assert_eq!(drop_at(&layout, (250.0, 210.0), Some((layout.a, 0)), true), None);
 }
 
 #[test]
@@ -338,6 +372,41 @@ fn swap_panes_trades_places() {
 }
 
 #[test]
+fn a_floating_pane_swaps_with_nothing() {
+    let (mut ws, left) = workspace_with(&["a"]);
+    let right = ws.split_pane(left, SplitDirection::Horizontal, Some("/tmp/r"), false).unwrap();
+    let third = ws.split_pane(right, SplitDirection::Horizontal, Some("/tmp/t"), false).unwrap();
+    assert!(ws.float_pane(third));
+    let before = ws.split_tree().clone();
+    assert!(!ws.swap_panes(left, third));
+    assert!(!ws.swap_panes(third, right));
+    assert_eq!(*ws.split_tree(), before);
+}
+
+#[test]
+fn the_middle_of_its_own_pane_is_no_target() {
+    let layout = two_panes();
+    assert_eq!(zone(&layout, (250.0, 210.0), Some((layout.a, 1))), None);
+    // Its edges still split it, and other panes' middles still take it.
+    assert_eq!(zone(&layout, (60.0, 210.0), Some((layout.a, 1))), Some(DropZone::Left));
+    assert_eq!(zone(&layout, (750.0, 210.0), Some((layout.a, 1))), Some(DropZone::Center));
+}
+
+#[test]
+fn a_lone_crew_back_onto_its_pane_is_a_no_op() {
+    // Pane b holds one tab and its two helpers: three tabs, one crew.
+    let mut layout = two_panes();
+    layout.panes[1].tab_count = 3;
+    let source = Some((layout.b, 0));
+    assert_eq!(zone(&layout, (550.0, 200.0), source), None);
+    assert_eq!(zone(&layout, (550.0, 10.0), source), None);
+    assert_eq!(zone(&layout, (995.0, 200.0), source), Some(DropZone::WorkspaceEdge(PaneDirection::Right)));
+    // A second crew there makes a split meaningful again.
+    layout.panes[1].roots = 2;
+    assert_eq!(zone(&layout, (550.0, 200.0), source), Some(DropZone::Left));
+}
+
+#[test]
 fn the_only_tab_of_the_only_pane_dropped_on_itself_is_a_no_op() {
     let a = Id::new();
     let layout = Layout { a, b: a, panes: vec![horizontal(a, rect(0.0, 0.0, 1000.0, 400.0), 1)] };
@@ -423,6 +492,19 @@ fn a_crew_moves_to_another_pane_together() {
     assert_eq!(to.tabs().iter().map(|tab| tab.id).collect::<Vec<_>>()[1..], [a, h]);
     assert_eq!(to.helpers_of(1), [2]);
     assert_eq!(ws.pane(left).unwrap().tabs().len(), 1);
+}
+
+#[test]
+fn a_crew_alone_in_its_group_keeps_it_when_reordered() {
+    let (mut ws, pane) = workspace_with(&["a", "b", "c"]);
+    let a = tab_id(&ws, pane, 0);
+    let group = ws.pane_mut(pane).unwrap().create_group(&[0]).unwrap();
+    let h = ws.pane_mut(pane).unwrap().add_helper("/tmp/h", a).unwrap();
+    assert!(ws.move_tab_to_pane(a, pane, Some(4)));
+    let tabs = ws.pane(pane).unwrap().tabs();
+    assert_eq!(tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()[2..], [a, h]);
+    assert_eq!(tabs[2].group_id, Some(group));
+    assert_eq!(tabs[3].group_id, Some(group));
 }
 
 #[test]

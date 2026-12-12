@@ -162,11 +162,11 @@ fn paint_zones(ctx: &egui::Context, cx: &Cx, zones: &[(WorkspacesSlot, Rect)], h
     let accent = cx.tokens.accent;
     for (slot, rect) in zones {
         let on = Some(*slot) == hot;
-        let t = ctx.animate_bool_with_time(
-            egui::Id::unique(("boo.workspaces.zone", slot.raw())),
-            on,
-            Motion::secs(ctx, Motion::HOVER),
-        );
+        // Keyed to the drag: a new one starts every place unlit, not at
+        // whatever the last drop left it.
+        let target = if on { 1.0 } else { 0.0 };
+        let t =
+            controller().anim_id(ctx, ("zone", slot.raw())).map_or(target, |id| super::drag::animate(ctx, id, target));
         let rect = rect.shrink(1.0);
         painter.rect_filled(rect, Radius::ISLAND, accent.gamma_multiply(0.04 + 0.10 * t));
         let stroke = Stroke::new(1.0 + t, accent.gamma_multiply(0.35 + 0.65 * t));

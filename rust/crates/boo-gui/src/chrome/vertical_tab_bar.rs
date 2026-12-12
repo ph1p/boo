@@ -125,6 +125,8 @@ impl TabBar for VerticalTabBar {
                     tab += 1;
                     draw_tab(&mut list, TabCell { pane, index, rect: slid, focused, vertical: true }, cx, &mut actions);
                     slots.push((index, rect));
+                    // A released tab slides back to its row.
+                    super::tab_drag::home(ui.ctx(), pane.tabs()[index].id, slid);
                     if let (true, Some(place)) = (focused, pane.root_position(index)) {
                         let ctx = ui.ctx();
                         let visible = rect.intersect(list_rect);

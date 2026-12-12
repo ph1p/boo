@@ -10,8 +10,9 @@
 //! publish themselves ([`publish_workspace`]). Dropping a tab on one moves
 //! it to that workspace; resting on one for [`drag::HOVER_SWITCH_SECS`]
 //! shows it, so the tab can land in its panes. A drop outside every target,
-//! or Escape, cancels and
-//! the tab slides back. Boo has no tab windows to tear a tab off into.
+//! or Escape, cancels and the tab slides back; a drop into a strip glides
+//! the ghost into the tab's new place. Boo has no tab windows to tear a tab
+//! off into.
 
 use boo_core::tab_drop::{resolve_drop, DropQuery, DropTarget, DropZone, PaneGeometry, TabSlot};
 use boo_core::{Id, PaneDirection, Rect};
@@ -36,8 +37,10 @@ fn controller() -> DragController<Dragged> {
     DragController::new("tab")
 }
 
-fn state_id() -> egui::Id {
-    egui::Id::unique("boo.tab_drag")
+/// Each window drags on its own: the context's data is shared by all, and
+/// one window's strips are no targets in another.
+fn state_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.tab_drag").with(ctx.viewport_id())
 }
 
 /// What the bars and workspace lists published this frame, and what the
@@ -52,10 +55,15 @@ struct Targets {
     landing: Option<DropTarget>,
     /// The workspace the pointer rests on.
     dwell: Option<Dwell<usize>>,
+    /// The dragged tab's length along its strip, as last drawn: every strip
+    /// opens a slot that size, and the landing line stands where they slide.
+    gap: Option<f32>,
 }
 
 fn with<T>(ctx: &egui::Context, f: impl FnOnce(&mut Targets) -> T) -> T {
-    ctx.data_mut(|data| f(data.get_temp_mut_or_default::<Targets>(state_id())))
+    // The key first: `viewport_id` locks the context, which `data_mut` holds.
+    let id = state_id(ctx);
+    ctx.data_mut(|data| f(data.get_temp_mut_or_default::<Targets>(id)))
 }
 
 /// Whether a tab is being dragged (or slides back).
@@ -66,6 +74,14 @@ pub fn is_dragging(ctx: &egui::Context) -> bool {
 /// The tab being dragged; its strip leaves its place empty.
 pub fn dragged_tab(ctx: &egui::Context) -> Option<Id> {
     controller().dragged(ctx).map(|dragged| dragged.tab)
+}
+
+/// Reports where a strip shows `tab` this frame. The dragged tab's ghost
+/// slides back there on a cancel, or glides there after a drop moved it.
+pub fn home(ctx: &egui::Context, tab: Id, rect: egui::Rect) {
+    if dragged_tab(ctx) == Some(tab) {
+        controller().set_home(ctx, rect);
+    }
 }
 
 /// The widest a dragged tab's ghost gets.
@@ -105,13 +121,18 @@ fn to_egui(rect: Rect) -> egui::Rect {
 struct Drawn {
     pane: Id,
     bar: Rect,
+    /// The part of the bar that shows tabs: the landing line stays in it.
+    view: Rect,
     slots: Vec<TabSlot>,
     tab_count: usize,
+    roots: usize,
     vertical: bool,
+    /// The dragged tab's length along this strip, when it sits here.
+    gap: Option<f32>,
 }
 
-/// Records where a bar drew a pane's tabs: the strip and each visible
-/// tab's index and rect, before any slide.
+/// Records where a bar drew a pane's tabs: the strip and each tab's index
+/// and rect, before any slide.
 pub fn record(
     ctx: &egui::Context,
     pane: &boo_core::pane::Pane,
@@ -119,23 +140,50 @@ pub fn record(
     slots: Vec<(usize, egui::Rect)>,
     vertical: bool,
 ) {
-    if !is_dragging(ctx) {
-        return;
-    }
+    record_strip(ctx, pane, bar, bar, slots, vertical);
+}
+
+/// Like [`record`], for a strip that scrolls: `view` is the part of `bar`
+/// that shows tabs. Give every tab's slot, the ones scrolled out of view
+/// too: a drop past the last tab shown lands before the next hidden one,
+/// not at the end.
+pub fn record_strip(
+    ctx: &egui::Context,
+    pane: &boo_core::pane::Pane,
+    bar: egui::Rect,
+    view: egui::Rect,
+    slots: Vec<(usize, egui::Rect)>,
+    vertical: bool,
+) {
+    let Some(dragged) = controller().dragged(ctx) else { return };
+    let gap = pane
+        .index_of(dragged.tab)
+        .and_then(|index| slots.iter().find(|(at, _)| *at == index))
+        .map(|(_, rect)| if vertical { rect.height() } else { rect.width() });
     let slots = slots.into_iter().map(|(index, rect)| TabSlot { index, rect: to_core(rect) }).collect();
-    let drawn = Drawn { pane: pane.id, bar: to_core(bar), slots, tab_count: pane.tabs().len(), vertical };
+    let drawn = Drawn {
+        pane: pane.id,
+        bar: to_core(bar),
+        view: to_core(view),
+        slots,
+        tab_count: pane.tabs().len(),
+        roots: pane.root_count(),
+        vertical,
+        gap,
+    };
     with(ctx, |targets| targets.drawn.push(drawn));
 }
 
 /// The positions in a strip showing `indices` (tab indices, in order) that
-/// the drag leaves (`source`) and lands before (`insert`).
+/// the drag leaves and lands before (`insert`). `source`: the dragged
+/// tab's index, when it sits in this strip.
 fn strip_positions(
     indices: &[usize],
     pane: Id,
-    dragged: &Dragged,
+    source: Option<usize>,
     landing: Option<DropTarget>,
 ) -> (Option<usize>, Option<usize>) {
-    let source = (dragged.pane == pane).then(|| indices.iter().position(|&i| i == dragged.index)).flatten();
+    let source = source.and_then(|source| indices.iter().position(|&i| i == source));
     let insert = landing.and_then(|target| match target.zone {
         DropZone::Insert(index) if target.pane == pane => {
             Some(indices.iter().position(|&i| i >= index).unwrap_or(indices.len()))
@@ -148,17 +196,23 @@ fn strip_positions(
 /// How far each of a strip's tabs (`(index, id)`, in order) slides along it
 /// this frame while a tab drags: apart to open the landing slot, together
 /// to close the dragged tab's place, back on a cancel. `gap`: one tab's
-/// length along the strip.
+/// length along the strip, when the dragged tab was not drawn yet.
 pub fn offsets(ctx: &egui::Context, pane: Id, tabs: &[(usize, Id)], gap: f32) -> Vec<f32> {
     let control = controller();
     let Some(dragged) = control.dragged(ctx) else { return vec![0.0; tabs.len()] };
+    if control.landing(ctx) {
+        // The strip already shows the drop's result: nothing slides.
+        return vec![0.0; tabs.len()];
+    }
     let indices: Vec<usize> = tabs.iter().map(|(index, _)| *index).collect();
     let targets = if control.returning(ctx) {
         vec![0.0; tabs.len()]
     } else {
-        let landing = with(ctx, |targets| targets.landing);
-        let (source, insert) = strip_positions(&indices, pane, &dragged, landing);
-        drag::slide_offsets(tabs.len(), source, insert, gap)
+        let (landing, shared) = with(ctx, |targets| (targets.landing, targets.gap));
+        // By its id: a tab closed or moved under the drag shifts its index.
+        let source = tabs.iter().find(|(_, id)| *id == dragged.tab).map(|(index, _)| *index);
+        let (source, insert) = strip_positions(&indices, pane, source, landing);
+        drag::slide_offsets(tabs.len(), source, insert, shared.unwrap_or(gap))
     };
     tabs.iter()
         .zip(targets)
@@ -176,8 +230,18 @@ pub fn autoscroll(ctx: &egui::Context, bar: egui::Rect, vertical: bool) -> f32 {
         return 0.0;
     }
     let (pointer, dt) = ctx.input(|i| (i.pointer.latest_pos(), i.stable_dt.min(0.1)));
-    let Some(pointer) = pointer.filter(|p| bar.contains(*p)) else { return 0.0 };
-    let (pos, range) = if vertical { (pointer.y, bar.y_range()) } else { (pointer.x, bar.x_range()) };
+    let Some(pointer) = pointer else { return 0.0 };
+    let (pos, range, across, breadth) = if vertical {
+        (pointer.y, bar.y_range(), pointer.x, bar.x_range())
+    } else {
+        (pointer.x, bar.x_range(), pointer.y, bar.y_range())
+    };
+    // Across the strip the pointer must be on it, give or take a little; past
+    // its ends it scrolls at full speed. Only a band's reach past them: a
+    // pointer over a sidebar beside the strip leaves it alone.
+    if !breadth.expand(Space::SM).contains(across) || !range.expand(drag::AUTOSCROLL_BAND).contains(pos) {
+        return 0.0;
+    }
     let velocity = drag::autoscroll_velocity(pos, range.min, range.max, drag::AUTOSCROLL_BAND, drag::AUTOSCROLL_MAX);
     if velocity != 0.0 {
         ctx.request_repaint();
@@ -198,6 +262,7 @@ fn geometry(drawn: Vec<Drawn>, areas: &[super::PaneArea]) -> Vec<PaneGeometry> {
                 body,
                 slots: drawn.slots,
                 tab_count: drawn.tab_count,
+                roots: drawn.roots,
                 vertical: drawn.vertical,
             })
         })
@@ -234,23 +299,44 @@ fn workspace_drop(dragged: &Dragged, index: usize, holds_tab: bool) -> Option<Ch
 /// every pane's bar and the workspace lists drew.
 pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     let ctx = ui.ctx().clone();
-    let step = controller().update(&ctx);
+    let control = controller();
+    let step = control.update(&ctx);
     let targets = with(&ctx, std::mem::take);
     let mut actions = Vec::new();
-    let (dragged, pointer, ghost) = match step {
+    let (payload, pointer, ghost) = match step {
         Step::Idle => return actions,
         Step::Returning { payload, ghost } => {
-            paint_ghost(&ctx, cx, &payload, ghost);
+            if exists(cx, payload.tab) {
+                paint_ghost(&ctx, cx, &payload, ghost);
+            } else {
+                control.end(&ctx);
+            }
             return actions;
         }
         Step::Dropped { payload, pointer } => (payload, pointer, None),
         Step::Dragging { payload, pointer, ghost } => (payload, pointer, Some(ghost)),
+    };
+    // The model may change under the drag (a tab closed, an agent moved its
+    // crew): follow the tab by its id, and end the drag once it is gone.
+    if !exists(cx, payload.tab) {
+        control.end(&ctx);
+        return actions;
+    }
+    let dragged = match cx.model.ws.find_tab(payload.tab) {
+        Some((pane, index)) if (pane, index) != (payload.pane, payload.index) => {
+            let dragged = Dragged { pane, index, ..payload };
+            control.refresh(&ctx, dragged.clone());
+            dragged
+        }
+        _ => payload,
     };
     let (swap, now) = ctx.input(|i| (i.modifiers.alt, i.time));
     let holds = |index: usize| cx.model.workspaces.get(index).is_none_or(|ws| ws.tabs.contains(&dragged.tab));
 
     // A workspace row or pill under the pointer comes first.
     let over_workspace = targets.workspaces.iter().find(|(_, rect)| rect.contains(pointer)).copied();
+    let gap = targets.drawn.iter().find(|drawn| drawn.pane == dragged.pane).and_then(|drawn| drawn.gap);
+    let views: Vec<(Id, Rect)> = targets.drawn.iter().map(|drawn| (drawn.pane, drawn.view)).collect();
     let panes = geometry(targets.drawn, &cx.model.panes);
     let workspace = panes.iter().map(|pane| to_egui(pane.frame)).reduce(|a, b| a.union(b));
     let source = panes.iter().any(|pane| pane.pane == dragged.pane).then_some((dragged.pane, dragged.index));
@@ -305,6 +391,9 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             actions.extend(workspace_drop(&dragged, index, holds(index)));
         } else if let Some(target) = target {
             actions.push(drop_action(&dragged, target));
+            if lands_in_strip(target.zone) {
+                control.land(&ctx);
+            }
         } else if let Some(to) = tuck {
             actions.push(ChromeAction::TuckPanel { tab: dragged.tab, panel: panel.unwrap_or_default(), to });
         } else if let Some((island, slot)) = island {
@@ -314,19 +403,29 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             actions.push(ChromeAction::CloseTab(dragged.tab));
             actions.push(ChromeAction::Refresh);
         }
+        if actions.is_empty() {
+            // Let go over nothing, or where it already is: back home.
+            control.slide_back(&ctx);
+        }
         return actions;
     };
 
     // Still dragging: show where it lands and keep resolving.
     ctx.set_cursor_icon(CursorIcon::Grabbing);
-    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, state_id()));
+    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, state_id(&ctx)));
     if let Some((_, rect)) = over_workspace.filter(|(index, _)| !holds(*index)) {
         painter.rect_filled(rect, Radius::CONTROL, cx.tokens.theme.accent_selection_fill);
     }
     if let Some(target) = target {
         if let Some(pane) = panes.iter().find(|pane| pane.pane == target.pane) {
-            let gap = drag_gap(pane);
-            paint_landing(&painter, cx, pane, &dragged, workspace.unwrap_or(egui::Rect::NOTHING), target, gap);
+            let view = views.iter().find(|(id, _)| *id == pane.pane).map_or(pane.bar, |(_, view)| *view);
+            let mark = Mark {
+                gap: drag_gap(gap, pane),
+                view: to_egui(view),
+                workspace: workspace.unwrap_or(egui::Rect::NOTHING),
+                fresh: mark_kind(targets.landing) != mark_kind(Some(target)),
+            };
+            paint_landing(&ctx, &painter, cx, pane, &dragged, target, mark);
         }
     }
     if let Some((_, slot)) = &island {
@@ -361,15 +460,42 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     with(&ctx, |next| {
         next.landing = target;
         next.dwell = dwell;
+        next.gap = gap;
     });
     actions
+}
+
+/// Whether the tab is still open somewhere: in the workspace shown, or in
+/// another one (the drag showed it by resting on its row).
+fn exists(cx: &Cx, tab: Id) -> bool {
+    cx.model.ws.find_tab(tab).is_some() || cx.model.workspaces.iter().any(|ws| ws.tabs.contains(&tab))
+}
+
+/// Whether a drop in `zone` puts the tab into a strip: its ghost glides
+/// into the new place there. A split's new pane has no place to glide to.
+fn lands_in_strip(zone: DropZone) -> bool {
+    matches!(zone, DropZone::Insert(_) | DropZone::Center | DropZone::Group(_))
+}
+
+/// Which landing mark a target shows, and in which pane: a mark that moves
+/// within one pane eases there, one that changes kind or pane appears at
+/// its place.
+fn mark_kind(target: Option<DropTarget>) -> Option<(Id, u8)> {
+    target.map(|target| {
+        let kind = match target.zone {
+            DropZone::Insert(_) => 0,
+            DropZone::Group(_) => 1,
+            DropZone::WorkspaceEdge(_) => 2,
+            _ => 3,
+        };
+        (target.pane, kind)
+    })
 }
 
 /// Whether a tab (a panel when `panel`) may land in `zone` of a pane (a
 /// panel pane when `panels`): into the pane only when it is the same kind.
 fn fits(zone: DropZone, panels: bool, panel: bool) -> bool {
-    let into = matches!(zone, DropZone::Insert(_) | DropZone::Center | DropZone::Group(_));
-    !into || panels == panel
+    !lands_in_strip(zone) || panels == panel
 }
 
 /// The sidebar panel `tab` shows, when it is a panel tab.
@@ -386,26 +512,47 @@ fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
         .map(str::to_string)
 }
 
-/// One tab's length along its strip.
-fn drag_gap(pane: &PaneGeometry) -> f32 {
-    pane.slots.first().map_or(0.0, |slot| if pane.vertical { slot.rect.height as f32 } else { slot.rect.width as f32 })
+/// One tab's length along a strip: the dragged tab's as drawn (`dragged`),
+/// else the average of the strip's tabs.
+fn drag_gap(dragged: Option<f32>, pane: &PaneGeometry) -> f32 {
+    dragged.unwrap_or_else(|| {
+        let length = |slot: &TabSlot| if pane.vertical { slot.rect.height } else { slot.rect.width };
+        (pane.slots.iter().map(length).sum::<f64>() / pane.slots.len().max(1) as f64) as f32
+    })
+}
+
+/// How [`paint_landing`] places its mark.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    /// The length the strip's tabs slide apart by.
+    gap: f32,
+    /// The part of the strip that shows tabs: the insertion line stays in
+    /// it, even before a tab scrolled out of view.
+    view: egui::Rect,
+    workspace: egui::Rect,
+    /// The mark appears at its place instead of easing there from the last
+    /// one: it changed kind or pane.
+    fresh: bool,
 }
 
 /// Paints where a drop on `target` lands: an insertion line in the opened
-/// slot, an "into" fill on a tab, or the part of a pane a split takes.
+/// slot, an "into" fill on a tab, or the part of a pane a split takes. The
+/// mark eases after the pointer instead of jumping.
 fn paint_landing(
+    ctx: &egui::Context,
     painter: &egui::Painter,
     cx: &Cx,
     pane: &PaneGeometry,
     dragged: &Dragged,
-    workspace: egui::Rect,
     target: DropTarget,
-    gap: f32,
+    mark: Mark,
 ) {
     let tokens = cx.tokens;
     let body = to_egui(pane.body);
-    let slot = |index: usize| pane.slots.iter().find(|slot| slot.index == index).map(|slot| to_egui(slot.rect));
+    let source = (dragged.pane == pane.pane).then_some(dragged.index);
+    let glide = |rect: egui::Rect| glide_rect(ctx, rect, mark.fresh);
     let area = |rect: egui::Rect| {
+        let rect = glide(rect);
         painter.rect_filled(rect, Radius::INNER, tokens.drop_zone());
         painter.rect_stroke(rect, Radius::INNER, Stroke::new(Size::DROP_LINE, tokens.accent), egui::StrokeKind::Inside);
     };
@@ -413,7 +560,7 @@ fn paint_landing(
         DropZone::Insert(_) => {
             let bar = to_egui(pane.bar);
             let indices: Vec<usize> = pane.slots.iter().map(|slot| slot.index).collect();
-            let (source, insert) = strip_positions(&indices, pane.pane, dragged, Some(target));
+            let (from, insert) = strip_positions(&indices, pane.pane, source, Some(target));
             let spans: Vec<(f32, f32)> = pane
                 .slots
                 .iter()
@@ -426,10 +573,13 @@ fn paint_landing(
                     }
                 })
                 .collect();
-            let offsets = drag::slide_offsets(spans.len(), source, insert, gap);
-            let start = insert.and_then(|insert| drag::landing_start(&spans, &offsets, source, insert, gap));
+            let offsets = drag::slide_offsets(spans.len(), from, insert, mark.gap);
+            let start = insert.and_then(|insert| drag::landing_start(&spans, &offsets, from, insert, mark.gap));
             let wrapped = !pane.vertical
                 && pane.slots.first().is_some_and(|first| pane.slots.iter().any(|slot| slot.rect.y != first.rect.y));
+            let half = Size::DROP_LINE / 2.0;
+            let along =
+                |at: f32, range: egui::Rangef| at.clamp(range.min + half, (range.max - half).max(range.min + half));
             let line = if wrapped {
                 // Rows do not slide apart: the line stands before the tab
                 // the drop lands ahead of, or after the last one.
@@ -440,17 +590,23 @@ fn paint_landing(
                 };
                 egui::Rect::from_center_size(pos2(x, row.center().y), vec2(Size::DROP_LINE, row.height() - Space::MD))
             } else if pane.vertical {
-                let y = start.unwrap_or(bar.top());
+                let y = along(start.unwrap_or(bar.top()), mark.view.y_range());
                 egui::Rect::from_center_size(pos2(bar.center().x, y), vec2(bar.width() - Space::MD, Size::DROP_LINE))
             } else {
-                let x = start.unwrap_or(bar.left());
+                let x = along(start.unwrap_or(bar.left()), mark.view.x_range());
                 egui::Rect::from_center_size(pos2(x, bar.center().y), vec2(Size::DROP_LINE, bar.height() - Space::MD))
             };
-            painter.rect_filled(line, Size::DROP_LINE / 2.0, tokens.accent);
+            painter.rect_filled(glide(line), half, tokens.accent);
         }
         DropZone::Group(index) => {
-            if let Some(rect) = slot(index) {
-                painter.rect_filled(rect.shrink(Space::XXS), Radius::CONTROL, tokens.theme.accent_selection_fill);
+            // Where the strip shows the tab: its tabs close the source's
+            // place.
+            if let Some(rect) = pane.closed_slot(source, index).map(to_egui) {
+                painter.rect_filled(
+                    glide(rect.shrink(Space::XXS)),
+                    Radius::CONTROL,
+                    tokens.theme.accent_selection_fill,
+                );
             }
         }
         DropZone::Left => area(egui::Rect::from_min_max(body.min, pos2(body.center().x, body.bottom()))),
@@ -458,8 +614,25 @@ fn paint_landing(
         DropZone::Top => area(egui::Rect::from_min_max(body.min, pos2(body.right(), body.center().y))),
         DropZone::Bottom => area(egui::Rect::from_min_max(pos2(body.left(), body.center().y), body.max)),
         DropZone::Center | DropZone::SwapPanes => area(body.shrink(Space::XXS)),
-        DropZone::WorkspaceEdge(edge) => area(edge_rect(workspace, edge)),
+        DropZone::WorkspaceEdge(edge) => area(edge_rect(mark.workspace, edge)),
     }
+}
+
+/// Eases the landing mark toward `rect`, one edge at a time; a `fresh`
+/// mark starts there.
+fn glide_rect(ctx: &egui::Context, rect: egui::Rect, fresh: bool) -> egui::Rect {
+    let control = controller();
+    let edge = |name: &'static str, value: f32| {
+        let Some(id) = control.anim_id(ctx, ("mark", name)) else { return value };
+        if fresh {
+            ctx.data_mut(|data| data.remove::<drag::Tween>(id));
+        }
+        drag::glide(ctx, id, value)
+    };
+    egui::Rect::from_min_max(
+        pos2(edge("left", rect.left()), edge("top", rect.top())),
+        pos2(edge("right", rect.right()), edge("bottom", rect.bottom())),
+    )
 }
 
 /// The third of the workspace a whole-side split takes.
@@ -541,16 +714,19 @@ mod tests {
         let d = dragged();
         let other = Id::new();
         let insert = |pane, index| Some(DropTarget { pane, zone: DropZone::Insert(index) });
-        // Tabs 0, 1, 3 show (2 sits in a collapsed group).
+        // Tabs 0, 1, 3 show (2 sits in a collapsed group); tab 1 drags.
         let shown = [0, 1, 3];
-        assert_eq!(strip_positions(&shown, d.pane, &d, insert(d.pane, 3)), (Some(1), Some(2)));
-        assert_eq!(strip_positions(&shown, d.pane, &d, insert(d.pane, 2)), (Some(1), Some(2)));
-        assert_eq!(strip_positions(&shown, d.pane, &d, insert(d.pane, 4)), (Some(1), Some(3)));
+        let own = Some(1);
+        assert_eq!(strip_positions(&shown, d.pane, own, insert(d.pane, 3)), (Some(1), Some(2)));
+        assert_eq!(strip_positions(&shown, d.pane, own, insert(d.pane, 2)), (Some(1), Some(2)));
+        assert_eq!(strip_positions(&shown, d.pane, own, insert(d.pane, 4)), (Some(1), Some(3)));
         // Landing in another strip: this one only closes the hole.
-        assert_eq!(strip_positions(&shown, d.pane, &d, insert(other, 0)), (Some(1), None));
-        assert_eq!(strip_positions(&shown, other, &d, insert(other, 0)), (None, Some(0)));
+        assert_eq!(strip_positions(&shown, d.pane, own, insert(other, 0)), (Some(1), None));
+        assert_eq!(strip_positions(&shown, other, None, insert(other, 0)), (None, Some(0)));
         let split = Some(DropTarget { pane: d.pane, zone: DropZone::Left });
-        assert_eq!(strip_positions(&shown, d.pane, &d, split), (Some(1), None));
+        assert_eq!(strip_positions(&shown, d.pane, own, split), (Some(1), None));
+        // A dragged tab in a collapsed group leaves no hole.
+        assert_eq!(strip_positions(&shown, d.pane, Some(2), insert(d.pane, 0)), (None, Some(0)));
     }
 
     #[test]
@@ -562,6 +738,45 @@ mod tests {
         assert!(!fits(DropZone::Group(0), false, true));
         assert!(fits(DropZone::Left, false, true), "a split beside is fine");
         assert!(fits(DropZone::SwapPanes, true, false));
+    }
+
+    #[test]
+    fn only_drops_into_a_strip_glide_into_place() {
+        assert!(lands_in_strip(DropZone::Insert(0)));
+        assert!(lands_in_strip(DropZone::Center));
+        assert!(lands_in_strip(DropZone::Group(1)));
+        assert!(!lands_in_strip(DropZone::Left));
+        assert!(!lands_in_strip(DropZone::SwapPanes));
+        assert!(!lands_in_strip(DropZone::WorkspaceEdge(PaneDirection::Up)));
+    }
+
+    #[test]
+    fn a_mark_eases_only_within_its_kind_and_pane() {
+        let (a, b) = (Id::new(), Id::new());
+        let at = |pane, zone| mark_kind(Some(DropTarget { pane, zone }));
+        assert_eq!(at(a, DropZone::Insert(0)), at(a, DropZone::Insert(3)));
+        assert_eq!(at(a, DropZone::Left), at(a, DropZone::Bottom));
+        assert_ne!(at(a, DropZone::Insert(0)), at(a, DropZone::Group(0)));
+        assert_ne!(at(a, DropZone::Insert(0)), at(b, DropZone::Insert(0)));
+        assert_ne!(mark_kind(None), at(a, DropZone::Center));
+    }
+
+    #[test]
+    fn strips_slide_by_the_dragged_tabs_length() {
+        let pane = Id::new();
+        let slot = |index, x: f64, width| TabSlot { index, rect: Rect::new(x, 0.0, width, 30.0) };
+        let geometry = PaneGeometry {
+            pane,
+            frame: Rect::new(0.0, 0.0, 400.0, 300.0),
+            bar: Rect::new(0.0, 0.0, 400.0, 30.0),
+            body: Rect::new(0.0, 30.0, 400.0, 270.0),
+            slots: vec![slot(0, 0.0, 100.0), slot(1, 100.0, 60.0)],
+            tab_count: 2,
+            roots: 2,
+            vertical: false,
+        };
+        assert_eq!(drag_gap(Some(140.0), &geometry), 140.0);
+        assert_eq!(drag_gap(None, &geometry), 80.0);
     }
 
     #[test]

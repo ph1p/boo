@@ -25,7 +25,9 @@ use eframe::egui::{self, Pos2, Rect, Vec2};
 use super::ChromeAction;
 
 /// How far the pointer travels before a press becomes a drag, in points.
-pub const THRESHOLD: f32 = 4.0;
+/// egui still counts a press as a click up to 6 points, so a drag starts
+/// only where a click no longer can.
+pub const THRESHOLD: f32 = 6.0;
 /// The ghost's opacity.
 pub const GHOST_OPACITY: f32 = 0.95;
 /// How long the pointer rests on a target before it opens (a workspace
@@ -42,7 +44,8 @@ pub enum Phase {
     /// Pressed, not yet past [`THRESHOLD`].
     Pressed,
     Dragging,
-    /// Cancelled: the ghost slides from `from` back to its source.
+    /// Cancelled, or dropped into a place: the ghost slides from `from`
+    /// to where the item shows.
     Returning {
         since: f64,
         from: Pos2,
@@ -110,8 +113,7 @@ pub fn ghost_rect(pointer: Pos2, grab: Vec2, size: Vec2) -> Rect {
 
 /// Cubic ease-out of `t` in 0..=1.
 pub fn ease_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
+    Motion::ease_out(t)
 }
 
 /// How far each of `count` items in a list moves along it while one drags:
@@ -214,18 +216,23 @@ pub fn tween_value(tween: Tween, now: f64, duration: f32) -> f32 {
     tween.from + (tween.to - tween.from) * ease_out(t)
 }
 
-/// No motion: the host turned egui's animations off.
-pub fn reduce_motion(ctx: &egui::Context) -> bool {
-    ctx.global_style().animation_time <= 0.0
-}
-
 /// Eases the value kept under `id` toward `target` over [`Motion::SLIDE`];
 /// a new value starts from 0. Snaps when motion is reduced.
 pub fn animate(ctx: &egui::Context, id: egui::Id, target: f32) -> f32 {
+    tween_to(ctx, id, target, 0.0)
+}
+
+/// Like [`animate`], but a new value starts at `target`: a mark that
+/// appears where it belongs and only then follows its target.
+pub fn glide(ctx: &egui::Context, id: egui::Id, target: f32) -> f32 {
+    tween_to(ctx, id, target, target)
+}
+
+fn tween_to(ctx: &egui::Context, id: egui::Id, target: f32, initial: f32) -> f32 {
     let now = ctx.input(|i| i.time);
-    let duration = if reduce_motion(ctx) { 0.0 } else { Motion::SLIDE };
+    let duration = Motion::secs(ctx, Motion::SLIDE);
     let (value, moving) = ctx.data_mut(|data| {
-        let tween = data.get_temp_mut_or_insert_with(id, || Tween { from: 0.0, to: 0.0, start: now });
+        let tween = data.get_temp_mut_or_insert_with(id, || Tween { from: initial, to: initial, start: now });
         if tween.to != target {
             let current = tween_value(*tween, now, duration);
             *tween = Tween { from: current, to: target, start: now };
@@ -249,9 +256,33 @@ struct Session<P> {
     /// The item where it was pressed.
     source: Rect,
     phase: Phase,
-    /// Tells this drag's animations from the previous one's.
-    nonce: u64,
+    /// The pointer's last known position: a frame without one (the pointer
+    /// left the window) keeps the ghost there instead of at the press.
+    last: Pos2,
+    /// Where the item shows now and the pass its owner said so
+    /// ([`DragController::set_home`]): a slide back aims there, so it
+    /// follows a strip that scrolled or a tab that moved.
+    home: Option<(Rect, u64)>,
+    /// Dropped into a place at this pass: the ghost glides into the item's
+    /// new home, and ends when no home is reported.
+    landed: Option<u64>,
 }
+
+/// A drop of this pass, kept so its owner can still send the ghost back
+/// ([`DragController::slide_back`]) or into its new place
+/// ([`DragController::land`]).
+#[derive(Clone, Debug)]
+struct Released<P> {
+    session: Session<P>,
+    pass: u64,
+    /// The ghost's top left when let go.
+    from: Pos2,
+}
+
+/// Every animation a drag keyed with [`DragController::anim_id`]: a new
+/// drag clears them, so it starts from rest, not from the last one's ends.
+#[derive(Clone, Debug, Default)]
+struct Anims(Vec<egui::Id>);
 
 /// What a frame did to a [`DragController`]'s drag.
 #[derive(Clone, Debug, PartialEq)]
@@ -322,12 +353,11 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
             return;
         }
         let Some(press) = ctx.input(|i| i.pointer.press_origin()) else { return };
-        let nonce = ctx.cumulative_pass_nr();
         let source = preview.map_or(response.rect, |size| preview_rect(response.rect, press, size));
-        self.store(
-            ctx,
-            Some(Session { payload, press, grab: press - source.min, source, phase: Phase::Pressed, nonce }),
-        );
+        let grab = press - source.min;
+        let session =
+            Session { payload, press, grab, source, phase: Phase::Pressed, last: press, home: None, landed: None };
+        self.store(ctx, Some(session));
     }
 
     /// The payload while it drags or slides back.
@@ -340,45 +370,136 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
         self.session(ctx).filter(|s| s.phase == Phase::Dragging).map(|s| s.payload)
     }
 
-    /// Whether the drag slides back after a cancel.
+    /// Whether the ghost slides back after a cancel, or into its new place
+    /// after a drop.
     pub fn returning(&self, ctx: &egui::Context) -> bool {
         self.session(ctx).is_some_and(|s| matches!(s.phase, Phase::Returning { .. }))
     }
 
-    /// A key for this drag's animations: it changes with every drag.
+    /// Whether the ghost glides into the place a drop gave its item: the
+    /// list already shows the result, so nothing there slides.
+    pub fn landing(&self, ctx: &egui::Context) -> bool {
+        self.session(ctx).is_some_and(|s| s.landed.is_some())
+    }
+
+    /// Reports where the dragged item shows this frame (its hole in the
+    /// list, or its new place after a drop): the ghost returns there.
+    pub fn set_home(&self, ctx: &egui::Context, rect: Rect) {
+        let Some(mut session) = self.session(ctx).filter(|s| s.phase != Phase::Pressed) else { return };
+        session.home = Some((rect, ctx.cumulative_pass_nr()));
+        self.store(ctx, Some(session));
+    }
+
+    /// Swaps the payload of the running drag, for an owner that keeps it in
+    /// step with a model that changed under it.
+    pub fn refresh(&self, ctx: &egui::Context, payload: P) {
+        let Some(mut session) = self.session(ctx) else { return };
+        session.payload = payload;
+        self.store(ctx, Some(session));
+    }
+
+    /// Ends the drag at once, without a slide back: its item is gone.
+    pub fn end(&self, ctx: &egui::Context) {
+        self.reset_anims(ctx);
+        self.store(ctx, None);
+    }
+
+    /// After a [`Step::Dropped`] that landed nowhere: the ghost slides back
+    /// to where the item shows. Call in the frame of the drop.
+    pub fn slide_back(&self, ctx: &egui::Context) {
+        self.resume(ctx, false);
+    }
+
+    /// After a [`Step::Dropped`] that moved the item: the ghost glides into
+    /// the place its owner reports next ([`Self::set_home`]), or ends when
+    /// none does. Call in the frame of the drop.
+    pub fn land(&self, ctx: &egui::Context) {
+        self.resume(ctx, true);
+    }
+
+    fn resume(&self, ctx: &egui::Context, landed: bool) {
+        let key = self.key(ctx).with("released");
+        let pass = ctx.cumulative_pass_nr();
+        let released = ctx.data_mut(|data| {
+            let released = data.get_temp::<Released<P>>(key);
+            data.remove::<Released<P>>(key);
+            released
+        });
+        let Some(Released { mut session, from, .. }) = released.filter(|r| r.pass == pass) else { return };
+        let since = ctx.input(|i| i.time);
+        session.phase = Phase::Returning { since, from };
+        session.landed = landed.then_some(pass);
+        if landed {
+            // Its old place is not where it goes.
+            session.home = None;
+        }
+        self.store(ctx, Some(session));
+        ctx.request_repaint();
+    }
+
+    /// A stable key for this drag's animation of `item`, in this window. A
+    /// new drag starts them all from rest.
     pub fn anim_id(&self, ctx: &egui::Context, item: impl std::hash::Hash + std::fmt::Debug) -> Option<egui::Id> {
-        self.session(ctx).filter(|s| s.phase != Phase::Pressed).map(|s| self.id.with((s.nonce, item)))
+        self.session(ctx).filter(|s| s.phase != Phase::Pressed)?;
+        let key = self.key(ctx);
+        let id = key.with(("anim", item));
+        ctx.data_mut(|data| {
+            let anims = data.get_temp_mut_or_default::<Anims>(key.with("anims"));
+            if !anims.0.contains(&id) {
+                anims.0.push(id);
+            }
+        });
+        Some(id)
+    }
+
+    /// Forgets every animation keyed with [`Self::anim_id`].
+    fn reset_anims(&self, ctx: &egui::Context) {
+        let key = self.key(ctx).with("anims");
+        ctx.data_mut(|data| {
+            for id in data.remove_temp::<Anims>(key).unwrap_or_default().0 {
+                data.remove::<Tween>(id);
+            }
+        });
     }
 
     /// Advances the drag a frame. Call once a frame, after every target drew.
     pub fn update(&self, ctx: &egui::Context) -> Step<P> {
         let Some(mut session) = self.session(ctx) else { return Step::Idle };
-        let escape = session.phase != Phase::Pressed && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        // Escape belongs to the drag from the press on, so a terminal under
+        // a pressed tab doesn't get it too.
+        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if escape {
             ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         }
         let input = ctx.input(|i| Pointer {
             pos: i.pointer.latest_pos(),
             down: i.pointer.primary_down(),
-            escape: escape || (session.phase == Phase::Pressed && i.key_pressed(egui::Key::Escape)),
+            escape,
             time: i.time,
         });
-        let settle = if reduce_motion(ctx) { 0.0 } else { Motion::SLIDE as f64 };
+        let pass = ctx.cumulative_pass_nr();
+        let pointer = input.pos.unwrap_or(session.last);
+        let moved = pointer != session.last;
+        session.last = pointer;
+        let settle = Motion::secs(ctx, Motion::SLIDE) as f64;
         let ghost_at = |pointer: Pos2| ghost_rect(pointer, session.grab, session.source.size());
         let step = match advance(session.phase, session.press, input, settle) {
             Transition::End => {
-                self.store(ctx, None);
+                self.end(ctx);
                 return Step::Idle;
             }
             Transition::Drop => {
                 self.store(ctx, None);
-                let pointer = input.pos.unwrap_or(session.press);
-                return Step::Dropped { payload: session.payload, pointer };
+                let from = ghost_at(pointer).min;
+                let payload = session.payload.clone();
+                let key = self.key(ctx).with("released");
+                ctx.data_mut(|data| data.insert_temp(key, Released { session, pass, from }));
+                return Step::Dropped { payload, pointer };
             }
             Transition::Cancel => {
-                let from = ghost_at(input.pos.unwrap_or(session.press)).min;
+                let from = ghost_at(pointer).min;
                 session.phase = Phase::Returning { since: input.time, from };
-                Step::Returning { payload: session.payload.clone(), ghost: ghost_at(from + session.grab) }
+                Step::Returning { payload: session.payload.clone(), ghost: ghost_at(pointer) }
             }
             Transition::Stay(Phase::Pressed) => {
                 session.phase = Phase::Pressed;
@@ -386,39 +507,55 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
                 return Step::Idle;
             }
             Transition::Stay(Phase::Dragging) => {
+                if session.phase == Phase::Pressed {
+                    self.reset_anims(ctx);
+                }
                 session.phase = Phase::Dragging;
-                let pointer = input.pos.unwrap_or(session.press);
                 Step::Dragging { payload: session.payload.clone(), pointer, ghost: ghost_at(pointer) }
             }
             Transition::Stay(phase @ Phase::Returning { since, from }) => {
                 session.phase = phase;
+                let start = Rect::from_min_size(from, session.source.size());
+                let home = session.home.filter(|(_, at)| *at == pass).map(|(rect, _)| rect);
+                let to = match (home, session.landed) {
+                    (Some(rect), _) => rect,
+                    (None, None) => session.source,
+                    // The owner may show the new place a frame late; past
+                    // that there is none to glide into.
+                    (None, Some(at)) if pass <= at + 1 => start,
+                    (None, Some(_)) => {
+                        self.end(ctx);
+                        return Step::Idle;
+                    }
+                };
                 let t = if settle <= 0.0 { 1.0 } else { ((input.time - since) / settle) as f32 };
-                let min = from.lerp(session.source.min, ease_out(t));
-                Step::Returning {
-                    payload: session.payload.clone(),
-                    ghost: Rect::from_min_size(min, session.source.size()),
-                }
+                Step::Returning { payload: session.payload.clone(), ghost: start.lerp_towards(&to, ease_out(t)) }
             }
         };
         self.store(ctx, Some(session));
         mark_active(ctx);
-        ctx.request_repaint();
+        match step {
+            // A still pointer over a still list needs no frames, only a
+            // slow tick for dwelling; animations ask for their own.
+            Step::Dragging { .. } if !moved => ctx.request_repaint_after(std::time::Duration::from_millis(50)),
+            _ => ctx.request_repaint(),
+        }
         step
     }
 }
 
-fn active_id() -> egui::Id {
-    egui::Id::unique("boo.drag.active")
+/// Where [`mark_active`] notes the pass: per window, as a drag in one
+/// window must not hold the keyboard of another.
+fn active_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.drag.active").with(ctx.viewport_id())
 }
 
 /// Notes that a drag runs this frame.
 fn mark_active(ctx: &egui::Context) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|data| data.insert_temp(active_id(), pass));
+    let (id, pass) = (active_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data_mut(|data| data.insert_temp(id, pass));
 }
 
-/// Whether any drag ran this frame or the last one: the keyboard belongs to
-/// it (Escape cancels it instead of reaching a terminal).
 /// The open hand over `response` while nothing drags: a drag can start
 /// there. Call it after the widgets on top (a close button) interact.
 pub fn grab_on_hover(response: &egui::Response) {
@@ -427,9 +564,12 @@ pub fn grab_on_hover(response: &egui::Response) {
     }
 }
 
+/// Whether any drag ran in this window this frame or the last one: the
+/// keyboard belongs to it (Escape cancels it instead of reaching a
+/// terminal).
 pub fn any_active(ctx: &egui::Context) -> bool {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data(|data| data.get_temp::<u64>(active_id())).is_some_and(|at| at + 1 >= pass)
+    let (id, pass) = (active_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data(|data| data.get_temp::<u64>(id)).is_some_and(|at| at + 1 >= pass)
 }
 
 /// Paints a ghost at `rect` above everything: the soft shadow, then
@@ -545,17 +685,28 @@ fn landing(ctx: &egui::Context, pointer: Pos2, home: Rect) -> Landing {
     }
     let own = ctx.viewport_id();
     let inside = ctx.content_rect().contains(pointer);
+    let (mains, offered) = ctx.data(|data| {
+        let mains = data.get_temp::<MainWindows>(main_windows_id()).unwrap_or_default();
+        let offered = data.get_temp::<Flight>(flight_id()).filter(|f| f.source == own).and_then(|f| f.slot);
+        (mains, offered.map(|(viewport, _)| viewport))
+    });
     ctx.input(|i| {
         let Some(window) = i.viewport().inner_rect else { return Landing::Home };
         let at = window.min + pointer.to_vec2();
         let size = i.viewport().outer_rect.map_or(window.size(), |outer| outer.size());
-        let under = i
+        // Only main windows take a workspace (not the quick terminal, a
+        // detached pane or the ghost); the one that offered a slot wins
+        // where windows overlap.
+        let mut under: Vec<egui::ViewportId> = i
             .raw
             .viewports
             .iter()
-            .filter(|(id, _)| !inside && **id != ghost_viewport() && **id != own)
-            .find(|(_, info)| info.outer_rect.is_some_and(|rect| rect.contains(at)))
-            .map(|(id, _)| *id);
+            .filter(|(id, _)| !inside && **id != own && mains.knows(**id))
+            .filter(|(_, info)| info.outer_rect.is_some_and(|rect| rect.contains(at)))
+            .map(|(id, _)| *id)
+            .collect();
+        under.sort_by_key(|id| Some(*id) != offered);
+        let under = under.first().copied();
         match under {
             Some(viewport) => Landing::Window(viewport),
             None => Landing::New(Rect::from_min_size(at - egui::vec2(size.x / 2.0, WINDOW_GHOST_TITLE / 2.0), size)),
@@ -594,6 +745,34 @@ struct Flight {
     slot: Option<(egui::ViewportId, usize)>,
     /// The workspace's name, for the room a window opens for it.
     name: String,
+}
+
+/// The viewports that said they are main windows: the only ones a dragged
+/// workspace can move to. A closed one stays listed, but it is no longer
+/// among the viewports a drop looks at.
+#[derive(Clone, Debug, Default)]
+struct MainWindows(Vec<egui::ViewportId>);
+
+impl MainWindows {
+    fn knows(&self, viewport: egui::ViewportId) -> bool {
+        self.0.contains(&viewport)
+    }
+}
+
+fn main_windows_id() -> egui::Id {
+    egui::Id::unique("boo.drag.main_windows")
+}
+
+/// Notes that this viewport is a main window, which can take a workspace
+/// dragged from another one. Call once a frame from every main window.
+pub fn mark_main_window(ctx: &egui::Context) {
+    let viewport = ctx.viewport_id();
+    ctx.data_mut(|data| {
+        let mains = data.get_temp_mut_or_default::<MainWindows>(main_windows_id());
+        if !mains.0.contains(&viewport) {
+            mains.0.push(viewport);
+        }
+    });
 }
 
 /// A workspace dragged in another window, over this one.
@@ -641,6 +820,8 @@ pub fn end_flight(ctx: &egui::Context) -> Option<(egui::ViewportId, usize)> {
 
 /// The workspace dragged in another window, while it hovers over this one.
 pub fn incoming(ctx: &egui::Context) -> Option<Incoming> {
+    // Only a main window's workspace list asks.
+    mark_main_window(ctx);
     let flight = ctx.data(|data| data.get_temp::<Flight>(flight_id()))?;
     if flight.source == ctx.viewport_id() {
         return None;
@@ -678,7 +859,7 @@ fn window_t_id(ctx: &egui::Context) -> egui::Id {
 pub fn follow_away(ctx: &egui::Context, pointer: Pos2, home: Rect, name: &str) -> f32 {
     fly(ctx, pointer, name);
     let away = matches!(landing(ctx, pointer, home), Landing::New(_));
-    ctx.animate_bool_with_time(window_t_id(ctx), away, Motion::secs(ctx, Motion::HOVER))
+    ctx.animate_bool_with_time(window_t_id(ctx), away, Motion::secs(ctx, Motion::SLIDE))
 }
 
 /// The ghost of a workspace that would open as a window: a small window
@@ -743,14 +924,18 @@ mod tests {
     }
 
     #[test]
-    fn a_press_drags_only_past_four_points() {
+    fn a_press_drags_only_past_six_points() {
         let press = pos2(10.0, 10.0);
         assert_eq!(
             advance(Phase::Pressed, press, input(pos2(13.0, 10.0), true), 0.15),
             Transition::Stay(Phase::Pressed)
         );
         assert_eq!(
-            advance(Phase::Pressed, press, input(pos2(13.0, 13.0), true), 0.15),
+            advance(Phase::Pressed, press, input(pos2(14.0, 14.0), true), 0.15),
+            Transition::Stay(Phase::Pressed)
+        );
+        assert_eq!(
+            advance(Phase::Pressed, press, input(pos2(15.0, 15.0), true), 0.15),
             Transition::Stay(Phase::Dragging)
         );
         // Released first: a click, not a drag.

@@ -150,21 +150,26 @@ pub struct Published {
     pub stack_len: usize,
 }
 
-fn published_id() -> egui::Id {
-    egui::Id::unique("boo.sidebar.column")
+/// Each window publishes its own column: the context's data is shared by
+/// all, and a drop must not land in another window's sidebar.
+fn published_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.sidebar.column").with(ctx.viewport_id())
 }
 
 /// Records the column drawn this frame: `rect` (rail included) and its
 /// entries.
 pub fn publish(ctx: &egui::Context, rect: Rect, placed: &[Placed], stack_len: usize) {
     let published = Published { pass: ctx.cumulative_pass_nr(), rect, placed: placed.to_vec(), stack_len };
-    ctx.data_mut(|data| data.insert_temp(published_id(), published));
+    // The key first: `viewport_id` locks the context, which `data_mut` holds.
+    let id = published_id(ctx);
+    ctx.data_mut(|data| data.insert_temp(id, published));
 }
 
 /// The column drawn this frame or the last (a part drawn before it reads
 /// the last frame's).
 pub fn published(ctx: &egui::Context) -> Option<Published> {
-    ctx.data(|data| data.get_temp::<Published>(published_id())).filter(|p| p.pass + 2 > ctx.cumulative_pass_nr())
+    let id = published_id(ctx);
+    ctx.data(|data| data.get_temp::<Published>(id)).filter(|p| p.pass + 2 > ctx.cumulative_pass_nr())
 }
 
 /// The stack slot a drop at `pointer` lands in, when it is over the column.
