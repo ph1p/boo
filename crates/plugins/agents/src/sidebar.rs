@@ -1,0 +1,328 @@
+//! The Agents sidebar tab, the one agents panel under the robot icon: every
+//! agent in every window with its state and project (or an empty state that
+//! starts one), then two sections that fold: the linked worktrees of the
+//! terminal's project and the config files agents read there. New agents start from the header's New Task button.
+//!
+//! The crew comes from the shared state the other windows use. Config and
+//! worktrees come from a background [`scan`](crate::scan::scan), keyed by
+//! the terminal's folder, so drawing never touches the disk or git.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use boo_plugin::egui::{self, Ui};
+use boo_plugin::poll::{waker, Poller};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Radius, Space};
+use boo_plugin::{ui, PluginContext};
+
+use crate::model::{crew_summary, AgentRow, AgentState};
+use crate::scan::{scan, tilde, Scan};
+use crate::state::{Need, Shared};
+use crate::widgets::{agent_row_filled, empty_state};
+use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
+
+/// How often the folder is scanned again while the panel shows.
+const SCAN_EVERY: Duration = Duration::from_secs(10);
+
+/// What a row asked for this frame; carried out after drawing.
+enum Intent {
+    Jump(String),
+    Timeline(String),
+    Review(String),
+    /// Approve (true) or deny a permission prompt, as of `updated_at`.
+    Answer(String, bool, f64),
+    NewTask,
+    OpenWorktree(String),
+    OpenFile(String),
+    Reveal(String),
+    Copy(String),
+}
+
+/// The panel's state: the scan of the terminal's folder.
+pub struct Sidebar {
+    shared: Shared,
+    scan: Poller<Scan>,
+}
+
+impl Sidebar {
+    pub fn new(shared: Shared) -> Self {
+        Sidebar { shared, scan: Poller::new(SCAN_EVERY) }
+    }
+
+    /// The headline with the crew count, and its actions: a new task and the
+    /// Agents window.
+    pub fn header(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        let mut intent = None;
+        let rows = self.shared.borrow().rows();
+        let summary = crew_summary(&rows);
+        ui::Header::new("Agents").context(&summary, Some("Agents in every window")).show(ui, cx.theme, |actions| {
+            if actions.button(Icon::Plus, "New agent task\u{2026}").clicked() {
+                intent = Some(Intent::NewTask);
+            }
+        });
+        if let Some(intent) = intent {
+            self.run(intent, cx);
+        }
+    }
+
+    pub fn body(&mut self, ui: &mut Ui, cx: &mut PluginContext) {
+        self.draw(ui, cx, None);
+    }
+
+    /// Draws `part` alone, for its island: its rows without the fold.
+    pub fn island(&mut self, part: Part, ui: &mut Ui, cx: &mut PluginContext) {
+        self.draw(ui, cx, Some(part));
+    }
+
+    /// The panel, or only the part `only`.
+    fn draw(&mut self, ui: &mut Ui, cx: &mut PluginContext, only: Option<Part>) {
+        let theme = cx.theme;
+        let home = crate::fetch::home();
+        self.shared.borrow_mut().refresh(cx.host, Need { inbox: true, events: false, layout: true });
+        let shows = |part: Part| only.is_none_or(|only| only == part);
+        let mut intent = None;
+
+        if shows(Part::Crew) {
+            let (rows, workspaces) = {
+                let shared = self.shared.borrow();
+                let workspaces: HashMap<String, String> =
+                    shared.tabs.iter().map(|tab| (tab.tab_id.clone(), tab.workspace_id.clone())).collect();
+                (shared.rows(), workspaces)
+            };
+            if rows.is_empty() {
+                if empty_state(ui, theme, "No agents are running") {
+                    intent = Some(Intent::NewTask);
+                }
+            } else {
+                ui.add_space(Space::XS);
+                ui::rows(ui, |ui| {
+                    for row in &rows {
+                        let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
+                        if let Some(picked) = crew_row(ui, cx, row, workspace) {
+                            intent = Some(picked);
+                        }
+                    }
+                });
+            }
+        }
+
+        if only != Some(Part::Crew) {
+            let cwd = cx.terminal.local_cwd.clone();
+            let wake = waker(ui.ctx());
+            let scan_home = home.clone();
+            self.scan.poll(&cwd, Some(wake), move |cwd| scan(&cwd, scan_home.as_deref()));
+            if only.is_none() {
+                ui.add_space(Space::SM);
+            }
+            match self.scan.value() {
+                None if self.scan.loading() => ui::loading(ui, theme, "Scanning\u{2026}"),
+                None => {}
+                Some(scan) => {
+                    if shows(Part::Worktrees) {
+                        let count = Some(scan.worktrees.len());
+                        let open = match only {
+                            Some(_) => true,
+                            None => {
+                                !scan.worktrees.is_empty()
+                                    && ui::collapsible(ui, theme, "agents.worktrees", "Worktrees", count)
+                            }
+                        };
+                        if open && scan.worktrees.is_empty() {
+                            ui::empty(ui, theme, "No linked worktrees in this project");
+                        }
+                        if open {
+                            worktree_rows(ui, cx, scan, home.as_deref(), &mut intent);
+                        }
+                    }
+                    if shows(Part::Config) {
+                        let open = only.is_some()
+                            || ui::collapsible(ui, theme, "agents.config", "Config", Some(scan.config.len()));
+                        if open && scan.config.is_empty() {
+                            ui::empty(ui, theme, "No agent config in this project");
+                        }
+                        if open {
+                            config_rows(ui, cx, scan, home.as_deref(), &mut intent);
+                        }
+                    }
+                }
+            }
+        }
+        if only.is_none() {
+            ui.add_space(Space::MD);
+        }
+
+        if let Some(intent) = intent {
+            self.run(intent, cx);
+        }
+    }
+
+    fn run(&mut self, intent: Intent, cx: &mut PluginContext) {
+        match intent {
+            Intent::Jump(tab) => {
+                if let Err(error) = self.shared.borrow_mut().jump(cx.host, Some(&tab)) {
+                    cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
+                }
+            }
+            Intent::Timeline(tab) => show_timeline(&self.shared, cx, &tab),
+            Intent::Review(workspace) => show_review(&self.shared, cx, &workspace),
+            Intent::Answer(tab, approve, updated_at) => {
+                if let Err(error) = self.shared.borrow_mut().answer(cx.host, &tab, approve, updated_at) {
+                    cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
+                }
+            }
+            Intent::NewTask => cx.host.open_window(NEW_TASK_WINDOW),
+            Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
+            Intent::OpenFile(path) => cx.host.open_file(&path),
+            Intent::Reveal(path) => cx.host.reveal(&path),
+            Intent::Copy(path) => cx.host.copy(&path),
+        }
+    }
+}
+
+/// One agent: name, handle, state badge, project; a click jumps to it.
+fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&str>) -> Option<Intent> {
+    let item = &row.item;
+    let asks = item.state == AgentState::NeedsInput;
+    // A blocked agent fills the row and its answer buttons as one block.
+    let fill = ui.painter().add(egui::Shape::Noop);
+    let response = agent_row_filled(ui, cx.theme, row, !asks).on_hover_text(item.summary(false));
+    let mut intent = response.clicked().then(|| Intent::Jump(item.tab_id.clone()));
+    response.context_menu(|ui| {
+        if ui.button("Jump to Tab").clicked() {
+            intent = Some(Intent::Jump(item.tab_id.clone()));
+            ui.close();
+        }
+        if ui.button("Timeline").clicked() {
+            intent = Some(Intent::Timeline(item.tab_id.clone()));
+            ui.close();
+        }
+        if let Some(workspace) = workspace {
+            if ui.button("Review Task").clicked() {
+                intent = Some(Intent::Review(workspace.to_string()));
+                ui.close();
+            }
+        }
+    });
+    if asks {
+        if let Some(answer) = answer_buttons(ui) {
+            intent = Some(Intent::Answer(item.tab_id.clone(), answer, item.updated_at));
+        }
+        if item.attention || response.hovered() {
+            let block =
+                egui::Rect::from_min_max(response.rect.min, egui::pos2(response.rect.right(), ui.cursor().top()));
+            ui.painter().set(fill, egui::Shape::rect_filled(block, Radius::CONTROL, cx.theme.highlight));
+        }
+    }
+    intent
+}
+
+/// Approve and Deny under a blocked agent's row, lined up with its name:
+/// answers its permission prompt without leaving the current tab.
+fn answer_buttons(ui: &mut Ui) -> Option<bool> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.add_space(Space::SM + IconSize::STANDARD + Space::ICON_GAP);
+        let approve =
+            Button::secondary("Approve").size(ButtonSize::Sm).tooltip("Answer the permission prompt with yes");
+        if ui.add(approve).clicked() {
+            answer = Some(true);
+        }
+        let deny = Button::destructive("Deny").size(ButtonSize::Sm).tooltip("Answer the permission prompt with no");
+        if ui.add(deny).clicked() {
+            answer = Some(false);
+        }
+    });
+    ui.add_space(Space::SM);
+    answer
+}
+
+/// The linked worktrees of the terminal's project.
+fn worktree_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>, intent: &mut Option<Intent>) {
+    ui::rows(ui, |ui| {
+        for tree in &scan.worktrees {
+            let response = ui::row(ui, cx.theme, Icon::GitBranch, tree.name(), &tree.branch, false)
+                .on_hover_text(tilde(&tree.path, home));
+            if response.clicked() {
+                *intent = Some(Intent::OpenWorktree(tree.path.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Open in New Tab").clicked() {
+                    *intent = Some(Intent::OpenWorktree(tree.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Reveal in Finder").clicked() {
+                    *intent = Some(Intent::Reveal(tree.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy Path").clicked() {
+                    *intent = Some(Intent::Copy(tree.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
+/// The config files agents read in the terminal's project.
+fn config_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>, intent: &mut Option<Intent>) {
+    ui::rows(ui, |ui| {
+        for file in &scan.config {
+            let response = ui::row(ui, cx.theme, file.icon, &file.name, file.scope.label(), false)
+                .on_hover_text(tilde(&file.path, home));
+            if response.clicked() {
+                *intent = Some(Intent::OpenFile(file.path.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Reveal in Finder").clicked() {
+                    *intent = Some(Intent::Reveal(file.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy Path").clicked() {
+                    *intent = Some(Intent::Copy(file.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
+/// A part of the panel a user can keep open as its own island.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Crew,
+    Worktrees,
+    Config,
+}
+
+impl Part {
+    pub const ALL: [Part; 3] = [Part::Crew, Part::Worktrees, Part::Config];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Part::Crew => "crew",
+            Part::Worktrees => "worktrees",
+            Part::Config => "config",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Part::Crew => "Crew",
+            Part::Worktrees => "Worktrees",
+            Part::Config => "Config",
+        }
+    }
+
+    /// A Lucide name, for the island's header and tab.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Part::Crew => "users",
+            Part::Worktrees => "git-branch",
+            Part::Config => "settings",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|part| part.id() == id)
+    }
+}
