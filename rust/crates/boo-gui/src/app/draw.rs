@@ -246,7 +246,7 @@ impl BooApp {
                 }
                 #[cfg(not(feature = "tab-drag"))]
                 drop(heads);
-                areas.push(PaneArea { pane: pane_id, bar, body: frame, inner: frame });
+                areas.push(PaneArea { pane: pane_id, bar, body: frame, inner: frame, footer: egui::Rect::NOTHING });
                 continue;
             }
             let mut frame = full_frame;
@@ -281,11 +281,16 @@ impl BooApp {
             let profiled = self.looks.style(&ctx, &self.core, profile, style, zoom);
             let pane_style = profiled.as_ref().unwrap_or(style);
             let pane_padding = self.looks.fit(&ctx, &self.core, profile, style, zoom, padding).1;
-            // The compose editor docks under the terminal: the grid keeps
-            // clear of it, so the prompt stays in view.
-            let term_body = compose_dock(&ctx, body, shown_tab);
+            // Parts docked under the terminal (the compose editor) take the
+            // bottom of the body: the grid keeps clear of them, so the
+            // prompt stays in view.
+            let footer_of = |tab: Id| {
+                let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
+                self.chrome.pane_footer(&ctx, tab, &cx)
+            };
+            let (term_body, footer) = split_footer(body, shown_tab.map_or(0.0, footer_of));
             let inner = term_body.shrink(pane_padding);
-            let area = PaneArea { pane: pane_id, bar, body, inner };
+            let area = PaneArea { pane: pane_id, bar, body, inner, footer };
             if floating {
                 floating_areas.push(area);
             } else {
@@ -303,7 +308,7 @@ impl BooApp {
                 if let Some(view) = self.model.views.get(&tab.id) {
                     let name = tab.state.profile.as_deref();
                     let (cell, pad) = self.looks.fit(&ctx, &self.core, name, style, zoom, padding);
-                    let tab_body = compose_dock(&ctx, body, Some(tab.id));
+                    let tab_body = split_footer(body, footer_of(tab.id)).0;
                     let tab_inner = tab_body.shrink(pad);
                     let cell_px = ((cell.width * ppp).round() as u16, (cell.height * ppp).round() as u16);
                     view.fit(grid_size(tab_inner.width(), tab_inner.height(), cell), cell_px);
@@ -475,16 +480,12 @@ fn draw_content(
     }
 }
 
-/// `body` without the rows the compose editor takes under `tab`.
-fn compose_dock(ctx: &egui::Context, body: egui::Rect, tab: Option<Id>) -> egui::Rect {
-    #[cfg(feature = "compose")]
-    let height = crate::chrome::compose::docked(ctx, tab);
-    #[cfg(not(feature = "compose"))]
-    let height = {
-        let _ = (ctx, tab);
-        0.0
-    };
-    let mut body = body;
-    body.max.y = (body.max.y - height).max(body.min.y);
-    body
+/// `body` split into the terminal's part and the `height` docked parts
+/// take under it, at most the whole body.
+fn split_footer(body: egui::Rect, height: f32) -> (egui::Rect, egui::Rect) {
+    let top = (body.max.y - height).max(body.min.y);
+    let (mut term, mut footer) = (body, body);
+    term.max.y = top;
+    footer.min.y = top;
+    (term, footer)
 }

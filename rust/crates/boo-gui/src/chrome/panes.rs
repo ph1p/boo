@@ -22,6 +22,9 @@ pub struct PaneArea {
     pub body: egui::Rect,
     /// The terminal grid inside the padding.
     pub inner: egui::Rect,
+    /// The bottom of the body that parts docked under the terminal take
+    /// ([`super::Part::pane_footer`]); empty when none does.
+    pub footer: egui::Rect,
 }
 
 /// Places panes and their borders.

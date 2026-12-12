@@ -256,7 +256,7 @@ mod tests {
     }
 
     fn pane(bar: Rect, body: Rect) -> PaneArea {
-        PaneArea { pane: Id::new(), bar, body, inner: body }
+        PaneArea { pane: Id::new(), bar, body, inner: body, footer: Rect::NOTHING }
     }
 
     #[test]

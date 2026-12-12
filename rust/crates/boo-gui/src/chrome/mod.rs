@@ -249,6 +249,13 @@ pub trait Part {
     fn modal(&self, _cx: &Cx) -> bool {
         false
     }
+    /// Height the part takes at the bottom of the pane showing `tab`,
+    /// under its terminal (the compose editor); 0 takes none. Asked before
+    /// the panes are laid out, so the grid makes room in the same frame:
+    /// the part draws into [`PaneArea::footer`] in `show`.
+    fn pane_footer(&self, _ctx: &egui::Context, _tab: Id, _cx: &Cx) -> f32 {
+        0.0
+    }
 }
 
 /// The parts, the tab strip, the pane layout and the terminal modes.
@@ -473,6 +480,11 @@ impl Chrome {
 
     pub fn keyboard(&self, cx: &Cx) -> Keyboard {
         self.parts.iter().map(|part| part.keyboard(cx)).max().unwrap_or(Keyboard::None)
+    }
+
+    /// Height the parts take at the bottom of the pane showing `tab`.
+    pub fn pane_footer(&self, ctx: &egui::Context, tab: Id, cx: &Cx) -> f32 {
+        self.parts.iter().map(|part| part.pane_footer(ctx, tab, cx)).sum()
     }
 
     pub fn modal(&self, cx: &Cx) -> bool {

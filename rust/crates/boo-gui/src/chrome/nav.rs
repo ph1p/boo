@@ -485,7 +485,7 @@ mod tests {
             .map(|i| {
                 let min = egui::pos2((i % 6) as f32 * w, (i / 6) as f32 * h);
                 let body = egui::Rect::from_min_size(min, egui::vec2(w, h)).shrink(2.0);
-                PaneArea { pane: Id::new(), bar: egui::Rect::NOTHING, body, inner: body }
+                PaneArea { pane: Id::new(), bar: egui::Rect::NOTHING, body, inner: body, footer: egui::Rect::NOTHING }
             })
             .collect();
         let nav = Nav { picking: true, typed: "b".into(), ..Nav::default() };

@@ -1,16 +1,17 @@
 //! The compose editor, docked at the bottom of the focused terminal pane:
 //! write or paste a multiline script, then Cmd+Enter (Ctrl+Enter elsewhere)
 //! sends it as one bracketed paste plus Enter, so the shell edits and runs it
-//! as one command. The terminal above gives up the rows the editor takes, so
-//! the prompt stays in view. Esc closes it and keeps the draft, one per tab,
-//! until it is sent or the app quits.
-
-use std::collections::HashMap;
+//! as one command. The pane reserves the editor's rows before its layout
+//! ([`Part::pane_footer`]), so the prompt stays in view from the first
+//! frame. Esc closes it; the draft stays with its tab
+//! (`TabState::compose_draft`) until it is sent or the tab closes.
 
 use boo_core::Id;
-use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Space, Type};
+use boo_plugin::style::{submit_hint, Button, ButtonSize, Icon, IconSize, Space, Type};
 use eframe::egui::{self, Key, Modifiers};
 
+use super::model::Model;
+use super::tab_ops::TabOp;
 use super::{ChromeAction, Cx, Keyboard, Part, Slot, Tokens};
 use crate::keys::{encode_paste, Action};
 use crate::plugin_host::PluginHost;
@@ -19,33 +20,21 @@ use crate::plugin_host::PluginHost;
 const MAX_ROWS: usize = 10;
 const MIN_ROWS: usize = 2;
 
-/// Where the editor docked over `tab` leaves its height from its last
-/// frame: the pane layout reads it to keep the terminal clear of the editor.
-/// Keyed by tab, so windows sharing the context never clear each other's.
-fn dock_id(tab: Id) -> egui::Id {
-    egui::Id::unique(("compose-dock", tab))
-}
-
-/// The height the editor takes at the bottom of `tab`'s pane; 0 when it is
-/// not open there.
-pub fn docked(ctx: &egui::Context, tab: Option<Id>) -> f32 {
-    tab.and_then(|tab| ctx.data(|d| d.get_temp(dock_id(tab)))).unwrap_or(0.0)
-}
-
 /// Opens on [`Action::ComposeScript`].
 #[derive(Debug, Default)]
 pub struct Compose {
-    /// The tab the editor is open over.
+    /// The tab the editor is open over, and the script it holds.
     open: Option<Id>,
-    /// Unsent text per tab.
-    drafts: HashMap<Id, String>,
+    text: String,
     /// Put the keyboard in the editor on the next frame.
     focus: bool,
-    /// The tab whose pane holds the editor's rows: its dock to clear.
-    docked: Option<Id>,
     /// The editor had the keyboard last frame. egui drops focus on Esc before
     /// input is handled, so this keeps that Esc away from the terminal.
     typing: bool,
+    /// A draft closed outside `show` (which alone returns actions), for
+    /// `show` to hand back to its tab. Keys run before drawing, so that is
+    /// the same frame.
+    unsaved: Option<ChromeAction>,
 }
 
 /// What the terminal gets for `script`: the script as one paste (bracketed
@@ -66,14 +55,35 @@ fn rows(text: &str) -> usize {
     text.split('\n').count().clamp(MIN_ROWS, MAX_ROWS)
 }
 
+/// The height of a text row in the editor's font.
+fn row_height(ctx: &egui::Context) -> f32 {
+    ctx.fonts_mut(|f| f.row_height(&Type::MonoBody.font()))
+}
+
+/// The height [`editor`] takes for `text`: its margins, the text rows, the
+/// gap (with the item spacing egui adds) and the button row. Known before it
+/// draws, so the pane can make room.
+fn height(ctx: &egui::Context, text: &str) -> f32 {
+    let style = ctx.global_style();
+    let spacing = &style.spacing;
+    let buttons = ButtonSize::Sm.height().max(spacing.interact_size.y);
+    2.0 * Space::MD + rows(text) as f32 * row_height(ctx) + Space::SM + spacing.item_spacing.y + buttons
+}
+
+/// The unsent draft `tab` keeps.
+fn draft_of(model: &Model, tab: Id) -> String {
+    let (pane, index) = model.ws.find_tab(tab).unwrap_or_default();
+    let tab = model.ws.pane(pane).and_then(|pane| pane.tabs().get(index));
+    tab.map(|tab| tab.state.compose_draft.clone()).unwrap_or_default()
+}
+
 impl Compose {
-    fn close(&mut self, ctx: &egui::Context) {
-        self.open = None;
+    /// Closes the editor; the action keeps its text with its tab.
+    fn close(&mut self) -> Option<ChromeAction> {
         self.typing = false;
-        if let Some(tab) = self.docked.take() {
-            ctx.data_mut(|d| d.remove::<f32>(dock_id(tab)));
-            ctx.request_repaint();
-        }
+        let tab = self.open.take()?;
+        let draft = std::mem::take(&mut self.text);
+        Some(ChromeAction::Tab(TabOp::SetComposeDraft { tab, draft }))
     }
 }
 
@@ -94,15 +104,17 @@ impl Part for Compose {
             return true;
         };
         if self.typing {
-            // Again while typing: close, like a toggle. The next frame
-            // gives the terminal its rows back.
-            self.open = None;
-            self.typing = false;
+            // Again while typing: close, like a toggle.
+            self.unsaved = self.close();
             return true;
         }
-        // Drafts of closed tabs go.
-        self.drafts.retain(|id, _| cx.model.views.contains_key(id));
-        self.open = Some(tab);
+        if self.open != Some(tab) {
+            // Still open over a tab focus has left: `show` closes it only
+            // after this.
+            self.unsaved = self.close().or(self.unsaved.take());
+            self.text = draft_of(cx.model, tab);
+            self.open = Some(tab);
+        }
         self.focus = true;
         true
     }
@@ -115,43 +127,50 @@ impl Part for Compose {
         }
     }
 
+    fn pane_footer(&self, ctx: &egui::Context, tab: Id, cx: &Cx) -> f32 {
+        if self.open == Some(tab) && cx.model.focused_tab() == Some(tab) {
+            height(ctx, &self.text)
+        } else {
+            0.0
+        }
+    }
+
     fn show(&mut self, ui: &mut egui::Ui, _rect: egui::Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
-        let ctx = ui.ctx().clone();
-        // Closed, or focus moved to another tab: the editor stays with its
-        // own, and the pane gets its rows back.
+        let mut actions: Vec<ChromeAction> = self.unsaved.take().into_iter().collect();
+        // Focus moved to another tab: the editor closes, its draft stays
+        // with its own.
         let open = self.open.filter(|tab| cx.model.focused_tab() == Some(*tab));
         let (Some(tab), Some(view), Some(area)) = (open, cx.model.focused_view(), cx.model.focused_area()) else {
-            self.close(&ctx);
-            return Vec::new();
+            actions.extend(self.close());
+            return actions;
         };
-        let draft = self.drafts.entry(tab).or_default();
-        let (typing, focus) = (self.typing, std::mem::take(&mut self.focus));
-        let shown = egui::Area::new(egui::Id::unique(("compose", tab)))
-            .order(egui::Order::Middle)
-            .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(area.body.left_bottom())
-            .show(&ctx, |ui| {
-                ui.set_width(area.body.width());
-                editor(ui, draft, cx.tokens, cx.model.mac, typing, focus)
-            });
-        let outcome = shown.inner;
-        self.typing = outcome.focused;
-        let height = shown.response.rect.height().min(area.body.height());
-        if (docked(&ctx, Some(tab)) - height).abs() > 0.5 {
-            ctx.data_mut(|d| d.insert_temp(dock_id(tab), height));
-            self.docked = Some(tab);
-            ctx.request_repaint();
+        let footer = area.footer;
+        if footer.height() <= 0.0 {
+            // Its rows are reserved from the next layout on.
+            ui.ctx().request_repaint();
+            return actions;
         }
+        let (typing, focus) = (self.typing, std::mem::take(&mut self.focus));
+        let outcome = egui::Area::new(egui::Id::unique(("compose", tab)))
+            .order(egui::Order::Middle)
+            .fixed_pos(footer.min)
+            .show(ui.ctx(), |ui| {
+                ui.set_width(footer.width());
+                ui.set_clip_rect(footer);
+                editor(ui, &mut self.text, cx.tokens, cx.model.mac, typing, focus)
+            })
+            .inner;
+        self.typing = outcome.focused;
         if outcome.send {
-            if let Some(bytes) = script_bytes(draft, view.bracketed_paste()) {
+            if let Some(bytes) = script_bytes(&self.text, view.bracketed_paste()) {
                 cx.model.write_typed(&bytes);
-                self.drafts.remove(&tab);
-                self.close(&ctx);
+                self.text.clear();
+                actions.extend(self.close());
             }
         } else if outcome.close {
-            self.close(&ctx);
+            actions.extend(self.close());
         }
-        Vec::new()
+        actions
     }
 }
 
@@ -172,7 +191,7 @@ struct Outcome {
 fn editor(ui: &mut egui::Ui, draft: &mut String, tokens: &Tokens, mac: bool, typing: bool, focus: bool) -> Outcome {
     let mut outcome = Outcome::default();
     let font = Type::MonoBody.font();
-    let row_height = ui.fonts_mut(|f| f.row_height(&font));
+    let row_height = row_height(ui.ctx());
     let shown_rows = rows(draft);
     let top = ui.cursor().top();
     let margin = Space::margin_xy(Space::LG, Space::MD);
@@ -188,7 +207,7 @@ fn editor(ui: &mut egui::Ui, draft: &mut String, tokens: &Tokens, mac: bool, typ
             (false, false)
         };
         let field = egui::ScrollArea::vertical()
-            .max_height(row_height * MAX_ROWS as f32)
+            .max_height(row_height * shown_rows as f32)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 ui.add(
@@ -213,9 +232,9 @@ fn editor(ui: &mut egui::Ui, draft: &mut String, tokens: &Tokens, mac: bool, typ
             ui.label(Icon::SquareTerminal.rich(IconSize::INLINE).color(tokens.text_faint));
             ui.label(Type::Caption.rich("Runs as one command").color(tokens.text_faint));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (run_key, close_key) = if mac { ("⌘↵", "esc") } else { ("Ctrl+↵", "Esc") };
+                let close_key = if mac { "esc" } else { "Esc" };
                 let ready = !draft.trim().is_empty();
-                let run_button = Button::primary("Run").size(ButtonSize::Sm).shortcut(run_key).enabled(ready);
+                let run_button = Button::primary("Run").size(ButtonSize::Sm).shortcut(submit_hint(mac)).enabled(ready);
                 outcome.send |= ui.add(run_button).clicked();
                 outcome.close |= ui.add(Button::plain("Close").size(ButtonSize::Sm).shortcut(close_key)).clicked();
             });
@@ -253,6 +272,34 @@ mod tests {
         assert_eq!(super::rows("a\nb\nc"), 3);
         assert_eq!(super::rows("a\n"), super::MIN_ROWS);
         assert_eq!(super::rows(&"x\n".repeat(40)), super::MAX_ROWS);
+    }
+
+    /// The pane reserves exactly what the editor then draws.
+    #[test]
+    fn the_reserved_height_is_the_drawn_height() {
+        use egui_kittest::Harness;
+
+        let (applied, tokens) = crate::chrome::snapshot::theme("Boo Dark");
+        for text in ["", "a\nb\nc", &"x\n".repeat(40)] {
+            let setup = applied.clone();
+            let mut harness = Harness::builder()
+                .allow_missing_glyphs()
+                .with_context_setup(move |ctx| {
+                    crate::fonts::install_fallbacks(ctx);
+                    crate::visuals::apply_style(ctx, &setup.style);
+                })
+                .build_ui_state(
+                    |ui, (text, measured): &mut (String, f32)| {
+                        let top = ui.cursor().top();
+                        super::editor(ui, text, &tokens, true, false, false);
+                        *measured = ui.min_rect().bottom() - top;
+                    },
+                    (text.to_string(), 0.0),
+                );
+            harness.run();
+            let reserved = super::height(&harness.ctx, text);
+            assert_eq!(harness.state().1, reserved, "{text:?}");
+        }
     }
 
     /// The editor docked under a terminal, empty and with a script.

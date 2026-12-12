@@ -78,6 +78,11 @@ pub enum TabOp {
         pane: Id,
         group: Id,
     },
+    /// Keep the compose editor's unsent script with its tab.
+    SetComposeDraft {
+        tab: Id,
+        draft: String,
+    },
     /// List tabs vertically (`tabOverflowMode` Vertical) or along the top.
     SetVerticalTabs(bool),
     /// Put the vertical tab column on the right (`verticalTabSide`) or left.
@@ -154,6 +159,14 @@ fn run(state: &mut boo_app::AppState, events: &boo_app::Events, op: TabOp) -> Ve
             state.move_tab_to_workspace(tab, workspace);
             Vec::new()
         }
+        TabOp::SetComposeDraft { tab, draft } => {
+            state.with_tab(tab, |pane, index| {
+                if let Some(tab) = pane.tab_mut(index) {
+                    tab.state.compose_draft = draft;
+                }
+            });
+            Vec::new()
+        }
         TabOp::CloseGroup { pane, group } => {
             let Some(ws) = state.active_workspace_mut() else { return Vec::new() };
             let Some(p) = ws.pane(pane) else { return Vec::new() };
@@ -185,6 +198,7 @@ fn op_pane(op: &TabOp) -> Option<Id> {
         | TabOp::SplitWithTab { .. }
         | TabOp::SwapPanes(..)
         | TabOp::MoveToWorkspace { .. }
+        | TabOp::SetComposeDraft { .. }
         | TabOp::SetVerticalTabs(_)
         | TabOp::SetVerticalTabsRight(_) => None,
     }
