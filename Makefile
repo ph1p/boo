@@ -1,4 +1,4 @@
-.PHONY: build run test lint format clean release dist linux-build deb rpm appimage linux-packages ghostty-wasm
+.PHONY: build run test lint format clean release app dist linux-build deb rpm appimage linux-packages ghostty-wasm
 
 # Boo is a cargo workspace (this folder). It builds on macOS, Linux and Windows.
 
@@ -44,6 +44,12 @@ ifneq ($(findstring linux,$(RUST_TARGET)),)
 else
 	cargo build --release $(if $(RUST_TARGET),--target $(RUST_TARGET))
 endif
+
+# macOS: dist/Boo.app from a host release build, signed with SIGNING_IDENTITY
+# (ad hoc without it). See scripts/package-macos.sh.
+app:
+	cargo build --release
+	scripts/package-macos.sh target/release dist/Boo.app
 
 # Archive of the release binaries in dist (tar.gz; zip for Windows).
 dist: release

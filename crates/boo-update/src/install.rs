@@ -9,6 +9,11 @@
 //! Windows cannot overwrite or delete a running exe but can rename it, so the
 //! old exe moves aside to `.<name>.old` and stays until [`cleanup`] removes
 //! it on the next start.
+//!
+//! A macOS `Boo.app` is signed as a whole, so swapping single binaries inside
+//! it would break its seal. When the running exe lies in an app bundle, the
+//! update unpacks the bundle from the archive next to the installed one and
+//! swaps the two folders ([`replace_bundle`]).
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -17,10 +22,13 @@ use std::path::{Path, PathBuf};
 use crate::target::ArchiveKind;
 
 /// The binaries a release may replace, without the exe suffix.
-pub const BINARIES: &[&str] = &["boo-gui", "boo", "boo-mcp", "boo-headless"];
+pub const BINARIES: &[&str] = &["boo-gui", "boo", "boo-mcp", "boo-headless", "boo-ptyd"];
 
 /// Largest binary read out of an archive; guards against zip bombs.
 const MAX_BINARY: u64 = 512 * 1024 * 1024;
+
+/// Largest app bundle unpacked from an archive, all files together.
+const MAX_BUNDLE: u64 = 2 * 1024 * 1024 * 1024;
 
 fn err(context: impl std::fmt::Display, e: impl std::fmt::Display) -> String {
     format!("{context}: {e}")
@@ -176,8 +184,89 @@ fn make_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The `.app` folder `exe` runs from (`X.app/Contents/MacOS/<exe>`), if any.
+pub fn app_bundle(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let is_app = bundle.extension().is_some_and(|ext| ext == "app");
+    (is_app && macos.file_name()? == "MacOS" && contents.file_name()? == "Contents").then(|| bundle.to_path_buf())
+}
+
+/// Where an update unpacks the archive for `bundle`: a hidden folder next to
+/// it, so the swap is a rename on one file system.
+pub fn bundle_staging(bundle: &Path) -> PathBuf {
+    sibling(bundle, "new")
+}
+
+/// Unpacks the tar.gz `archive` into `out` and returns the app bundle in it
+/// that holds `Contents/MacOS/<running>`. An entry that would land outside
+/// `out` (`../x`, an absolute path) fails the whole unpack.
+pub fn extract_bundle(archive: &Path, kind: ArchiveKind, running: &str, out: &Path) -> Result<PathBuf, String> {
+    if kind != ArchiveKind::TarGz {
+        return Err(format!("an app bundle ships as .tar.gz, not {}", kind.extension()));
+    }
+    fs::create_dir_all(out).map_err(|e| err(out.display(), e))?;
+    let file = File::open(archive).map_err(|e| err(archive.display(), e))?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    tar.set_preserve_permissions(true);
+    let mut total: u64 = 0;
+    for entry in tar.entries().map_err(|e| err("archive", e))? {
+        let mut entry = entry.map_err(|e| err("archive", e))?;
+        total = total.saturating_add(entry.header().size().unwrap_or(0));
+        if total > MAX_BUNDLE {
+            return Err(format!("the app bundle is larger than {MAX_BUNDLE} bytes"));
+        }
+        let path = entry.path().map_err(|e| err("archive", e))?.display().to_string();
+        if !entry.unpack_in(out).map_err(|e| err(&path, e))? {
+            return Err(format!("{path}: points outside the archive"));
+        }
+    }
+    find_bundle(out, running, 2).ok_or_else(|| format!("the archive has no app bundle with {running}"))
+}
+
+/// The first `*.app` folder under `dir` (at most `depth` levels down) that
+/// holds `Contents/MacOS/<running>`.
+fn find_bundle(dir: &Path, running: &str, depth: u8) -> Option<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.extension().is_some_and(|ext| ext == "app") {
+            if path.join("Contents/MacOS").join(running).is_file() {
+                return Some(path);
+            }
+        } else if depth > 0 {
+            if let Some(found) = find_bundle(&path, running, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Swaps the installed bundle `dest` for `new`, which must lie on the same
+/// file system ([`bundle_staging`]). The old bundle goes once the new one is
+/// in place; on failure it is put back.
+pub fn replace_bundle(new: &Path, dest: &Path) -> Result<(), String> {
+    let backup = sibling(dest, "old");
+    let _ = fs::remove_dir_all(&backup);
+    fs::rename(dest, &backup).map_err(|e| err(dest.display(), e))?;
+    if let Err(e) = fs::rename(new, dest) {
+        let _ = fs::rename(&backup, dest);
+        return Err(err(dest.display(), e));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    Ok(())
+}
+
 /// Removes backups and staged files a past update left in `dir` (the old
-/// exes Windows kept while they ran). Call once at start.
+/// exes Windows kept while they ran, an unpacked or replaced app bundle).
+/// Call once at start.
 pub fn cleanup(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -191,6 +280,11 @@ pub fn cleanup(dir: &Path) {
             let _ = fs::remove_file(entry.path());
         }
     }
+    if let Some(bundle) = app_bundle(&dir.join(BINARIES[0])) {
+        for suffix in ["old", "new"] {
+            let _ = fs::remove_dir_all(sibling(&bundle, suffix));
+        }
+    }
 }
 
 /// The running exe with links resolved, and its folder.
@@ -202,9 +296,16 @@ pub fn current_exe() -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Starts `exe` again with this process's arguments, detached. The caller
-/// then quits.
+/// then quits. An app bundle opens through Launch Services, as from Finder.
 pub fn relaunch(exe: &Path) -> Result<(), String> {
-    let mut command = std::process::Command::new(exe);
+    let mut command = match app_bundle(exe) {
+        Some(bundle) if cfg!(target_os = "macos") => {
+            let mut open = std::process::Command::new("/usr/bin/open");
+            open.arg("-n").arg(&bundle).arg("--args");
+            open
+        }
+        _ => std::process::Command::new(exe),
+    };
     command.args(std::env::args_os().skip(1));
     command.stdin(std::process::Stdio::null());
     command.spawn().map(|_| ()).map_err(|e| err(exe.display(), e))
@@ -354,5 +455,71 @@ mod tests {
         assert_eq!(fs::read(s.0.join("boo")).unwrap(), b"old cli");
         assert!(!s.0.join(".boo.old").exists());
         assert!(!s.0.join(".boo-gui.new").exists());
+    }
+
+    #[test]
+    fn finds_the_app_bundle_of_an_exe() {
+        let bundle = app_bundle(Path::new("/Applications/Boo.app/Contents/MacOS/boo-gui"));
+        assert_eq!(bundle.as_deref(), Some(Path::new("/Applications/Boo.app")));
+        assert_eq!(app_bundle(Path::new("/usr/local/bin/boo-gui")), None);
+        assert_eq!(app_bundle(Path::new("/opt/Boo.app/Contents/Resources/boo-gui")), None);
+        assert_eq!(app_bundle(Path::new("/opt/Boo/Contents/MacOS/boo-gui")), None);
+    }
+
+    #[test]
+    fn unpacks_and_swaps_an_app_bundle() {
+        let s = Scratch::new("bundle");
+        let archive = s.0.join("a.tar.gz");
+        tar_gz(
+            &archive,
+            &[
+                ("boo-2.0.0-x/README.txt", b"readme"),
+                ("boo-2.0.0-x/Boo.app/Contents/Info.plist", b"plist"),
+                ("boo-2.0.0-x/Boo.app/Contents/MacOS/boo-gui", b"new gui"),
+                ("boo-2.0.0-x/Boo.app/Contents/MacOS/boo-ptyd", b"new ptyd"),
+            ],
+        );
+        let installed = s.0.join("Applications/Boo.app");
+        fs::create_dir_all(installed.join("Contents/MacOS")).unwrap();
+        fs::write(installed.join("Contents/MacOS/boo-gui"), b"old gui").unwrap();
+        fs::write(installed.join("Contents/MacOS/stale"), b"x").unwrap();
+
+        let staging = bundle_staging(&installed);
+        let new = extract_bundle(&archive, ArchiveKind::TarGz, "boo-gui", &staging).unwrap();
+        assert!(new.ends_with("boo-2.0.0-x/Boo.app"));
+        replace_bundle(&new, &installed).unwrap();
+        assert_eq!(fs::read(installed.join("Contents/MacOS/boo-gui")).unwrap(), b"new gui");
+        assert_eq!(fs::read(installed.join("Contents/MacOS/boo-ptyd")).unwrap(), b"new ptyd");
+        assert!(!installed.join("Contents/MacOS/stale").exists(), "the whole bundle is replaced");
+        assert!(!sibling(&installed, "old").exists());
+
+        // The next start removes the staging folder.
+        assert!(staging.exists());
+        cleanup(&installed.join("Contents/MacOS"));
+        assert!(!staging.exists());
+
+        let err = extract_bundle(&archive, ArchiveKind::TarGz, "boo-headless", &s.0.join("x")).unwrap_err();
+        assert_eq!(err, "the archive has no app bundle with boo-headless");
+        assert!(extract_bundle(&archive, ArchiveKind::Zip, "boo-gui", &s.0.join("y")).is_err());
+    }
+
+    #[test]
+    fn refuses_a_bundle_entry_outside_the_archive() {
+        let s = Scratch::new("bundle-evil");
+        let archive = s.0.join("a.tar.gz");
+        tar_gz(&archive, &[("Boo.app/Contents/MacOS/boo-gui", b"gui"), ("../evil", b"x")]);
+        let out = s.0.join("out");
+        assert!(extract_bundle(&archive, ArchiveKind::TarGz, "boo-gui", &out).is_err());
+        assert!(!s.0.join("evil").exists());
+    }
+
+    #[test]
+    fn puts_the_old_bundle_back_when_the_swap_fails() {
+        let s = Scratch::new("bundle-fail");
+        let installed = s.0.join("Boo.app");
+        fs::create_dir_all(&installed).unwrap();
+        fs::write(installed.join("marker"), b"old").unwrap();
+        assert!(replace_bundle(&s.0.join("missing.app"), &installed).is_err());
+        assert_eq!(fs::read(installed.join("marker")).unwrap(), b"old");
     }
 }

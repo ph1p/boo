@@ -39,9 +39,12 @@ jobs:
       - name: Test
         run: cargo test
 
+      # A test package: no zig here for the theme gallery, publish adds it.
       - name: Package
         if: github.event_name == 'push'
         shell: bash
+        env:
+          BOO_NO_THEMES: '1'
         run: cargo build --release && scripts/package.sh
 
       - name: Upload package
@@ -145,9 +148,50 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
+      # The macOS package is a Boo.app. Its theme gallery comes from the
+      # themes package pinned in Ghostty's build.zig.zon, checked with zig.
+      - name: Fetch Ghostty sources
+        if: runner.os == 'macOS'
+        run: git submodule update --init --depth 1 Vendor/ghostty
+
+      - uses: mlugg/setup-zig@v2
+        if: runner.os == 'macOS'
+        with:
+          version: 0.17.1
+
+      # Without the certificate secret the bundle is signed ad hoc.
+      - name: Import signing certificate
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE_P12_BASE64" ]; then
+            echo "No signing certificate: the bundle is signed ad hoc."
+            exit 0
+          fi
+          CERTIFICATE_PATH="$RUNNER_TEMP/certificate.p12"
+          echo "$CERTIFICATE_P12_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" \
+            -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERTIFICATE_PATH"
+
       # BOO_VERSION stamps the binaries, so the updater knows their version
-      # and checks for newer releases on its own.
+      # and checks for newer releases on its own. On macOS package.sh signs
+      # Boo.app, and notarizes it when the Apple ID secrets are set.
       - name: Build and package
+        env:
+          SIGNING_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: cargo build --release && scripts/package.sh
 
       # Native glibc builds carry boo-gui, which the static musl ones leave out.

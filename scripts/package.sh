@@ -1,6 +1,8 @@
 #!/bin/bash
 # Packs the release binaries of one target into dist:
-#   boo-<version>-<target>.tar.gz (.zip for Windows targets).
+#   boo-<version>-<target>.tar.gz (.zip for Windows targets). On macOS the
+#   archive holds a signed Boo.app (scripts/package-macos.sh) in place of
+#   loose binaries; the updater swaps that bundle as a whole.
 # Usage: scripts/package.sh [target]  (default: the host). Build first with
 # `make rust-release RUST_TARGET=<target>`. BOO_VERSION overrides the version.
 # Also writes <archive>.sha256 in the sha256sum format.
@@ -35,6 +37,13 @@ rm -rf "$stage"
 mkdir -p "$stage"
 
 found=0
+case "$target" in
+  *apple-darwin*)
+    scripts/package-macos.sh "$dir" "$stage/Boo.app" >/dev/null
+    BINS=""
+    found=1
+    ;;
+esac
 for bin in $BINS; do
   if [ -f "$dir/$bin$exe" ]; then
     cp "$dir/$bin$exe" "$stage/"
@@ -57,6 +66,15 @@ boo-ptyd      background server that keeps terminals running after the window cl
 
 Not every build has every program: static musl builds have no boo-gui.
 EOF
+case "$target" in
+  *apple-darwin*)
+    cat >> "$stage/README.txt" <<EOF
+
+On macOS the programs live in Boo.app/Contents/MacOS. Move Boo.app to
+/Applications and open it; Boo puts the boo CLI on the PATH of its shells.
+EOF
+    ;;
+esac
 
 cd dist
 case "$target" in

@@ -76,7 +76,8 @@ pub struct Installed {
 }
 
 /// Downloads `update`, verifies its checksum, unpacks it and replaces the
-/// installed binaries next to the running exe. Without a published checksum
+/// installed binaries next to the running exe, or the whole app bundle when
+/// it runs from one. Without a published checksum
 /// it installs only when `allow_unverified`. `progress` counts bytes.
 #[cfg(all(feature = "net", feature = "install"))]
 pub fn install_update(
@@ -106,17 +107,32 @@ pub fn install_update(
                 return Err(format!("checksum mismatch for {}: expected {expected}, got {actual}", update.asset.name));
             }
         }
+        let running = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let verified = if expected.is_some() { update.checksum.describe() } else { "not verified".into() };
+        if let Some(bundle) = install::app_bundle(&exe) {
+            let staging = install::bundle_staging(&bundle);
+            let _ = std::fs::remove_dir_all(&staging);
+            let swapped = install::extract_bundle(&archive, kind, &running, &staging)
+                .and_then(|new| install::replace_bundle(&new, &bundle));
+            let _ = std::fs::remove_dir_all(&staging);
+            swapped?;
+            return Ok(Installed {
+                version: update.version.clone(),
+                exe: exe.clone(),
+                replaced: vec![bundle],
+                verified,
+            });
+        }
         let suffix = target.exe_suffix();
         let wanted: Vec<String> = install::BINARIES.iter().map(|b| format!("{b}{suffix}")).collect();
         let extracted = install::extract_binaries(&archive, kind, &wanted, &work.join("bin"))?;
-        let running = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let pairs = install::plan(&dir, &running, &extracted)?;
         install::replace(&pairs)?;
         Ok(Installed {
             version: update.version.clone(),
             exe: exe.clone(),
             replaced: pairs.into_iter().map(|(_, dest)| dest).collect(),
-            verified: if expected.is_some() { update.checksum.describe() } else { "not verified".into() },
+            verified,
         })
     })();
     let _ = std::fs::remove_dir_all(&work);
