@@ -231,6 +231,12 @@ fn interactive_flag(flag: &str) -> bool {
     }
 }
 
+/// The plugin whose settings hold [`DETECT_SETTING`]: Files (Remote).
+pub const SETTINGS_PLUGIN: &str = "file-tree-remote";
+/// Plugin setting: detect remote sessions in tabs (default on). Off, no tab
+/// counts as remote, so the remote explorer opens no SSH connections either.
+pub const DETECT_SETTING: &str = "detectRemoteSessions";
+
 /// The remote session a terminal's foreground process opens: an interactive
 /// `ssh`, `mosh` or container shell. `cmd` is its command line, words joined
 /// by spaces, the program name first.

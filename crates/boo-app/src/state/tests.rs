@@ -175,3 +175,23 @@ fn remote_sessions_take_the_reported_folder() {
     assert!(state.report_remote_session(tab, None, &events));
     assert_eq!(tab_state(&mut state).remote_working_directory, None);
 }
+
+/// With detection off in the Files (Remote) settings, an ssh tab stays local
+/// and a session it had ends.
+#[test]
+fn remote_session_detection_can_be_turned_off() {
+    use boo_core::remote::{detect_session, DETECT_SETTING, SETTINGS_PLUGIN};
+    let events = crate::events::Events::default();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let workspace = Workspace::new("/work", SidebarWorkspaceState::default());
+    let tab = workspace.pane(workspace.active_pane_id()).unwrap().tabs()[0].id;
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    let session = |state: &mut AppState| {
+        state.with_tab(tab, |pane, index| pane.tabs()[index].state.remote_session.clone()).unwrap().1
+    };
+
+    assert!(state.report_remote_session(tab, detect_session("ssh", "ssh me@box"), &events));
+    state.settings.set_plugin_setting(SETTINGS_PLUGIN, DETECT_SETTING, serde_json::json!(false));
+    assert!(state.report_remote_session(tab, detect_session("ssh", "ssh me@box"), &events));
+    assert_eq!(session(&mut state), None);
+}

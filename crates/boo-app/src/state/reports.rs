@@ -6,7 +6,7 @@ use crate::events::{serialize_remote_session, Events};
 use crate::frontend::Frontend;
 use boo_core::content::ContentType;
 use boo_core::pane::Pane;
-use boo_core::remote::{detect_session, RemoteSessionType};
+use boo_core::remote::{detect_session, RemoteSessionType, DETECT_SETTING, SETTINGS_PLUGIN};
 use boo_core::Id;
 use boo_ipc::Message;
 use serde_json::{json, Value};
@@ -196,7 +196,10 @@ impl AppState {
     }
 
     /// The remote session started or ended: update the tab, emit `remote_session_changed`.
+    /// Off in the Files (Remote) settings: every tab reports no session.
     pub fn report_remote_session(&mut self, tab: Id, session: Option<RemoteSessionType>, events: &Events) -> bool {
+        let detect = self.settings.plugin_bool(SETTINGS_PLUGIN, DETECT_SETTING, true);
+        let session = session.filter(|_| detect);
         let Some((pane, changed)) =
             self.with_tab(tab, |pane, index| pane.update_remote_session(index, session.clone()))
         else {

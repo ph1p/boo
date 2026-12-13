@@ -21,7 +21,7 @@ use boo_core::remote::RemoteSessionType;
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::style::Icon;
 use boo_plugin::{
-    egui, ui, Command, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, Task, TerminalContext,
+    egui, ui, Command, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, SettingField, Task, TerminalContext,
 };
 
 use model::{BrowseState, Entry, RetryPolicy};
@@ -31,6 +31,10 @@ pub const ID: &str = "file-tree-remote";
 /// The explorer shares its settings with the local file tree, like Swift.
 const SETTINGS: &str = "file-tree-local";
 const REFRESH: &str = "file-tree-remote.refresh";
+/// Its own settings; the rest it reads from the local file tree.
+const OWN_SETTINGS: &[SettingField] =
+    &[SettingField::bool(boo_core::remote::DETECT_SETTING, "Detect remote sessions", true)
+        .with_help("Off: ssh, mosh and container tabs stay local, and Boo opens no SSH connections for this panel.")];
 /// Folder trees kept for quick switching between hosts and folders.
 const MAX_CACHED_ROOTS: usize = 5;
 const TOAST_SECONDS: u64 = 4;
@@ -451,7 +455,10 @@ fn read_only(path: &str) {
 
 impl Plugin for RemoteExplorer {
     fn manifest(&self) -> Manifest {
-        Manifest::new(ID, "Files (Remote)", "globe").description("File explorer for remote sessions").order(15)
+        Manifest::new(ID, "Files (Remote)", "globe")
+            .description("File explorer for remote sessions")
+            .order(15)
+            .settings(OWN_SETTINGS)
     }
 
     fn is_available(&self, terminal: &TerminalContext) -> bool {

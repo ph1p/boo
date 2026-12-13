@@ -60,4 +60,6 @@ The remote folder comes from OSC 7, or from a prompt title such as `user@host: ~
 
 The **Files (Remote)** panel lists the remote folder. Over SSH it opens one shared connection per host, in `~/.boo/ssh-sockets`, and every tab on that host uses it. The connection does not prompt for a password: it works with a key that has no passphrase, or one your SSH agent holds. When your SSH config already keeps a ControlMaster for the host, Boo uses that one. Boo closes its connections when it quits.
 
+To turn this off, open **Settings → Plugins → Files (Remote)** and clear **Detect remote sessions**. Then `ssh`, `mosh` and container tabs stay local: rules do not match their host, and Boo opens no SSH connections for the panel. Disabling the plugin hides the panel but keeps the detection.
+
 Rule conditions on host, container and folder match the detected session. See [Rules](/rules-and-profiles#conditions).
