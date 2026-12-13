@@ -331,6 +331,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_gone_owner_keeps_its_record_through_the_grace_window() {
         let mut record = ResumeRecord {
             pid: std::process::id(),

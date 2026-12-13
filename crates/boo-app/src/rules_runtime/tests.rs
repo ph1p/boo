@@ -30,6 +30,11 @@ impl Fixture {
         self.dir.join("srv/app").to_string_lossy().into_owned()
     }
 
+    /// [`Fixture::folder`] escaped for a JSON string (Windows paths hold `\`).
+    fn folder_json(&self) -> String {
+        self.folder().replace('\\', "\\\\")
+    }
+
     fn write(&self, name: &str, text: &str) {
         std::fs::write(self.home().join(".boo").join(name), text).unwrap();
     }
@@ -85,7 +90,7 @@ fn a_new_tab_starts_with_its_rule_profile() {
         "rules.json",
         &format!(
             r#"{{"rules": [{{"id": "prod", "when": {{"cwd": "{}"}}, "then": {{"profile": "Prod"}}}}]}}"#,
-            fixture.folder()
+            fixture.folder_json()
         ),
     );
     let mut state = fixture.state();
@@ -139,7 +144,7 @@ fn a_context_rule_switches_a_running_tab_and_files_reload() {
         "rules.json",
         &format!(
             r#"{{"rules": [{{"id": "prod", "when": {{"cwd": "{}"}}, "then": {{"profile": "Prod"}}}}]}}"#,
-            fixture.folder()
+            fixture.folder_json()
         ),
     );
     assert!(runtime.tick_at(&mut state, &mut frontend, 1.0), "reloaded");
@@ -276,6 +281,7 @@ fn output_is_watched_only_with_output_rules() {
 }
 
 #[test]
+#[cfg(unix)]
 fn run_captures_output_and_times_out() {
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg("echo \"$BOO_MATCH_1\"; exit 3").env("BOO_MATCH_1", "hi");

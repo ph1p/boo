@@ -37,7 +37,7 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test
+        run: cargo test --no-fail-fast
 
       # A test package: no zig here for the theme gallery, publish adds it.
       - name: Package
