@@ -108,6 +108,9 @@ pub struct InboxItem {
     pub cwd: Option<String>,
     /// Unix seconds.
     pub updated_at: f64,
+    /// When the session was first reported (Unix seconds); its runtime counts
+    /// from here.
+    pub started_at: f64,
 }
 
 impl InboxItem {
@@ -124,6 +127,7 @@ impl InboxItem {
             session_id: text(row, "session_id"),
             cwd: text(row, "cwd"),
             updated_at: number(row, "updated_at"),
+            started_at: started_at(row),
         })
     }
 
@@ -219,6 +223,7 @@ pub struct TabAgent {
     pub tool: Option<String>,
     pub owned: bool,
     pub updated_at: f64,
+    pub started_at: f64,
 }
 
 /// One tab of `get_layout {scope: "app"}`, with where it lives.
@@ -235,6 +240,11 @@ pub struct LayoutTab {
     /// Index of the window, front first as the backend lists them.
     pub window: usize,
     pub agent: Option<TabAgent>,
+}
+
+/// `started_at`, or `updated_at` from a backend that sends no start.
+fn started_at(row: &Reply) -> f64 {
+    row.get("started_at").and_then(Value::as_f64).unwrap_or_else(|| number(row, "updated_at"))
 }
 
 pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
@@ -257,6 +267,7 @@ pub fn parse_layout(reply: &Reply) -> Result<Vec<LayoutTab>, String> {
                         tool: text(agent, "tool"),
                         owned: flag(agent, "owned"),
                         updated_at: number(agent, "updated_at"),
+                        started_at: started_at(agent),
                     });
                     tabs.push(LayoutTab {
                         tab_id,
@@ -368,6 +379,7 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
                 session_id: None,
                 cwd: tab.cwd.clone(),
                 updated_at: agent.updated_at,
+                started_at: agent.started_at,
             },
             workspace: Some(tab.workspace.clone()).filter(|w| !w.is_empty()),
             folder: Some(tab.folder.clone()).filter(|f| !f.is_empty()),

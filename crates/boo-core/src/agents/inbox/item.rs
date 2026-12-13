@@ -89,6 +89,9 @@ pub struct Item {
     pub cwd: Option<String>,
     /// Unix seconds.
     pub updated_at: f64,
+    /// When this agent session was first reported (Unix seconds): its runtime
+    /// counts from here, not from the last state change.
+    pub started_at: f64,
     /// The user looked at the tab since the agent stopped.
     pub seen: bool,
     /// Waits on a question (`AskUserQuestion`), not a permission prompt:
@@ -134,6 +137,7 @@ impl Item {
             session_id: None,
             cwd: None,
             updated_at,
+            started_at: updated_at,
             seen,
             asks_question: false,
             fresh: false,

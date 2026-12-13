@@ -16,8 +16,10 @@ pub mod state;
 mod timeline;
 mod widgets;
 
+use std::time::Duration;
+
 use boo_plugin::style::Icon;
-use boo_plugin::{Command, IslandSpec, Manifest, Plugin, PluginContext, Registry, StatusItem};
+use boo_plugin::{Command, IslandSpec, Manifest, Plugin, PluginContext, Poller, Registry, StatusItem};
 
 use crate::state::{Agents, Need, Shared};
 
@@ -38,6 +40,8 @@ pub const REVIEW_CHANGES: &str = "agents.reviewChanges";
 pub const SEND_TO_AGENT: &str = "agents.sendToAgent";
 /// Send to Agent's shortcut, as in Swift (Cmd+Opt+Return).
 pub const SEND_TO_AGENT_SHORTCUT: &str = "Primary+Alt+Enter";
+/// How often the status item recounts the agent's changed files.
+const CHANGED_EVERY: Duration = Duration::from_secs(5);
 
 pub fn register(registry: &mut Registry) {
     let shared = Agents::shared();
@@ -51,11 +55,13 @@ pub fn register(registry: &mut Registry) {
 pub struct AgentsPlugin {
     shared: Shared,
     sidebar: sidebar::Sidebar,
+    /// Files changed in the work tree of the tab's agent, by git root.
+    changed: Poller<usize>,
 }
 
 impl AgentsPlugin {
     pub fn new(shared: Shared) -> Self {
-        AgentsPlugin { sidebar: sidebar::Sidebar::new(shared.clone()), shared }
+        AgentsPlugin { sidebar: sidebar::Sidebar::new(shared.clone()), shared, changed: Poller::new(CHANGED_EVERY) }
     }
 }
 
@@ -89,14 +95,21 @@ impl Plugin for AgentsPlugin {
     fn sidebar_title(&self, cx: &PluginContext) -> Option<String> {
         let agents = self.shared.borrow();
         let item = running_here(&agents, cx)?;
-        Some(scan::title_text(&item.name(), widgets::now() - item.updated_at))
+        Some(scan::title_text(&item.name(), widgets::now() - item.started_at))
     }
 
     fn status(&mut self, cx: &mut PluginContext) -> Vec<StatusItem> {
         let agents = self.shared.borrow();
         let mut items = Vec::new();
         if let Some(item) = running_here(&agents, cx) {
-            let text = scan::status_text(&item.name(), 0, widgets::now() - item.updated_at);
+            let files = match &cx.terminal.git_root {
+                Some(root) => {
+                    self.changed.poll(root, None, |root| fetch::changed_files(&root));
+                    self.changed.value().copied().unwrap_or(0)
+                }
+                None => 0,
+            };
+            let text = scan::status_text(&item.name(), files, widgets::now() - item.started_at);
             items.push(
                 StatusItem::new(format!("{} {text}", Icon::Bot))
                     .tooltip("The agent in this tab \u{2014} click to open its timeline")

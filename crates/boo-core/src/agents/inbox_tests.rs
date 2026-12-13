@@ -130,6 +130,28 @@ fn nested_session_leaves_the_working_agent_alone() {
     assert!(!inbox.items.contains_key(&tab));
 }
 
+/// Runtime counts from the session's first report: tool calls and turns
+/// keep it, a new session in the tab restarts it.
+#[test]
+fn started_at_survives_turns_and_resets_on_a_new_session() {
+    let host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = Id::new();
+    apply(&mut inbox, &host, tab, Event::new("prompt").session("a"));
+    let started = inbox.items[&tab].started_at;
+    apply(&mut inbox, &host, tab, Event::new("tool").tool("Bash").session("a"));
+    apply(&mut inbox, &host, tab, Event::new("stop").session("a"));
+    apply(&mut inbox, &host, tab, Event::new("prompt").session("a"));
+    let item = &inbox.items[&tab];
+    assert_eq!(item.started_at, started);
+    assert!(item.updated_at > started);
+    assert_eq!(AgentInbox::serialize(item)["started_at"], json!(started));
+
+    apply(&mut inbox, &host, tab, Event::new("stop").session("a"));
+    apply(&mut inbox, &host, tab, Event::new("prompt").session("b"));
+    assert!(inbox.items[&tab].started_at > started);
+}
+
 #[test]
 fn sorts_waiting_agents_first() {
     let host = FakeHost::new();

@@ -239,6 +239,10 @@ impl AgentInbox {
         item.interrupted = false;
         item.held_since = None;
         item.background_ended_at = None;
+        // Another session in the same tab (`/clear`, a new agent): a new start.
+        if event.session_id.is_some() && item.session_id.is_some() && event.session_id != item.session_id {
+            item.started_at = now;
+        }
         item.session_id = event.session_id.or(item.session_id);
         item.cwd = event.cwd.or(item.cwd);
         match state {

@@ -485,6 +485,7 @@ fn decorate_tab(runtime: &mut AgentRuntime, tab: &mut Message) {
                 "message": item.message,
                 "tool": item.tool,
                 "updated_at": item.updated_at,
+                "started_at": item.started_at,
                 "owned": runtime.owned.contains(&id),
             }),
         );

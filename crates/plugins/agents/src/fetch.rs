@@ -53,6 +53,13 @@ pub fn load_review(folder: &str) -> Review {
     Review { changes: review::changes(folder, home.as_deref()).map_err(|error| error.0) }
 }
 
+/// How many files differ from HEAD in the work tree at `root`, untracked
+/// ones included: the status item's "3 files".
+pub fn changed_files(root: &str) -> usize {
+    worktree::git(root, &["status", "--porcelain"])
+        .map_or(0, |out| out.lines().filter(|l| !l.trim().is_empty()).count())
+}
+
 /// The transcript of a Claude session, as `agent_timeline` finds it.
 pub fn transcript(session: &str, home: &str) -> Option<PathBuf> {
     if session.is_empty() || session.contains('/') || session.contains('\\') {
@@ -104,5 +111,6 @@ mod tests {
         assert!(load_tasks(vec![candidate]).is_empty());
         let review = load_review("/nonexistent-folder");
         assert!(review.changes.is_err());
+        assert_eq!(changed_files("/nonexistent-folder"), 0);
     }
 }

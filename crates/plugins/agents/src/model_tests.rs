@@ -20,7 +20,8 @@ fn inbox_reply() -> Reply {
              "message": "Allow Bash?", "reply": null, "tool": "Bash", "session_id": "s1",
              "cwd": "/w/a", "fresh": false, "updated_at": 100.5, "handle": "t1"},
             {"tab_id": "B", "agent": "codex", "state": "working", "attention": false,
-             "message": null, "tool": "Edit", "session_id": null, "cwd": "/w/b", "updated_at": 90.0},
+             "message": null, "tool": "Edit", "session_id": null, "cwd": "/w/b", "updated_at": 90.0,
+             "started_at": 30.0},
             {"tab_id": "C", "agent": "claude", "state": "bogus"},
             {"agent": "claude", "state": "done"}
         ]
@@ -335,4 +336,11 @@ fn crew_summary_counts_agents_and_who_waits() {
     let rows = [working.clone(), waiting.clone(), waiting];
     assert_eq!(waiting_count(&rows), 2);
     assert_eq!(crew_summary(&rows), "3 agents \u{b7} 2 waiting");
+}
+
+#[test]
+fn runtime_starts_at_started_at_or_falls_back_to_updated_at() {
+    let inbox = Inbox::parse(&inbox_reply()).unwrap();
+    assert_eq!(inbox.item("B").unwrap().started_at, 30.0);
+    assert_eq!(inbox.item("A").unwrap().started_at, 100.5, "an older backend sends no start");
 }

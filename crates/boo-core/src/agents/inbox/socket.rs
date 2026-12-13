@@ -169,6 +169,7 @@ impl AgentInbox {
             "cwd": item.cwd,
             "fresh": item.fresh,
             "updated_at": item.updated_at,
+            "started_at": item.started_at,
         });
         match row {
             Value::Object(map) => map,
