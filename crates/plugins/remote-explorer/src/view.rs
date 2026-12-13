@@ -2,12 +2,12 @@
 //! [`Intent`]s; the plugin carries them out after the frame's drawing.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use boo_core::remote::RemoteSessionType;
 use boo_plugin::egui::{self, vec2, Color32, Key, RichText, Sense, Stroke, StrokeKind, Ui};
 use boo_plugin::menu::ActionMenu;
-use boo_plugin::style::{Button, ButtonSize, Icon, Motion, Radius, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Motion, Radius, Space, Type};
 use boo_plugin::tree_row::{paint_guides, paint_note, paint_row, RowLook, HAIRLINE, ROW};
 use boo_plugin::{file_icons, ui, Theme};
 
@@ -321,27 +321,55 @@ pub fn nav_bar(ui: &mut Ui, theme: &Theme, nav: &Nav, out: &mut Vec<Intent>) {
     });
 }
 
-pub fn connecting(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType) {
-    ui.add_space(Space::LG);
-    ui.vertical_centered(|ui| {
-        ui.spinner();
-        ui.label(RichText::new("Connecting to").color(theme.text_secondary));
-        ui.label(RichText::new(session.display_name()).strong().color(theme.foreground));
-        ui.label(Type::Body.rich(session.connecting_hint()).color(theme.text_secondary));
+/// The connecting screen stays blank this long, so a fast listing does not
+/// flash it.
+const SHOW_CONNECTING_AFTER: Duration = Duration::from_millis(400);
+/// From here on the screen counts the seconds and says what the connection needs.
+const SLOW_AFTER: Duration = Duration::from_secs(4);
+
+/// A spinner, the host and what the explorer waits for; once it is slow, the
+/// elapsed seconds and what the connection needs.
+pub fn connecting(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType, elapsed: Duration) {
+    if elapsed < SHOW_CONNECTING_AFTER {
+        ui.ctx().request_repaint_after(SHOW_CONNECTING_AFTER - elapsed);
+        return;
+    }
+    let step = session.connecting_step();
+    let body = if elapsed < SLOW_AFTER {
+        format!("{step}…")
+    } else {
+        format!("{step}… {}s\n{}", elapsed.as_secs(), session.access_hint())
+    };
+    state_screen(ui, theme, &format!("Connecting to {}", session.display_name()), &body, |ui| {
+        ui.add(egui::Spinner::new().size(IconSize::HERO).color(theme.text_tertiary));
     });
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
 }
 
 pub fn failed(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType, out: &mut Vec<Intent>) {
-    ui.add_space(Space::LG);
+    let title = format!("Could not connect to {}", session.display_name());
+    state_screen(ui, theme, &title, session.access_hint(), |ui| {
+        let glyph = RichText::new(Icon::Server.char().to_string()).font(Icon::font(IconSize::HERO));
+        ui.label(glyph.color(theme.text_tertiary));
+    });
+    ui.add_space(Space::MD);
     ui.vertical_centered(|ui| {
-        ui.label(RichText::new("Could not connect to").color(theme.text_secondary));
-        ui.label(RichText::new(session.display_name()).strong().color(theme.foreground));
-        ui.label(
-            Type::Body.rich("File explorer requires key-based\nSSH auth or SSH agent.").color(theme.text_secondary),
-        );
-        if ui.add(Button::secondary("Retry").icon(Icon::RefreshCw)).clicked() {
+        if ui.add(Button::primary("Retry").icon(Icon::RefreshCw)).clicked() {
             out.push(Intent::Retry);
         }
+    });
+}
+
+/// The styleguide empty state with any hero: centred, a `BodyStrong` title
+/// and a wrapped `Caption` body.
+fn state_screen(ui: &mut Ui, theme: &Theme, title: &str, body: &str, hero: impl FnOnce(&mut Ui)) {
+    ui.add_space(Space::XL);
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = Space::XS;
+        hero(ui);
+        ui.add_space(Space::XS);
+        ui.add(egui::Label::new(Type::BodyStrong.rich(title).color(theme.text)).wrap());
+        ui.add(egui::Label::new(Type::Caption.rich(body).color(theme.text_secondary)).wrap());
     });
 }
 

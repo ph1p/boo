@@ -60,6 +60,8 @@ enum Status {
 struct Tree {
     session: RemoteSessionType,
     status: Status,
+    /// When it started connecting (created, or Retry).
+    since: Instant,
     listings: HashMap<String, Option<Vec<Entry>>>,
     expanded: BTreeSet<String>,
     /// Folders being listed on their own (expanded on demand).
@@ -76,6 +78,7 @@ impl Tree {
         Self {
             session,
             status: Status::Connecting,
+            since: Instant::now(),
             listings: HashMap::new(),
             expanded: BTreeSet::new(),
             pending: HashSet::new(),
@@ -288,6 +291,7 @@ impl RemoteExplorer {
             Intent::Retry => {
                 if let Some(tree) = self.trees.get_mut(&here.key) {
                     tree.status = Status::Connecting;
+                    tree.since = Instant::now();
                     tree.stale = true;
                 }
             }
@@ -405,7 +409,7 @@ impl RemoteExplorer {
             return;
         }
         if tree.status == Status::Connecting && !tree.listings.contains_key(&here.root) {
-            view::connecting(ui, theme, &here.session);
+            view::connecting(ui, theme, &here.session, tree.since.elapsed());
             return;
         }
         let (dragging, dropped) = ui.ctx().input(|i| {

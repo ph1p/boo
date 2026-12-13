@@ -156,13 +156,22 @@ impl RemoteSessionType {
         }
     }
 
-    pub fn connecting_hint(&self) -> String {
+    /// What the file explorer waits for while it connects, one short line.
+    pub fn connecting_step(&self) -> String {
         match self {
-            Self::Ssh { .. } => {
-                "Establishing SSH connection.\nFile explorer requires key-based auth or SSH agent.".into()
-            }
-            Self::Mosh { .. } => "Establishing Mosh connection.\nFile explorer uses SSH for file listing.".into(),
-            Self::Container { tool, .. } => format!("Waiting for {} shell to start.", tool.label()),
+            Self::Ssh { .. } => "Opening an SSH connection".into(),
+            Self::Mosh { .. } => "Opening an SSH connection for the files".into(),
+            Self::Container { tool, .. } => format!("Waiting for the {} shell", tool.label()),
+        }
+    }
+
+    /// What the file explorer needs to list files, shown when connecting is
+    /// slow or fails.
+    pub fn access_hint(&self) -> &'static str {
+        if self.is_ssh_based() {
+            "Needs an SSH key without a passphrase, or one in your SSH agent."
+        } else {
+            "Needs the container to be running and its shell reachable."
         }
     }
 
@@ -395,7 +404,7 @@ mod tests {
         assert_eq!(ssh.ssh_connection_target(), "devbox");
         assert!(ssh.is_ssh_based());
         let pod = RemoteSessionType::Container { target: "web".into(), tool: ContainerTool::Oc };
-        assert_eq!(pod.connecting_hint(), "Waiting for openshift shell to start.");
+        assert_eq!(pod.connecting_step(), "Waiting for the openshift shell");
         assert!(!pod.is_ssh_based());
         assert_eq!(ContainerTool::by_process_name("lima"), Some(ContainerTool::Limactl));
         for tool in ContainerTool::ALL {
