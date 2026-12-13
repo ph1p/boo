@@ -266,9 +266,13 @@ fn clipboard_reply(answer: Option<&str>, reply_len: usize) -> String {
     }
     assert!(asked, "screen: {:?}", frontend.read_screen(tab, None));
     frontend.answer_clipboard_read(tab, answer);
-    let printed = |screen: &str| screen.lines().find(|line| line.starts_with('[')).map(str::to_string);
-    wait_for(&frontend, tab, |screen| printed(screen).is_some());
-    let line = frontend.read_screen(tab, None).as_deref().and_then(printed).unwrap_or_default();
+    // The reply may follow a shell prompt on the same line (Linux).
+    let printed =
+        |screen: &str| screen.lines().find_map(|line| line.find("[]52").map(|at| line[at..].trim_end().to_string()));
+    let shown = wait_for(&frontend, tab, |screen| printed(screen).is_some());
+    let screen = frontend.read_screen(tab, None).unwrap_or_default();
+    assert!(shown, "no reply printed; screen: {screen:?}");
+    let line = printed(&screen).unwrap_or_default();
     frontend.close_terminal(tab);
     line
 }
