@@ -113,6 +113,7 @@ const APPEND_TO_NOTE: &str = "notes.appendSelection";
 /// The File submenu that lists recently closed tabs, panes and workspaces.
 pub const RECENTLY_CLOSED: &str = "Recently Closed";
 /// Its placeholder while nothing is listed.
+#[cfg(any(target_os = "macos", windows))]
 const NOTHING_CLOSED: &str = "Nothing Recently Closed";
 /// Actions whose menu item is a toggle with a checkmark.
 pub const CHECKED: [Action; 1] = [Action::ToggleSecureKeyboardEntry];

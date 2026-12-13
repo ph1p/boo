@@ -6,6 +6,7 @@
 //! [`run`] touches the system (off the UI thread, except the dock badge).
 
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::time::{Duration, Instant};
 

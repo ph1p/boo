@@ -162,6 +162,7 @@ pub(crate) fn reveal(path: &str) -> std::io::Result<()> {
 }
 
 /// A desktop notification.
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn notify(title: &str, body: &str) -> std::io::Result<()> {
     use std::process::Command;
     #[cfg(target_os = "macos")]
@@ -170,12 +171,13 @@ pub(crate) fn notify(title: &str, body: &str) -> std::io::Result<()> {
         let script = format!("display notification \"{}\" with title \"{}\"", quote(body), quote(title));
         Command::new("osascript").args(["-e", &script]).spawn()
     };
-    #[cfg(target_os = "windows")]
-    let child: std::io::Result<std::process::Child> = {
-        let _ = (title, body);
-        return Ok(());
-    };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let child = Command::new("notify-send").args([title, body]).spawn();
     child.map(|_| ())
+}
+
+/// A desktop notification: none on Windows yet.
+#[cfg(target_os = "windows")]
+pub(crate) fn notify(_title: &str, _body: &str) -> std::io::Result<()> {
+    Ok(())
 }

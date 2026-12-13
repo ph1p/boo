@@ -200,6 +200,8 @@ impl GuiCore {
         let wake_shared = Arc::clone(&shared);
         let waker: Waker = Arc::new(move || wake_shared.wake());
         let load = LoadOptions { save: options.save, session_file: options.session.clone() };
+        // Only the unix daemon setup below changes it.
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut state = AppState::load(options.paths.clone(), &load);
         let mut pty = PtyFrontend::new(Some(socket.clone())).with_waker(waker);
         if let Some(shell) = &options.shell {
