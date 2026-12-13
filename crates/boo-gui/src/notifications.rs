@@ -1,5 +1,5 @@
-//! Agent notifications: a desktop notification, an ntfy push, a sound and the
-//! dock badge when an agent starts waiting, finishes or fails.
+//! Agent notifications: a desktop notification, a sound and the dock badge
+//! when an agent starts waiting, finishes or fails.
 //!
 //! The GUI already reads the agent rows each frame. [`Notifier::observe`] diffs
 //! their states per tab and plans [`Action`]s; planning is pure, and only
@@ -31,8 +31,6 @@ pub struct NotifyConfig {
     pub badge: bool,
     pub only_when_away: bool,
     pub group_bursts: bool,
-    /// A full ntfy topic URL; empty is off.
-    pub ntfy_url: String,
 }
 
 impl Default for NotifyConfig {
@@ -46,7 +44,6 @@ impl Default for NotifyConfig {
             badge: true,
             only_when_away: false,
             group_bursts: true,
-            ntfy_url: String::new(),
         }
     }
 }
@@ -62,11 +59,10 @@ impl NotifyConfig {
             badge: s.notify_dock_badge(),
             only_when_away: s.notify_only_when_away(),
             group_bursts: s.notification_group_bursts(),
-            ntfy_url: s.ntfy_url().trim().to_string(),
         }
     }
 
-    /// Reads the settings into `self`, allocating only when the ntfy URL changed.
+    /// Reads the settings into `self`.
     pub fn update_from(&mut self, s: &AppSettings<MemoryStore>) {
         self.enabled = s.activity_notifications_enabled();
         self.needs_input = s.notify_agent_needs_input();
@@ -76,11 +72,6 @@ impl NotifyConfig {
         self.badge = s.notify_dock_badge();
         self.only_when_away = s.notify_only_when_away();
         self.group_bursts = s.notification_group_bursts();
-        let url = s.ntfy_url();
-        let url = url.trim();
-        if self.ntfy_url != url {
-            self.ntfy_url = url.to_string();
-        }
     }
 
     fn wants(&self, state: State) -> bool {
@@ -106,7 +97,6 @@ pub struct Event {
 pub enum Action {
     Desktop { title: String, body: String },
     Sound { error: bool },
-    Ntfy { url: String, title: String, body: String, tags: &'static str, priority: &'static str },
     Badge(usize),
 }
 
@@ -231,34 +221,12 @@ fn deliver(events: &[Event], config: &NotifyConfig) -> Vec<Action> {
             (format!("{} agents need a look", many.len()), lines.join("\n"))
         }
     };
-    let urgent = events.iter().any(|e| matches!(e.state, State::NeedsInput | State::Error));
     let failed = events.iter().any(|e| e.state == State::Error);
-    let mut actions = vec![Action::Desktop { title: title.clone(), body: body.clone() }];
+    let mut actions = vec![Action::Desktop { title, body }];
     if config.sound {
         actions.push(Action::Sound { error: failed });
     }
-    if !config.ntfy_url.is_empty() {
-        let tags = if failed {
-            "x"
-        } else if urgent {
-            "raising_hand"
-        } else {
-            "white_check_mark"
-        };
-        actions.push(Action::Ntfy {
-            url: config.ntfy_url.clone(),
-            title,
-            body,
-            tags,
-            priority: if urgent { "high" } else { "default" },
-        });
-    }
     actions
-}
-
-/// A header value on one line.
-fn header(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
 /// Does the work of `action`. Nothing here blocks the UI thread.
@@ -272,19 +240,6 @@ fn run(action: Action) {
         }
         Action::Sound { error } => {
             std::thread::spawn(move || play(error));
-        }
-        Action::Ntfy { url, title, body, tags, priority } => {
-            std::thread::spawn(move || {
-                let title = format!("Title: {}", header(&title));
-                let tags = format!("Tags: {tags}");
-                let priority = format!("Priority: {priority}");
-                let args = ["-fsS", "--max-time", "10", "-H", &title, "-H", &tags, "-H", &priority, "-d", &body, &url];
-                match boo_plugin::process::run("curl", &args, None, Duration::from_secs(12)) {
-                    Ok(out) if out.success() => {}
-                    Ok(out) => eprintln!("boo: ntfy push failed: {}", out.stderr.trim()),
-                    Err(error) => eprintln!("boo: ntfy push failed: {error}"),
-                }
-            });
         }
     }
 }
@@ -418,22 +373,16 @@ mod tests {
     }
 
     #[test]
-    fn ntfy_carries_priority_and_is_off_without_url() {
+    fn a_failure_plays_the_error_sound() {
         let mut n = quiet();
-        n.set_config(NotifyConfig {
-            ntfy_url: "https://ntfy.sh/t".into(),
-            group_bursts: false,
-            badge: false,
-            ..NotifyConfig::default()
-        });
+        n.set_config(NotifyConfig { group_bursts: false, badge: false, ..NotifyConfig::default() });
         let now = Instant::now();
         n.plan(&[row(1, State::Working)], None, false, now);
         let a = n.plan(&[row(1, State::Error)], None, false, now);
-        assert!(a.iter().any(|x| matches!(x, Action::Ntfy { priority: "high", tags: "x", .. })));
         assert!(a.iter().any(|x| matches!(x, Action::Sound { error: true })));
         n.plan(&[row(1, State::Working)], None, false, now);
         let done = n.plan(&[row(1, State::Done)], None, false, now);
-        assert!(done.iter().any(|x| matches!(x, Action::Ntfy { priority: "default", .. })));
+        assert!(done.iter().any(|x| matches!(x, Action::Sound { error: false })));
     }
 
     #[test]

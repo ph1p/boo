@@ -394,7 +394,6 @@ footer .sp { margin-left: auto; }
             <li><strong>Approve or Deny</strong> straight from the Agents panel when an agent asks for a yes or no.</li>
             <li><strong>Inbox</strong> lists every agent that waits. <strong>Jump to Next Waiting Agent</strong> takes you there.</li>
             <li><strong>Remote Control</strong> serves the inbox and your terminals as a web page for your phone, on your own network, with a fresh token each time.</li>
-            <li><strong>Push notifications</strong> to an <a href="https://ntfy.sh">ntfy</a> topic when an agent finishes or gets stuck.</li>
           </ul>
         </div>
         <div class="panel" role="tabpanel" id="p-crew" aria-labelledby="t-crew" hidden>
@@ -575,7 +574,7 @@ footer .sp { margin-left: auto; }
   <div class="wrap">
     <div class="head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <details><summary>Which agents does Boo work with?</summary><p>Boo detects Claude Code, Codex, opencode, Copilot, Pi and Hermes in its terminals without setup. Any other tool can report its state with <code>boo status working|blocked|done|error</code> or the OSC 7501 escape sequence.</p></details>
-    <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only, and push notifications go only to an ntfy URL you set.</p></details>
+    <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only.</p></details>
     <details><summary>Does Boo create branches or worktrees for agents?</summary><p>No. Helpers start in the same folder as the agent that asked for them. Branches, commits and merges stay with you; Review Changes… shows you what changed.</p></details>
     <details><summary>Do my terminals survive a restart?</summary><p>On macOS and Linux, yes: with <em>Keep terminals running in the background</em> on (the default), shells and agents run in <code>boo-ptyd</code> and Boo reconnects to them with their scrollback. Windows starts fresh shells.</p></details>
     <details><summary>Can I write my own plugin?</summary><p>Yes, in Rust: a plugin is a crate that implements the <code>Plugin</code> trait and draws with egui. Boo compiles plugins in, so you add the crate and build. For lighter jobs, hooks and the <code>boo</code> socket cover a lot. See <a href="/boo/plugin-development">Plugin Development</a>.</p></details>

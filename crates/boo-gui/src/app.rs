@@ -58,7 +58,7 @@ pub struct BooApp {
     tokens: Tokens,
     /// The plugins: sidebar panels, status items, content viewers, windows.
     plugins: PluginHost,
-    /// Agent notifications: banner, sound, dock badge and ntfy.
+    /// Agent notifications: banner, sound and dock badge.
     notifier: crate::notifications::Notifier,
     input: InputRouter,
     /// Copy mode or quick select, while one runs.

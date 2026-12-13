@@ -110,8 +110,6 @@ pub(super) const NOTIFICATIONS: &[Group] = &[
             b("notifySound", "Play a sound", true),
             b("notifyDockBadge", "Badge the Dock icon", true),
             b("notifyOnlyWhenAway", "Only when Boo is in the background", false),
-            text("ntfyUrl", "Push URL", "", "https://ntfy.sh/your-topic")
-                .help("https://ntfy.sh/your-topic: push notifications to your phone."),
         ],
     },
 ];

@@ -37,11 +37,6 @@ impl<S: SettingsStore> AppSettings<S> {
         self.put("persistentTerminals", Value::Bool(value));
     }
 
-    string_settings! {
-        // A full ntfy topic URL (https://ntfy.sh/my-topic); empty turns push off.
-        ntfy_url / set_ntfy_url = "ntfyUrl", "";
-    }
-
     int_settings! {
         notify_min_command_seconds / set_notify_min_command_seconds = "notifyMinCommandSeconds", 10;
         notification_expiry_minutes / set_notification_expiry_minutes = "notificationExpiryMinutes", 15;
