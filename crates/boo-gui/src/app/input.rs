@@ -190,13 +190,21 @@ impl BooApp {
     }
 
     /// Reads terminal reports into the model (titles, folders, exits), hands
-    /// copied text to the clipboard and takes the model as it is now.
+    /// copied text to the clipboard, queues clipboard reads for a dialog and
+    /// takes the model as it is now.
     pub(super) fn sync(&mut self, ctx: &egui::Context) {
         for text in self.core.take_clipboard() {
-            // OSC 52 reads stay unanswered: any program, also one behind ssh, could
-            // read the clipboard (Alacritty's default is copy-only too), and egui
-            // has no synchronous clipboard read to answer from.
             ctx.copy_text(text);
+        }
+        // Any program, also one behind ssh, could read the clipboard, so the
+        // user allows each read, as in Ghostty. egui has no synchronous read:
+        // the text comes from the OS clipboard, once, when the program asks.
+        for tab in self.core.take_clipboard_reads() {
+            let asked = self.clipboard_reads.iter().any(|(queued, _)| *queued == tab)
+                || self.model.clipboard_read.as_ref().is_some_and(|(shown, _)| *shown == tab);
+            if !asked {
+                self.clipboard_reads.push_back((tab, read_clipboard()));
+            }
         }
         self.core.tick();
         for link in crate::rule_effects::apply(&self.core, &mut self.plugins) {
@@ -207,4 +215,9 @@ impl BooApp {
         }
         self.refresh();
     }
+}
+
+/// The OS clipboard's text; `None` when it holds none or cannot be read.
+fn read_clipboard() -> Option<String> {
+    arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()).ok()
 }

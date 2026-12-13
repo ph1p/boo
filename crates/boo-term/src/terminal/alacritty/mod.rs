@@ -7,7 +7,7 @@ use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags as GridFlags, Hyperlink};
-use alacritty_terminal::term::{ClipboardType, Config, Term, TermDamage, TermMode};
+use alacritty_terminal::term::{ClipboardType, Config, Osc52, Term, TermDamage, TermMode};
 use alacritty_terminal::vte::ansi::{ClearMode, Handler, NamedColor, Processor};
 
 use super::view::push_runs;
@@ -71,7 +71,8 @@ pub(super) struct Grid {
 impl Grid {
     pub(super) fn new(size: TermSize, scrollback: usize) -> Self {
         let raw = Listener::default();
-        let config = Config { scrolling_history: scrollback, ..Config::default() };
+        // Reads come through too: the app asks the user before it answers one.
+        let config = Config { scrolling_history: scrollback, osc52: Osc52::CopyPaste, ..Config::default() };
         let term = Term::new(config, &Size::from(size), raw.clone());
         Grid { term, parser: Processor::new(), raw, size, cell_px: (0, 0) }
     }

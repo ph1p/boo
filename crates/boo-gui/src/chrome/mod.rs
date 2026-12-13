@@ -137,6 +137,8 @@ pub enum ChromeAction {
     SaveAndClose(Id),
     DiscardAndClose(Id),
     CancelDiscard,
+    /// The user allowed (`true`) or denied the clipboard read of a tab.
+    AnswerClipboardRead(Id, bool),
     FocusPane(Id),
     /// A divider moved.
     SetSplitTree(SplitTree),
@@ -186,6 +188,7 @@ impl ChromeAction {
                 | ChromeAction::AskClose(_)
                 | ChromeAction::CancelClose
                 | ChromeAction::CancelDiscard
+                | ChromeAction::AnswerClipboardRead(..)
                 | ChromeAction::ModeText(..)
                 | ChromeAction::EndMode
                 | ChromeAction::CancelTabMove
@@ -317,6 +320,7 @@ impl Chrome {
         parts.push(Box::new(dialogs::ConfirmClose));
         parts.push(Box::new(dialogs::ConfirmDiscard));
         parts.push(Box::new(dialogs::ConfirmTabMove));
+        parts.push(Box::new(dialogs::ConfirmClipboardRead));
         parts.push(Box::new(dialogs::FolderPickerPart::default()));
         parts.push(Box::new(dialogs::SaveRecipePrompt::default()));
         parts.push(Box::new(edit_popover::EditPopover::default()));

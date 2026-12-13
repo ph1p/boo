@@ -57,6 +57,12 @@ pub enum TerminalEvent {
         tab: Id,
         text: String,
     },
+    /// A program asked to read the clipboard (OSC 52). A GUI asks the user
+    /// and answers with [`Frontend::answer_clipboard_read`]; without one the
+    /// read is denied.
+    ClipboardRead {
+        tab: Id,
+    },
     /// The shell integration reported a command starting at the prompt.
     CommandStarted {
         tab: Id,
@@ -120,6 +126,11 @@ pub trait Frontend: Send {
     fn paste(&mut self, tab: Id, text: &str) -> bool {
         self.send_text(tab, text, false)
     }
+
+    /// Answers the clipboard read `tab` asked for ([`TerminalEvent::ClipboardRead`]):
+    /// `Some(text)` hands the program `text`, `None` denies it with an empty
+    /// clipboard, as Ghostty does. Nothing happens when no read is waiting.
+    fn answer_clipboard_read(&mut self, _tab: Id, _text: Option<&str>) {}
 
     /// Screen text of `tab`; `lines` asks for the last lines of scrollback too.
     fn read_screen(&self, tab: Id, lines: Option<usize>) -> Option<String>;

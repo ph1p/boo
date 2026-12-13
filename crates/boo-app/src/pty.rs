@@ -161,7 +161,12 @@ pub struct PtyFrontend {
     /// The `boo-ptyd` connection when terminals persist.
     #[cfg(unix)]
     daemon: Option<DaemonClient>,
+    /// OSC 52 reads waiting for an answer: how to format the reply, per tab.
+    clipboard_reads: HashMap<Id, ClipboardReply>,
 }
+
+/// Turns the clipboard contents into the OSC 52 reply a program waits for.
+type ClipboardReply = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 impl PtyFrontend {
     /// Terminals whose `BOO_SOCK` is `socket`.
@@ -183,6 +188,7 @@ impl PtyFrontend {
             attempts: std::sync::mpsc::channel(),
             #[cfg(unix)]
             daemon: None,
+            clipboard_reads: HashMap::new(),
         }
     }
 
@@ -439,6 +445,7 @@ impl Frontend for PtyFrontend {
     }
 
     fn close_terminal(&mut self, tab: Id) {
+        self.clipboard_reads.remove(&tab);
         let undoable = self.undoable.remove(&tab);
         if self.lost.remove(&tab).is_some() {
             // Waiting for its host: its shell there is killed when the host is back.
@@ -498,6 +505,13 @@ impl Frontend for PtyFrontend {
             bytes.push('\r');
         }
         terminal.session.write(bytes.as_bytes()).is_ok()
+    }
+
+    fn answer_clipboard_read(&mut self, tab: Id, text: Option<&str>) {
+        let Some(reply) = self.clipboard_reads.remove(&tab) else { return };
+        if let Some(terminal) = self.terminals.get(&tab) {
+            let _ = terminal.session.write(reply(text.unwrap_or_default()).as_bytes());
+        }
     }
 
     fn paste(&mut self, tab: Id, text: &str) -> bool {
@@ -642,6 +656,7 @@ impl Frontend for PtyFrontend {
         self.reattach_lost();
         let mut exited = Vec::new();
         let mut dropped = Vec::new();
+        let mut reads = Vec::new();
         for (tab, terminal) in &self.terminals {
             for event in terminal.session.drain_events() {
                 match event {
@@ -651,6 +666,10 @@ impl Frontend for PtyFrontend {
                     TermEvent::Cwd(_) if terminal.remote.is_some() => {}
                     TermEvent::Cwd(path) => events.push(TerminalEvent::Cwd { tab: *tab, path }),
                     TermEvent::ClipboardStore(_, text) => events.push(TerminalEvent::Clipboard { tab: *tab, text }),
+                    TermEvent::ClipboardLoad(_, reply) => {
+                        reads.push((*tab, reply));
+                        events.push(TerminalEvent::ClipboardRead { tab: *tab });
+                    }
                     TermEvent::CommandStart(command) => {
                         events.push(TerminalEvent::CommandStarted { tab: *tab, command })
                     }
@@ -673,6 +692,8 @@ impl Frontend for PtyFrontend {
                 }
             }
         }
+        // A tab has one read waiting at most: a newer one replaces the one before.
+        self.clipboard_reads.extend(reads);
         // The tunnel went away, not the shell: keep the tab and its remote terminal.
         for tab in dropped {
             if let Some(terminal) = self.terminals.remove(&tab) {

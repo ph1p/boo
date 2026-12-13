@@ -153,6 +153,13 @@ impl BooApp {
                 self.refresh();
             }
             ChromeAction::CancelTabMove => self.model.confirm_tab_move = None,
+            ChromeAction::AnswerClipboardRead(tab, allowed) => {
+                // A read the dialog no longer holds was answered already.
+                if let Some((asked, text)) = self.model.clipboard_read.take_if(|(asked, _)| *asked == tab) {
+                    let text = if allowed { text.as_deref() } else { None };
+                    self.core.answer_clipboard_read(asked, text);
+                }
+            }
             ChromeAction::DetachWorkspace { index, frame } => {
                 use crate::native::os_window::{primary_screen_height, to_session};
                 let frame = to_session(frame, primary_screen_height());

@@ -245,3 +245,36 @@ fn persistent_terminals_survive_the_frontend_and_end_on_close() {
     client.shutdown().unwrap();
     handle.join().unwrap();
 }
+
+/// Runs a program that reads the clipboard (OSC 52), answers it with
+/// `answer` and returns what the program printed of the reply.
+fn clipboard_reply(answer: Option<&str>, reply_len: usize) -> String {
+    let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
+    let tab = Id::new();
+    // Raw mode, so the reply reaches `dd` without a newline; `tr` keeps the
+    // escape bytes off the screen.
+    let script = format!(
+        "stty raw -echo; printf '\\033]52;c;?\\007'; r=$(dd bs=1 count={reply_len} 2>/dev/null); stty sane; \
+         printf '[%s]\\n' \"$r\" | tr -d '\\033\\007'; sleep 10"
+    );
+    frontend.open_terminal_in(tab, Id::new(), "/tmp", Some(&script));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut asked = false;
+    while Instant::now() < deadline && !asked {
+        asked = frontend.poll().contains(&TerminalEvent::ClipboardRead { tab });
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(asked, "screen: {:?}", frontend.read_screen(tab, None));
+    frontend.answer_clipboard_read(tab, answer);
+    let printed = |screen: &str| screen.lines().find(|line| line.starts_with('[')).map(str::to_string);
+    wait_for(&frontend, tab, |screen| printed(screen).is_some());
+    let line = frontend.read_screen(tab, None).as_deref().and_then(printed).unwrap_or_default();
+    frontend.close_terminal(tab);
+    line
+}
+
+#[test]
+fn a_clipboard_read_gets_the_allowed_text_or_nothing() {
+    assert_eq!(clipboard_reply(Some("hi"), 12), "[]52;c;aGk=]");
+    assert_eq!(clipboard_reply(None, 8), "[]52;c;]");
+}

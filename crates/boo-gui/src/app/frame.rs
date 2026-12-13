@@ -124,6 +124,7 @@ impl eframe::App for BooApp {
             self.apply(&ctx, action);
         }
         self.claim_quit_prompt();
+        self.claim_clipboard_read();
         self.handle_input(&ctx, style.cell);
         self.input.autoscroll(&ctx, &self.model);
         if self.closing {

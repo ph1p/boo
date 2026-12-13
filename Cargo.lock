@@ -303,6 +303,7 @@ name = "boo-gui"
 version = "0.1.0"
 dependencies = [
  "ahash",
+ "arboard",
  "boo-app",
  "boo-core",
  "boo-ipc",

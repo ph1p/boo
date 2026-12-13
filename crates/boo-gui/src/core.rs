@@ -71,6 +71,8 @@ struct Shared {
     grid: Mutex<TermSize>,
     /// Text programs copied (OSC 52), for the window's clipboard.
     clipboard: Mutex<Vec<String>>,
+    /// Tabs whose program asked to read the clipboard (OSC 52).
+    clipboard_reads: Mutex<Vec<Id>>,
     /// The last tab's program exited: the window closes.
     quit: AtomicBool,
 }
@@ -192,6 +194,7 @@ impl GuiCore {
             container: Mutex::new(Size::new(1000.0, 1000.0)),
             grid: Mutex::new(TermSize::default()),
             clipboard: Mutex::new(Vec::new()),
+            clipboard_reads: Mutex::new(Vec::new()),
             quit: AtomicBool::new(false),
         });
         let wake_shared = Arc::clone(&shared);
@@ -284,6 +287,17 @@ impl GuiCore {
     /// Text programs copied since the last call.
     pub fn take_clipboard(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.shared.clipboard))
+    }
+
+    /// Tabs whose program asked to read the clipboard since the last call.
+    pub fn take_clipboard_reads(&self) -> Vec<Id> {
+        std::mem::take(&mut *lock(&self.shared.clipboard_reads))
+    }
+
+    /// Answers the clipboard read of `tab`: `Some(text)` allows it, `None`
+    /// denies it with an empty clipboard.
+    pub fn answer_clipboard_read(&self, tab: Id, text: Option<&str>) {
+        self.handler.with_frontend(|_, frontend| frontend.answer_clipboard_read(tab, text));
     }
 
     /// The last tab's program exited.

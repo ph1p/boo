@@ -110,6 +110,23 @@ impl BooApp {
         ctx.request_repaint();
     }
 
+    /// Puts the next clipboard read on this window's model when it holds the
+    /// tab and asks nothing else about the clipboard; runs in each window's pass.
+    pub(super) fn claim_clipboard_read(&mut self) {
+        if self.model.clipboard_read.is_some() {
+            return;
+        }
+        let Some(&(tab, _)) = self.clipboard_reads.front() else { return };
+        let Some(window) = self.window else { return };
+        // A tab no main window holds (a detached pane, a closed tab) is asked
+        // about in the key window, so no read waits forever.
+        let claims = self.core.window_tabs(window).contains(&tab)
+            || (self.key && !self.core.windows().windows.iter().any(|w| self.core.window_tabs(w.id).contains(&tab)));
+        if claims {
+            self.model.clipboard_read = self.clipboard_reads.pop_front();
+        }
+    }
+
     /// Puts a quit question for an editor of this window on its model; runs
     /// in each window's pass.
     pub(super) fn claim_quit_prompt(&mut self) {
@@ -282,6 +299,7 @@ impl BooApp {
             self.apply(&ctx, action);
         }
         self.claim_quit_prompt();
+        self.claim_clipboard_read();
         self.handle_input(&ctx, style.cell);
         self.input.autoscroll(&ctx, &self.model);
         if self.closing {

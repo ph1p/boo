@@ -76,6 +76,10 @@ pub struct BooApp {
     /// An editor of another window the quit asks about; that window takes the
     /// question in its next pass.
     quit_prompt: Option<Id>,
+    /// Clipboard reads (OSC 52) no window asks about yet, oldest first: the
+    /// tab and the clipboard text when it was asked. The window that holds
+    /// the tab takes the next one in its pass.
+    clipboard_reads: std::collections::VecDeque<(Id, Option<String>)>,
     /// Detached panes' windows and the quick terminal.
     windows: crate::windows::Windows,
     /// The frame-time HUD and `BOO_FRAME_LOG`.
@@ -174,6 +178,7 @@ impl BooApp {
             title: String::new(),
             closing: false,
             quit_prompt: None,
+            clipboard_reads: Default::default(),
             windows: crate::windows::Windows::default(),
             frame_hud: crate::frame_hud::FrameHud::from_env(),
             menu: crate::native::menu::MenuBar::install(cc),

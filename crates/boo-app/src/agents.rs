@@ -241,6 +241,8 @@ impl AgentRuntime {
                 }
                 // Only a GUI keeps the clipboard; its frontend takes these out of `poll`.
                 TerminalEvent::Clipboard { .. } => {}
+                // Without a GUI nobody can allow a read: the program gets an empty clipboard.
+                TerminalEvent::ClipboardRead { tab } => frontend.answer_clipboard_read(tab, None),
                 TerminalEvent::ProgramStatus { tab, status } => {
                     let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
                     let report = status.as_ref().map(program_report);

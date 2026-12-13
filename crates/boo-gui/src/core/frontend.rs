@@ -41,6 +41,10 @@ impl Frontend for GuiFrontend {
         self.inner.paste(tab, text)
     }
 
+    fn answer_clipboard_read(&mut self, tab: Id, text: Option<&str>) {
+        self.inner.answer_clipboard_read(tab, text);
+    }
+
     fn read_screen(&self, tab: Id, lines: Option<usize>) -> Option<String> {
         self.inner.read_screen(tab, lines)
     }
@@ -97,16 +101,22 @@ impl Frontend for GuiFrontend {
 
     fn poll(&mut self) -> Vec<TerminalEvent> {
         let mut events = self.inner.poll();
-        let mut copied = false;
+        let mut wake = false;
         events.retain(|event| match event {
             TerminalEvent::Clipboard { text, .. } => {
                 lock(&self.shared.clipboard).push(text.clone());
-                copied = true;
+                wake = true;
+                false
+            }
+            // The window asks the user, then answers through the core.
+            TerminalEvent::ClipboardRead { tab } => {
+                lock(&self.shared.clipboard_reads).push(*tab);
+                wake = true;
                 false
             }
             _ => true,
         });
-        if copied {
+        if wake {
             self.shared.wake();
         }
         events

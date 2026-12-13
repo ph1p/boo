@@ -52,6 +52,9 @@ pub struct Model {
     pub quitting: bool,
     /// A drop that would move a workspace's last tab out, closing it.
     pub confirm_tab_move: Option<TabOp>,
+    /// A program asked to read the clipboard (OSC 52): its tab, and the
+    /// clipboard text it gets if the user allows it (`None`: no text).
+    pub clipboard_read: Option<(Id, Option<String>)>,
     /// Shortcuts and key encoding follow macOS conventions.
     pub mac: bool,
     /// Broadcast Input's member panes and their front tabs; empty when it is off.
@@ -96,6 +99,7 @@ impl Model {
             closing_window: false,
             quitting: false,
             confirm_tab_move: None,
+            clipboard_read: None,
             mac: cfg!(target_os = "macos"),
             broadcast: Vec::new(),
             pane_cells: HashMap::new(),

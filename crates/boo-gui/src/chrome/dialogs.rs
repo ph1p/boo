@@ -1,10 +1,10 @@
 //! Modal dialogs: close a workspace, discard an editor's changes, move a
-//! workspace's last tab out, and pick a folder.
+//! workspace's last tab out, allow a clipboard read, and pick a folder.
 //! Every one is the shared sheet ([`Dialog`]), so they read alike.
 
 use std::path::PathBuf;
 
-use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::style::{Icon, Radius, Space, Type};
 use boo_plugin::ui::{field_label, text_field, Dialog, Outcome as DialogOutcome};
 use eframe::egui;
 
@@ -92,6 +92,80 @@ impl Part for ConfirmTabMove {
         }
     }
 }
+
+/// Asks before a program reads the clipboard (OSC 52), showing what it
+/// would get, as Ghostty does. Allow hands it the text; Deny (and Escape)
+/// answers with an empty clipboard.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConfirmClipboardRead;
+
+impl Part for ConfirmClipboardRead {
+    fn id(&self) -> &'static str {
+        "confirm-clipboard-read"
+    }
+
+    fn slot(&self, _cx: &Cx) -> Slot {
+        Slot::Overlay
+    }
+
+    fn modal(&self, cx: &Cx) -> bool {
+        cx.model.clipboard_read.is_some()
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, _rect: egui::Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
+        let Some((tab, text)) = cx.model.clipboard_read.as_ref() else { return Vec::new() };
+        let preview = clipboard_preview(text.as_deref());
+        let outcome = Dialog::alert("clipboard-read", "Allow clipboard access?")
+            .icon(Icon::Clipboard)
+            .message("A program in this terminal wants to read the clipboard. It would get:")
+            .primary("Allow")
+            .cancel(Some("Deny"))
+            .show(ui.ctx(), |ui, theme| {
+                egui::Frame::new()
+                    .fill(theme.subtle_fill)
+                    .corner_radius(Radius::corners(Radius::CONTROL))
+                    .inner_margin(Space::margin_xy(Space::MD, Space::SM))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let color = if text.as_deref().is_some_and(|text| !text.is_empty()) {
+                            theme.text
+                        } else {
+                            theme.text_tertiary
+                        };
+                        ui.add(egui::Label::new(Type::MonoBody.rich(preview).color(color)).wrap());
+                    });
+            });
+        match outcome {
+            DialogOutcome::Open => Vec::new(),
+            DialogOutcome::Confirm => vec![ChromeAction::AnswerClipboardRead(*tab, true)],
+            DialogOutcome::Alternate | DialogOutcome::Cancel => vec![ChromeAction::AnswerClipboardRead(*tab, false)],
+        }
+    }
+}
+
+/// The lines of the clipboard the read dialog shows: at most
+/// [`PREVIEW_LINES`] lines of [`PREVIEW_CHARS`] characters, an ellipsis
+/// where it cuts.
+fn clipboard_preview(text: Option<&str>) -> String {
+    let Some(text) = text.filter(|text| !text.is_empty()) else { return "The clipboard is empty.".into() };
+    let mut lines: Vec<String> = text
+        .lines()
+        .take(PREVIEW_LINES)
+        .map(|line| match line.char_indices().nth(PREVIEW_CHARS) {
+            Some((end, _)) => format!("{}\u{2026}", &line[..end]),
+            None => line.to_string(),
+        })
+        .collect();
+    if text.lines().count() > PREVIEW_LINES {
+        lines.push("\u{2026}".into());
+    }
+    lines.join("\n")
+}
+
+/// How many lines of the clipboard the read dialog shows.
+const PREVIEW_LINES: usize = 8;
+/// How many characters of a line the read dialog shows.
+const PREVIEW_CHARS: usize = 120;
 
 /// Asks before an editor tab with unsaved changes closes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -274,7 +348,7 @@ fn plural(count: usize, noun: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_detail, plural, Prompted, SaveRecipePrompt};
+    use super::{clipboard_preview, close_detail, plural, Prompted, SaveRecipePrompt};
     use boo_plugin::ui::{Dialog, Outcome as DialogOutcome};
     use eframe::egui;
     use egui_kittest::Harness;
@@ -336,6 +410,17 @@ mod tests {
         assert_eq!(alert_after(egui::Key::Enter, none), vec![DialogOutcome::Confirm]);
         assert_eq!(alert_after(egui::Key::Escape, none), vec![DialogOutcome::Cancel]);
         assert_eq!(alert_after(egui::Key::Enter, egui::Modifiers::SHIFT), Vec::new());
+    }
+
+    #[test]
+    fn clipboard_preview_cuts_long_text() {
+        assert_eq!(clipboard_preview(None), "The clipboard is empty.");
+        assert_eq!(clipboard_preview(Some("")), "The clipboard is empty.");
+        assert_eq!(clipboard_preview(Some("secret\ntoken")), "secret\ntoken");
+        let long = "x".repeat(130);
+        assert_eq!(clipboard_preview(Some(&long)), format!("{}\u{2026}", "x".repeat(120)));
+        let many = (1..=10).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
+        assert_eq!(clipboard_preview(Some(&many)), "1\n2\n3\n4\n5\n6\n7\n8\n\u{2026}");
     }
 
     #[test]
