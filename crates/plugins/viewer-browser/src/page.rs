@@ -2,6 +2,8 @@
 //! and the page's favicon. Both run as
 //! script in the page and report back over the web view's IPC channel; this
 //! module holds the scripts and reads their messages, so it needs no web view.
+// Only the macOS and Windows web views run these scripts.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 use boo_plugin::serde_json;
 

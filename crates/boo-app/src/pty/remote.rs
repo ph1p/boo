@@ -1,12 +1,14 @@
 //! Terminals of tabs that run on another machine: attach workers, the
 //! reconnect loop and the remote shell's spawn options.
 
+use super::PtyFrontend;
 #[cfg(unix)]
 use super::{
     registry::{remote_spec_of, set_terminal_id, terminal_id_of, RemoteSpec},
     wake_with,
 };
-use super::{LostTab, PtyFrontend, Waker, SCROLLBACK};
+#[cfg(unix)]
+use super::{LostTab, Waker, SCROLLBACK};
 #[cfg(unix)]
 use crate::frontend::ForegroundProcess;
 #[cfg(unix)]

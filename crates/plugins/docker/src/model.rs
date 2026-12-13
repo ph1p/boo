@@ -260,7 +260,8 @@ pub fn api_error(body: &str) -> String {
 }
 
 /// An HTTP/1.1 response split into status and body, with a chunked body
-/// decoded.
+/// decoded. Only the unix socket speaks raw HTTP.
+#[cfg(unix)]
 pub fn parse_http_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
     let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("malformed response from the Docker daemon")?;
     let head = String::from_utf8_lossy(&raw[..end]);
@@ -278,6 +279,7 @@ pub fn parse_http_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
     Ok((status, if chunked { decode_chunked(body) } else { body.to_vec() }))
 }
 
+#[cfg(unix)]
 fn decode_chunked(mut body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     while let Some(line_end) = body.windows(2).position(|w| w == b"\r\n") {
@@ -657,6 +659,7 @@ mod tests {
         assert!(parse_volumes(r#"{"Volumes":null}"#).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn http_responses_plain_and_chunked() {
         let plain = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
