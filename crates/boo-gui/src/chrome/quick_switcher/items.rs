@@ -220,6 +220,23 @@ pub(super) fn closed_items(closed: &[(ClosedKind, String, u64)], now: u64) -> Ve
         .collect()
 }
 
+/// The Open Recent workspaces, newest first: (name, folder, when it
+/// closed). Pure, for tests.
+pub(super) fn recent_items(recent: &[(String, String, u64)], now: u64) -> Vec<(Target, Item)> {
+    recent
+        .iter()
+        .map(|(name, folder, closed_at)| {
+            let subtitle = format!("{folder} \u{00B7} closed {}", closed::age_label(*closed_at, now));
+            let item = Item::new(format!("r:{folder}"), name.clone())
+                .subtitle(subtitle)
+                .keywords(format!("{folder} recent open workspace"))
+                .icon(Icon::FolderOpen)
+                .section(OPEN_RECENT);
+            (Target::Recent(folder.clone()), item)
+        })
+        .collect()
+}
+
 /// The command items, with their shortcuts as keycaps. The switcher's own
 /// command is left out. Pure, for tests.
 pub(super) fn command_items(commands: &[Command], mac: bool) -> Vec<(Target, Item)> {

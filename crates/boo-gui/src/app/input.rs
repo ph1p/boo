@@ -35,6 +35,12 @@ impl BooApp {
                     self.refresh();
                 }
             }
+            MenuCommand::OpenRecent(place) => {
+                if self.core.reopen_recent(place) {
+                    self.refresh();
+                }
+            }
+            MenuCommand::ClearRecent => self.core.clear_recent(),
         }
     }
 

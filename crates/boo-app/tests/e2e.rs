@@ -413,9 +413,15 @@ fn read_only_never_writes_and_save_round_trips() {
     let paths = BooPaths::new(dir.home());
     let app = App::start_in(dir, options.clone());
     assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
+    app.handler.with_state(|state| {
+        let ws = state.windows[0].workspaces[0].clone();
+        state.recent.record(&ws);
+    });
     assert!(app.handler.save().unwrap());
+    assert!(session.with_file_name("recent-workspaces.json").exists());
     let reloaded = AppState::load(paths, &options);
     assert_eq!(reloaded.windows[0].workspaces.len(), 3);
+    assert_eq!(reloaded.recent.len(), 1, "Open Recent survives a restart");
 }
 
 /// The active tab of a fixture pane.

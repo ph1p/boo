@@ -8,6 +8,7 @@ use crate::themes::{self, Theme};
 use boo_core::closed::{self, ClosedItems};
 use boo_core::content::ContentType;
 use boo_core::profile::{Profile, ProfileFile};
+use boo_core::recent::RecentWorkspaces;
 use boo_core::remote::RemoteSessionType;
 use boo_core::rule_engine::FileStamp;
 use boo_core::rules::RuleSet;
@@ -100,6 +101,9 @@ pub struct AppState {
     /// Recently closed tabs, panes and workspaces: read from the session on
     /// load, without the expired ones, and written on save.
     pub closed: ClosedItems,
+    /// Open Recent: the workspaces closed last, kept beside the session in
+    /// `recent-workspaces.json` and never expired.
+    pub recent: RecentWorkspaces,
     session_file: PathBuf,
     writable: bool,
     /// The command each tab runs now, and since when (shell integration reports).
@@ -150,6 +154,7 @@ impl AppState {
             pending_resumes: Vec::new(),
             restored_terminals: Vec::new(),
             closed: ClosedItems::default(),
+            recent: RecentWorkspaces::default(),
         }
     }
 
@@ -166,6 +171,9 @@ impl AppState {
             Ok(snapshot) => state.restore(&snapshot, &|path| Path::new(path).exists()),
             Err(_) => state.ensure_window(),
         }
+        if let Some(value) = fs::read(state.recent_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+            state.recent = RecentWorkspaces::from_value(&value);
+        }
         state
     }
 
@@ -176,6 +184,11 @@ impl AppState {
 
     pub fn session_file(&self) -> &Path {
         &self.session_file
+    }
+
+    /// Where Open Recent is kept: `recent-workspaces.json` beside the session.
+    pub fn recent_file(&self) -> PathBuf {
+        self.session_file.with_file_name("recent-workspaces.json")
     }
 
     fn load_profiles_and_rules(&mut self) {
@@ -349,7 +362,20 @@ impl AppState {
             fs::create_dir_all(parent)?;
         }
         session::save(&snapshot, &self.session_file)?;
+        self.save_recent()?;
         Ok(true)
+    }
+
+    /// Writes Open Recent when writable and changed since it was last written.
+    pub fn save_recent(&mut self) -> io::Result<()> {
+        if !self.writable || !self.recent.take_changed() {
+            return Ok(());
+        }
+        let bytes = serde_json::to_vec_pretty(&self.recent.to_value()).map_err(io::Error::other)?;
+        if let Some(parent) = self.session_file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(self.recent_file(), bytes)
     }
 
     /// Removes the window `id` with its workspaces (their tabs close when

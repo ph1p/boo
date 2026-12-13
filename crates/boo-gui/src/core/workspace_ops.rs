@@ -97,6 +97,8 @@ impl GuiCore {
                 if let Some(item) = ClosedItem::closing_workspace(&ws, window_id, index, group) {
                     state.closed.push(item);
                 }
+                state.recent.record(&ws);
+                save_recent(state);
             }
             // A closed workspace leaves its group.
             state.settings.remove_workspaces_from_groups(&[member]);
@@ -151,6 +153,58 @@ impl GuiCore {
         }
     }
 
+    /// Open Recent, newest first: (name, folder with `~` for home, when it
+    /// closed).
+    pub fn recent_workspaces(&self) -> Vec<(String, String, u64)> {
+        self.handler.with_state(|state| {
+            let home = state.paths.home().to_string_lossy().into_owned();
+            state
+                .recent
+                .iter()
+                .map(|entry| {
+                    (entry.name(), boo_core::worktree::abbreviate(entry.folder(), Some(&home)), entry.closed_at)
+                })
+                .collect()
+        })
+    }
+
+    /// Opens the Open Recent workspace at `place` (0 the newest) after the
+    /// shown one, with its layout and fresh shells, and shows it. One whose
+    /// folder is gone is dropped. True when one opened.
+    pub fn reopen_recent(&self, place: usize) -> bool {
+        let tab = self.handler.update(|state, _, events| {
+            let entry = state.recent.take(place)?;
+            save_recent(state);
+            let mut ws = entry.reopen(&|path| std::path::Path::new(path).exists())?;
+            if state.windows.iter().flat_map(|w| &w.workspaces).any(|open| open.id == ws.id) {
+                ws.id = Id::new();
+            }
+            let id = ws.id;
+            let tab = ws.pane(ws.active_pane_id()).and_then(|pane| pane.active_tab_id());
+            let w = state.window_mut()?;
+            let at = w.active_workspace.map_or(w.workspaces.len(), |shown| shown + 1).min(w.workspaces.len());
+            w.workspaces.insert(at, ws);
+            w.active_workspace = Some(at);
+            events.workspace_switched(id);
+            Some(tab)
+        });
+        self.shared.wake();
+        let Some(tab) = tab else { return false };
+        if let Some(tab) = tab {
+            self.focus_tab(tab);
+        }
+        true
+    }
+
+    /// Empties Open Recent.
+    pub fn clear_recent(&self) {
+        self.handler.with_state(|state| {
+            state.recent.clear();
+            save_recent(state);
+        });
+        self.shared.wake();
+    }
+
     /// Repaints the windows and wakes the session loop after a change made
     /// through [`GuiCore::handler`].
     pub fn wake(&self) {
@@ -176,6 +230,8 @@ fn reopen_item(
         if state.windows.iter().flat_map(|w| &w.workspaces).any(|open| open.id == ws.id) {
             ws.id = Id::new();
         }
+        state.recent.forget(&ws.folder_path);
+        save_recent(state);
         let id = ws.id;
         let tab = ws.pane(ws.active_pane_id()).and_then(|pane| pane.active_tab_id());
         if let Some(place) = state.windows.iter().position(|w| w.id == *window) {
@@ -220,5 +276,12 @@ pub(super) fn shows(state: &ContentState, target: &str) -> bool {
     match state {
         ContentState::Browser(b) => b.url == target,
         other => other.file_path().as_deref() == Some(target),
+    }
+}
+
+/// Writes Open Recent now, so a crash keeps it; a no-op without `--save`.
+pub(super) fn save_recent(state: &mut AppState) {
+    if let Err(error) = state.save_recent() {
+        eprintln!("boo: could not save Open Recent: {error}");
     }
 }

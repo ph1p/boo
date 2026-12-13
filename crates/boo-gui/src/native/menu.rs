@@ -42,6 +42,10 @@ pub enum MenuCommand {
     OpenUrl(&'static str),
     /// Reopen the Recently Closed item at this place (0 the newest).
     ReopenClosed(usize),
+    /// Open the Open Recent workspace at this place (0 the newest).
+    OpenRecent(usize),
+    /// Empty Open Recent.
+    ClearRecent,
     /// Move the workspace list: title bar, sidebar or rail.
     WorkspacesIn(WorkspacesSlot),
     /// Quit Boo, saving the session like closing the window does.
@@ -81,6 +85,9 @@ pub enum Entry {
     /// The Recently Closed submenu, filled at run time through
     /// [`MenuBar::set_recently_closed`].
     RecentlyClosed,
+    /// The Open Recent submenu, filled at run time through
+    /// [`MenuBar::set_open_recent`].
+    OpenRecent,
     /// View > Workspaces In: one checkmarked item per place, kept in step
     /// through [`MenuBar::set_workspaces_slot`].
     WorkspacesIn,
@@ -115,6 +122,11 @@ pub const RECENTLY_CLOSED: &str = "Recently Closed";
 /// Its placeholder while nothing is listed.
 #[cfg(any(target_os = "macos", windows))]
 const NOTHING_CLOSED: &str = "Nothing Recently Closed";
+/// The File submenu that lists the workspaces closed last, to open again.
+pub const OPEN_RECENT: &str = "Open Recent";
+/// Its last item, which empties it.
+#[cfg(any(target_os = "macos", windows))]
+const CLEAR_RECENT: &str = "Clear Recently Opened";
 /// Actions whose menu item is a toggle with a checkmark.
 pub const CHECKED: [Action; 1] = [Action::ToggleSecureKeyboardEntry];
 /// The View submenu that moves the workspace list, and its places.
@@ -187,6 +199,17 @@ fn unbound(entry: Entry) -> Entry {
     match entry {
         Entry::Item { title, command, .. } => Entry::Item { title, command, shortcut: None },
         entry => entry,
+    }
+}
+
+/// An Open Recent menu item: the workspace name and its folder, as
+/// "boo \u{2014} ~/dev/boo". A name that is the folder's own shows the
+/// folder alone.
+pub fn open_recent_label(name: &str, folder: &str) -> String {
+    if boo_core::path::last_path_component(folder) == name {
+        folder.to_string()
+    } else {
+        format!("{name} \u{2014} {folder}")
     }
 }
 
@@ -306,6 +329,17 @@ impl MenuBar {
         #[cfg(any(target_os = "macos", windows))]
         if let Some(native) = &mut self.native {
             native.set_recently_closed(rows);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = rows;
+    }
+
+    /// Lists `rows` (labels, newest first) in File > Open Recent. Cheap each
+    /// frame: only changes touch the menu.
+    pub fn set_open_recent(&mut self, rows: &[String]) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(native) = &mut self.native {
+            native.set_open_recent(rows);
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         let _ = rows;

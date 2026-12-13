@@ -8,7 +8,7 @@ Boo runs on macOS, Linux and Windows. Shortcuts below show the macOS keys first.
 
 ## Go to Anything
 
-**Cmd+P** (**Ctrl+Shift+G** on Linux and Windows) opens one picker for the window's workspaces, agents, files, tabs, recently closed items and commands.
+**Cmd+P** (**Ctrl+Shift+G** on Linux and Windows) opens one picker for the window's workspaces, agents, files, tabs, recently closed items, recently opened workspaces and commands.
 
 - An empty search lists recent workspaces first, then agents that need you, recently opened files, tabs, closed tabs and workspaces, commands and every file in the folder. Git-ignored files are left out.
 - Typing ranks all of them together.
@@ -113,6 +113,14 @@ Each pane has its own tabs. A tab can be a terminal, a browser, an editor or a v
 Closing a tab, pane or workspace shows an undo toast. **Cmd+Shift+T** reopens the last closed item. **File → Recently Closed** lists the last 20.
 
 **Settings → General → Closing** sets how long the toast stays (off, or 5 to 60 seconds; default 10) and how long closed items are kept.
+
+### Open Recent
+
+**File → Open Recent** lists the last 20 workspaces you closed, newest first, one per folder. Closing a window adds all its workspaces. Unlike Recently Closed, these never expire.
+
+Choosing one opens it after the shown workspace with its whole layout: the same panes, tabs and folders, with fresh shells. A workspace whose folder is gone is dropped from the list. **Clear Recently Opened** at the bottom of the submenu empties it. The quick switcher lists the same workspaces under **Open Recent**.
+
+The list is kept in `~/.boo/recent-workspaces.json`.
 
 ## Command Blocks
 

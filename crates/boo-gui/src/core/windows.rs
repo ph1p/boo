@@ -49,7 +49,18 @@ impl GuiCore {
     /// Closes window `id` and every terminal in it, as Swift tears a closed
     /// window down. False for the last window: closing it quits instead.
     pub fn close_window(&self, id: Id) -> bool {
-        let closed = self.handler.update(|state, _, _| state.close_window(id));
+        let closed = self.handler.update(|state, _, _| {
+            // Its workspaces go to Open Recent, the last one on top.
+            let workspaces = state.window_index(id).map(|index| state.windows[index].workspaces.clone());
+            let closed = state.close_window(id);
+            if closed {
+                for ws in workspaces.iter().flatten() {
+                    state.recent.record(ws);
+                }
+                super::workspace_ops::save_recent(state);
+            }
+            closed
+        });
         if closed {
             self.shared.wake();
         }

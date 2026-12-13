@@ -110,6 +110,13 @@ impl eframe::App for BooApp {
             .map(|(kind, name, at)| crate::native::menu::recently_closed_label(*kind, name, *at, now))
             .collect();
         self.menu.set_recently_closed(&closed);
+        let recent: Vec<String> = self
+            .core
+            .recent_workspaces()
+            .into_iter()
+            .map(|(name, folder, _)| crate::native::menu::open_recent_label(&name, &folder))
+            .collect();
+        self.menu.set_open_recent(&recent);
         let enabled = self.nav.enabled(key_model);
         self.menu.set_actions_enabled(&enabled);
         self.menu.set_action_checked(

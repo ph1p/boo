@@ -111,9 +111,10 @@ impl QuickSwitcher {
             let agents = agent_items(&cx.model.agents, &cx.model.workspaces, |state| t.agent_state(state));
             let tabs = tab_items(&collect_tabs(cx));
             let closed = closed_items(&cx.core.recently_closed(), closed::now());
+            let reopen = recent_items(&cx.core.recent_workspaces(), closed::now());
             let commands = command_items(&self.commands, cx.model.mac);
             for (target, item) in
-                agents.into_iter().chain(recent).chain(tabs).chain(closed).chain(commands).chain(listed)
+                agents.into_iter().chain(recent).chain(tabs).chain(closed).chain(reopen).chain(commands).chain(listed)
             {
                 targets.push(target);
                 items.push(item);
@@ -165,6 +166,14 @@ impl QuickSwitcher {
                 };
                 match at {
                     Some(at) if cx.core.reopen_closed(at) => vec![ChromeAction::Refresh],
+                    _ => Vec::new(),
+                }
+            }
+            Some(Target::Recent(folder)) => {
+                // By folder: the list may have changed since it was shown.
+                let place = cx.core.recent_workspaces().iter().position(|(_, f, _)| f == folder);
+                match place {
+                    Some(place) if cx.core.reopen_recent(place) => vec![ChromeAction::Refresh],
                     _ => Vec::new(),
                 }
             }

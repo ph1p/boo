@@ -268,3 +268,13 @@ fn closed_items_reopen_by_place_under_the_tab_prefix() {
     assert_eq!(items[1].1.section, CLOSED);
     assert!(items.iter().all(|(_, item)| item.keywords.starts_with(TAB_PREFIX)));
 }
+
+#[test]
+fn recent_items_reopen_by_folder() {
+    let recent = [("api".to_string(), "~/dev/api".to_string(), 1_000)];
+    let items = recent_items(&recent, 1_000 + 7_200);
+    assert_eq!(items.len(), 1);
+    assert!(matches!(&items[0].0, Target::Recent(folder) if folder == "~/dev/api"));
+    assert_eq!(items[0].1.subtitle, "~/dev/api \u{00B7} closed 2 h ago");
+    assert_eq!(items[0].1.section, OPEN_RECENT);
+}

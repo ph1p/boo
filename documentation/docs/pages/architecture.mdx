@@ -76,7 +76,7 @@ boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <prog
 AppState → Window[] → Workspace[] → SplitTree → Pane[] → Tab[] → TabState
 ```
 
-- `AppState` (`boo-app/src/state.rs`) holds the windows, the settings, profiles, rules, the status registry, recently closed items and the quick terminal and detached panes.
+- `AppState` (`boo-app/src/state.rs`) holds the windows, the settings, profiles, rules, the status registry, recently closed items, the Open Recent workspaces and the quick terminal and detached panes.
 - A `Window` holds its workspaces and which one shows.
 - A `Workspace` (`boo-core/src/workspace.rs`) holds a `SplitTree` of panes.
 - Each `Pane` has its own tab bar. A `Tab` carries a content type: terminal, browser, editor, image, PDF, Markdown preview, recording player, video or a plugin view.

@@ -387,3 +387,32 @@ fn a_closed_workspace_reopens_in_its_place() {
     assert!(app.core.recently_closed().is_empty());
     assert!(!app.core.reopen_closed(0));
 }
+
+#[test]
+fn a_closed_workspace_stays_in_open_recent() {
+    let app = App::start();
+    let folder = app._dir.0.join("home").join("api");
+    std::fs::create_dir_all(&folder).unwrap();
+    assert!(ok(&app.core.control("new_workspace", json!({ "path": folder }))));
+    let first = app.core.snapshot().workspaces[0].id;
+    assert!(app.core.recent_workspaces().is_empty());
+
+    // Closing lists it under Open Recent by its folder.
+    assert_eq!(app.core.close_workspace(first), Ok(()));
+    let recent = app.core.recent_workspaces();
+    assert_eq!(recent.len(), 1);
+    assert_eq!((recent[0].0.as_str(), recent[0].1.as_str()), ("home", "~"));
+
+    // Opening it shows it after the shown workspace and leaves the list.
+    assert!(app.core.reopen_recent(0));
+    assert_eq!(workspaces(&app), [("api".to_string(), false), ("home".to_string(), true)]);
+    assert!(app.core.recent_workspaces().is_empty());
+    assert!(!app.core.reopen_recent(0));
+
+    // Clear empties it.
+    let home = app.core.snapshot().workspaces[1].id;
+    assert_eq!(app.core.close_workspace(home), Ok(()));
+    assert_eq!(app.core.recent_workspaces().len(), 1);
+    app.core.clear_recent();
+    assert!(app.core.recent_workspaces().is_empty());
+}

@@ -24,6 +24,8 @@ pub struct Installed {
     shortcut_items: Vec<(MenuItem, usize, usize)>,
     /// File > Recently Closed, with the labels it lists now.
     recent: Option<(Submenu, Option<Vec<String>>)>,
+    /// File > Open Recent, with the labels it lists now.
+    open_recent: Option<(Submenu, Option<Vec<String>>)>,
     /// View > Workspaces In, one item per place, and the place checked now.
     places: (Vec<(WorkspacesSlot, CheckMenuItem)>, Option<WorkspacesSlot>),
 }
@@ -107,6 +109,30 @@ impl Installed {
         *shown = Some(rows.to_vec());
     }
 
+    /// Lists `rows` in Open Recent, one item per workspace, then Clear; an
+    /// empty list disables the submenu.
+    pub fn set_open_recent(&mut self, rows: &[String]) {
+        let Some((submenu, shown)) = &mut self.open_recent else { return };
+        if shown.as_deref() == Some(rows) {
+            return;
+        }
+        while let Some(old) = submenu.remove_at(0) {
+            self.commands.remove(old.id());
+        }
+        for (place, label) in rows.iter().enumerate() {
+            let item = MenuItem::new(label, true, None);
+            self.commands.insert(item.id().clone(), MenuCommand::OpenRecent(place));
+            let _ = submenu.append(&item);
+        }
+        if !rows.is_empty() {
+            let clear = MenuItem::new(super::CLEAR_RECENT, true, None);
+            self.commands.insert(clear.id().clone(), MenuCommand::ClearRecent);
+            let _ = submenu.append_items(&[&PredefinedMenuItem::separator(), &clear]);
+        }
+        submenu.set_enabled(!rows.is_empty());
+        *shown = Some(rows.to_vec());
+    }
+
     /// Checks the Workspaces In item of `slot` and unchecks the others.
     pub fn set_workspaces_slot(&mut self, slot: WorkspacesSlot) {
         let (items, shown) = &mut self.places;
@@ -139,6 +165,7 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> Option<Installed> {
     let mut window_menu = None;
     let mut help_menu = None;
     let mut recent = None;
+    let mut open_recent = None;
     let mut places = Vec::new();
     for (menu_index, menu) in menus(mac).into_iter().enumerate() {
         let submenu = Submenu::new(menu.title, true);
@@ -149,6 +176,12 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> Option<Installed> {
                     let list = Submenu::new(super::RECENTLY_CLOSED, false);
                     let appended = submenu.append(&list);
                     recent = Some(list);
+                    appended
+                }
+                Entry::OpenRecent => {
+                    let list = Submenu::new(super::OPEN_RECENT, false);
+                    let appended = submenu.append(&list);
+                    open_recent = Some(list);
                     appended
                 }
                 Entry::WorkspacesIn => {
@@ -246,6 +279,7 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> Option<Installed> {
         checks,
         shortcut_items,
         recent: recent.map(|list| (list, None)),
+        open_recent: open_recent.map(|list| (list, None)),
         places: (places, None),
     })
 }

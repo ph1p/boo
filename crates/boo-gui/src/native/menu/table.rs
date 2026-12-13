@@ -31,6 +31,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         action(mac, Action::NewWorkspace),
         action(mac, Action::NewWindow),
         action(mac, Action::OpenFolder),
+        Entry::OpenRecent,
     ];
     if cfg!(feature = "agents") {
         file.extend([

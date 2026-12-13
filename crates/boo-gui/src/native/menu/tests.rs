@@ -179,3 +179,17 @@ fn recently_closed_rows_show_kind_name_and_age() {
         .position(|e| matches!(e, Entry::Item { command: MenuCommand::Action(Action::UndoClose), .. }));
     assert_eq!(file.entries.get(undo.unwrap() + 1), Some(&Entry::RecentlyClosed));
 }
+
+#[test]
+fn open_recent_follows_open_folder() {
+    assert_eq!(open_recent_label("boo", "~/dev/boo"), "~/dev/boo");
+    assert_eq!(open_recent_label("api", "~/dev/server"), "api \u{2014} ~/dev/server");
+    for mac in [true, false] {
+        let file = menus(mac).into_iter().find(|menu| menu.title == "File").unwrap();
+        let open = file
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::Item { command: MenuCommand::Action(Action::OpenFolder), .. }));
+        assert_eq!(file.entries.get(open.unwrap() + 1), Some(&Entry::OpenRecent));
+    }
+}

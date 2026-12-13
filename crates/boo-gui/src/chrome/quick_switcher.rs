@@ -38,8 +38,8 @@ mod tests;
 mod view;
 
 use items::{
-    agent_items, agent_label, closed_items, collect_tabs, command_items, file_items, open_file, previous_id, remember,
-    tab_items, tilde,
+    agent_items, agent_label, closed_items, collect_tabs, command_items, file_items, open_file, previous_id,
+    recent_items, remember, tab_items, tilde,
 };
 pub use items::{agent_summary, file_icon, previous_workspace, workspace_sections};
 
@@ -65,6 +65,8 @@ const AGENTS: &str = "Agents";
 const TABS: &str = "Tabs";
 const COMMANDS: &str = "Commands";
 const CLOSED: &str = "Recently Closed";
+/// Workspaces closed earlier, from File > Open Recent.
+const OPEN_RECENT: &str = "Open Recent";
 /// Lifts agents that wait for the user over other equal matches.
 const ATTENTION_BOOST: i32 = 8;
 /// The query prefixes that narrow the list to one kind. Each kind's items
@@ -152,6 +154,8 @@ enum Target {
         place: usize,
         closed_at: u64,
     },
+    /// An Open Recent workspace, by its folder.
+    Recent(String),
 }
 
 /// One tab of the window, as listed.
