@@ -67,7 +67,7 @@ boo-mcp ── boo-ipc
 `boo-gui` takes these options:
 
 ```sh
-boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]
+boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <program>]
 ```
 
 ## Model
@@ -130,7 +130,7 @@ Boo keeps its files under `~/.boo/`:
 | `recordings/` | Session recordings (`*.cast`) |
 | `AGENTS.md` | Notes for coding agents on how to change Boo's configuration |
 
-`boo-gui` reads `session.json` at start. It writes the session only with `--save`, so a trial build does not overwrite your session.
+`boo-gui` reads `session.json` at start. It writes the session back unless it runs with `--no-save`. A development build writes it only with `--save`, so a trial build does not overwrite your session.
 
 ## The Chrome
 

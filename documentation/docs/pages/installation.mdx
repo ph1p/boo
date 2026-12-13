@@ -33,13 +33,15 @@ The `.tar.gz` and `.zip` archives hold these programs, plus `LICENSE` and `READM
 | `boo-ptyd` | Keeps terminals running when Boo quits (macOS and Linux). `boo-gui` starts it. Keep it in the same folder as `boo-gui`. |
 | `boo-headless` | Boo without a window. It serves the socket only. |
 
-Unpack the archive and put the folder on your `PATH`, so that `boo` and `boo-mcp` work in any shell. Then run `boo-gui`.
+On Linux and Windows, unpack the archive and put the folder on your `PATH`, so that `boo` and `boo-mcp` work in any shell. Then run `boo-gui`.
+
+On macOS, the archive holds a signed `Boo.app` with these programs in `Boo.app/Contents/MacOS`. Move `Boo.app` to `/Applications` and open it. Boo puts `boo` on the `PATH` of the shells it starts.
 
 :::note
-The macOS archive holds plain programs, not an app bundle, and they are not notarized. If macOS blocks them after a browser download, remove the quarantine flag from the unpacked folder:
+A release is notarized only when it was built with Apple credentials. If macOS blocks `Boo.app` after a browser download, remove the quarantine flag:
 
 ```sh
-xattr -dr com.apple.quarantine <folder>
+xattr -dr com.apple.quarantine /Applications/Boo.app
 ```
 :::
 
@@ -126,14 +128,15 @@ From the repository root:
 ## Command line options
 
 ```text
-boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]
+boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <program>]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--socket <path>` | The socket to serve. Default: `~/.boo/boo.sock`. The `BOO_SOCK` variable picks the socket for `boo` and `boo-mcp`. |
 | `--session <file>` | The session file. Default: `~/.boo/session.json`. |
-| `--save` | Write session and settings changes to disk. Without it, Boo reads them but writes nothing under `~/.boo/`. |
+| `--save` | Write session and settings changes to disk. This is the default, except in a development build (one run from Cargo's `target` folder). |
+| `--no-save` | Read the session and settings, but write nothing under `~/.boo/`. |
 | `--shell <program>` | The shell for new terminals. |
 
 ## Permissions

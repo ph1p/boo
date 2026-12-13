@@ -27,12 +27,14 @@ Download the file for your system from [GitHub Releases](https://github.com/ph1p
 | Linux (arm64)         | `boo-<version>-aarch64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage` |
 | Windows (x86_64)      | `boo-<version>-x86_64-pc-windows-msvc.zip`                                   |
 
-Unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-ptyd` (keeps terminals alive when Boo quits) and `boo-headless`.
+On Linux and Windows, unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-ptyd` (keeps terminals alive when Boo quits) and `boo-headless`.
 
-> **macOS blocks the programs?** The archive is not notarized. Remove the quarantine flag from the unpacked folder:
+On macOS, the archive holds a signed `Boo.app` with the same programs. Move it to `/Applications` and open it.
+
+> **macOS blocks Boo.app?** A release is notarized only when it was built with Apple credentials. Remove the quarantine flag:
 >
 > ```bash
-> xattr -dr com.apple.quarantine <folder>
+> xattr -dr com.apple.quarantine /Applications/Boo.app
 > ```
 
 Boo checks GitHub Releases for updates (**Boo → Check for Updates...**) and verifies each download against its SHA-256. See [Installation](https://ph1p.github.io/boo/installation) for the Linux packages, data folders and uninstalling.
