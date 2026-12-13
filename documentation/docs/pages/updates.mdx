@@ -29,6 +29,8 @@ On macOS, Boo runs from a signed `Boo.app`, and replacing single programs inside
 
 On Windows, a running program cannot be overwritten. Boo renames it to `.<name>.old` and deletes it on the next start.
 
+Terminals in `boo-ptyd` keep running through the relaunch, so the old server keeps serving them. When Boo starts and finds an old server that runs no terminal, it ends that server and starts the new one.
+
 ## Commands
 
 | Command | What it does |

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use portable_pty::CommandBuilder;
 
-use crate::proto::{read_msg, write_msg, write_output, Entry, Info, Msg, SpawnReq, MAJOR, MINOR};
+use crate::proto::{read_msg, write_msg, write_output, Entry, Info, Msg, SpawnReq, BUILD, MAJOR, MINOR};
 use crate::spawn::{echo_of, pty_size, SharedMaster};
 
 /// How long a dead terminal nobody is attached to stays listed.
@@ -35,11 +35,18 @@ pub struct Config {
     pub idle_exit: Duration,
     /// Output bytes kept per terminal for replay.
     pub ring_bytes: usize,
+    /// The build the daemon reports to clients, [`BUILD`] by default.
+    pub build: String,
 }
 
 impl Config {
     pub fn new(socket: impl Into<PathBuf>) -> Self {
-        Self { socket: socket.into(), idle_exit: Duration::from_secs(10), ring_bytes: 4 << 20 }
+        Self {
+            socket: socket.into(),
+            idle_exit: Duration::from_secs(10),
+            ring_bytes: 4 << 20,
+            build: BUILD.to_string(),
+        }
     }
 }
 
@@ -54,6 +61,7 @@ struct Shared {
     next_client: AtomicU64,
     shutdown: AtomicBool,
     ring_bytes: usize,
+    build: String,
 }
 
 impl Shared {
@@ -385,6 +393,7 @@ impl Server {
             next_client: AtomicU64::new(1),
             shutdown: AtomicBool::new(false),
             ring_bytes: config.ring_bytes.max(1024),
+            build: config.build.clone(),
         });
         Ok(Server { listener, config, shared })
     }
@@ -500,7 +509,9 @@ fn serve_conn(shared: &Arc<Shared>, stream: UnixStream) -> io::Result<()> {
         }
         _ => return Ok(()),
     };
-    write_msg(&mut out, &Msg::HelloOk { major: MAJOR, minor: MINOR, pid: std::process::id() })?;
+    // In the peer's minor: an older client rejects fields it does not know.
+    let hello = Msg::HelloOk { major: MAJOR, minor: MINOR, pid: std::process::id(), build: shared.build.clone() };
+    out.write_all(&hello.encode_for(peer_minor))?;
 
     let sink = Sink::new();
     let writer = Arc::clone(&sink);

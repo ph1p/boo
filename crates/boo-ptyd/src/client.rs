@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::proto::{read_msg, write_input, write_msg, Entry, Info, Msg, SpawnReq, MAJOR, MINOR};
+use crate::proto::{read_msg, write_input, write_msg, Entry, Info, Msg, SpawnReq, BUILD, MAJOR, MINOR};
 
 /// How long a request waits for the daemon's answer.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,6 +50,8 @@ struct Inner {
 #[derive(Clone)]
 pub struct Client {
     inner: Arc<Inner>,
+    /// The daemon's build, empty when it is too old to say.
+    build: Arc<str>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -64,11 +66,11 @@ impl Client {
         let mut reader = stream;
         reader.set_read_timeout(Some(REPLY_TIMEOUT))?;
         write_msg(&mut writer, &Msg::Hello { major: MAJOR, minor: MINOR })?;
-        match read_msg(&mut reader)? {
-            Some(Msg::HelloOk { major, .. }) if major == MAJOR => {}
+        let build = match read_msg(&mut reader)? {
+            Some(Msg::HelloOk { major, build, .. }) if major == MAJOR => build,
             Some(Msg::Error { message, .. }) => return Err(io::Error::other(message)),
             _ => return Err(io::Error::other("bad handshake")),
-        }
+        };
         reader.set_read_timeout(None)?;
 
         let subs: Subs = Arc::new(Mutex::new(HashMap::new()));
@@ -95,7 +97,17 @@ impl Client {
             // Unblock a request waiting for an answer that will not come.
             drop(reply_tx);
         })?;
-        Ok(Client { inner })
+        Ok(Client { inner, build: build.into() })
+    }
+
+    /// The build of the daemon; empty from a daemon older than protocol 1.3.
+    pub fn daemon_build(&self) -> &str {
+        &self.build
+    }
+
+    /// The daemon runs the same build as this code.
+    pub fn is_current(&self) -> bool {
+        &*self.build == BUILD
     }
 
     pub fn is_alive(&self) -> bool {
@@ -243,6 +255,39 @@ fn route(subs: &Subs, replays: &Replays, replies: &Sender<Msg>, msg: Msg) {
     }
 }
 
+/// Ends `client`'s daemon, from another build, when it runs no terminal, and
+/// waits up to `wait` for its socket to close. A daemon with live terminals
+/// stays, since ending it would end them; a later start replaces it once they
+/// are gone.
+fn retire(client: &Client, socket: &Path, wait: Duration) -> bool {
+    let build = match client.daemon_build() {
+        "" => "an older build",
+        build => build,
+    };
+    match client.list() {
+        Ok(entries) if entries.iter().all(|entry| !entry.alive) => {}
+        Ok(_) => {
+            eprintln!(
+                "boo-ptyd: the server on {} runs {build}, not {BUILD}; it stays while its terminals run",
+                socket.display()
+            );
+            return false;
+        }
+        Err(_) => return false,
+    }
+    if client.shutdown().is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if UnixStream::connect(socket).is_err() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    false
+}
+
 /// Connects to the daemon on `socket`, starting `daemon_exe` first when none
 /// answers. The daemon is detached into its own session so it outlives the
 /// caller; waits up to `wait` for the socket.
@@ -259,7 +304,9 @@ pub fn connect_or_start_idle(
     idle: Option<Duration>,
 ) -> io::Result<Client> {
     if let Ok(client) = Client::connect(socket) {
-        return Ok(client);
+        if client.is_current() || !retire(&client, socket, wait) {
+            return Ok(client);
+        }
     }
     let mut cmd = Command::new(daemon_exe);
     cmd.arg("--socket").arg(socket);

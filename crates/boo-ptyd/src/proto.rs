@@ -8,7 +8,14 @@
 use std::io::{self, Read, Write};
 
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 2;
+pub const MINOR: u16 = 3;
+
+/// The build this code belongs to: the release version, or the crate version
+/// in a dev build. A daemon from another build runs other code.
+pub const BUILD: &str = match option_env!("BOO_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// [`Entry::clients`] when the daemon is too old to say.
 pub const CLIENTS_UNKNOWN: u16 = u16::MAX;
@@ -107,6 +114,8 @@ pub enum Msg {
         major: u16,
         minor: u16,
         pid: u32,
+        /// The daemon's [`BUILD`]; empty from a daemon older than protocol 1.3.
+        build: String,
     },
     Spawned {
         id: String,
@@ -307,11 +316,14 @@ impl Msg {
             }
             Msg::Ping => o.u8(T_PING),
             Msg::Shutdown => o.u8(T_SHUTDOWN),
-            Msg::HelloOk { major, minor, pid } => {
+            Msg::HelloOk { major, minor: own, pid, build } => {
                 o.u8(T_HELLO_OK);
                 o.u16(*major);
-                o.u16(*minor);
+                o.u16(*own);
                 o.u32(*pid);
+                if minor >= 3 {
+                    o.str(build);
+                }
             }
             Msg::Spawned { id, pid } => {
                 o.u8(T_SPAWNED);
@@ -411,7 +423,12 @@ impl Msg {
             T_QUERY => Msg::Query { id: i.str()? },
             T_PING => Msg::Ping,
             T_SHUTDOWN => Msg::Shutdown,
-            T_HELLO_OK => Msg::HelloOk { major: i.u16()?, minor: i.u16()?, pid: i.u32()? },
+            T_HELLO_OK => {
+                let (major, minor, pid) = (i.u16()?, i.u16()?, i.u32()?);
+                // Daemons from protocol 1.3 on append their build.
+                let build = if i.0.is_empty() { String::new() } else { i.str()? };
+                Msg::HelloOk { major, minor, pid, build }
+            }
             T_SPAWNED => Msg::Spawned { id: i.str()?, pid: i.u32()? },
             T_REPLAY => Msg::Replay { id: i.str()?, bytes: i.bytes()? },
             T_OUTPUT => Msg::Output { id: i.str()?, bytes: i.bytes()? },
@@ -572,7 +589,7 @@ mod tests {
             Msg::Query { id: "t1".into() },
             Msg::Ping,
             Msg::Shutdown,
-            Msg::HelloOk { major: 1, minor: 2, pid: 4242 },
+            Msg::HelloOk { major: 1, minor: 3, pid: 4242, build: "1.4.0".into() },
             Msg::Spawned { id: "t1".into(), pid: 77 },
             Msg::Replay { id: "t1".into(), bytes: b"\x1b[1mhi\x1b[0m".to_vec() },
             Msg::Output { id: "t1".into(), bytes: vec![] },
@@ -727,6 +744,15 @@ mod tests {
         let Msg::Listing(v1) = Msg::decode(&listing.encode_for(1)[4..]).unwrap() else { panic!() };
         assert_eq!(v1[0].clients, entry.clients);
         assert!(v1[0].fg_name.is_empty());
+    }
+
+    #[test]
+    fn a_hello_from_an_older_daemon_has_no_build() {
+        let hello = Msg::HelloOk { major: 1, minor: 3, pid: 9, build: "1.4.0".into() };
+        let Msg::HelloOk { build, .. } = Msg::decode(&hello.encode_for(2)[4..]).unwrap() else { panic!() };
+        assert!(build.is_empty());
+        let Msg::HelloOk { build, .. } = Msg::decode(&hello.encode_for(3)[4..]).unwrap() else { panic!() };
+        assert_eq!(build, "1.4.0");
     }
 
     #[test]
