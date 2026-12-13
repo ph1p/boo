@@ -33,13 +33,14 @@ winit and glutin load X11, Wayland and GL with `dlopen`, which a static binary
 cannot do.
 
 `make run` reads `~/.boo/session.json` and the settings but saves the session
-only with `--save`. Only its socket differs from an installed Boo.
+only with `--save`: a `boo-gui` inside a cargo `target` folder does not save by
+default, an installed one does. Only its socket differs from an installed Boo.
 
 ## Programs
 
 | Binary         | Crate      | What it does                                                    |
 | -------------- | ---------- | --------------------------------------------------------------- |
-| `boo-gui`      | `boo-gui`  | The window. `--socket`, `--session`, `--save`, `--shell`        |
+| `boo-gui`      | `boo-gui`  | The window. `--socket`, `--session`, `--[no-]save`, `--shell`   |
 | `boo`          | `boo-cli`  | The command line tool: agents, panes, tabs, recipes             |
 | `boo-mcp`      | `boo-mcp`  | MCP server over stdio, forwards tool calls to the socket        |
 | `boo-headless` | `boo-app`  | The app core without a window; serves the socket                 |

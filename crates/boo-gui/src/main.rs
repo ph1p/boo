@@ -13,10 +13,20 @@ use boo_app::BooPaths;
 use boo_gui::app::BooApp;
 use boo_gui::core::{GuiCore, Options};
 
-const USAGE: &str = "usage: boo-gui [--socket <path>] [--session <file>] [--save] [--shell <program>]";
+const USAGE: &str = "usage: boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <program>]";
+
+/// Whether this exe runs from a cargo build folder (`target/debug`, ...,
+/// marked by cargo's `CACHEDIR.TAG`). Such a dev build leaves the installed
+/// app's settings and session alone unless `--save` asks otherwise.
+fn is_dev_build() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    exe.ancestors()
+        .any(|dir| dir.file_name().is_some_and(|name| name == "target") && dir.join("CACHEDIR.TAG").is_file())
+}
 
 fn parse_args(paths: BooPaths) -> Result<Options, String> {
     let mut options = Options::new(paths);
+    options.save = !is_dev_build();
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -24,6 +34,7 @@ fn parse_args(paths: BooPaths) -> Result<Options, String> {
             "--socket" => options.socket = Some(absolute(iter.next().ok_or("--socket needs a path")?)?),
             "--session" => options.session = Some(PathBuf::from(iter.next().ok_or("--session needs a path")?)),
             "--save" => options.save = true,
+            "--no-save" => options.save = false,
             "--shell" => options.shell = Some(iter.next().ok_or("--shell needs a program")?),
             "-h" | "--help" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument: {other}\n{USAGE}")),

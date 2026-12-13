@@ -168,7 +168,8 @@ with a stronger backdrop tint. Terminal panes keep the theme background, at
 The windows live in `src/windows/`: `detached.rs` and `quick_terminal.rs` hold
 the tested state, `view.rs` and the `view` submodules draw the egui viewports.
 
-Both survive a relaunch saved with `--save`. A detached pane stays in its
+Both survive a relaunch that saves (an installed build, or a dev build with
+`--save`). A detached pane stays in its
 workspace in the session file; `detachedPanes` (Rust only, Swift ignores it)
 lists `{paneID, workspaceID, frame}` to detach it again. The quick terminal
 uses Swift's `quickTerminal` key, `{tabs: [folder], activeIndex}`, and its

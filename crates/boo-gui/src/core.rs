@@ -47,8 +47,9 @@ pub struct Options {
     pub socket: Option<PathBuf>,
     /// The session to load instead of `~/.boo/session.json`.
     pub session: Option<PathBuf>,
-    /// Write settings and the session back. Off by default, so a dev build
-    /// never overwrites the installed app's session.
+    /// Write settings and the session back. `boo-gui` turns it on unless it
+    /// runs from a cargo build folder, so a dev build never overwrites the
+    /// installed app's session.
     pub save: bool,
     /// The shell to run instead of the user's default.
     pub shell: Option<String>,
