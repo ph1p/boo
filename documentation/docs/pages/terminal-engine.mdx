@@ -1,5 +1,5 @@
 ---
-description: The terminal engine behind Boo. Boo emulates terminals with alacritty_terminal by default and can be built with Ghostty's libghostty-vt instead. What each core does, how to build it, and how they compare.
+description: The terminal engine behind Boo. Boo emulates terminals with Ghostty's libghostty-vt by default and can be built with alacritty_terminal instead. What each core does, how to build it, and how they compare.
 ---
 
 # Terminal Engine
@@ -8,10 +8,10 @@ Boo draws every terminal itself, with egui. The part that parses the program's o
 
 | Core | Cargo feature | Status |
 | --- | --- | --- |
-| [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal) 0.26 | `alacritty` | The default |
-| libghostty-vt, Ghostty's terminal core | `ghostty` | Optional. Built from the Ghostty sources with Zig |
+| libghostty-vt, Ghostty's terminal core | `ghostty` | The default. Built from the Ghostty sources with Zig |
+| [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal) 0.26 | `alacritty` | Fallback. Needs no Zig |
 
-Both cores offer the same `Terminal` API, so the rest of Boo does not know which one runs. `boo-gui`, `boo-app` and the plugins use Boo's own cell, color and mode types from `boo-term`, never the core's types. When both features are on, `ghostty` wins.
+Both cores offer the same `Terminal` API, so the rest of Boo does not know which one runs. `boo-gui`, `boo-app` and the plugins use Boo's own cell, color and mode types from `boo-term`, never the core's types. When both features are on, `alacritty` wins, so `--features boo-term/alacritty` swaps it in.
 
 ## What boo-term Does
 
@@ -30,17 +30,9 @@ Some code is shared by both cores (`crates/boo-term/src/terminal/`):
 - **Command-line editing with the mouse** (`prompt_edit.rs`): a click moves the shell's cursor, and a selection in the command line can be deleted.
 - **OSC scanning** (`osc.rs`): the working directory (OSC 7), status reports (OSC 7501), resume reports (OSC 7577) and terminal resets.
 
-## The Default Core: alacritty_terminal
+## The Default Core: libghostty-vt
 
-`alacritty_terminal` is a normal crates.io dependency. It needs nothing beyond a Rust toolchain:
-
-```sh
-cargo run --release -p boo-gui
-```
-
-## The Ghostty Core: libghostty-vt
-
-With the `ghostty` feature, `boo-term/build.rs` builds libghostty-vt from the Ghostty sources and links it statically. Boo talks to its C API through its own bindings in `crates/boo-term/src/terminal/ghostty/`.
+With the `ghostty` feature (on by default), `boo-term/build.rs` builds libghostty-vt from the Ghostty sources and links it statically. Boo talks to its C API through its own bindings in `crates/boo-term/src/terminal/ghostty/`.
 
 ### What you need
 
@@ -54,16 +46,10 @@ git submodule update --init --depth 1 Vendor/ghostty
 ### Build and run
 
 ```sh
-cargo run --release -p boo-gui --features boo-term/ghostty
+cargo run --release -p boo-gui
 ```
 
 The first build runs `zig build` for libghostty-vt and takes about a minute. Later builds reuse it.
-
-To build or test only the terminal crate on Ghostty, turn the default core off:
-
-```sh
-cargo test -p boo-term --no-default-features --features ghostty
-```
 
 ### Build options
 
@@ -73,6 +59,20 @@ cargo test -p boo-term --no-default-features --features ghostty
 | `BOO_GHOSTTY_OPTIMIZE` | The Zig optimize mode. Unset, it is `ReleaseFast`, or `ReleaseSmall` for size-optimized builds, so even debug builds of Boo get a fast core. Set `Debug` for Zig's safety checks |
 
 A cross build passes the cargo target on to Zig. On Windows with MSVC, Boo links `ghostty-vt-static.lib`. Elsewhere it links `libghostty-vt.a`.
+
+## The Fallback Core: alacritty_terminal
+
+`alacritty_terminal` is a normal crates.io dependency. It needs nothing beyond a Rust toolchain: no Zig and no submodule.
+
+```sh
+cargo run --release -p boo-gui --features boo-term/alacritty
+```
+
+To test only the terminal crate on it:
+
+```sh
+cargo test -p boo-term --no-default-features --features alacritty
+```
 
 ## How the Cores Compare
 
@@ -86,9 +86,7 @@ Measured on a release build, 200 × 50 terminal, 16 MB of colored text with CJK 
 
 Every `boo-term` test passes on both cores except `title_reset`. The title stack (`CSI 22 t` and `CSI 23 t`) is not supported on Ghostty, as in Ghostty itself.
 
-### Known gaps of the Ghostty core
-
-These keep it from being the default:
+### Where Boo works around the Ghostty core
 
 - Ghostty drops scrollback a whole page at a time. Boo hides the extra rows so the scrollback limit still holds.
 - The C API has no selection and no search. Boo does both in Rust, for both cores.
@@ -104,4 +102,4 @@ Boo can use the themes that Ghostty bundles, and it imports Ghostty theme files.
 
 ## CI
 
-The `rust` job in `.github/workflows/ci.yml` builds and tests the default core on Linux (x86_64 and arm64), macOS and Windows. The `rust-ghostty` job installs Zig, fetches `Vendor/ghostty` and runs clippy and the tests for `boo-term` with only the `ghostty` feature, on the same four runners.
+The `rust` job in `.github/workflows/ci.yml` installs Zig, fetches `Vendor/ghostty`, and builds and tests the default core on Linux (x86_64 and arm64), macOS and Windows. The `rust-alacritty` job runs clippy and the tests for `boo-term` with only the `alacritty` feature, on the same four runners. Release packages use the Ghostty core.

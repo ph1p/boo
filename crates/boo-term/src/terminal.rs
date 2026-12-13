@@ -1,8 +1,8 @@
 //! Terminal emulation: feed bytes, read the grid, drain events.
 //!
 //! The emulator behind the grid is picked at build time: `alacritty_terminal`
-//! (the `alacritty` feature, the default) or libghostty-vt (the `ghostty`
-//! feature, which wins when both are on). Both offer the same `Grid`; marks,
+//! (the `alacritty` feature, which wins when both are on) or libghostty-vt
+//! (the `ghostty` feature, the default). Both offer the same `Grid`; marks,
 //! the prompt editing and the events Boo maps live here, shared.
 
 use std::fmt;
@@ -20,13 +20,13 @@ pub use prompt_edit::PromptEdit;
 #[cfg(not(any(feature = "alacritty", feature = "ghostty")))]
 compile_error!("boo-term needs a terminal core: enable the `alacritty` or the `ghostty` feature");
 
-#[cfg(all(feature = "alacritty", not(feature = "ghostty")))]
+#[cfg(all(feature = "alacritty", not(ghostty_core)))]
 mod alacritty;
-#[cfg(all(feature = "alacritty", not(feature = "ghostty")))]
+#[cfg(all(feature = "alacritty", not(ghostty_core)))]
 use alacritty::Grid;
-#[cfg(feature = "ghostty")]
+#[cfg(ghostty_core)]
 mod ghostty;
-#[cfg(feature = "ghostty")]
+#[cfg(ghostty_core)]
 use ghostty::Grid;
 
 mod marks;
@@ -291,7 +291,7 @@ impl Terminal {
                 // them synchronously, so its core leaves them to the host,
                 // which asks the user before it writes the reply.
                 OscHit::ClipboardQuery(selector, terminator) => {
-                    if cfg!(feature = "ghostty") {
+                    if cfg!(ghostty_core) {
                         self.events.push(clipboard_load(selector, terminator));
                     }
                 }

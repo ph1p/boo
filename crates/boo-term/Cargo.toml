@@ -12,11 +12,13 @@ boo-ptyd = { path = "../boo-ptyd" }
 portable-pty = "0.9"
 
 [features]
-default = ["alacritty"]
-# The terminal core; `ghostty` wins when both are on.
-alacritty = ["dep:alacritty_terminal"]
-# libghostty-vt, built from Vendor/ghostty with zig (see build.rs).
+default = ["ghostty"]
+# The terminal core. libghostty-vt is the default, built from Vendor/ghostty
+# with zig (see build.rs).
 ghostty = []
+# Fallback core without zig: `alacritty` wins when both are on, so
+# `--features boo-term/alacritty` swaps it in.
+alacritty = ["dep:alacritty_terminal"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

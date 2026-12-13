@@ -1,6 +1,7 @@
-//! With the `ghostty` feature, builds libghostty-vt from the Ghostty sources
-//! (`Vendor/ghostty`, or `GHOSTTY_SOURCE_DIR`) with zig and links it
-//! statically. Without it there is nothing to do.
+//! With the `ghostty` feature (the default), builds libghostty-vt from the
+//! Ghostty sources (`Vendor/ghostty`, or `GHOSTTY_SOURCE_DIR`) with zig, links
+//! it statically and sets `ghostty_core`. The `alacritty` feature wins: with
+//! it there is nothing to build, and no zig is needed.
 
 use std::env;
 use std::path::PathBuf;
@@ -8,9 +9,11 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var_os("CARGO_FEATURE_GHOSTTY").is_none() {
+    println!("cargo::rustc-check-cfg=cfg(ghostty_core)");
+    if env::var_os("CARGO_FEATURE_GHOSTTY").is_none() || env::var_os("CARGO_FEATURE_ALACRITTY").is_some() {
         return;
     }
+    println!("cargo:rustc-cfg=ghostty_core");
     for var in ["GHOSTTY_SOURCE_DIR", "BOO_GHOSTTY_OPTIMIZE"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -84,7 +87,9 @@ fn zig_target(target: &str) -> &'static str {
         "aarch64-apple-darwin" => "aarch64-macos",
         "x86_64-apple-darwin" => "x86_64-macos",
         "x86_64-unknown-linux-gnu" => "x86_64-linux-gnu",
+        "x86_64-unknown-linux-musl" => "x86_64-linux-musl",
         "aarch64-unknown-linux-gnu" => "aarch64-linux-gnu",
+        "aarch64-unknown-linux-musl" => "aarch64-linux-musl",
         "x86_64-pc-windows-msvc" => "x86_64-windows-msvc",
         other => panic!("no zig target known for {other}"),
     }

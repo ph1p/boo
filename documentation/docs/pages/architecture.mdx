@@ -11,7 +11,7 @@ Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux an
 | Layer | Built with |
 | --- | --- |
 | Window and interface | [egui](https://github.com/emilk/egui) and eframe 0.38, drawn with wgpu |
-| Terminal emulation | `alacritty_terminal` (default) or libghostty-vt. See [Terminal Engine](/terminal-engine) |
+| Terminal emulation | libghostty-vt (default) or `alacritty_terminal`. See [Terminal Engine](/terminal-engine) |
 | PTY | A cross-platform PTY in `boo-term`, optionally hosted by the `boo-ptyd` server |
 | Control | Newline-delimited JSON over a Unix socket, or a named pipe on Windows |
 | Plugins | Rust crates compiled into the app, against the `boo-plugin` API |

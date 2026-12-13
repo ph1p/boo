@@ -70,7 +70,7 @@ Boo on Linux needs a few system libraries: xkbcommon, Wayland, X11 (Xcursor, Xra
 
 ## Build from source
 
-You need Rust 1.85 or newer. Install it with [rustup](https://rustup.rs).
+You need Rust 1.85 or newer, installed with [rustup](https://rustup.rs), and [Zig](https://ziglang.org) 0.17.1 for the terminal core. See [Terminal Engine](/terminal-engine) to build without Zig.
 
 On Linux, install the window system headers first:
 
@@ -86,7 +86,8 @@ Then build and run:
 
 ```sh
 git clone https://github.com/ph1p/boo.git
-cd boo/rust
+cd boo
+git submodule update --init --depth 1 Vendor/ghostty
 cargo run --release -p boo-gui
 ```
 

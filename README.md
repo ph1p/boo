@@ -88,7 +88,7 @@ make run      # Build and start boo-gui on a dev socket
 | `make linux-packages` | `.deb`, `.rpm` and AppImage (needs `dpkg-deb`, `rpmbuild`, `appimagetool`) |
 | `make ghostty-wasm`   | Build `ghostty-vt.wasm` for the Remote Control UI (needs Zig 0.17)  |
 
-The terminal emulator is Rust by default. The optional Ghostty core (`--features ghostty` on `boo-term`) and `make ghostty-wasm` need [Zig](https://ziglang.org) 0.17 and the `Vendor/ghostty` submodule.
+The terminal core is Ghostty's libghostty-vt. Building it, and `make ghostty-wasm`, needs [Zig](https://ziglang.org) 0.17 and the `Vendor/ghostty` submodule. `--features boo-term/alacritty` builds with the Rust `alacritty_terminal` core instead, without Zig.
 
 See [Installation](https://ph1p.github.io/boo/installation#build-from-source), [Architecture](https://ph1p.github.io/boo/architecture), [Contributing](https://ph1p.github.io/boo/contributing) and [AGENTS.md](AGENTS.md) for more.
 

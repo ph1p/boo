@@ -4,7 +4,7 @@ A terminal for coding agents on macOS, Linux and Windows, written in Rust. The
 code is a cargo workspace at the repository root. The window is drawn with egui on wgpu.
 
 - Rust 1.85 or newer
-- `Vendor/ghostty` (git submodule): the optional Ghostty terminal core, the
+- `Vendor/ghostty` (git submodule): the Ghostty terminal core (the default), the
   Remote Control wasm and the Ghostty theme gallery
 - `documentation/`: the docs site and landing page (Vocs, pnpm)
 
@@ -64,7 +64,8 @@ default, an installed one does. Only its socket differs from an installed Boo.
   `wait_for_events`. A new agent always opens beside its caller: branches,
   worktrees and merging stay with the user. `themes/` holds the theme catalog.
 - `boo-term`: PTY (portable-pty, ConPTY on Windows), terminal emulation
-  (alacritty_terminal by default, libghostty-vt with the `ghostty` feature)
+  (libghostty-vt by default, built with zig; alacritty_terminal with
+  `--features boo-term/alacritty`)
   and `Session`, which ties them together.
 - `boo-ptyd`: the PTY server process and its client.
 - `boo-gui`: the window. `app.rs` owns the state and runs the frame loop.

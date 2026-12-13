@@ -234,7 +234,7 @@ fn combining_chars_ride_on_their_cell() {
 }
 
 // libghostty-vt ignores the title stack (CSI 22/23 t).
-#[cfg(not(feature = "ghostty"))]
+#[cfg(not(ghostty_core))]
 #[test]
 fn title_reset() {
     let mut t = term();
@@ -609,7 +609,7 @@ fn bench_feed_and_cells() {
 }
 
 // Ghostty clusters graphemes (mode 2027): a ZWJ sequence and a flag are one wide cell each.
-#[cfg(feature = "ghostty")]
+#[cfg(ghostty_core)]
 #[test]
 fn emoji_sequences_take_one_wide_cell() {
     let mut t = term();

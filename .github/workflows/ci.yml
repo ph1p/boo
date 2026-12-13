@@ -27,6 +27,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The default terminal core is libghostty-vt, built with zig.
+      - name: Fetch Ghostty sources
+        run: git submodule update --init --depth 1 Vendor/ghostty
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
 
@@ -39,7 +47,7 @@ jobs:
       - name: Test
         run: cargo test --no-fail-fast
 
-      # A test package: no zig here for the theme gallery, publish adds it.
+      # A test package without the theme gallery; publish adds it.
       - name: Package
         if: github.event_name == 'push'
         shell: bash
@@ -55,8 +63,9 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  rust-ghostty:
-    name: Ghostty core (${{ matrix.os }})
+  # The fallback core, which needs no zig: `--features boo-term/alacritty`.
+  rust-alacritty:
+    name: Alacritty core (${{ matrix.os }})
     if: >-
       github.event_name == 'pull_request' ||
       !startsWith(github.event.head_commit.message, 'chore') &&
@@ -69,26 +78,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Fetch Ghostty sources
-        run: git submodule update --init --depth 1 Vendor/ghostty
-
-      - uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
 
       - name: Clippy
-        run: cargo clippy -p boo-term --no-default-features --features ghostty --all-targets -- -D warnings
+        run: cargo clippy -p boo-term --no-default-features --features alacritty --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test -p boo-term --no-default-features --features ghostty
+        run: cargo test -p boo-term --no-default-features --features alacritty
 
   # Tags the release and writes its notes. The packages come from `publish`.
   release:
     name: Release
-    needs: [rust, rust-ghostty]
+    needs: [rust, rust-alacritty]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
@@ -148,14 +150,13 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      # The macOS package is a Boo.app. Its theme gallery comes from the
-      # themes package pinned in Ghostty's build.zig.zon, checked with zig.
+      # zig builds the terminal core (libghostty-vt). The macOS Boo.app also
+      # takes its theme gallery from the themes package pinned in Ghostty's
+      # build.zig.zon, checked with zig.
       - name: Fetch Ghostty sources
-        if: runner.os == 'macOS'
         run: git submodule update --init --depth 1 Vendor/ghostty
 
       - uses: mlugg/setup-zig@v2
-        if: runner.os == 'macOS'
         with:
           version: 0.17.1
 

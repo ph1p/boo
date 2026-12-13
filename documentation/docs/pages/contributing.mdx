@@ -24,14 +24,15 @@ sudo dnf install libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel 
   libXrandr-devel libXi-devel mesa-libGL-devel
 ```
 
-- **Optional:** [Zig](https://ziglang.org) 0.17.1, only to build the Ghostty terminal core. See [Terminal Engine](/terminal-engine).
+- [Zig](https://ziglang.org) 0.17.1 and the `Vendor/ghostty` submodule, for the Ghostty terminal core. See [Terminal Engine](/terminal-engine).
 - **For the docs:** Node.js and [pnpm](https://pnpm.io).
 
 ## Setup
 
 ```sh
 git clone https://github.com/ph1p/boo.git
-cd boo/rust
+cd boo
+git submodule update --init --depth 1 Vendor/ghostty
 cargo run -p boo-gui
 ```
 
@@ -71,14 +72,13 @@ From the repository root, `make` has shortcuts:
 
 Static musl builds (`RUST_TARGET=x86_64-unknown-linux-musl make dist`) leave out `boo-gui`. Linux targets link with `zig cc` through `scripts/zig-cc`.
 
-### The Ghostty core
+### The Alacritty core
 
-To check a change to `boo-term` on the Ghostty core as well:
+To check a change to `boo-term` on the fallback core as well:
 
 ```sh
-git submodule update --init --depth 1 Vendor/ghostty
-cargo clippy -p boo-term --no-default-features --features ghostty --all-targets -- -D warnings
-cargo test -p boo-term --no-default-features --features ghostty
+cargo clippy -p boo-term --no-default-features --features alacritty --all-targets -- -D warnings
+cargo test -p boo-term --no-default-features --features alacritty
 ```
 
 ## Code Style
