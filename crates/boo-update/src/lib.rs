@@ -34,6 +34,9 @@ pub const TARGET: &str = env!("BOO_UPDATE_TARGET");
 /// time), `None` in a plain cargo build.
 pub const RELEASE_VERSION: Option<&str> = option_env!("BOO_VERSION");
 
+/// Where the release assets live: `{DOWNLOADS}/v{version}/{asset}`.
+pub const DOWNLOADS: &str = "https://github.com/ph1p/boo/releases/download";
+
 /// The running version: the release stamp, else the crate version.
 pub fn current_version() -> Version {
     RELEASE_VERSION

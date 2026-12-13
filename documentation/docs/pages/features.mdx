@@ -41,7 +41,7 @@ A workspace is a folder with its own panes, tabs, file tree and color. **Cmd+Shi
 
 Boo saves your windows, workspaces, layouts and tab folders in `~/.boo/session.json` and opens them again on the next launch.
 
-On macOS and Linux, **Settings → Terminal → Keep terminals running in the background** is on by default. Shells and agents then run in `boo-ptyd`, a small background server. They keep running when you close Boo, and Boo reconnects to them on the next launch, with up to 10,000 lines of scrollback. The setting applies after a restart.
+On macOS and Linux, **Settings → Terminal → Keep terminals running in the background** is on by default. Shells and agents then run in `boo-server`, a small background server. They keep running when you close Boo, and Boo reconnects to them on the next launch, with up to 10,000 lines of scrollback. The setting applies after a restart.
 
 **Settings → Terminal → Resume programs after a restart** (Always, Ask or Off) starts programs again in their terminal when they support it (OSC 7577).
 
@@ -226,7 +226,7 @@ See [Agents](/agents).
 ## Remote Control and Remote Machines
 
 - **Remote Control**: **Pane → Start Remote Control Server** serves a web page for a phone or another computer on your network. It shows the agent inbox and the terminals. See [Remote Control](/remote-control).
-- **Remote machines**: tabs can run shells on another machine. Boo opens an SSH tunnel to `boo-ptyd` on that machine. See [Remote Sessions](/remote-sessions).
+- **Remote machines**: tabs can run shells on another machine. Boo opens an SSH tunnel to `boo-server` on that machine. See [Remote Sessions](/remote-sessions).
 
 ## Hooks
 

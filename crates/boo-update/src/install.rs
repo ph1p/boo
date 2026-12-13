@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::target::ArchiveKind;
 
 /// The binaries a release may replace, without the exe suffix.
-pub const BINARIES: &[&str] = &["boo-gui", "boo", "boo-mcp", "boo-headless", "boo-ptyd"];
+pub const BINARIES: &[&str] = &["boo-gui", "boo", "boo-mcp", "boo-headless", "boo-server"];
 
 /// Largest binary read out of an archive; guards against zip bombs.
 const MAX_BINARY: u64 = 512 * 1024 * 1024;
@@ -476,7 +476,7 @@ mod tests {
                 ("boo-2.0.0-x/README.txt", b"readme"),
                 ("boo-2.0.0-x/Boo.app/Contents/Info.plist", b"plist"),
                 ("boo-2.0.0-x/Boo.app/Contents/MacOS/boo-gui", b"new gui"),
-                ("boo-2.0.0-x/Boo.app/Contents/MacOS/boo-ptyd", b"new ptyd"),
+                ("boo-2.0.0-x/Boo.app/Contents/MacOS/boo-server", b"new server"),
             ],
         );
         let installed = s.0.join("Applications/Boo.app");
@@ -489,7 +489,7 @@ mod tests {
         assert!(new.ends_with("boo-2.0.0-x/Boo.app"));
         replace_bundle(&new, &installed).unwrap();
         assert_eq!(fs::read(installed.join("Contents/MacOS/boo-gui")).unwrap(), b"new gui");
-        assert_eq!(fs::read(installed.join("Contents/MacOS/boo-ptyd")).unwrap(), b"new ptyd");
+        assert_eq!(fs::read(installed.join("Contents/MacOS/boo-server")).unwrap(), b"new server");
         assert!(!installed.join("Contents/MacOS/stale").exists(), "the whole bundle is replaced");
         assert!(!sibling(&installed, "old").exists());
 

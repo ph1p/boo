@@ -21,7 +21,7 @@ Both cores offer the same `Terminal` API, so the rest of Boo does not know which
 - **`Terminal`**: the emulator. Feed it bytes, read the grid, drain the events.
 - **`Session`**: ties a PTY to a terminal. A thread feeds the output into the terminal and writes query replies back to the program.
 
-A program runs either in the app's own process or in the `boo-ptyd` server. With `boo-ptyd`, shells and agents keep running while Boo quits, updates or crashes. The setting **Keep terminals running in the background** (`persistentTerminals`) turns it on. It is on by default on macOS and Linux and not available on Windows.
+A program runs either in the app's own process or in the `boo-server` server. With `boo-server`, shells and agents keep running while Boo quits, updates or crashes. The setting **Keep terminals running in the background** (`persistentTerminals`) turns it on. It is on by default on macOS and Linux and not available on Windows.
 
 Some code is shared by both cores (`crates/boo-term/src/terminal/`):
 

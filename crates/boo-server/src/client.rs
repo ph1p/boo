@@ -84,7 +84,7 @@ impl Client {
             alive: AtomicBool::new(true),
         });
         let state = Arc::clone(&inner);
-        thread::Builder::new().name("ptyd-client".into()).spawn(move || {
+        thread::Builder::new().name("server-client".into()).spawn(move || {
             while let Ok(Some(msg)) = read_msg(&mut reader) {
                 route(&subs, &replays, &reply_tx, msg);
             }
@@ -268,7 +268,7 @@ fn retire(client: &Client, socket: &Path, wait: Duration) -> bool {
         Ok(entries) if entries.iter().all(|entry| !entry.alive) => {}
         Ok(_) => {
             eprintln!(
-                "boo-ptyd: the server on {} runs {build}, not {BUILD}; it stays while its terminals run",
+                "boo-server: the server on {} runs {build}, not {BUILD}; it stays while its terminals run",
                 socket.display()
             );
             return false;
@@ -338,7 +338,7 @@ pub fn connect_or_start_idle(
             if let Ok(client) = Client::connect(socket) {
                 return Ok(client);
             }
-            return Err(io::Error::other(format!("boo-ptyd exited early: {status}")));
+            return Err(io::Error::other(format!("boo-server exited early: {status}")));
         }
         thread::sleep(Duration::from_millis(25));
     }

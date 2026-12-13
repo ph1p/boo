@@ -21,7 +21,7 @@ When you install an update, Boo:
 1. Asks you to confirm.
 2. Downloads the release archive for your platform.
 3. Checks its SHA-256 checksum. The checksum comes from the `.sha256` file next to the archive, a `SHA256SUMS` file, or the digest GitHub publishes. Without a checksum, Boo refuses to install, unless you allow it in the settings.
-4. Reads only the Boo programs out of the archive, by name: `boo-gui`, `boo`, `boo-mcp`, `boo-ptyd` and `boo-headless`. It replaces the ones installed in the same folder as the running Boo.
+4. Reads only the Boo programs out of the archive, by name: `boo-gui`, `boo`, `boo-mcp`, `boo-server` and `boo-headless`. It replaces the ones installed in the same folder as the running Boo.
 5. Swaps them in all at once. If one replacement fails, Boo puts the old programs back.
 
 On macOS, Boo runs from a signed `Boo.app`, and replacing single programs inside it would break its signature. So Boo unpacks the new `Boo.app` next to the installed one and swaps the two folders. If the swap fails, the old `Boo.app` stays.
@@ -29,7 +29,7 @@ On macOS, Boo runs from a signed `Boo.app`, and replacing single programs inside
 
 On Windows, a running program cannot be overwritten. Boo renames it to `.<name>.old` and deletes it on the next start.
 
-Terminals in `boo-ptyd` keep running through the relaunch, so the old server keeps serving them. When Boo starts and finds an old server that runs no terminal, it ends that server and starts the new one.
+Terminals in `boo-server` keep running through the relaunch, so the old server keeps serving them. When Boo starts and finds an old server that runs no terminal, it ends that server and starts the new one.
 
 ## Commands
 

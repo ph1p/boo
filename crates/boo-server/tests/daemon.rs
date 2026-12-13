@@ -1,9 +1,9 @@
 #![cfg(unix)]
 //! The daemon in-process on a temp socket: terminals outlive the clients.
 
-use boo_ptyd::client::{connect_or_start_idle, Client, Event};
-use boo_ptyd::proto::SpawnReq;
-use boo_ptyd::server::{Config, Server};
+use boo_server::client::{connect_or_start_idle, Client, Event};
+use boo_server::proto::SpawnReq;
+use boo_server::server::{Config, Server};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -149,7 +149,7 @@ fn start_stale(name: &str) -> (PathBuf, std::thread::JoinHandle<()>) {
 fn a_stale_idle_daemon_is_replaced() {
     let (socket, old) = start_stale("stale-idle");
     assert!(!Client::connect(&socket).unwrap().is_current());
-    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_boo-ptyd"));
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_boo-server"));
     let client = connect_or_start_idle(&socket, exe, Duration::from_secs(5), Some(Duration::from_secs(1))).unwrap();
     old.join().unwrap();
     assert!(client.is_current(), "runs {:?}", client.daemon_build());
@@ -161,7 +161,7 @@ fn a_stale_daemon_with_terminals_stays() {
     let (socket, old) = start_stale("stale-busy");
     let first = Client::connect(&socket).unwrap();
     first.spawn(&sh("t1", "sleep 30")).unwrap();
-    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_boo-ptyd"));
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_boo-server"));
     let client = connect_or_start_idle(&socket, exe, Duration::from_secs(5), None).unwrap();
     assert_eq!(client.daemon_build(), "0.0.1-old");
     client.shutdown().unwrap();

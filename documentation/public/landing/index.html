@@ -462,7 +462,7 @@ footer .sp { margin-left: auto; }
       <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div><h3>Go to Anything</h3><p>One picker for workspaces, agents, files, tabs, closed tabs and commands. A command palette for everything else.</p></div>
       <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-11.5 5.5"/></svg></div><h3>Files and git</h3><p>A file tree with git badges, a Git panel and a branch picker. Browse files over SSH, Mosh, Docker, Kubernetes and more.</p></div>
       <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal tools</h3><p>Command blocks, copy last output, quick select, vi copy mode, compose script, asciicast recording and a quick terminal.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/></svg></div><h3>Survives a quit</h3><p>On macOS and Linux, shells and agents keep running in <code>boo-ptyd</code> when Boo quits, updates or crashes. Boo reconnects on the next launch.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/></svg></div><h3>Survives a quit</h3><p>On macOS and Linux, shells and agents keep running in <code>boo-server</code> when Boo quits, updates or crashes. Boo reconnects on the next launch.</p></div>
     </div>
   </div>
 </section>
@@ -562,7 +562,7 @@ footer .sp { margin-left: auto; }
     <div class="term" data-i="src" hidden><div class="bar"><i></i><i></i><i></i><span>Rust 1.85+</span></div><pre><span class="p">❯ </span>git clone https://github.com/ph1p/boo.git
 <span class="p">❯ </span>cd boo
 <span class="p">❯ </span>cargo run --release -p boo-gui</pre></div>
-    <p class="note">Put the unpacked folder on your <code>PATH</code> so <code>boo</code> and <code>boo-mcp</code> work in every shell, and keep <code>boo-ptyd</code> next to <code>boo-gui</code>. Details in <a href="/boo/installation">Installation</a>.</p>
+    <p class="note">Put the unpacked folder on your <code>PATH</code> so <code>boo</code> and <code>boo-mcp</code> work in every shell, and keep <code>boo-server</code> next to <code>boo-gui</code>. Details in <a href="/boo/installation">Installation</a>.</p>
     <div class="cta" style="justify-content:flex-start;margin-top:28px">
       <a class="btn primary" href="https://github.com/ph1p/boo/releases/latest">Latest release</a>
       <a class="btn" href="/boo/getting-started">Getting started</a>
@@ -576,7 +576,7 @@ footer .sp { margin-left: auto; }
     <details><summary>Which agents does Boo work with?</summary><p>Boo detects Claude Code, Codex, opencode, Copilot, Pi and Hermes in its terminals without setup. Any other tool can report its state with <code>boo status working|blocked|done|error</code> or the OSC 7501 escape sequence.</p></details>
     <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only.</p></details>
     <details><summary>Does Boo create branches or worktrees for agents?</summary><p>No. Helpers start in the same folder as the agent that asked for them. Branches, commits and merges stay with you; Review Changes… shows you what changed.</p></details>
-    <details><summary>Do my terminals survive a restart?</summary><p>On macOS and Linux, yes: with <em>Keep terminals running in the background</em> on (the default), shells and agents run in <code>boo-ptyd</code> and Boo reconnects to them with their scrollback. Windows starts fresh shells.</p></details>
+    <details><summary>Do my terminals survive a restart?</summary><p>On macOS and Linux, yes: with <em>Keep terminals running in the background</em> on (the default), shells and agents run in <code>boo-server</code> and Boo reconnects to them with their scrollback. Windows starts fresh shells.</p></details>
     <details><summary>Can I write my own plugin?</summary><p>Yes, in Rust: a plugin is a crate that implements the <code>Plugin</code> trait and draws with egui. Boo compiles plugins in, so you add the crate and build. For lighter jobs, hooks and the <code>boo</code> socket cover a lot. See <a href="/boo/plugin-development">Plugin Development</a>.</p></details>
     <details><summary>What happened to the Swift app?</summary><p>Boo started as a native macOS app in Swift. It is now one Rust codebase that runs on macOS, Linux and Windows.</p></details>
   </div>

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
 
-use boo_ptyd::spawn::{self, SharedMaster};
+use boo_server::spawn::{self, SharedMaster};
 use portable_pty::{ChildKiller, CommandBuilder, PtySize};
 
 use crate::TermSize;

@@ -30,7 +30,7 @@ The `.tar.gz` and `.zip` archives hold these programs, plus `LICENSE` and `READM
 | `boo-gui` | The Boo window. Start this one. |
 | `boo` | The command line tool. It drives a running Boo: tabs, panes, agents. |
 | `boo-mcp` | The MCP server for coding agents. |
-| `boo-ptyd` | Keeps terminals running when Boo quits (macOS and Linux). `boo-gui` starts it. Keep it in the same folder as `boo-gui`. |
+| `boo-server` | Boo Server: keeps terminals running when Boo quits (macOS and Linux). `boo-gui` starts it. Keep it in the same folder as `boo-gui`. Boo also installs it on SSH hosts for [remote terminals](/remote-sessions#boo-server). |
 | `boo-headless` | Boo without a window. It serves the socket only. |
 
 On Linux and Windows, unpack the archive and put the folder on your `PATH`, so that `boo` and `boo-mcp` work in any shell. Then run `boo-gui`.
@@ -44,6 +44,8 @@ A release is notarized only when it was built with Apple credentials. If macOS b
 xattr -dr com.apple.quarantine /Applications/Boo.app
 ```
 :::
+
+Each release also has a loose `boo-server-<version>-<target>` for Linux (static) and macOS. Boo copies it to SSH hosts for [remote terminals](/remote-sessions#installing-it-on-a-host); you do not need it on your own machine.
 
 ### Linux packages
 
@@ -97,7 +99,7 @@ To build all programs without running them:
 cargo build --release
 ```
 
-They land in `target/release/`. Copy `boo-gui`, `boo-ptyd`, `boo` and `boo-mcp` to a folder on your `PATH`, and keep `boo-ptyd` next to `boo-gui`.
+They land in `target/release/`. Copy `boo-gui`, `boo-server`, `boo` and `boo-mcp` to a folder on your `PATH`, and keep `boo-server` next to `boo-gui`.
 
 A build from source reports its crate version and never updates itself. See [Updates](/updates).
 

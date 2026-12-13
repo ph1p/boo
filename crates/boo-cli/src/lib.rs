@@ -12,6 +12,7 @@
 //! boo close t3                        close a helper you started
 //! boo status working|blocked|done|error [message]
 //! boo recipe list|export|import      share workspace layouts as files or links
+//! boo remote status|install|uninstall <host>   Boo Server on SSH hosts
 //! ```
 //!
 //! Port of `Boo/Services/BooCLI.swift`; the two must answer alike.
@@ -23,6 +24,7 @@ use std::path::Path;
 
 pub mod hook;
 mod recipes;
+mod remote;
 
 /// What the command prints and its exit status. Status 0 prints to stdout,
 /// anything else to stderr.
@@ -80,6 +82,9 @@ pub fn usage() -> String {
   recipe export <name> [file]  Print a recipe or write it to a file, to share it
   recipe import <file|url> [--name N] [--force]
                                Save a recipe from a file, link or gist (- reads stdin)
+  remote status [host]         SSH hosts with a Boo Server tunnel and their state
+  remote install <host>        Copy Boo Server to the host (~/.local/bin) and connect
+  remote uninstall <host>      End the host's Boo terminals and remove Boo Server
 
 The built-in browser (on in Settings › Browser), to check a web app you build:
   browser open <url> [--show] [--viewport V] [--mobile]
@@ -384,6 +389,7 @@ pub fn run(
                 };
                 Output::new(text, 0)
             }
+            "remote" => remote::run(&rest, &mut |message| request(message, false), sleep)?,
             "recipe" => recipes::run(&rest, env),
             "help" | "-h" | "--help" => Output::new(usage(), 0),
             _ => Output::new(format!("unknown command {command}\n\n{}", usage()), 2),

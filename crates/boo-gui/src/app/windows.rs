@@ -127,6 +127,13 @@ impl BooApp {
         }
     }
 
+    /// Puts the next Boo Server install question on the key window's model.
+    pub(super) fn claim_remote_install(&mut self) {
+        if self.model.remote_install.is_none() && self.key {
+            self.model.remote_install = self.remote_installs.pop_front();
+        }
+    }
+
     /// Puts a quit question for an editor of this window on its model; runs
     /// in each window's pass.
     pub(super) fn claim_quit_prompt(&mut self) {
@@ -300,6 +307,7 @@ impl BooApp {
         }
         self.claim_quit_prompt();
         self.claim_clipboard_read();
+        self.claim_remote_install();
         self.handle_input(&ctx, style.cell);
         self.input.autoscroll(&ctx, &self.model);
         if self.closing {

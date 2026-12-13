@@ -38,7 +38,7 @@ pub(super) struct RemoteAttempt {
 
 impl PtyFrontend {
     /// Starts the terminal of a tab that runs on another machine: reattaches
-    /// to its terminal on the host's `boo-ptyd`, or spawns a login shell there
+    /// to its terminal on the host's `boo-server`, or spawns a login shell there
     /// when it has none. The daemon round trips run on a worker thread, so this
     /// returns at once and [`Frontend::poll`] registers the terminal when it is
     /// ready. While the tunnel is down the tab waits in `lost`; nothing is
@@ -158,7 +158,7 @@ fn connect_remote(
 }
 
 /// The login shell a remote terminal starts: the host's own `$SHELL`, which its
-/// `boo-ptyd` inherited from the SSH session.
+/// `boo-server` inherited from the SSH session.
 #[cfg(unix)]
 const REMOTE_SHELL: &str = "exec \"${SHELL:-/bin/sh}\" -l";
 

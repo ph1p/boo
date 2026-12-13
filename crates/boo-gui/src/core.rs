@@ -209,11 +209,11 @@ impl GuiCore {
         }
         // New browser tabs open on the home page.
         state.settings.publish_new_tab_url();
-        // Terminals run in the background boo-ptyd, next to this executable, so they outlive the app.
+        // Terminals run in the background boo-server, next to this executable, so they outlive the app.
         #[cfg(unix)]
         if state.settings.persistent_terminals() {
             if let Some(daemon) =
-                std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("boo-ptyd")))
+                std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("boo-server")))
             {
                 pty = pty.with_persistence(&mut state, &daemon);
             }

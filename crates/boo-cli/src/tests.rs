@@ -724,3 +724,100 @@ fn layout_saves_and_forgets_per_scope() {
     assert_eq!(run(&["layout"]).0.status, 2);
     assert_eq!(run(&["layout", "load"]).0.status, 2);
 }
+
+/// Runs `boo <list>` against replies per command; a command's list is
+/// answered in order and its last reply repeats.
+fn run_scripted(list: &[&str], replies: &[(&str, Vec<Value>)]) -> (Output, Vec<String>) {
+    let mut sent = Vec::new();
+    let mut served: HashMap<String, usize> = HashMap::new();
+    let output = super::run(
+        &args(list),
+        &env(),
+        "/work/repo",
+        &mut |message| {
+            let cmd = message.str("cmd").unwrap_or_default().to_string();
+            sent.push(cmd.clone());
+            let list = &replies.iter().find(|(name, _)| *name == cmd).expect("scripted").1;
+            let index = served.entry(cmd).or_default();
+            let reply = list[(*index).min(list.len() - 1)].clone();
+            *index += 1;
+            Ok(obj(reply))
+        },
+        &mut |_| {},
+    );
+    (output, sent)
+}
+
+#[test]
+fn remote_install_waits_until_the_host_connects() {
+    let (output, sent) = run_scripted(
+        &["remote", "install", "web"],
+        &[
+            ("remote_install", vec![json!({"ok": true})]),
+            (
+                "remote_status",
+                vec![
+                    json!({"ok": true, "host": "web", "status": "missing", "reason": "boo-server is not installed on the host"}),
+                    json!({"ok": true, "host": "web", "status": "installing", "reason": "Copying"}),
+                    json!({"ok": true, "host": "web", "status": "connected"}),
+                ],
+            ),
+        ],
+    );
+    assert_eq!((output.status, output.text.as_str()), (0, "installed boo-server on web; connected"));
+    assert_eq!(sent, ["remote_install", "remote_status", "remote_status", "remote_status"]);
+}
+
+#[test]
+fn remote_install_reports_a_failed_install() {
+    let (output, _) = run_scripted(
+        &["remote", "install", "web"],
+        &[
+            ("remote_install", vec![json!({"ok": true})]),
+            (
+                "remote_status",
+                vec![
+                    json!({"ok": true, "host": "web", "status": "installing", "reason": "Checking the host"}),
+                    json!({"ok": true, "host": "web", "status": "missing", "reason": "Install failed: no network"}),
+                ],
+            ),
+        ],
+    );
+    assert_eq!((output.status, output.text.as_str()), (1, "boo: web: Install failed: no network"));
+}
+
+#[test]
+fn remote_uninstall_prints_what_the_host_said() {
+    let (output, sent) = run_scripted(
+        &["remote", "uninstall", "web"],
+        &[
+            ("remote_uninstall", vec![json!({"ok": true})]),
+            (
+                "remote_uninstalled",
+                vec![
+                    json!({"ok": true, "state": "running", "message": ""}),
+                    json!({"ok": true, "state": "done", "message": "Removed /home/u/.local/bin/boo-server"}),
+                ],
+            ),
+        ],
+    );
+    assert_eq!((output.status, output.text.as_str()), (0, "Removed /home/u/.local/bin/boo-server"));
+    assert_eq!(sent, ["remote_uninstall", "remote_uninstalled", "remote_uninstalled"]);
+}
+
+#[test]
+fn remote_status_lists_hosts_and_checks_its_arguments() {
+    let (output, _) = run_scripted(
+        &["remote", "status"],
+        &[(
+            "remote_status",
+            vec![json!({"ok": true, "hosts": [
+                {"host": "a", "status": "connected", "reason": null},
+                {"host": "b", "status": "missing", "reason": "boo-server is not installed on the host"},
+            ]})],
+        )],
+    );
+    assert_eq!(output.text, "a: connected\nb: missing (boo-server is not installed on the host)");
+    assert_eq!(run(&["remote", "install"]).0.status, 2);
+    assert_eq!(run(&["remote", "uninstall", "-oProxyCommand=x"]).0.status, 2);
+}

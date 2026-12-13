@@ -27,7 +27,7 @@ Download the file for your system from [GitHub Releases](https://github.com/ph1p
 | Linux (arm64)         | `boo-<version>-aarch64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage` |
 | Windows (x86_64)      | `boo-<version>-x86_64-pc-windows-msvc.zip`                                   |
 
-On Linux and Windows, unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-ptyd` (keeps terminals alive when Boo quits) and `boo-headless`.
+On Linux and Windows, unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-server` (keeps terminals alive when Boo quits) and `boo-headless`.
 
 On macOS, the archive holds a signed `Boo.app` with the same programs. Move it to `/Applications` and open it.
 

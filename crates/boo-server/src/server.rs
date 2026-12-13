@@ -381,7 +381,7 @@ impl Server {
         }
         if config.socket.exists() {
             if UnixStream::connect(&config.socket).is_ok() {
-                return Err(io::Error::new(io::ErrorKind::AddrInUse, "boo-ptyd already running"));
+                return Err(io::Error::new(io::ErrorKind::AddrInUse, "boo-server already running"));
             }
             std::fs::remove_file(&config.socket)?;
         }
@@ -407,7 +407,7 @@ impl Server {
         let timer = {
             let shared = Arc::clone(&self.shared);
             let idle_exit = self.config.idle_exit;
-            thread::Builder::new().name("ptyd-timer".into()).spawn(move || {
+            thread::Builder::new().name("server-timer".into()).spawn(move || {
                 let mut idle_since: Option<Instant> = None;
                 // A message or a dropped sender means: stop.
                 while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(TICK) {
@@ -435,7 +435,7 @@ impl Server {
                     let _ = stream.set_nonblocking(false);
                     self.shared.clients.fetch_add(1, Ordering::AcqRel);
                     let shared = Arc::clone(&self.shared);
-                    let spawned = thread::Builder::new().name("ptyd-conn".into()).spawn({
+                    let spawned = thread::Builder::new().name("server-conn".into()).spawn({
                         let shared = Arc::clone(&shared);
                         move || {
                             let _ = serve_conn(&shared, stream);
@@ -515,7 +515,7 @@ fn serve_conn(shared: &Arc<Shared>, stream: UnixStream) -> io::Result<()> {
 
     let sink = Sink::new();
     let writer = Arc::clone(&sink);
-    thread::Builder::new().name("ptyd-write".into()).spawn(move || {
+    thread::Builder::new().name("server-write".into()).spawn(move || {
         while let Some(work) = writer.next() {
             let written = match work {
                 Work::Item(Item::Msg(msg)) => out.write_all(&msg.encode_for(peer_minor)),

@@ -62,7 +62,7 @@ boo-gui       the Boo window (terminal panes, tabs, workspaces)
 boo-headless  Boo without a window: serves the socket for scripts and agents
 boo           the CLI (boo help)
 boo-mcp       MCP server for coding agents (boo-mcp --help)
-boo-ptyd      background server that keeps terminals running after the window closes (started by boo-gui; keep it next to it)
+boo-server    background server that keeps terminals running after the window closes (started by boo-gui; keep it next to it)
 
 Not every build has every program: static musl builds have no boo-gui.
 EOF

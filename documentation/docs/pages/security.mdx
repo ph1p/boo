@@ -14,9 +14,11 @@ These files are readable and writable only by you (mode `0600`):
 
 - `~/.boo/session.json`, the saved windows, tabs and agents
 - the program resume records in `~/.boo/run/`
-- the control socket and, on macOS and Linux, the socket of the terminal daemon `boo-ptyd`
+- the control socket and, on macOS and Linux, the socket of the terminal daemon `boo-server`
 
 The folder that holds the daemon's socket is owner-only (`0700`). So is `~/.boo/run/remote/`, which holds the sockets of [remote Boo terminals](/remote-sessions).
+
+Boo installs [Boo Server](/remote-sessions#installing-it-on-a-host) on an SSH host only after you agree. It downloads the binary on your machine from the GitHub release of your Boo version, checks its SHA-256 sum against the release, and copies it over your own SSH login to `~/.local/bin/boo-server`. It needs no root and opens no port on the host.
 
 `~/.boo/command-history.jsonl` is created with your default umask. It holds every command you ran in Boo. See [Command History](/history-and-sync).
 

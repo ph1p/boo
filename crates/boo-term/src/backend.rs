@@ -1,5 +1,5 @@
 //! Where a session's program runs: in this process ([`Pty`]) or in the
-//! background `boo-ptyd` server, which keeps it alive across app restarts.
+//! background `boo-server` server, which keeps it alive across app restarts.
 
 use std::io;
 #[cfg(unix)]
@@ -8,9 +8,9 @@ use std::sync::mpsc::Receiver;
 use crate::pty::{ExitStatus, Pty, PtyEvent};
 
 #[cfg(unix)]
-use boo_ptyd::client::Event as DaemonEvent;
+use boo_server::client::Event as DaemonEvent;
 #[cfg(unix)]
-pub use boo_ptyd::client::{connect_or_start, Client as DaemonClient};
+pub use boo_server::client::{connect_or_start, Client as DaemonClient};
 
 use crate::TermSize;
 

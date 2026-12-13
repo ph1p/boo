@@ -13,8 +13,8 @@ fn wait_for(frontend: &PtyFrontend, tab: Id, pred: impl Fn(&str) -> bool) -> boo
     false
 }
 
-fn entry(id: &str, alive: bool, clients: u16) -> boo_ptyd::proto::Entry {
-    boo_ptyd::proto::Entry {
+fn entry(id: &str, alive: bool, clients: u16) -> boo_server::proto::Entry {
+    boo_server::proto::Entry {
         id: id.into(),
         pid: 1,
         cwd: None,
@@ -51,7 +51,7 @@ fn only_alive_unreferenced_unattached_terminals_are_orphans() {
         entry("used", true, 0),
         entry("attached", true, 1),
         entry("dead", false, 0),
-        entry("old-daemon", true, boo_ptyd::proto::CLIENTS_UNKNOWN),
+        entry("old-daemon", true, boo_server::proto::CLIENTS_UNKNOWN),
     ];
     let referenced: HashSet<String> = ["used".to_string()].into();
     assert_eq!(orphans(&entries, &referenced), vec!["orphan".to_string()]);
@@ -194,13 +194,13 @@ fn styled_screen_writes_sgr_on_style_changes() {
 
 #[test]
 fn daemon_socket_follows_the_control_socket() {
-    if std::env::var_os("BOO_PTYD_SOCK").is_some() {
+    if std::env::var_os("BOO_SERVER_SOCK").is_some() {
         return;
     }
     let derive = |path: &str| daemon_socket_for(std::path::Path::new(path));
-    assert_eq!(derive("/h/.boo/run/boo.sock"), PathBuf::from("/h/.boo/run/ptyd.sock"));
-    assert_eq!(derive("/h/.boo/run/boo-dev.sock"), PathBuf::from("/h/.boo/run/ptyd-dev.sock"));
-    assert_eq!(derive("/tmp/x.sock"), PathBuf::from("/tmp/ptyd-x.sock"));
+    assert_eq!(derive("/h/.boo/run/boo.sock"), PathBuf::from("/h/.boo/run/server.sock"));
+    assert_eq!(derive("/h/.boo/run/boo-dev.sock"), PathBuf::from("/h/.boo/run/server-dev.sock"));
+    assert_eq!(derive("/tmp/x.sock"), PathBuf::from("/tmp/server-x.sock"));
 }
 
 /// Terminals in the daemon outlive the frontend: a new one reattaches by the saved id and a
@@ -208,7 +208,7 @@ fn daemon_socket_follows_the_control_socket() {
 #[cfg(unix)]
 #[test]
 fn persistent_terminals_survive_the_frontend_and_end_on_close() {
-    use boo_ptyd::server::{Config, Server};
+    use boo_server::server::{Config, Server};
     let dir = std::env::temp_dir().join(format!("ba-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

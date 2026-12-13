@@ -1,7 +1,7 @@
 use super::*;
 
-fn listed(id: &str, alive: bool, pid: u32, fg_pid: u32, fg_name: &str) -> boo_ptyd::proto::Entry {
-    boo_ptyd::proto::Entry {
+fn listed(id: &str, alive: bool, pid: u32, fg_pid: u32, fg_name: &str) -> boo_server::proto::Entry {
+    boo_server::proto::Entry {
         id: id.into(),
         pid,
         cwd: None,
@@ -98,13 +98,13 @@ fn a_long_host_name_falls_back_to_a_short_hashed_socket() {
 
 #[test]
 fn the_tunnel_command_is_batch_mode_with_a_forward_and_no_mux() {
-    let args = ssh_args("me@box", Some((Path::new("/l/box.sock"), "/r/ptyd.sock")), "run it");
+    let args = ssh_args("me@box", Some((Path::new("/l/box.sock"), "/r/server.sock")), "run it");
     let joined = args.join(" ");
     assert!(joined.contains("-o BatchMode=yes"));
     assert!(joined.contains("-o StrictHostKeyChecking=accept-new"));
     assert!(joined.contains("-o ControlPath=none"));
     assert!(joined.contains("-o ExitOnForwardFailure=yes"));
-    assert!(args.windows(2).any(|pair| pair == ["-L", "/l/box.sock:/r/ptyd.sock"]));
+    assert!(args.windows(2).any(|pair| pair == ["-L", "/l/box.sock:/r/server.sock"]));
     assert_eq!(&args[args.len() - 3..], ["--", "me@box", "run it"]);
 }
 
@@ -117,7 +117,7 @@ fn the_ensure_command_has_no_forward() {
 
 #[test]
 fn the_socket_line_is_the_last_absolute_path() {
-    assert_eq!(parse_socket_line("/home/u/.boo/run/ptyd.sock\n"), Some("/home/u/.boo/run/ptyd.sock".into()));
+    assert_eq!(parse_socket_line("/home/u/.boo/run/server.sock\n"), Some("/home/u/.boo/run/server.sock".into()));
     assert_eq!(parse_socket_line("motd noise\n/tmp/a.sock\n\n"), Some("/tmp/a.sock".into()));
     assert_eq!(parse_socket_line("relative.sock"), None);
     assert_eq!(parse_socket_line(""), None);
@@ -134,6 +134,9 @@ fn status_names() {
     assert_eq!(Status::Connecting.name(), "connecting");
     assert_eq!(Status::Connected.name(), "connected");
     assert_eq!(Status::Disconnected("x".into()).name(), "disconnected");
+    assert_eq!(Status::Missing("x".into()).name(), "missing");
+    assert_eq!(Status::Installing("x".into()).name(), "installing");
+    assert_eq!(Status::Uninstalling.name(), "uninstalling");
 }
 
 #[test]
@@ -141,4 +144,53 @@ fn an_unknown_host_has_no_status_and_detach_says_so() {
     assert_eq!(status("never-attached.invalid"), None);
     assert!(!detach("never-attached.invalid"));
     assert!(attach("-bad").is_err());
+}
+
+#[test]
+fn the_status_json_carries_the_text_of_each_state() {
+    let reason = |status: Status| status_json("h", &status)["reason"].clone();
+    assert_eq!(reason(Status::Missing(NOT_INSTALLED.into())), json!(NOT_INSTALLED));
+    assert_eq!(reason(Status::Installing("Copying".into())), json!("Copying"));
+    assert_eq!(reason(Status::Disconnected("refused".into())), json!("refused"));
+    assert_eq!(reason(Status::Connected), Value::Null);
+}
+
+#[test]
+fn a_missing_host_is_offered_an_install_once() {
+    let (missing, failed) = ("offer-test-missing", "offer-test-failed");
+    for (name, status) in
+        [(missing, Status::Missing(NOT_INSTALLED.into())), (failed, Status::Missing("Install failed: x".into()))]
+    {
+        let entry = Host::new(name);
+        entry.set(status);
+        lock(hosts()).insert(name.into(), Arc::new(entry));
+    }
+    let first = take_install_prompts();
+    assert!(first.contains(&missing.to_string()));
+    // A failed install is shown, not asked about again.
+    assert!(!first.contains(&failed.to_string()));
+    assert!(!take_install_prompts().contains(&missing.to_string()));
+    lock(hosts()).remove(missing);
+    lock(hosts()).remove(failed);
+}
+
+#[test]
+fn uname_maps_to_the_release_targets() {
+    use install::target_for_uname;
+    assert_eq!(target_for_uname("Linux x86_64"), Some("x86_64-unknown-linux-musl"));
+    assert_eq!(target_for_uname("Linux aarch64\n"), Some("aarch64-unknown-linux-musl"));
+    assert_eq!(target_for_uname("Darwin arm64"), Some("aarch64-apple-darwin"));
+    assert_eq!(target_for_uname("Darwin x86_64"), Some("x86_64-apple-darwin"));
+    assert_eq!(target_for_uname("FreeBSD amd64"), None);
+    assert_eq!(target_for_uname("Linux"), None);
+    assert_eq!(install::asset_name("0.4.0", "x86_64-unknown-linux-musl"), "boo-server-0.4.0-x86_64-unknown-linux-musl");
+}
+
+#[test]
+fn an_output_detail_prefers_stderr() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = |out: &str, err: &str| Output { status: ExitStatus::from_raw(256), out: out.into(), err: err.into() };
+    assert_eq!(output("out\n", "first\nlast\n\n").detail(), "last");
+    assert_eq!(output("only out\n", "").detail(), "only out");
+    assert_eq!(output("", "").detail(), "no details");
 }

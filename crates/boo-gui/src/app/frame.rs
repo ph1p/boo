@@ -132,6 +132,7 @@ impl eframe::App for BooApp {
         }
         self.claim_quit_prompt();
         self.claim_clipboard_read();
+        self.claim_remote_install();
         self.handle_input(&ctx, style.cell);
         self.input.autoscroll(&ctx, &self.model);
         if self.closing {

@@ -48,10 +48,10 @@ fn current_uid() -> Option<u32> {
 }
 
 /// On Windows the login session stands in for the uid (see
-/// [`boo_ptyd::fgproc::identity`]).
+/// [`boo_server::fgproc::identity`]).
 #[cfg(not(unix))]
 fn current_uid() -> Option<u32> {
-    boo_ptyd::fgproc::identity(std::process::id() as i32).map(|owner| owner.uid)
+    boo_server::fgproc::identity(std::process::id() as i32).map(|owner| owner.uid)
 }
 
 /// The token for a new shell's `OSC7577_TOKEN`; `None` while resume is off
@@ -109,7 +109,7 @@ impl Resumes {
             }
             Verdict::Accept { pid, time, argv, cwd } => {
                 state.last_times.insert(pid, time);
-                let Some(owner) = boo_ptyd::fgproc::identity(pid as i32) else { return false };
+                let Some(owner) = boo_server::fgproc::identity(pid as i32) else { return false };
                 if Some(owner.uid) != current_uid() {
                     return false;
                 }
@@ -227,7 +227,7 @@ fn clear_owner(state: &mut TabResume, tab: Id, pid: u32) -> bool {
 /// Hands a resumed record to `program`, the terminal's foreground program.
 /// Gone once the deadline passed without one.
 fn adopt(program: Option<i32>, record: &mut ResumeRecord, deadline: Instant, now: Instant) -> Owner {
-    let Some((pid, owner)) = program.and_then(|pid| Some((pid, boo_ptyd::fgproc::identity(pid)?))) else {
+    let Some((pid, owner)) = program.and_then(|pid| Some((pid, boo_server::fgproc::identity(pid)?))) else {
         return if now < deadline { Owner::Kept } else { Owner::Gone };
     };
     record.pid = pid as u32;
@@ -239,7 +239,7 @@ fn adopt(program: Option<i32>, record: &mut ResumeRecord, deadline: Instant, now
 
 /// Whether the record's owner still runs, or left within the grace window.
 fn still_owned(record: &mut ResumeRecord) -> Owner {
-    let alive = boo_ptyd::fgproc::identity(record.pid as i32).is_some_and(|owner| owner.started == record.started);
+    let alive = boo_server::fgproc::identity(record.pid as i32).is_some_and(|owner| owner.started == record.started);
     if alive {
         record.exited = None;
         return Owner::Kept;
@@ -281,7 +281,7 @@ fn launch(record: &ResumeRecord, write: &dyn Fn(&str)) -> bool {
 }
 
 fn process_cwd(pid: i32) -> Option<String> {
-    boo_ptyd::fgproc::process_cwd(pid)
+    boo_server::fgproc::process_cwd(pid)
 }
 
 #[cfg(test)]
@@ -333,7 +333,7 @@ mod tests {
             argv: vec!["x".to_string()],
             cwd: None,
             cwd_reported: false,
-            started: boo_ptyd::fgproc::identity(std::process::id() as i32).unwrap().started,
+            started: boo_server::fgproc::identity(std::process::id() as i32).unwrap().started,
             uid: 0,
             exited: Some(1),
         };

@@ -160,6 +160,15 @@ impl BooApp {
                     self.core.answer_clipboard_read(asked, text);
                 }
             }
+            ChromeAction::AnswerRemoteInstall(host, install) => {
+                if self.model.remote_install.take_if(|asked| *asked == host).is_some() && install {
+                    let reply = self.core.control("remote_install", serde_json::json!({ "host": host }));
+                    if reply.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+                        let error = reply.get("error").and_then(serde_json::Value::as_str).unwrap_or("failed");
+                        eprintln!("boo: cannot install Boo Server on {host}: {error}");
+                    }
+                }
+            }
             ChromeAction::DetachWorkspace { index, frame } => {
                 use crate::native::os_window::{primary_screen_height, to_session};
                 let frame = to_session(frame, primary_screen_height());

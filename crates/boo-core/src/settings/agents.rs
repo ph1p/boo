@@ -27,7 +27,7 @@ impl<S: SettingsStore> AppSettings<S> {
         bookmark_digit_shortcuts / set_bookmark_digit_shortcuts = "bookmarkDigitShortcuts", true;
     }
 
-    /// Whether terminals run in the background `boo-ptyd` server, so they
+    /// Whether terminals run in the background `boo-server` server, so they
     /// outlive the app (default on where unix sockets exist).
     pub fn persistent_terminals(&self) -> bool {
         self.bool_or("persistentTerminals", cfg!(unix))

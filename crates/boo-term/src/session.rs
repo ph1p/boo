@@ -83,7 +83,7 @@ impl Session {
         Self::start(Backend::Local(pty), local_feeds(rx), size, None, scrollback, waker)
     }
 
-    /// Starts `opts` as terminal `id` in the `boo-ptyd` server, which keeps it
+    /// Starts `opts` as terminal `id` in the `boo-server` server, which keeps it
     /// running when this session (or the whole app) goes away.
     #[cfg(unix)]
     pub fn spawn_in_daemon(
@@ -119,7 +119,7 @@ impl Session {
         inherit_env: bool,
         waker: impl Fn() + Send + 'static,
     ) -> io::Result<Session> {
-        use boo_ptyd::proto::SpawnReq;
+        use boo_server::proto::SpawnReq;
         // Local spawns inherit our environment; the daemon has its own, so send ours.
         let mut env: Vec<(String, String)> = if inherit_env {
             std::env::vars().filter(|(name, _)| name != "TERM" && name != "COLORTERM").collect()
@@ -548,7 +548,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn daemon_terminal_survives_the_session() {
-        use boo_ptyd::server::{Config, Server};
+        use boo_server::server::{Config, Server};
         let dir = std::env::temp_dir().join(format!("bt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

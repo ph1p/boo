@@ -58,7 +58,7 @@ fn needs_file(kind: ContentType) -> bool {
 pub struct TabExtras {
     /// The agent resume point of the tab's shell.
     pub agents: HashMap<Id, Value>,
-    /// The `boo-ptyd` terminal the tab's shell lives in.
+    /// The `boo-server` terminal the tab's shell lives in.
     pub terminals: HashMap<Id, String>,
     /// The SSH host whose daemon runs the tab, for a tab on another machine.
     pub remotes: HashMap<Id, String>,

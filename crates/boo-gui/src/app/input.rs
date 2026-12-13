@@ -212,6 +212,9 @@ impl BooApp {
                 self.clipboard_reads.push_back((tab, read_clipboard()));
             }
         }
+        // A host that lacks Boo Server waits for the user instead of retrying.
+        #[cfg(unix)]
+        self.remote_installs.extend(boo_app::remote_hosts::take_install_prompts());
         self.core.tick();
         for link in crate::rule_effects::apply(&self.core, &mut self.plugins) {
             self.open_link(&link);

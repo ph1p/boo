@@ -143,6 +143,55 @@ impl Part for ConfirmClipboardRead {
     }
 }
 
+/// Asks before Boo installs Boo Server on an SSH host that lacks it, saying
+/// what goes where and how to remove it. Cancel leaves the host waiting;
+/// the Hosts panel can still install it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConfirmRemoteInstall;
+
+impl Part for ConfirmRemoteInstall {
+    fn id(&self) -> &'static str {
+        "confirm-remote-install"
+    }
+
+    fn slot(&self, _cx: &Cx) -> Slot {
+        Slot::Overlay
+    }
+
+    fn modal(&self, cx: &Cx) -> bool {
+        cx.model.remote_install.is_some()
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, _rect: egui::Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
+        let Some(host) = cx.model.remote_install.as_ref() else { return Vec::new() };
+        let title = format!("Install Boo Server on \u{201c}{host}\u{201d}?");
+        let outcome = Dialog::alert("remote-install", &title)
+            .icon(Icon::Server)
+            .message(&remote_install_detail(host))
+            .primary("Install")
+            .cancel(Some("Cancel"))
+            .ask(ui.ctx());
+        match outcome {
+            DialogOutcome::Open => Vec::new(),
+            DialogOutcome::Confirm => vec![ChromeAction::AnswerRemoteInstall(host.clone(), true)],
+            DialogOutcome::Alternate | DialogOutcome::Cancel => {
+                vec![ChromeAction::AnswerRemoteInstall(host.clone(), false)]
+            }
+        }
+    }
+}
+
+/// The install question's message: what Boo copies, where, and how to remove it.
+fn remote_install_detail(host: &str) -> String {
+    format!(
+        "Remote tabs need Boo Server on the host: a small program that keeps their shells \
+         running while Boo is closed or the network drops. Boo copies it over ssh to \
+         ~/.local/bin/boo-server; nothing else on {host} changes.\n\n\
+         To remove it, choose Uninstall Boo Server in the Hosts panel, or run \
+         “boo remote uninstall {host}” in a Boo terminal."
+    )
+}
+
 /// The lines of the clipboard the read dialog shows: at most
 /// [`PREVIEW_LINES`] lines of [`PREVIEW_CHARS`] characters, an ellipsis
 /// where it cuts.
@@ -348,7 +397,7 @@ fn plural(count: usize, noun: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_preview, close_detail, plural, Prompted, SaveRecipePrompt};
+    use super::{clipboard_preview, close_detail, plural, remote_install_detail, Prompted, SaveRecipePrompt};
     use boo_plugin::ui::{Dialog, Outcome as DialogOutcome};
     use eframe::egui;
     use egui_kittest::Harness;
@@ -421,6 +470,14 @@ mod tests {
         assert_eq!(clipboard_preview(Some(&long)), format!("{}\u{2026}", "x".repeat(120)));
         let many = (1..=10).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
         assert_eq!(clipboard_preview(Some(&many)), "1\n2\n3\n4\n5\n6\n7\n8\n\u{2026}");
+    }
+
+    #[test]
+    fn the_install_question_says_where_and_how_to_remove() {
+        let detail = remote_install_detail("web");
+        assert!(detail.contains("~/.local/bin/boo-server"));
+        assert!(detail.contains("Uninstall Boo Server"));
+        assert!(detail.contains("boo remote uninstall web"));
     }
 
     #[test]

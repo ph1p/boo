@@ -41,10 +41,10 @@ pub struct SessionTab {
     /// The profile picked by hand for the tab.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_override: Option<String>,
-    /// The `boo-ptyd` terminal running the tab's shell, so a later start can reattach to it.
+    /// The `boo-server` terminal running the tab's shell, so a later start can reattach to it.
     #[serde(rename = "terminalID", default, skip_serializing_if = "Option::is_none")]
     pub terminal_id: Option<String>,
-    /// The SSH host whose `boo-ptyd` runs the tab (`terminalID` is a terminal of that server).
+    /// The SSH host whose `boo-server` runs the tab (`terminalID` is a terminal of that server).
     #[serde(rename = "remoteHost", default, skip_serializing_if = "Option::is_none")]
     pub remote_host: Option<String>,
     /// The OSC 7577 token of the tab's shell and the command it asked to resume.

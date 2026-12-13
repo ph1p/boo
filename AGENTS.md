@@ -44,7 +44,7 @@ default, an installed one does. Only its socket differs from an installed Boo.
 | `boo`          | `boo-cli`  | The command line tool: agents, panes, tabs, recipes             |
 | `boo-mcp`      | `boo-mcp`  | MCP server over stdio, forwards tool calls to the socket        |
 | `boo-headless` | `boo-app`  | The app core without a window; serves the socket                 |
-| `boo-ptyd`     | `boo-ptyd` | Keeps terminals running while the app quits, updates or crashes |
+| `boo-server`     | `boo-server` | Keeps terminals running while the app quits, updates or crashes |
 
 ## Crates
 
@@ -67,7 +67,10 @@ default, an installed one does. Only its socket differs from an installed Boo.
   (libghostty-vt by default, built with zig; alacritty_terminal with
   `--features boo-term/alacritty`)
   and `Session`, which ties them together.
-- `boo-ptyd`: the PTY server process and its client.
+- `boo-server`: the PTY server process and its client. On SSH hosts it
+  runs remote Boo terminals; `boo-app/src/remote_hosts.rs` keeps the ssh
+  tunnels, and `remote_hosts/install.rs` installs it on a host that lacks it
+  (after the GUI asks) and `boo-server --uninstall` removes it.
 - `boo-gui`: the window. `app.rs` owns the state and runs the frame loop.
   Everything around the terminals is a part in `src/chrome/` behind a small
   contract; see `crates/boo-gui/README.md`. `core.rs` (`GuiCore`) owns
@@ -131,7 +134,9 @@ On a push to `main`, CI (`.github/workflows/ci.yml`) runs:
 3. `release`: semantic-release tags the version and writes the notes.
 4. `publish`: each OS builds with `BOO_VERSION`, packs the archive with
    `scripts/package.sh` (plus `.deb`, `.rpm` and AppImage on Linux) and
-   uploads it to the GitHub release.
+   uploads it to the GitHub release. On Linux and macOS it also uploads a
+   loose `boo-server` (`scripts/package-server.sh`; static musl on Linux),
+   which Boo copies to SSH hosts that lack one.
 
 CI skips every job when the newest pushed commit starts with `chore` or `docs`.
 

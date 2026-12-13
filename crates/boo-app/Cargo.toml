@@ -13,9 +13,11 @@ path = "src/bin/boo-headless.rs"
 boo-ipc = { path = "../boo-ipc" }
 boo-core = { path = "../boo-core" }
 boo-term = { path = "../boo-term" }
-boo-ptyd = { path = "../boo-ptyd" }
+boo-server = { path = "../boo-server" }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Downloads boo-server for a remote host that lacks it.
+boo-update = { path = "../boo-update", default-features = false, features = ["net"] }
 

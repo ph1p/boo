@@ -218,6 +218,22 @@ jobs:
           scripts/package-linux.sh rpm
           APPIMAGETOOL="$tool" scripts/package-linux.sh appimage
 
+      # A loose boo-server per target, which Boo copies to SSH hosts that run
+      # Boo Server for remote sessions. Linux gets a static musl build so it
+      # runs on any distribution; macOS-15 runners build aarch64.
+      - name: Boo Server assets
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y musl-tools
+            target="$(uname -m)-unknown-linux-musl"
+            rustup target add "$target"
+            cargo build --release -p boo-server --target "$target"
+            scripts/package-server.sh "target/$target/release/boo-server" "$target"
+          else
+            scripts/package-server.sh target/release/boo-server "$(rustc -vV | sed -n 's/^host: //p')"
+          fi
+
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

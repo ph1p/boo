@@ -4,7 +4,7 @@
 # Runs on bash 3.2.
 
 # Every program a package ships.
-BINS="boo boo-gui boo-mcp boo-headless boo-ptyd"
+BINS="boo boo-gui boo-mcp boo-headless boo-server"
 
 # host_triple: the host target of the Rust toolchain.
 host_triple() {

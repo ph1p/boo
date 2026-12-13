@@ -66,7 +66,7 @@ impl Control<'_> {
     }
 
     /// A tab whose shell runs on `host` (an SSH destination): in the terminal
-    /// `terminal_id` of the host's `boo-ptyd` when given, else in a new login
+    /// `terminal_id` of the host's `boo-server` when given, else in a new login
     /// shell in `cwd` (the host's default directory when absent). The tunnel
     /// starts if it is not up; the tab connects as soon as it is.
     #[cfg(not(unix))]

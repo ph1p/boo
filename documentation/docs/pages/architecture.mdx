@@ -12,7 +12,7 @@ Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux an
 | --- | --- |
 | Window and interface | [egui](https://github.com/emilk/egui) and eframe 0.38, drawn with wgpu |
 | Terminal emulation | libghostty-vt (default) or `alacritty_terminal`. See [Terminal Engine](/terminal-engine) |
-| PTY | A cross-platform PTY in `boo-term`, optionally hosted by the `boo-ptyd` server |
+| PTY | A cross-platform PTY in `boo-term`, optionally hosted by the `boo-server` process |
 | Control | Newline-delimited JSON over a Unix socket, or a named pipe on Windows |
 | Plugins | Rust crates compiled into the app, against the `boo-plugin` API |
 
@@ -23,7 +23,7 @@ Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux an
 | `boo-core` | The model: ids, the split tree of panes, workspaces, tabs, settings, profiles, rules and the session file. No UI and no I/O beyond its own files |
 | `boo-ipc` | Client and server for the control socket |
 | `boo-term` | The PTY, the terminal emulator and the `Session` that ties both together |
-| `boo-ptyd` | A PTY server that keeps terminals running while the app quits, updates or crashes |
+| `boo-server` | A PTY server that keeps terminals running while the app quits, updates or crashes |
 | `boo-app` | The application core without a UI: windows, workspaces, the control commands, events, hooks, agents and themes |
 | `boo-plugin` | The plugin API. Plugin crates depend on it, never on `boo-gui` |
 | `boo-gui` | The window: tabs, splits, sidebar, status bar and terminal drawing, with egui |
@@ -37,8 +37,8 @@ Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux an
 ```
 boo-gui ──┬── boo-app ──┬── boo-core
           │             ├── boo-ipc
-          │             ├── boo-term ── boo-ptyd
-          │             └── boo-ptyd
+          │             ├── boo-term ── boo-server
+          │             └── boo-server
           ├── boo-plugin ──┬── boo-core
           │                └── boo-ipc
           ├── boo-term
@@ -50,7 +50,7 @@ boo-cli ──┬── boo-ipc
 boo-mcp ── boo-ipc
 ```
 
-- `boo-core`, `boo-ipc` and `boo-ptyd` depend on no other Boo crate.
+- `boo-core`, `boo-ipc` and `boo-server` depend on no other Boo crate.
 - Every plugin crate depends on `boo-plugin`. Some also use `boo-core`. The media viewer uses `boo-term` and the updater uses `boo-update`.
 - `boo-gui` turns each plugin on with a cargo feature. `all-plugins` turns on all of them.
 
@@ -61,7 +61,7 @@ boo-mcp ── boo-ipc
 | `boo-gui` | `boo-gui` | The app |
 | `boo` | `boo-cli` | Runs one command against the control socket and exits |
 | `boo-mcp` | `boo-mcp` | MCP server over stdio. Forwards each tool call to the socket |
-| `boo-ptyd` | `boo-ptyd` | The PTY server. Unix only. The app starts it when it needs it |
+| `boo-server` | `boo-server` | The PTY server. Unix only. The app starts it when it needs it |
 | `boo-headless` | `boo-app` | The app model and the socket, with no window and no real terminals |
 
 `boo-gui` takes these options:
@@ -105,7 +105,7 @@ socket, boo, boo-mcp ───────────►     │
 ```
 
 1. **Input.** Keys and mouse events go to the focused terminal or to the chrome part that holds focus. App actions (split, new tab, close) go through the handler, the same path a socket command takes.
-2. **Terminals.** Each terminal tab is a `boo-term` `Session`: a PTY plus a `Terminal`. A thread feeds PTY output into the terminal and writes query replies back. With **Keep terminals running in the background** (`persistentTerminals`, on by default on Unix) the PTY lives in `boo-ptyd` instead, so shells and agents outlive the app.
+2. **Terminals.** Each terminal tab is a `boo-term` `Session`: a PTY plus a `Terminal`. A thread feeds PTY output into the terminal and writes query replies back. With **Keep terminals running in the background** (`persistentTerminals`, on by default on Unix) the PTY lives in `boo-server` instead, so shells and agents outlive the app. A `boo-server` on an SSH host runs [remote Boo terminals](/remote-sessions) the same way, through an ssh tunnel.
 3. **Drawing.** `term_view` reads the visible cells. `render.rs` turns each row into background spans, text runs and lines, and egui's painter draws them. The window repaints when a terminal has new output.
 4. **Events.** Shell integration and the PTY report the folder, the foreground process and command starts and ends. `AppState` records them. The socket sends them to subscribers, and hooks in `~/.boo/hooks/` run for them.
 5. **Plugins.** Each frame, the plugin host builds a `TerminalContext` for the focused terminal and hands new events to the plugins. Plugins draw the sidebar, status items and content viewers, and act on the app only through `Host`. Most `Host` methods are thin wrappers over control commands.

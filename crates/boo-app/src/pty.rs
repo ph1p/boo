@@ -24,7 +24,7 @@ mod screen;
 #[cfg(all(test, unix))]
 mod tests;
 
-use boo_ptyd::fgproc::foreground_group;
+use boo_server::fgproc::foreground_group;
 #[cfg(unix)]
 use process::{orphans, REAP_GRACE};
 #[cfg(unix)]
@@ -47,10 +47,10 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 pub const SCROLLBACK: usize = 10_000;
 
 /// The daemon socket that goes with a control socket, so a dev build and an
-/// installed Boo keep separate daemons: `boo.sock` gives `ptyd.sock`,
-/// `boo-dev.sock` gives `ptyd-dev.sock`. `BOO_PTYD_SOCK` overrides it.
+/// installed Boo keep separate daemons: `boo.sock` gives `server.sock`,
+/// `boo-dev.sock` gives `server-dev.sock`. `BOO_SERVER_SOCK` overrides it.
 pub fn daemon_socket_for(control: &std::path::Path) -> PathBuf {
-    boo_ptyd::socket_for_control(control)
+    boo_server::socket_for_control(control)
 }
 
 #[cfg_attr(not(unix), allow(dead_code))]
@@ -158,7 +158,7 @@ pub struct PtyFrontend {
     /// Where attach workers deliver their sessions, drained by `poll`.
     #[cfg(unix)]
     attempts: (std::sync::mpsc::Sender<RemoteAttempt>, std::sync::mpsc::Receiver<RemoteAttempt>),
-    /// The `boo-ptyd` connection when terminals persist.
+    /// The `boo-server` connection when terminals persist.
     #[cfg(unix)]
     daemon: Option<DaemonClient>,
     /// OSC 52 reads waiting for an answer: how to format the reply, per tab.
@@ -209,7 +209,7 @@ impl PtyFrontend {
         self.size = size;
     }
 
-    /// Runs terminals in the background `boo-ptyd` server (started from
+    /// Runs terminals in the background `boo-server` server (started from
     /// `daemon_exe` when none runs) so they outlive the app. Tabs the saved
     /// session ran in a terminal the server still has reattach to it, and
     /// their agents are not resumed again. Without a socket, or when the
@@ -221,7 +221,10 @@ impl PtyFrontend {
         let client = match boo_term::connect_or_start(&socket, daemon_exe, Duration::from_secs(2)) {
             Ok(client) => client,
             Err(error) => {
-                eprintln!("boo: persistent terminals are off, cannot reach boo-ptyd on {}: {error}", socket.display());
+                eprintln!(
+                    "boo: persistent terminals are off, cannot reach boo-server on {}: {error}",
+                    socket.display()
+                );
                 return self;
             }
         };
@@ -554,7 +557,7 @@ impl Frontend for PtyFrontend {
     fn foreground_process(&self, tab: Id) -> Option<ForegroundProcess> {
         let Some((host, _)) = self.terminals.get(&tab)?.remote.as_ref() else {
             let pid = self.foreground_pid(tab)?;
-            let found = boo_ptyd::fgproc::describe(pid)?;
+            let found = boo_server::fgproc::describe(pid)?;
             return Some(ForegroundProcess { name: found.name, cmd: found.cmd, pid: Some(pid) });
         };
         let id = terminal_id_of(tab)?;

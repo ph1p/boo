@@ -8,7 +8,7 @@ use std::time::Duration;
 /// The ids of terminals to kill: alive, attached by nobody (`clients` is
 /// known and zero) and not in `referenced`.
 #[cfg(unix)]
-pub(super) fn orphans(entries: &[boo_ptyd::proto::Entry], referenced: &HashSet<String>) -> Vec<String> {
+pub(super) fn orphans(entries: &[boo_server::proto::Entry], referenced: &HashSet<String>) -> Vec<String> {
     entries
         .iter()
         .filter(|entry| entry.alive && entry.clients == 0 && !referenced.contains(&entry.id))

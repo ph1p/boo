@@ -16,7 +16,9 @@ use boo_plugin::menu::ActionMenu;
 use boo_plugin::remote::RemoteSessionType;
 use boo_plugin::serde_json::{json, Map, Value};
 use boo_plugin::style::Icon;
-use boo_plugin::{poll, ui, ContentType, Host, Id, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry};
+use boo_plugin::{
+    poll, ui, ContentType, Host, Id, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, ToastKind,
+};
 
 use model::{SshConfig, SshHost};
 
@@ -55,6 +57,10 @@ pub struct HostsPlugin {
     remote_polled: Option<Instant>,
     /// The open "Attach Boo Server" list.
     picker: Option<Picker>,
+    /// The host whose "Uninstall Boo Server" question is open.
+    confirm_uninstall: Option<String>,
+    /// The host whose Boo Server is being removed; its result becomes a toast.
+    uninstalling: Option<String>,
 }
 
 impl Default for HostsPlugin {
@@ -67,6 +73,8 @@ impl Default for HostsPlugin {
             remote: HashMap::new(),
             remote_polled: None,
             picker: None,
+            confirm_uninstall: None,
+            uninstalling: None,
         }
     }
 }
@@ -98,6 +106,7 @@ impl HostsPlugin {
         }
         self.remote_polled = Some(Instant::now());
         self.remote = parse_statuses(&host.control("remote_status", json!({})));
+        self.poll_uninstall(host);
         let Some(picker) = self.picker.as_mut().filter(|p| matches!(p.state, PickerState::Waiting)) else { return };
         match self.remote.get(&picker.host) {
             Some(RemoteStatus { state: RemoteState::Connected, .. }) => {
@@ -110,7 +119,73 @@ impl HostsPlugin {
             Some(RemoteStatus { state: RemoteState::Disconnected, reason }) => {
                 picker.state = PickerState::Failed(reason.clone().unwrap_or_else(|| "cannot connect".to_string()));
             }
+            Some(RemoteStatus { state: RemoteState::Missing, reason }) => {
+                picker.state = PickerState::Missing(reason.clone().unwrap_or_else(|| NOT_INSTALLED.to_string()));
+            }
             _ => {}
+        }
+    }
+
+    /// Turns a finished uninstall into a toast.
+    fn poll_uninstall(&mut self, host: &mut dyn Host) {
+        let Some(alias) = self.uninstalling.clone() else { return };
+        let reply = host.control("remote_uninstalled", json!({ "host": alias }));
+        let message = reply.get("message").and_then(Value::as_str).unwrap_or_default();
+        match reply.get("state").and_then(Value::as_str) {
+            Some("running") => return,
+            Some("done") if message.is_empty() => {
+                host.toast_kind(&format!("Removed Boo Server from {alias}"), ToastKind::Success);
+            }
+            Some("done") => host.toast_kind(message, ToastKind::Success),
+            Some("failed") => host.toast_kind(&format!("Uninstall failed: {message}"), ToastKind::Error),
+            _ => {}
+        }
+        self.uninstalling = None;
+    }
+
+    /// Removes Boo Server from `alias` (after the question was answered).
+    fn uninstall(&mut self, host: &mut dyn Host, alias: &str) {
+        let reply = host.control("remote_uninstall", json!({ "host": alias }));
+        if reply.get("ok").and_then(Value::as_bool) == Some(false) {
+            host.toast_kind(&failure(&reply, "cannot uninstall"), ToastKind::Error);
+            return;
+        }
+        if self.picker.as_ref().is_some_and(|p| p.host == alias) {
+            self.picker = None;
+        }
+        self.uninstalling = Some(alias.to_string());
+        self.remote_polled = None;
+    }
+
+    /// Copies Boo Server to `alias` and connects once it runs.
+    fn install(&mut self, host: &mut dyn Host, alias: &str) {
+        let reply = host.control("remote_install", json!({ "host": alias }));
+        let state = if reply.get("ok").and_then(Value::as_bool) == Some(false) {
+            PickerState::Failed(failure(&reply, "cannot install"))
+        } else {
+            PickerState::Waiting
+        };
+        self.picker = Some(Picker { host: alias.to_string(), state });
+        self.remote_polled = None;
+    }
+
+    /// The "Uninstall Boo Server" question, while one is open.
+    fn confirm_ui(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let Some(alias) = self.confirm_uninstall.clone() else { return };
+        let title = format!("Uninstall Boo Server from \u{201c}{alias}\u{201d}?");
+        let outcome = ui::Dialog::alert("hosts.confirm_uninstall", &title)
+            .icon(Icon::Trash)
+            .message(&uninstall_detail(&alias))
+            .primary("Uninstall")
+            .destructive(true)
+            .ask(ui.ctx());
+        match outcome {
+            ui::Outcome::Open => {}
+            ui::Outcome::Confirm => {
+                self.confirm_uninstall = None;
+                self.uninstall(cx.host, &alias);
+            }
+            _ => self.confirm_uninstall = None,
         }
     }
 
@@ -133,13 +208,25 @@ impl HostsPlugin {
         let alias = picker.host.clone();
         let mut open: Vec<Option<String>> = Vec::new();
         let mut close = false;
+        let mut install = false;
         ui::section(ui, theme, &format!("Boo server on {alias}"));
         match &picker.state {
             PickerState::Waiting => {
-                ui::empty(ui, theme, "Connecting…");
+                let status = self.remote.get(&alias);
+                let text = match status {
+                    Some(RemoteStatus { state: RemoteState::Installing, reason: Some(step) }) => format!("{step}…"),
+                    _ => "Connecting…".to_string(),
+                };
+                ui::empty(ui, theme, &text);
                 ui.ctx().request_repaint_after(REMOTE_POLL);
             }
             PickerState::Failed(error) => ui::error(ui, theme, error),
+            PickerState::Missing(reason) => {
+                ui::error(ui, theme, reason);
+                install = ui::row(ui, theme, Icon::Download, "Install Boo Server", "", false)
+                    .on_hover_text("Copies boo-server to ~/.local/bin on the host")
+                    .clicked();
+            }
             PickerState::Ready(list) => {
                 if list.is_empty() {
                     ui::empty(ui, theme, "No terminals running");
@@ -167,6 +254,8 @@ impl HostsPlugin {
         }
         if close || !open.is_empty() {
             self.picker = None;
+        } else if install {
+            self.install(cx.host, &alias);
         }
     }
 
@@ -188,7 +277,7 @@ pub fn connect(host: &mut dyn Host, ssh: &SshHost, split: bool) {
     }
 }
 
-/// A terminal the remote `boo-ptyd` runs.
+/// A terminal the remote `boo-server` runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteTerminal {
     pub id: String,
@@ -207,18 +296,37 @@ enum PickerState {
     Waiting,
     Ready(Vec<RemoteTerminal>),
     Failed(String),
+    /// Boo Server is not on the host (or its install failed): offers one.
+    Missing(String),
+}
+
+/// The reason `remote_status` gives for a host without Boo Server.
+const NOT_INSTALLED: &str = "boo-server is not installed on the host";
+
+/// The text of the "Uninstall Boo Server" question.
+pub fn uninstall_detail(alias: &str) -> String {
+    format!(
+        "Stops the Boo terminals running on {alias} and removes ~/.local/bin/boo-server. \
+         Tabs attached to them close. Boo offers to install it again on the next connect."
+    )
 }
 
 fn failure(reply: &Message, fallback: &str) -> String {
     reply.get("error").and_then(Value::as_str).unwrap_or(fallback).to_string()
 }
 
-/// The state of a tunnel to a remote `boo-ptyd`.
+/// The state of a tunnel to a remote `boo-server`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteState {
     Connecting,
     Connected,
     Disconnected,
+    /// Boo Server is not on the host; waits for an install.
+    Missing,
+    /// Boo copies Boo Server to the host.
+    Installing,
+    /// Boo removes Boo Server from the host.
+    Uninstalling,
 }
 
 impl RemoteState {
@@ -228,6 +336,9 @@ impl RemoteState {
         match word {
             "connected" => Self::Connected,
             "connecting" => Self::Connecting,
+            "missing" => Self::Missing,
+            "installing" => Self::Installing,
+            "uninstalling" => Self::Uninstalling,
             _ => Self::Disconnected,
         }
     }
@@ -237,6 +348,9 @@ impl RemoteState {
             Self::Connecting => "connecting",
             Self::Connected => "connected",
             Self::Disconnected => "disconnected",
+            Self::Missing => "not installed",
+            Self::Installing => "installing",
+            Self::Uninstalling => "uninstalling",
         }
     }
 }
@@ -345,6 +459,7 @@ impl Plugin for HostsPlugin {
         let theme = cx.theme;
 
         self.picker_ui(ui, cx);
+        self.confirm_ui(ui, cx);
 
         if self.config.loading() {
             ui::loading(ui, theme, "Loading…");
@@ -386,10 +501,14 @@ impl Plugin for HostsPlugin {
                 if let Some(at) = self.recent.get(&host.alias) {
                     detail.push_str(&model::compact_age(now.saturating_sub(*at)));
                 }
-                let tunnel = self.remote.get(&host.alias).map(|status| status.state);
+                let status = self.remote.get(&host.alias);
+                let tunnel = status.map(|status| status.state);
                 let (icon, color) = match (tunnel, open > 0) {
                     (Some(RemoteState::Connected), _) => (Icon::CircleDot, theme.green),
-                    (Some(RemoteState::Connecting), _) => (Icon::CircleDot, theme.yellow),
+                    (Some(RemoteState::Connecting | RemoteState::Installing | RemoteState::Uninstalling), _) => {
+                        (Icon::CircleDot, theme.yellow)
+                    }
+                    (Some(RemoteState::Missing), _) => (Icon::CircleDot, theme.muted),
                     (Some(_), _) => (Icon::CircleDot, theme.red),
                     (None, true) => (Icon::CircleDot, theme.accent),
                     (None, false) => (Icon::Circle, theme.muted),
@@ -397,8 +516,11 @@ impl Plugin for HostsPlugin {
                 if let Some(state) = tunnel {
                     detail = format!("boo {} {detail}", state.label());
                 }
-                let row = ui::row_colored(ui, theme, icon, color, &label, detail.trim(), false)
-                    .on_hover_text("Click: connect in new tab · ⌥-click: connect in split");
+                let mut hover = "Click: connect in new tab · ⌥-click: connect in split".to_string();
+                if let Some(reason) = status.and_then(|s| s.reason.as_deref()) {
+                    hover = format!("Boo Server: {reason}\n{hover}");
+                }
+                let row = ui::row_colored(ui, theme, icon, color, &label, detail.trim(), false).on_hover_text(hover);
                 if row.clicked() {
                     let split = ui.input(|i| i.modifiers.alt);
                     action = Some(((*host).clone(), if split { Action::Split } else { Action::Connect }));
@@ -417,6 +539,10 @@ impl Plugin for HostsPlugin {
                     if tunnel.is_some() {
                         menu.action("Detach Boo Server", Action::DetachBoo);
                     }
+                    if tunnel == Some(RemoteState::Missing) {
+                        menu.action("Install Boo Server", Action::InstallBoo);
+                    }
+                    menu.action("Uninstall Boo Server…", Action::UninstallBoo);
                     menu.separator();
                     menu.action("Copy ssh Command", Action::Copy);
                     menu.action("Edit in Config", Action::Edit);
@@ -446,6 +572,8 @@ impl Plugin for HostsPlugin {
                     cx.host.control("remote_detach", json!({ "host": host.alias }));
                     self.remote.remove(&host.alias);
                 }
+                Action::InstallBoo => self.install(cx.host, &host.alias),
+                Action::UninstallBoo => self.confirm_uninstall = Some(host.alias.clone()),
             }
         }
     }
@@ -465,6 +593,8 @@ enum Action {
     OpenBoo,
     AttachBoo,
     DetachBoo,
+    InstallBoo,
+    UninstallBoo,
 }
 
 #[cfg(test)]
@@ -556,6 +686,71 @@ mod tests {
         assert!(
             matches!(plugin.picker.as_ref().map(|p| &p.state), Some(PickerState::Failed(e)) if e == "invalid host")
         );
+    }
+
+    #[test]
+    fn parses_the_install_states() {
+        let statuses = parse_statuses(&reply(json!({ "ok": true, "hosts": [
+            { "host": "a", "status": "missing", "reason": "boo-server is not installed on the host" },
+            { "host": "b", "status": "installing", "reason": "Copying" },
+            { "host": "c", "status": "uninstalling" },
+        ] })));
+        assert_eq!(statuses["a"].state, RemoteState::Missing);
+        assert_eq!(statuses["a"].state.label(), "not installed");
+        assert_eq!(statuses["b"].state, RemoteState::Installing);
+        assert_eq!(statuses["b"].reason.as_deref(), Some("Copying"));
+        assert_eq!(statuses["c"].state, RemoteState::Uninstalling);
+    }
+
+    #[test]
+    fn a_missing_server_offers_an_install() {
+        let mut plugin = HostsPlugin::default();
+        let mut host = RecordingHost::new();
+        host.replies.insert("remote_attach".into(), reply(json!({ "ok": true })));
+        host.replies.insert(
+            "remote_status".into(),
+            reply(json!({ "ok": true, "hosts": [{ "host": "web", "status": "missing" }] })),
+        );
+        plugin.attach(&mut host, "web");
+        plugin.poll_remote(&mut host);
+        assert!(
+            matches!(plugin.picker.as_ref().map(|p| &p.state), Some(PickerState::Missing(r)) if r == NOT_INSTALLED)
+        );
+        plugin.install(&mut host, "web");
+        assert!(host.calls.iter().any(|c| c == r#"control remote_install {"host":"web"}"#));
+        assert!(matches!(plugin.picker.as_ref().map(|p| &p.state), Some(PickerState::Waiting)));
+    }
+
+    #[test]
+    fn uninstall_waits_for_its_result() {
+        let mut plugin = HostsPlugin::default();
+        let mut host = RecordingHost::new();
+        host.replies.insert("remote_uninstall".into(), reply(json!({ "ok": true })));
+        host.replies.insert("remote_uninstalled".into(), reply(json!({ "ok": true, "state": "running" })));
+        plugin.uninstall(&mut host, "web");
+        assert_eq!(plugin.uninstalling.as_deref(), Some("web"));
+        plugin.poll_uninstall(&mut host);
+        assert_eq!(plugin.uninstalling.as_deref(), Some("web"));
+        host.replies.insert("remote_uninstalled".into(), reply(json!({ "ok": true, "state": "done" })));
+        plugin.poll_uninstall(&mut host);
+        assert_eq!(plugin.uninstalling, None);
+        assert!(host.calls.iter().any(|c| c == r#"control remote_uninstalled {"host":"web"}"#));
+    }
+
+    #[test]
+    fn a_refused_uninstall_does_not_wait() {
+        let mut plugin = HostsPlugin::default();
+        let mut host = RecordingHost::new();
+        host.replies.insert("remote_uninstall".into(), reply(json!({ "ok": false, "error": "already running" })));
+        plugin.uninstall(&mut host, "web");
+        assert_eq!(plugin.uninstalling, None);
+    }
+
+    #[test]
+    fn the_uninstall_question_names_what_goes() {
+        let text = uninstall_detail("web");
+        assert!(text.contains("Boo terminals running on web"));
+        assert!(text.contains("~/.local/bin/boo-server"));
     }
 
     #[test]

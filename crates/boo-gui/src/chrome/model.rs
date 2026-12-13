@@ -55,6 +55,8 @@ pub struct Model {
     /// A program asked to read the clipboard (OSC 52): its tab, and the
     /// clipboard text it gets if the user allows it (`None`: no text).
     pub clipboard_read: Option<(Id, Option<String>)>,
+    /// An SSH host that lacks Boo Server, while Boo asks to install it.
+    pub remote_install: Option<String>,
     /// Shortcuts and key encoding follow macOS conventions.
     pub mac: bool,
     /// Broadcast Input's member panes and their front tabs; empty when it is off.
@@ -100,6 +102,7 @@ impl Model {
             quitting: false,
             confirm_tab_move: None,
             clipboard_read: None,
+            remote_install: None,
             mac: cfg!(target_os = "macos"),
             broadcast: Vec::new(),
             pane_cells: HashMap::new(),

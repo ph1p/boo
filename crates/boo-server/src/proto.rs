@@ -1,4 +1,4 @@
-//! The wire format between the app and `boo-ptyd`.
+//! The wire format between the app and `boo-server`.
 //!
 //! A frame is `[u32 len][u8 type][payload]`, big endian; `len` counts the
 //! type byte and the payload. Strings and byte blobs are `[u32 len][bytes]`,

@@ -271,8 +271,9 @@ version = "0.1.0"
 dependencies = [
  "boo-core",
  "boo-ipc",
- "boo-ptyd",
+ "boo-server",
  "boo-term",
+ "boo-update",
  "libc",
  "serde_json",
 ]
@@ -578,7 +579,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "boo-ptyd"
+name = "boo-server"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -592,7 +593,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
- "boo-ptyd",
+ "boo-server",
  "libc",
  "portable-pty",
 ]

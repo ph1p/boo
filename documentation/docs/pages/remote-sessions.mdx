@@ -23,6 +23,8 @@ Right-click a host for more:
 | Open Boo Terminal      | Open a terminal that runs on the host's Boo server (see below)       |
 | Attach Boo Server…     | List the host's running Boo terminals and open them                  |
 | Detach Boo Server      | Close the connection to the host's Boo server (shown when connected) |
+| Install Boo Server     | Copy Boo Server to the host (shown when it is missing)               |
+| Uninstall Boo Server…  | Stop the host's Boo terminals and remove Boo Server, after a question |
 | Copy ssh Command       | Copy the `ssh` command line                                          |
 | Edit in Config         | Open `~/.ssh/config` to edit the host                               |
 
@@ -30,21 +32,94 @@ Right-click a host for more:
 
 A plain `ssh` tab ends when the connection drops. A Boo terminal on a remote machine keeps running there. Boo reconnects and shows it again.
 
-This needs `boo-ptyd`, Boo's terminal daemon, on the remote machine's `PATH`. See [Installation](/installation).
+### Boo Server
 
-When you open a Boo terminal on a host, Boo starts one managed `ssh` connection to it:
+Boo Server (`boo-server`) is a small program that keeps terminals running in the background. It is the same program that keeps your local terminals alive when Boo quits or updates. On a remote machine, it runs the shells of your Boo terminals there. It needs no window, no root and no open port: Boo reaches it through your normal SSH login.
+
+It runs only while it has terminals. When the last one ends and no Boo is connected, it exits on its own.
+
+### Installing It on a Host
+
+You do not need to install anything by hand. The first time you open a Boo terminal on a host that has no Boo Server, Boo asks:
+
+> **Install Boo Server on “web”?**
+
+Choose **Install**, and Boo:
+
+1. runs `uname -sm` on the host to find its system and processor,
+2. downloads the matching `boo-server` of your Boo version from the [GitHub release](https://github.com/ph1p/boo/releases) and checks its SHA-256 sum,
+3. copies it over SSH to `~/.local/bin/boo-server` on the host,
+4. runs `boo-server --version` there to check that the copy works,
+5. connects.
+
+The download happens on your machine, so the host needs no internet access. When the host has the same system as your machine, Boo copies its own `boo-server` and downloads nothing. While it runs, the host shows **boo installing** in the Hosts panel. Hover it to see the current step. Nothing is written outside `~/.local/bin/boo-server` and `~/.boo/` in your home folder on the host.
+
+Choose **Cancel** to leave the host alone. The host then shows **boo not installed** in the Hosts panel. Right-click it and choose **Install Boo Server** when you want it after all.
+
+Boo has builds for these hosts:
+
+| Host                         | Build                         |
+| ---------------------------- | ----------------------------- |
+| Linux on x86-64              | `x86_64-unknown-linux-musl`   |
+| Linux on ARM64               | `aarch64-unknown-linux-musl`  |
+| macOS on Apple silicon       | `aarch64-apple-darwin`        |
+
+The Linux builds are static, so they run on any distribution. For other hosts, install Boo Server yourself (see below).
+
+### Installing It Yourself
+
+Any `boo-server` on the host's `PATH` works, so you can also install it yourself:
+
+- Download `boo-server-<version>-<target>` from the release, rename it to `boo-server`, make it executable (`chmod +x`), and put it in `~/.local/bin` or another folder on your `PATH`.
+- Or install the full Boo package on the host. It ships `boo-server` too.
+
+Boo looks for `boo-server` on the `PATH` of a login shell, and also in `~/.local/bin` and `~/.cargo/bin`. Run `boo-server --version` on the host to see which version it has.
+
+### How Boo Connects
+
+When you open a Boo terminal on a host, Boo starts one managed `ssh` connection to it. In short:
 
 ```sh
-ssh -T <host> 'boo-ptyd --ensure; exec cat'
+ssh -T <host> 'boo-server --ensure; exec cat'
 ```
 
-This starts the daemon if needed and forwards it to a local socket at `~/.boo/run/remote/<host>.sock`. The folder is readable only by you. If the connection drops, Boo reconnects with a growing delay. When Boo quits, the connection ends, but the remote terminals keep running.
+- `ssh -T` logs in with your SSH config, keys and agent, without a terminal of its own. The command runs in a login shell, with `~/.local/bin` and `~/.cargo/bin` added to its `PATH`.
+- `boo-server --ensure` starts Boo Server on the host if it does not run yet. Its socket is `~/.boo/server.sock` on the host, the same one a Boo app on that machine uses.
+- `exec cat` keeps the connection open. Boo forwards the host's socket to a local socket at `~/.boo/run/remote/<host>.sock`. That folder is readable only by you.
+
+Every Boo terminal on the host shares this one connection. If it drops, Boo reconnects with a growing delay. When Boo quits, the connection ends, but the terminals on the host keep running.
 
 **Attach Boo Server…** shows the list "Boo server on &lt;host&gt;". It says **Connecting…** while it connects and **No terminals running** when there are none. Choose a terminal to open it, **Open all** to open every one, or **New terminal** to start another.
 
 After a restart, Boo reattaches the remote terminals of your restored session through the same connection.
 
 Remote terminals get `BOO_TERM=1`. The other `BOO_*` variables and the control socket are local to your machine, so the `boo` CLI does not reach your Boo from a remote shell.
+
+### Removing It
+
+Removing Boo Server stops every Boo terminal on the host, then deletes `~/.local/bin/boo-server` and its socket. There are three ways:
+
+- **Hosts panel.** Right-click the host and choose **Uninstall Boo Server…**. Boo asks first, then shows the result.
+- **Boo CLI.** In a Boo terminal on your machine, run `boo remote uninstall <host>`.
+- **On the host.** Run `boo-server --uninstall` there.
+
+A `boo-server` that Boo did not install, such as one from a package, stops but stays on disk. Remove it the way you installed it.
+
+If the host also runs the Boo app, its background terminals use the same Boo Server, so removing it ends them too.
+
+The next time you open a Boo terminal on that host, Boo asks again whether to install it.
+
+### From the Command Line
+
+The `boo` CLI drives the same steps. It talks to the running Boo, so use it in a Boo terminal on your machine:
+
+```sh
+boo remote status [host]       # the state of each host's connection
+boo remote install <host>      # install Boo Server on the host and connect
+boo remote uninstall <host>    # stop the host's Boo terminals and remove Boo Server
+```
+
+`boo remote install` waits until the host is connected and prints each failure. It installs without asking: running the command is the answer.
 
 ## SSH, Mosh and Containers in a Tab
 

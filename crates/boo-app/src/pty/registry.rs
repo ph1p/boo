@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 /// What the process-wide registry knows of one tab's terminal.
 #[derive(Default)]
 struct TabTerm {
-    /// The `boo-ptyd` terminal the tab runs in.
+    /// The `boo-server` terminal the tab runs in.
     terminal_id: Option<String>,
     /// Where the terminal runs when it is on another machine.
     remote: Option<RemoteSpec>,
@@ -18,7 +18,7 @@ struct TabTerm {
     resume: Option<ProgramResume>,
 }
 
-/// Which `boo-ptyd` terminal and which host each tab runs on. A process-wide
+/// Which `boo-server` terminal and which host each tab runs on. A process-wide
 /// registry because the session file is written by the model, which holds no
 /// frontend.
 fn registry() -> &'static Mutex<HashMap<Id, TabTerm>> {
