@@ -321,7 +321,8 @@ mod tests {
             (record.pid, record.argv.as_slice(), record.cwd_reported),
             (pid, ["/bin/sh".to_string()].as_slice(), false)
         );
-        assert!(record.cwd.is_some(), "the owner's directory stands in for a missing cwd");
+        // Windows has no reader for another process's folder (process_cwd).
+        assert_eq!(record.cwd.is_some(), cfg!(unix), "the owner's directory stands in for a missing cwd");
         assert!(crate::pty::has_resume_record(tab));
         assert!(
             !resumes.report(tab, &signed(&format!("pid={pid}:time={}:clear=1", now - 1))),

@@ -143,7 +143,7 @@ fn save_and_restore_content_tabs() {
     std::fs::write(&notes, "").unwrap();
     std::fs::write(&readme, "").unwrap();
     let (notes_path, readme_path) = (notes.to_string_lossy().to_string(), readme.to_string_lossy().to_string());
-    let folder = dir.to_string_lossy().trim_end_matches('/').to_string();
+    let folder = dir.to_string_lossy().trim_end_matches(['/', '\\']).to_string();
 
     let mut ws = workspace(&folder);
     let pane = ws.pane_mut(ws.active_pane_id()).unwrap();

@@ -429,7 +429,9 @@ fn browser_commands() {
     assert_eq!(first(&sent).int("max_chars"), Some(50));
 
     let (output, sent) = run_reply(&["browser", "shot", "out.png"], json!({"ok": true, "path": "/work/repo/out.png"}));
-    assert_eq!(first(&sent).str("path"), Some("/work/repo/out.png"));
+    // The CLI joins the shot to its folder with the platform separator.
+    let shot = std::path::Path::new("/work/repo").join("out.png");
+    assert_eq!(first(&sent).str("path"), shot.to_str());
     assert_eq!(output.text, "/work/repo/out.png");
 
     let (_, sent) = run(&["browser", "type", "--selector", "#q", "--submit", "hello", "world"]);
@@ -509,7 +511,7 @@ mod recipe_cmd {
         let (output, sent) = run_with(&["recipe", "path"], home_env(&home), json!({"ok": true}));
         assert_eq!(output.status, 0);
         assert!(sent.is_empty());
-        assert!(output.text.ends_with(".boo/recipes"));
+        assert!(std::path::Path::new(&output.text).ends_with(".boo/recipes"), "{}", output.text);
     }
 
     #[test]

@@ -490,10 +490,12 @@ mod tests {
             ("/h/.ssh/config", "Include conf.d/a\nInclude /h/.ssh/config\nHost a\n  User root\n"),
             ("/h/.ssh/conf.d/a", "Host a\n  User inc\nHost b\n"),
         ]);
-        assert_eq!(c.files, vec!["/h/.ssh/config", "/h/.ssh/conf.d/a"]);
+        // Paths come back with native separators.
+        let files: Vec<&Path> = c.files.iter().map(Path::new).collect();
+        assert_eq!(files, vec![Path::new("/h/.ssh/config"), Path::new("/h/.ssh/conf.d/a")]);
         assert_eq!(c.hosts.len(), 2);
         assert_eq!(c.hosts[0].user.as_deref(), Some("inc"));
-        assert_eq!(c.hosts[0].file, "/h/.ssh/conf.d/a");
+        assert_eq!(Path::new(&c.hosts[0].file), Path::new("/h/.ssh/conf.d/a"));
     }
 
     #[test]

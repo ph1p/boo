@@ -289,7 +289,7 @@ pub fn relative(path: &str, folder: &str, home: &str) -> Option<String> {
 /// The file a recipe called `name` is saved as: `/` and `:` become `-`,
 /// leading dots go, and an empty name is "recipe".
 pub fn file_name(name: &str) -> String {
-    let base = name.trim().replace(['/', ':'], "-");
+    let base = name.trim().replace(['/', '\\', ':'], "-");
     let base = base.trim_start_matches('.');
     format!("{}.json", if base.is_empty() { "recipe" } else { base })
 }

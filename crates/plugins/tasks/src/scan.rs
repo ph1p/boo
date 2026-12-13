@@ -74,7 +74,7 @@ pub fn groups(cwd: &str, repo_root: Option<&str>, home: &str) -> Vec<TaskGroup> 
     }
     if let Some(stop) = stop {
         let first = groups.first().map(|g| g.root.as_str());
-        if first != Some(stop.as_str()) && (start == stop || start.starts_with(&format!("{stop}/"))) {
+        if first != Some(stop.as_str()) && Path::new(&start).starts_with(&stop) {
             let tasks = tasks_in(&stop);
             if !tasks.is_empty() {
                 groups.push(TaskGroup { root: stop, tasks });
@@ -82,14 +82,6 @@ pub fn groups(cwd: &str, repo_root: Option<&str>, home: &str) -> Vec<TaskGroup> 
         }
     }
     groups
-}
-
-fn parent_of(dir: &str) -> String {
-    match dir.rfind('/') {
-        Some(0) => "/".to_string(),
-        Some(i) => dir[..i].to_string(),
-        None => String::new(),
-    }
 }
 
 /// The folder at or above `cwd` holding `.git`, the repository root.
@@ -277,6 +269,9 @@ pub fn standardized(path: &str, home: &str) -> String {
     } else {
         path.to_string()
     };
+    if cfg!(windows) && expanded.contains('\\') {
+        return standardized_windows(&expanded);
+    }
     let absolute = expanded.starts_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for part in expanded.split('/') {
@@ -299,6 +294,31 @@ pub fn standardized(path: &str, home: &str) -> String {
     } else {
         result
     }
+}
+
+/// The folder above `dir`; empty when it has none.
+fn parent_of(dir: &str) -> String {
+    match Path::new(dir).parent() {
+        Some(parent) => parent.to_string_lossy().into_owned(),
+        None => String::new(),
+    }
+}
+
+/// [`standardized`] for a Windows path: components cleaned with native
+/// separators.
+fn standardized_windows(path: &str) -> String {
+    use std::path::{Component, PathBuf};
+    let mut out = PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out.to_string_lossy().into_owned()
 }
 
 /// Single quotes only when the text has a shell
@@ -443,7 +463,7 @@ alias b := build
         let root = temp_dir();
         let home = root.to_str().unwrap().to_string();
         let repo = root.join("repo");
-        let pkg = repo.join("packages/web");
+        let pkg = repo.join("packages").join("web");
         let src = pkg.join("src");
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(repo.join(".git")).unwrap();

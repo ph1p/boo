@@ -196,7 +196,8 @@ fn reads_the_kube_current_context() {
 fn kubeconfig_path_prefers_the_env() {
     assert_eq!(kubeconfig_path(None, "/h"), "/h/.kube/config");
     assert_eq!(kubeconfig_path(Some(""), "/h"), "/h/.kube/config");
-    assert_eq!(kubeconfig_path(Some("/a/cfg:/b/cfg"), "/h"), "/a/cfg");
+    let list = if cfg!(windows) { "/a/cfg;/b/cfg" } else { "/a/cfg:/b/cfg" };
+    assert_eq!(kubeconfig_path(Some(list), "/h"), "/a/cfg");
 }
 
 #[test]

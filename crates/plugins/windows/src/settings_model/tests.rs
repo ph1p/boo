@@ -61,7 +61,9 @@ fn moved_settings_live_on_their_new_pages() {
     assert!(on(Section::Shortcuts, "digitKeysSelect"));
     assert_eq!(field("digitKeysSelect").default_value(), json!("auto"));
     assert_eq!(field("bookmarkDigitShortcuts").default_value(), json!(true));
-    for key in ["remoteControlPort", "persistentTerminals", "windowMaterial"] {
+    // Persistent terminals exist only on Unix.
+    let persistent = cfg!(unix).then_some("persistentTerminals");
+    for key in ["remoteControlPort", "windowMaterial"].into_iter().chain(persistent) {
         assert!(field(key).restart, "{key}");
     }
 }

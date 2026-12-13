@@ -247,7 +247,12 @@ impl GitPlugin {
 
     fn full_path(&self, rel: &str) -> String {
         match &self.root {
-            Some(root) => Path::new(root).join(rel).to_string_lossy().into_owned(),
+            // Git paths use `/`; join each part for native separators.
+            Some(root) => rel
+                .split('/')
+                .fold(Path::new(root).to_path_buf(), |p, part| p.join(part))
+                .to_string_lossy()
+                .into_owned(),
             None => rel.to_string(),
         }
     }
@@ -694,14 +699,16 @@ mod tests {
         let tabs = host.calls_to("control new_tab");
         assert!(tabs[0].contains("git diff -U3 -- 'src/a b.rs'"), "{tabs:?}");
         assert!(tabs[1].contains("git diff --cached -U3"));
-        assert!(host.calls[2].ends_with(" /repo/new.txt"), "{:?}", host.calls);
+        let new = Path::new("/repo").join("new.txt");
+        assert!(host.calls[2].ends_with(&format!(" {}", new.display())), "{:?}", host.calls);
 
         let mut host = RecordingHost::default();
         host.plugin_settings.insert((ID.into(), DIFF_TOOL.into()), "code --diff {file}".into());
         let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
         plugin.show_diff(&file, Section::Unstaged, &mut cx);
         // /repo is not a repository on disk, so it runs in a new tab.
-        assert!(host.calls[0].contains("code --diff '/repo/src/a b.rs'"), "{:?}", host.calls);
+        let full = Path::new("/repo").join("src").join("a b.rs");
+        assert!(host.calls[0].contains(&format!("code --diff '{}'", full.display())), "{:?}", host.calls);
     }
 
     #[test]
@@ -715,7 +722,7 @@ mod tests {
         plugin.handle(Intent::Copy("abc".into()), &mut cx);
         plugin.handle(Intent::OpenUrl("https://github.com/x/y".into()), &mut cx);
         plugin.handle(Intent::ShowCommit("abc123".into()), &mut cx);
-        assert_eq!(host.calls[0], "reveal /repo/a/b.txt");
+        assert_eq!(host.calls[0], format!("reveal {}", Path::new("/repo").join("a").join("b.txt").display()));
         assert_eq!(host.calls[1], "copy abc");
         assert_eq!(host.calls[2], "open_external https://github.com/x/y");
         assert!(host.calls[3].contains("git show abc123"));

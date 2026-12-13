@@ -10,28 +10,41 @@ pub fn boo_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(Path::new(&home).join(".boo"))
 }
 
+/// A path separator: `/`, and on Windows also `\`.
+fn is_separator(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
 /// Last component: `/a/b/` gives `b`, `/` gives `/`, `` gives ``.
 pub fn last_path_component(path: &str) -> &str {
-    let trimmed = path.trim_end_matches('/');
+    let trimmed = path.trim_end_matches(is_separator);
     if trimmed.is_empty() {
         return if path.is_empty() { "" } else { "/" };
     }
-    match trimmed.rfind('/') {
+    match trimmed.rfind(is_separator) {
         Some(slash) => &trimmed[slash + 1..],
         None => trimmed,
     }
 }
 
 /// The path without its last component: `/a/b` gives `/a`, `/a` gives `/`,
-/// `a` gives ``.
+/// `a` gives ``. On Windows `C:\a` gives `C:\`.
 pub fn deleting_last_path_component(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
+    let trimmed = path.trim_end_matches(is_separator);
     if trimmed.is_empty() {
         return if path.is_empty() { String::new() } else { "/".into() };
     }
-    match trimmed.rfind('/') {
+    match trimmed.rfind(is_separator) {
         Some(0) => "/".into(),
-        Some(slash) => trimmed[..slash].trim_end_matches('/').to_string(),
+        Some(slash) => {
+            let parent = trimmed[..slash].trim_end_matches(is_separator);
+            if cfg!(windows) && parent.len() == 2 && parent.ends_with(':') {
+                // A drive needs its separator to name the root: `C:\`.
+                trimmed[..=parent.len()].to_string()
+            } else {
+                parent.to_string()
+            }
+        }
         None => String::new(),
     }
 }

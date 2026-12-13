@@ -141,11 +141,22 @@ pub fn expand(path: &str, base: Option<&str>, home: &str) -> String {
     }
 }
 
-/// `standardizing` for `/` paths; Windows paths with `\` stay as they are.
+/// `standardizing` for `/` paths. A Windows path (with `\`) drops its `.`
+/// parts and resolves `..` by its components.
 fn normalize(path: &str) -> String {
-    if path.contains('\\') {
-        path.to_string()
-    } else {
-        standardizing(path)
+    if !path.contains('\\') {
+        return standardizing(path);
     }
+    use std::path::Component;
+    let mut clean = std::path::PathBuf::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(clean.components().next_back(), Some(Component::Normal(_))) => {
+                clean.pop();
+            }
+            other => clean.push(other),
+        }
+    }
+    clean.to_string_lossy().into_owned()
 }

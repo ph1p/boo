@@ -70,7 +70,10 @@ pub fn resolve_link(link: &str, cwd: Option<&str>) -> String {
         }
     }
     match cwd {
-        Some(cwd) if Path::new(link).is_relative() => Path::new(cwd).join(link).to_string_lossy().into_owned(),
+        Some(cwd) if Path::new(link).is_relative() => {
+            // Join each `/` part, so the path gets native separators.
+            link.split('/').fold(Path::new(cwd).to_path_buf(), |p, part| p.join(part)).to_string_lossy().into_owned()
+        }
         _ => link.to_string(),
     }
 }
@@ -115,8 +118,10 @@ mod tests {
     #[test]
     fn links_resolve_against_the_tab_folder() {
         assert_eq!(resolve_link("https://x.dev/a", Some("/w")), "https://x.dev/a");
-        assert_eq!(resolve_link("out/report.pdf", Some("/w")), "/w/out/report.pdf");
-        assert_eq!(resolve_link("/abs/a.png", Some("/w")), "/abs/a.png");
+        let report = Path::new("/w").join("out").join("report.pdf");
+        assert_eq!(resolve_link("out/report.pdf", Some("/w")), report.to_string_lossy());
+        let abs = if cfg!(windows) { r"C:\abs\a.png" } else { "/abs/a.png" };
+        assert_eq!(resolve_link(abs, Some("/w")), abs);
         assert_eq!(resolve_link("a.png", None), "a.png");
     }
 
