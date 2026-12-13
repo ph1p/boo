@@ -25,6 +25,7 @@ pub mod dialog;
 pub mod dnd;
 pub mod event;
 pub mod favicon;
+pub mod file_icons;
 pub mod files;
 pub mod fuzzy;
 pub mod host;
@@ -39,6 +40,7 @@ pub mod settings;
 pub mod shortcut;
 pub mod style;
 pub mod theme;
+pub mod tree_row;
 pub mod ui;
 pub mod window;
 

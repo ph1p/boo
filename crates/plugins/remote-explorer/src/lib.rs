@@ -168,6 +168,20 @@ impl RemoteExplorer {
         Some(Here { tab: terminal.tab, session, target, cwd, root, key })
     }
 
+    /// Where the header's New file/New folder create: the selected folder,
+    /// the selected file's folder, else the root.
+    fn create_dir(&self, here: &Here) -> String {
+        let Some(selected) = self.selected.as_deref() else { return here.root.clone() };
+        let Some(tree) = self.trees.get(&here.key) else { return here.root.clone() };
+        let parent = model::parent(selected);
+        let Some(Some(entries)) = tree.listings.get(&parent) else { return here.root.clone() };
+        match entries.iter().find(|e| e.path == selected) {
+            Some(entry) if entry.is_dir => selected.to_string(),
+            Some(_) => parent,
+            None => here.root.clone(),
+        }
+    }
+
     fn browse_state(&mut self, here: &Here) -> &mut BrowseState {
         self.browse.entry(here.tab).or_default()
     }
@@ -253,6 +267,11 @@ impl RemoteExplorer {
             Intent::SubmitPrompt => self.submit(here),
             Intent::CancelPrompt => self.prompt = None,
             Intent::Refresh => self.mark_stale(&here.key),
+            Intent::CollapseAll => {
+                if let Some(tree) = self.trees.get_mut(&here.key) {
+                    tree.expanded.clear();
+                }
+            }
             Intent::Up => {
                 let up = model::parent(&here.root);
                 if up != here.root {
@@ -339,6 +358,15 @@ impl RemoteExplorer {
             if bar.button(Icon::RefreshCw, "Refresh").clicked() {
                 out.push(Intent::Refresh);
             }
+            if bar.button(Icon::Minimize, "Collapse all folders").clicked() {
+                out.push(Intent::CollapseAll);
+            }
+            if bar.button(Icon::FolderPlus, "New folder").clicked() {
+                out.push(Intent::StartCreate { parent: self.create_dir(here), dir: true });
+            }
+            if bar.button(Icon::FilePlus, "New file").clicked() {
+                out.push(Intent::StartCreate { parent: self.create_dir(here), dir: false });
+            }
         });
         let Some(tree) = self.trees.get(&here.key) else { return };
         let listed = tree.listings.contains_key(&here.root);
@@ -348,7 +376,14 @@ impl RemoteExplorer {
         if setting_bool(cx, "showNavigationBar", true) {
             let browse = self.browse.get(&here.tab).cloned().unwrap_or_default();
             let label = model::display_path(&here.root, &here.cwd, self.homes.get(&here.target).map(String::as_str));
-            view::nav_bar(ui, theme, &label, browse.can_go_back(), browse.can_go_forward(), browse.is_detached(), out);
+            let nav = view::Nav {
+                label: &label,
+                root: &here.root,
+                can_back: browse.can_go_back(),
+                can_forward: browse.can_go_forward(),
+                detached: browse.is_detached(),
+            };
+            view::nav_bar(ui, theme, &nav, out);
         }
     }
 
@@ -384,7 +419,7 @@ impl RemoteExplorer {
         };
         let mut drop_target = None;
         let top = ui.min_rect().top();
-        view::tree(ui, theme, &tree_view, &here.root, 0, out, &mut drop_target);
+        view::tree(ui, theme, &tree_view, &here.root, out, &mut drop_target);
         // Space under the rows, so a drop there lands in the root. It fills
         // what is left of the viewport only, so a long tree does not scroll
         // on into blank space.

@@ -2,9 +2,9 @@
 //! Lucide icon and a muted tint from the theme. Pure, so the mapping is
 //! unit-tested.
 
-use boo_plugin::egui::Color32;
-use boo_plugin::style::Icon;
-use boo_plugin::{files, Theme};
+use crate::style::Icon;
+use crate::{files, Theme};
+use egui::Color32;
 
 /// A group of file types that share an icon and a tint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

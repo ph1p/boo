@@ -12,7 +12,7 @@ mod actions;
 pub mod fetch;
 pub mod filter;
 pub mod git;
-pub mod icons;
+pub use boo_plugin::file_icons as icons;
 pub mod layout;
 pub mod model;
 pub mod nav;

@@ -5,10 +5,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
 use boo_core::remote::RemoteSessionType;
-use boo_plugin::egui::{self, Key, RichText, Ui};
+use boo_plugin::egui::{self, vec2, Color32, Key, RichText, Sense, Stroke, StrokeKind, Ui};
 use boo_plugin::menu::ActionMenu;
-use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Space, Type};
-use boo_plugin::{ui, Theme};
+use boo_plugin::style::{Button, ButtonSize, Icon, Motion, Radius, Space, Type};
+use boo_plugin::tree_row::{paint_guides, paint_note, paint_row, RowLook, HAIRLINE, ROW};
+use boo_plugin::{file_icons, ui, Theme};
 
 use crate::model::Entry;
 
@@ -41,6 +42,7 @@ pub enum Intent {
     SubmitPrompt,
     CancelPrompt,
     Refresh,
+    CollapseAll,
     Up,
     Back,
     Forward,
@@ -133,84 +135,128 @@ pub struct TreeView<'a> {
     pub dragging_files: bool,
 }
 
-const INDENT: f32 = 12.0;
-
-/// The rows under `dir`, folders expanded recursively. `drop_target` gets
-/// the folder under the pointer while files are dragged in.
+/// The rows under `dir`, folders expanded recursively, drawn like the local
+/// file tree. `drop_target` gets the folder under the pointer while files
+/// are dragged in.
 pub fn tree(
     ui: &mut Ui,
     theme: &Theme,
     view: &TreeView,
     dir: &str,
-    depth: usize,
     out: &mut Vec<Intent>,
     drop_target: &mut Option<String>,
 ) {
-    let indent = depth as f32 * INDENT;
-    match view.listings.get(dir) {
-        None => note(ui, theme, indent, "Loading…"),
-        Some(None) => note(ui, theme, indent, "Can't read this folder"),
-        Some(Some(entries)) => {
-            let visible: Vec<&Entry> = entries.iter().filter(|e| view.show_hidden || !e.is_hidden()).collect();
-            if visible.is_empty() && depth == 0 {
-                ui::empty(ui, theme, "Empty folder");
-            }
-            for entry in visible {
-                entry_row(ui, theme, view, entry, depth, out, drop_target);
-            }
-        }
-    }
-}
-
-fn note(ui: &mut Ui, theme: &Theme, indent: f32, text: &str) {
-    ui.horizontal(|ui| {
-        ui.add_space(indent + Space::XXL);
-        ui.label(Type::Body.rich(text).color(theme.text_secondary));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let tree_id = ui.make_persistent_id("boo.remote-explorer.rows");
+        let rows = Rows { theme, view, tree_id };
+        rows.list(ui, dir, 0, out, drop_target);
     });
 }
 
-fn entry_row(
-    ui: &mut Ui,
-    theme: &Theme,
-    view: &TreeView,
-    entry: &Entry,
-    depth: usize,
-    out: &mut Vec<Intent>,
-    drop_target: &mut Option<String>,
-) {
-    let expanded = entry.is_dir && view.expanded.contains(&entry.path);
-    let icon = match (entry.is_dir, expanded) {
-        (true, true) => Some(Icon::ChevronDown),
-        (true, false) => Some(Icon::ChevronRight),
-        (false, _) => None,
-    };
-    let selected = view.selected == Some(entry.path.as_str());
-    let loading = entry.is_dir && view.pending.contains(&entry.path);
-    let response = ui
-        .horizontal(|ui| {
-            ui.add_space(depth as f32 * INDENT);
-            let icon_color = if entry.is_dir { theme.accent } else { theme.muted };
-            ui::row_colored(ui, theme, icon, icon_color, &entry.name, if loading { "…" } else { "" }, selected)
-        })
-        .inner;
-    if response.double_clicked() && entry.is_dir {
-        out.push(Intent::Navigate(entry.path.clone()));
-    } else if response.clicked() {
-        out.push(Intent::Select(entry.path.clone()));
-        out.push(if entry.is_dir { Intent::Toggle(entry.path.clone()) } else { Intent::Open(entry.path.clone()) });
+/// A placeholder line inside an open folder.
+fn note(ui: &mut Ui, theme: &Theme, depth: usize, text: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_guides(ui.painter(), theme, rect, depth);
+        paint_note(ui.painter(), rect, depth, text, color);
     }
-    if entry.is_dir && view.dragging_files && response.contains_pointer() {
-        *drop_target = Some(entry.path.clone());
+}
+
+/// What every row of one frame's tree draws from.
+struct Rows<'a> {
+    theme: &'a Theme,
+    view: &'a TreeView<'a>,
+    tree_id: egui::Id,
+}
+
+impl Rows<'_> {
+    fn list(&self, ui: &mut Ui, dir: &str, depth: usize, out: &mut Vec<Intent>, drop_target: &mut Option<String>) {
+        let (theme, view) = (self.theme, self.view);
+        match view.listings.get(dir) {
+            None => note(ui, theme, depth, "Loading\u{2026}", theme.text_tertiary),
+            Some(None) => note(ui, theme, depth, "Cannot be read", theme.error),
+            Some(Some(entries)) => {
+                let visible: Vec<&Entry> = entries.iter().filter(|e| view.show_hidden || !e.is_hidden()).collect();
+                if visible.is_empty() {
+                    if depth == 0 {
+                        ui::empty(ui, theme, "Empty folder");
+                    } else {
+                        note(ui, theme, depth, "Empty", theme.text_tertiary);
+                    }
+                }
+                for entry in visible {
+                    self.entry_row(ui, entry, depth, out, drop_target);
+                }
+            }
+        }
     }
-    let owner = egui::Id::unique(("remote_explorer.entry_menu", &entry.path));
-    if response.secondary_clicked() {
-        menu(ui, entry, owner);
-    }
-    if let Some(intent) = ActionMenu::<Intent>::take(ui.ctx(), owner) {
-        out.push(intent);
-    }
-    if expanded {
-        tree(ui, theme, view, &entry.path, depth + 1, out, drop_target);
+
+    fn entry_row(
+        &self,
+        ui: &mut Ui,
+        entry: &Entry,
+        depth: usize,
+        out: &mut Vec<Intent>,
+        drop_target: &mut Option<String>,
+    ) {
+        let (theme, view, tree_id) = (self.theme, self.view, self.tree_id);
+        let expanded = entry.is_dir && view.expanded.contains(&entry.path);
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+        let response = response.on_hover_text_at_pointer(&entry.path);
+        let dropping = entry.is_dir && view.dragging_files && response.contains_pointer();
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            if view.selected == Some(entry.path.as_str()) {
+                painter.rect_filled(rect, Radius::CONTROL, theme.tab_active);
+            } else if response.hovered() {
+                painter.rect_filled(rect, Radius::CONTROL, theme.row_hover);
+            }
+            if dropping {
+                let ring = Stroke::new(HAIRLINE, theme.accent);
+                painter.rect_stroke(rect, Radius::CONTROL, ring, StrokeKind::Inside);
+            }
+            let ctx = ui.ctx();
+            let chevron = entry.is_dir.then(|| {
+                ctx.animate_bool_with_time(
+                    tree_id.with(("chevron", &entry.path)),
+                    expanded,
+                    Motion::secs(ctx, Motion::CHEVRON),
+                )
+            });
+            let family = file_icons::family(&entry.name, entry.is_dir);
+            let loading = entry.is_dir && view.pending.contains(&entry.path);
+            let look = RowLook {
+                depth,
+                chevron,
+                icon: Some((file_icons::icon(family, expanded), file_icons::tint(family, theme))),
+                name: &entry.name,
+                color: if entry.is_hidden() { theme.text_secondary } else { theme.text },
+                badge: loading.then_some(("\u{2026}", theme.text_tertiary)),
+            };
+            paint_guides(painter, theme, rect, depth);
+            paint_row(painter, theme, rect, &look);
+        }
+        if response.double_clicked() && entry.is_dir {
+            out.push(Intent::Navigate(entry.path.clone()));
+        } else if response.clicked() {
+            out.push(Intent::Select(entry.path.clone()));
+            out.push(if entry.is_dir { Intent::Toggle(entry.path.clone()) } else { Intent::Open(entry.path.clone()) });
+        }
+        if dropping {
+            *drop_target = Some(entry.path.clone());
+        }
+        let owner = egui::Id::unique(("remote_explorer.entry_menu", &entry.path));
+        if response.secondary_clicked() {
+            out.push(Intent::Select(entry.path.clone()));
+            menu(ui, entry, owner);
+        }
+        if let Some(intent) = ActionMenu::<Intent>::take(ui.ctx(), owner) {
+            out.push(intent);
+        }
+        if expanded {
+            self.list(ui, &entry.path, depth + 1, out, drop_target);
+        }
     }
 }
 
@@ -242,15 +288,17 @@ fn menu(ui: &Ui, entry: &Entry, owner: egui::Id) {
 }
 
 /// Up, back, forward, the path label and refresh.
-pub fn nav_bar(
-    ui: &mut Ui,
-    theme: &Theme,
-    label: &str,
-    can_back: bool,
-    can_forward: bool,
-    detached: bool,
-    out: &mut Vec<Intent>,
-) {
+/// Where the navigation bar stands.
+pub struct Nav<'a> {
+    pub label: &'a str,
+    pub root: &'a str,
+    pub can_back: bool,
+    pub can_forward: bool,
+    pub detached: bool,
+}
+
+pub fn nav_bar(ui: &mut Ui, theme: &Theme, nav: &Nav, out: &mut Vec<Intent>) {
+    let Nav { label, root, can_back, can_forward, detached } = *nav;
     ui::toolbar(ui, |ui| {
         let mut nav = |ui: &mut Ui, enabled: bool, icon: Icon, tip: &str, intent: Intent| {
             if ui.add_enabled_ui(enabled, |ui| ui::action(ui, icon, tip)).inner.clicked() {
@@ -259,14 +307,16 @@ pub fn nav_bar(
         };
         nav(ui, can_back, Icon::ChevronLeft, "Back", Intent::Back);
         nav(ui, can_forward, Icon::ChevronRight, "Forward", Intent::Forward);
-        nav(ui, true, Icon::ArrowUp, "Enclosing folder", Intent::Up);
+        let has_parent = crate::model::parent(root) != root;
+        nav(ui, has_parent, Icon::ArrowUp, "Parent folder", Intent::Up);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if detached {
-                nav(ui, true, Icon::House, "Back to the terminal folder", Intent::Attach);
+                nav(ui, true, Icon::Locate, "Back to the terminal folder", Intent::Attach);
+                nav(ui, true, Icon::SquareTerminal, "Change the terminal to this folder", Intent::Cd(root.into()));
             }
             ui.add_space(Space::XS);
             let color = if detached { theme.accent } else { theme.text_secondary };
-            ui.add(egui::Label::new(Type::Body.rich(label).color(color)).truncate());
+            ui.add(egui::Label::new(Type::Body.rich(label).color(color)).truncate()).on_hover_text(root);
         });
     });
 }
