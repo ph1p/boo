@@ -280,14 +280,8 @@ fn launch(record: &ResumeRecord, write: &dyn Fn(&str)) -> bool {
     true
 }
 
-#[cfg(unix)]
 fn process_cwd(pid: i32) -> Option<String> {
-    boo_ptyd::server::process_cwd(pid)
-}
-
-#[cfg(not(unix))]
-fn process_cwd(_pid: i32) -> Option<String> {
-    None
+    boo_ptyd::fgproc::process_cwd(pid)
 }
 
 #[cfg(test)]
@@ -321,8 +315,7 @@ mod tests {
             (record.pid, record.argv.as_slice(), record.cwd_reported),
             (pid, ["/bin/sh".to_string()].as_slice(), false)
         );
-        // Windows has no reader for another process's folder (process_cwd).
-        assert_eq!(record.cwd.is_some(), cfg!(unix), "the owner's directory stands in for a missing cwd");
+        assert!(record.cwd.is_some(), "the owner's directory stands in for a missing cwd");
         assert!(crate::pty::has_resume_record(tab));
         assert!(
             !resumes.report(tab, &signed(&format!("pid={pid}:time={}:clear=1", now - 1))),

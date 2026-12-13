@@ -226,6 +226,131 @@ mod platform {
     }
 }
 
+/// The current folder of process `pid`.
+#[cfg(target_os = "linux")]
+pub fn process_cwd(pid: i32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+#[cfg(target_os = "macos")]
+pub fn process_cwd(pid: i32) -> Option<String> {
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: `info` is a writable proc_vnodepathinfo of `size` bytes.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&mut info as *mut libc::proc_vnodepathinfo).cast(),
+            size,
+        )
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: the kernel NUL-terminates the path.
+    let path = unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast::<libc::c_char>()) };
+    Some(path.to_string_lossy().into_owned()).filter(|p| !p.is_empty())
+}
+
+/// The current folder of a running process, read from its PEB: the process
+/// parameters hold it as a UNICODE_STRING. Needs a process of the same
+/// pointer width; a 32-bit process under WOW64 gives its 64-bit copy.
+#[cfg(windows)]
+pub fn process_cwd(pid: i32) -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
+
+    /// PROCESS_BASIC_INFORMATION; only the PEB address is read.
+    #[repr(C)]
+    struct BasicInfo {
+        exit_status: i32,
+        peb: usize,
+        affinity: usize,
+        priority: i32,
+        pid: usize,
+        parent: usize,
+    }
+    // Offsets of PEB.ProcessParameters and of
+    // RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.DosPath.
+    const WIDE: bool = cfg!(target_pointer_width = "64");
+    const PARAMS: usize = if WIDE { 0x20 } else { 0x10 };
+    const DOS_PATH: usize = if WIDE { 0x38 } else { 0x24 };
+
+    /// Reads a `T` at `address` in `process`.
+    unsafe fn read<T: Copy>(process: HANDLE, address: usize) -> Option<T> {
+        let mut value = std::mem::MaybeUninit::<T>::uninit();
+        let mut done = 0usize;
+        let size = std::mem::size_of::<T>();
+        // SAFETY: `value` has room for `size` bytes; the caller passes a
+        // handle with PROCESS_VM_READ.
+        let ok =
+            unsafe { ReadProcessMemory(process, address as *const c_void, value.as_mut_ptr().cast(), size, &mut done) };
+        // SAFETY: the call wrote all `size` bytes.
+        (ok != 0 && done == size).then(|| unsafe { value.assume_init() })
+    }
+
+    let pid = u32::try_from(pid).ok()?;
+    // SAFETY: OpenProcess takes no pointers; a null handle means failure.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: every out pointer points to a live local of the size passed,
+    // reads go through `read`, and the handle is closed once below.
+    let path = unsafe {
+        let mut info: BasicInfo = std::mem::zeroed();
+        let size = std::mem::size_of::<BasicInfo>() as u32;
+        let status = NtQueryInformationProcess(
+            process,
+            ProcessBasicInformation,
+            (&mut info as *mut BasicInfo).cast(),
+            size,
+            std::ptr::null_mut(),
+        );
+        let path = (|| {
+            if status < 0 || info.peb == 0 {
+                return None;
+            }
+            let params: usize = read(process, info.peb + PARAMS)?;
+            // UNICODE_STRING: a byte length, then (aligned) the buffer.
+            let length: u16 = read(process, params + DOS_PATH)?;
+            let buffer: usize = read(process, params + DOS_PATH + std::mem::size_of::<usize>())?;
+            if buffer == 0 || length == 0 {
+                return None;
+            }
+            let mut units = vec![0u16; usize::from(length) / 2];
+            let mut done = 0usize;
+            let bytes = units.len() * 2;
+            let ok = ReadProcessMemory(process, buffer as *const c_void, units.as_mut_ptr().cast(), bytes, &mut done);
+            (ok != 0 && done == bytes).then(|| String::from_utf16_lossy(&units))
+        })();
+        CloseHandle(process);
+        path
+    }?;
+    Some(trim_dir_separator(&path))
+}
+
+/// `C:\a\` gives `C:\a`; a drive root keeps its separator.
+#[cfg(any(windows, test))]
+fn trim_dir_separator(path: &str) -> String {
+    let trimmed = path.trim_end_matches('\\');
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub fn process_cwd(_pid: i32) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +386,19 @@ mod tests {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(identity(std::process::id() as i32).is_some());
         assert!(identity(0).is_none());
+    }
+
+    #[test]
+    fn reads_the_folder_of_this_process() {
+        let here = std::env::current_dir().unwrap();
+        let cwd = process_cwd(std::process::id() as i32).expect("cwd of this process");
+        let canonical = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(canonical(std::path::Path::new(&cwd)), canonical(&here));
+    }
+
+    #[test]
+    fn drive_roots_keep_their_separator() {
+        assert_eq!(trim_dir_separator(r"C:\work\"), r"C:\work");
+        assert_eq!(trim_dir_separator(r"C:\"), r"C:\");
     }
 }

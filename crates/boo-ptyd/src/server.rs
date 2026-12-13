@@ -307,41 +307,9 @@ impl Term {
             ),
             None => (None, 2),
         };
-        let cwd = fg.and_then(process_cwd).or_else(|| process_cwd(self.pid as i32));
+        let cwd = fg.and_then(crate::fgproc::process_cwd).or_else(|| crate::fgproc::process_cwd(self.pid as i32));
         Info { id: self.id.clone(), fg_pid: fg.unwrap_or(0), cwd, echo }
     }
-}
-
-#[cfg(target_os = "linux")]
-pub fn process_cwd(pid: i32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/cwd")).ok().map(|p| p.to_string_lossy().into_owned())
-}
-
-#[cfg(target_os = "macos")]
-pub fn process_cwd(pid: i32) -> Option<String> {
-    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
-    // SAFETY: `info` is a writable proc_vnodepathinfo of `size` bytes.
-    let written = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDVNODEPATHINFO,
-            0,
-            (&mut info as *mut libc::proc_vnodepathinfo).cast(),
-            size,
-        )
-    };
-    if written != size {
-        return None;
-    }
-    // SAFETY: the kernel NUL-terminates the path.
-    let path = unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast::<libc::c_char>()) };
-    Some(path.to_string_lossy().into_owned()).filter(|p| !p.is_empty())
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn process_cwd(_pid: i32) -> Option<String> {
-    None
 }
 
 fn other(err: impl std::fmt::Display) -> io::Error {
