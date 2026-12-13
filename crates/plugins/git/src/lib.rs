@@ -707,8 +707,9 @@ mod tests {
         let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
         plugin.show_diff(&file, Section::Unstaged, &mut cx);
         // /repo is not a repository on disk, so it runs in a new tab.
-        let full = Path::new("/repo").join("src").join("a b.rs");
-        assert!(host.calls[0].contains(&format!("code --diff '{}'", full.display())), "{:?}", host.calls);
+        // The call carries JSON, which escapes a Windows backslash.
+        let full = Path::new("/repo").join("src").join("a b.rs").display().to_string().replace('\\', "\\\\");
+        assert!(host.calls[0].contains(&format!("code --diff '{full}'")), "{:?}", host.calls);
     }
 
     #[test]
