@@ -142,7 +142,7 @@ fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 
 #[test]
 fn interface_sizes_scale_the_chrome() {
-    assert_eq!(InterfaceSize::ALL.iter().map(|&size| Scale::of(size)).collect::<Vec<_>>(), [0.92, 1.0, 1.12]);
+    assert_eq!(InterfaceSize::ALL.iter().map(|&size| Scale::of(size)).collect::<Vec<_>>(), [0.9375, 1.0, 1.125]);
     assert_eq!(Scale::of(InterfaceSize::Medium), 1.0, "medium is the guide's numbers");
     // Small and Large stay readable and apart from Medium.
     let body = |size| Type::Body.size() * Scale::of(size);

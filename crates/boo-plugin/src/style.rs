@@ -26,8 +26,10 @@
 //! spacing, bars, island metrics, egui's own widgets) on the way to
 //! physical pixels. The names stay `const`, the guide's numbers stay the
 //! numbers the code uses, and nothing outside this module repeats a factor.
-//! A scaled step need not be a whole point on screen (8 pt at Large is
-//! 8.96): egui snaps the shapes it paints to physical pixels instead.
+//! A scaled step need not be a whole point on screen (6 pt at Large is 6.75):
+//! egui snaps the shapes it paints to physical pixels instead. The factors
+//! are sixteenths, so the pixel grid and the point grid meet every few
+//! points (on a 2x screen: every 8 pt at Small, every 4 pt at Large).
 //!
 //! Content that keeps its own size under the zoom (the terminal font, and
 //! the editor and markdown views that share it) converts its size with
@@ -507,9 +509,11 @@ impl UserFont {
 pub struct Scale;
 
 impl Scale {
-    pub const SMALL: f32 = 0.92;
+    // Sixteenths, so a scaled point lands on a whole pixel often: at 2x,
+    // every 8 pt is 15 px at Small and every 4 pt is 9 px at Large.
+    pub const SMALL: f32 = 0.9375;
     pub const MEDIUM: f32 = 1.0;
-    pub const LARGE: f32 = 1.12;
+    pub const LARGE: f32 = 1.125;
 
     /// The factor of `size`.
     pub const fn of(size: InterfaceSize) -> f32 {
