@@ -222,6 +222,7 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> Option<Installed> {
         if let Some(menu) = &help_menu {
             menu.set_as_help_menu_for_nsapp();
         }
+        validate_edit_items();
     }
     #[cfg(windows)]
     {
@@ -288,5 +289,43 @@ pub(in crate::native) fn set_shortcut(item: &MenuItem, spec: &str, app_action: b
     };
     if let Err(error) = result {
         eprintln!("boo-gui: shortcut {spec}: {error}");
+    }
+}
+
+/// Lets AppKit enable the Edit menu's system items (Copy, Paste, ...) only
+/// where the first responder answers their selector. muda turns that off for
+/// every menu, which leaves Copy and Paste always enabled: their key
+/// equivalents then take Cmd+C and Cmd+V before the window sees them, and
+/// send `copy:`/`paste:` to an egui view that answers neither. With it on,
+/// they stay disabled over the terminal (egui's clipboard path handles the
+/// keys) and work in a focused web page.
+#[cfg(target_os = "macos")]
+fn validate_edit_items() {
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::{msg_send, sel};
+    let Some(app_class) = AnyClass::get(c"NSApplication") else { return };
+    // SAFETY: plain AppKit calls on the main thread, where the menu bar was
+    // just installed; every object is checked for nil before use.
+    unsafe {
+        let app: *mut AnyObject = msg_send![app_class, sharedApplication];
+        let main: *mut AnyObject = if app.is_null() { std::ptr::null_mut() } else { msg_send![app, mainMenu] };
+        if main.is_null() {
+            return;
+        }
+        // The menu whose items include `copy:`; muda builds its own NSMenu
+        // per parent, so look in the installed bar, not at the Submenu.
+        let count: isize = msg_send![main, numberOfItems];
+        for index in 0..count {
+            let item: *mut AnyObject = msg_send![main, itemAtIndex: index];
+            let menu: *mut AnyObject = if item.is_null() { std::ptr::null_mut() } else { msg_send![item, submenu] };
+            if menu.is_null() {
+                continue;
+            }
+            let copy: isize =
+                msg_send![menu, indexOfItemWithTarget: std::ptr::null_mut::<AnyObject>(), andAction: sel!(copy:)];
+            if copy >= 0 {
+                let _: () = msg_send![menu, setAutoenablesItems: Bool::YES];
+            }
+        }
     }
 }

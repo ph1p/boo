@@ -15,7 +15,9 @@
 //! reach native text fields. The egui window's view answers none of their
 //! selectors, so AppKit leaves them disabled there and passes Cmd+C/X/V/A/Z on
 //! to the window, where egui's own clipboard path handles them. The menu's
-//! Copy and egui's copy therefore never both fire.
+//! Copy and egui's copy therefore never both fire. This needs AppKit's item
+//! validation, which muda turns off and `native::validate_edit_items` turns
+//! back on for Edit.
 
 use boo_core::settings::WorkspacesSlot;
 
