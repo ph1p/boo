@@ -4,6 +4,7 @@ use boo_plugin::{serde_json::json, RecordingHost, Theme};
 fn ssh_terminal(cwd: &str) -> TerminalContext {
     TerminalContext {
         remote: Some(RemoteSessionType::Ssh { host: "box".into(), alias: None }),
+        remote_cwd: Some(cwd.into()),
         ..TerminalContext::local(cwd)
     }
 }
@@ -244,4 +245,12 @@ fn sidebar_draws_without_a_session_and_while_connecting() {
     ctx.run_ui(egui::RawInput::default(), |ui| plugin.sidebar(ui, &mut cx)).textures_delta.clear();
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(plugin.trees["boo-test-nonexistent:/data"].status, Status::Connecting);
+}
+
+#[test]
+fn the_local_folder_is_not_listed_before_the_remote_one_is_known() {
+    let mut plugin = RemoteExplorer::default();
+    // Just after ssh starts: the tab still reports the local folder.
+    let terminal = TerminalContext { remote_cwd: None, ..ssh_terminal("/Users/me/dev") };
+    assert_eq!(here(&mut plugin, &terminal).root, "~");
 }

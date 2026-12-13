@@ -160,7 +160,7 @@ impl RemoteExplorer {
         let target = session.ssh_connection_target().to_string();
         let home = self.homes.get(&target).map(String::as_str);
         let resolve = |p: &str| model::resolve_tilde(p, home).unwrap_or_else(|| p.to_string());
-        let cwd = resolve(&model::remote_root_path(&terminal.cwd));
+        let cwd = resolve(&model::remote_root_path(terminal.remote_cwd.as_deref().unwrap_or_default()));
         let browse = self.browse.entry(terminal.tab).or_default();
         browse.reconcile(&cwd, follow);
         let root = resolve(&browse.root(&cwd));
@@ -519,7 +519,7 @@ impl Plugin for RemoteExplorer {
     fn sidebar_title(&self, cx: &PluginContext) -> Option<String> {
         let session = cx.terminal.remote.as_ref()?;
         let home = self.homes.get(session.ssh_connection_target()).map(String::as_str);
-        let cwd = model::remote_root_path(&cx.terminal.cwd);
+        let cwd = model::remote_root_path(cx.terminal.remote_cwd.as_deref().unwrap_or_default());
         let root = self.browse.get(&cx.terminal.tab).map(|b| b.root(&cwd)).unwrap_or(cwd);
         Some(model::last_component(&model::resolve_tilde(&root, home).unwrap_or(root)))
     }
