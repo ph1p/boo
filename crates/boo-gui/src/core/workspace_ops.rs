@@ -185,6 +185,7 @@ impl GuiCore {
             let at = w.active_workspace.map_or(w.workspaces.len(), |shown| shown + 1).min(w.workspaces.len());
             w.workspaces.insert(at, ws);
             w.active_workspace = Some(at);
+            keep_groups_together(state);
             events.workspace_switched(id);
             Some(tab)
         });
@@ -244,6 +245,7 @@ fn reopen_item(
         if let Some(group) = group.as_deref().filter(|g| state.settings.workspace_group(g).is_some()) {
             state.settings.assign_workspace(&id.to_string(), Some(group));
         }
+        keep_groups_together(state);
         events.workspace_switched(id);
         return Some(tab);
     }
@@ -283,5 +285,15 @@ pub(super) fn shows(state: &ContentState, target: &str) -> bool {
 pub(super) fn save_recent(state: &mut AppState) {
     if let Err(error) = state.save_recent() {
         eprintln!("boo: could not save Open Recent: {error}");
+    }
+}
+
+/// Gathers each group's workspaces again after one was inserted by index:
+/// one landing between two members of a group would split it, and the
+/// workspace bar would draw that group twice.
+fn keep_groups_together(state: &mut AppState) {
+    let groups = state.settings.workspace_groups();
+    if let Some(window) = state.window_mut() {
+        boo_app::workspace_order::cluster(window, &groups);
     }
 }

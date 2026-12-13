@@ -416,3 +416,26 @@ fn a_closed_workspace_stays_in_open_recent() {
     app.core.clear_recent();
     assert!(app.core.recent_workspaces().is_empty());
 }
+
+#[test]
+fn a_reopened_workspace_keeps_a_group_together() {
+    let app = App::start();
+    let home = app._dir.0.join("home");
+    for name in ["api", "web", "docs"] {
+        let folder = home.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(ok(&app.core.control("new_workspace", json!({ "path": folder }))));
+    }
+    // home, api, web, docs: group api and web, close docs.
+    let ids: Vec<String> = app.core.snapshot().workspaces.iter().map(|ws| ws.id.to_string()).collect();
+    app.core.write_settings(|s| s.create_workspace_group("Tools", &[ids[1].clone(), ids[2].clone()]));
+    assert_eq!(app.core.close_workspace(ids[3].parse().unwrap()), Ok(()));
+
+    // Reopening it while api is shown must not land between api and web.
+    assert!(ok(&app.core.control("switch_workspace", json!({ "index": 1 }))));
+    assert!(app.core.reopen_recent(0));
+    let names: Vec<String> = workspaces(&app).into_iter().map(|(name, _)| name).collect();
+    let api = names.iter().position(|n| n == "api").unwrap();
+    assert_eq!(names[api + 1], "web", "{names:?}");
+    assert!(names.contains(&"docs".to_string()));
+}
