@@ -133,7 +133,7 @@ A rule with errors is skipped and reported on the settings page. The other rules
 All keys except `output` and `time` take glob patterns: `*` and `?`, case-insensitive. In `cwd` and `workspaceFolder`, `*` stops at `/` and `**` crosses it, and a leading `~` is your home folder.
 
 :::note
-Boo does not detect `ssh`, `mosh` or container sessions in a tab (see [Remote Sessions](/remote-sessions#what-boo-does-not-detect)). So `host` and `container` never match, and `cwd` always sees the local folder.
+In a tab that runs `ssh`, `mosh` or a container shell, `host` and `container` match the detected session and `cwd` sees the remote folder (see [Remote Sessions](/remote-sessions#ssh-mosh-and-containers-in-a-tab)).
 :::
 
 ### Profile rules

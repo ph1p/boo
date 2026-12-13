@@ -149,3 +149,29 @@ fn closing_a_window_keeps_the_key_window_and_never_the_last() {
     assert!(!state.close_window(Id::new()));
     assert_eq!(state.windows.len(), 1);
 }
+
+/// During a remote session the reported folder (OSC 7 or a prompt title) is
+/// the remote one; the local folder stays where the shell left it.
+#[test]
+fn remote_sessions_take_the_reported_folder() {
+    let events = crate::events::Events::default();
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let tab = workspace.pane(workspace.active_pane_id()).unwrap().tabs()[0].id;
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    let tab_state =
+        |state: &mut AppState| state.with_tab(tab, |pane, index| pane.tabs()[index].state.clone()).unwrap().1;
+
+    let session = boo_core::remote::detect_session("ssh", "ssh me@box");
+    assert!(state.report_remote_session(tab, session.clone(), &events));
+    assert!(!state.report_remote_session(tab, session, &events), "an unchanged session reports nothing");
+    assert!(state.report_cwd(tab, "/srv/app", &events));
+    state.report_title(tab, "me@box: ~/src", &events);
+    let remote = tab_state(&mut state);
+    assert_eq!(remote.remote_working_directory.as_deref(), Some("~/src"));
+    assert_eq!(remote.working_directory, folder);
+
+    assert!(state.report_remote_session(tab, None, &events));
+    assert_eq!(tab_state(&mut state).remote_working_directory, None);
+}

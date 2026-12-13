@@ -13,6 +13,12 @@ pub fn registry() -> Registry {
     registry
 }
 
+/// Lets the plugins clean up before the app quits.
+pub fn shutdown() {
+    #[cfg(feature = "remote-explorer")]
+    boo_plugin_remote_explorer::close_connections();
+}
+
 /// Registers every plugin compiled in. Order: viewers registered first win
 /// for a content type.
 #[allow(unused_variables)]

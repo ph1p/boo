@@ -6,6 +6,8 @@
 //! pure part, [`transport`] and [`transfer`] the blocking fetch layer, [`view`] the widgets.
 
 mod jobs;
+#[cfg(unix)]
+mod master;
 mod model;
 mod transfer;
 mod transport;
@@ -35,6 +37,12 @@ const TOAST_SECONDS: u64 = 4;
 
 pub fn register(registry: &mut Registry) {
     registry.add_plugin(RemoteExplorer::default());
+}
+
+/// Closes the SSH connections the explorer opened. Call it when the app quits.
+pub fn close_connections() {
+    #[cfg(unix)]
+    master::close_all();
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

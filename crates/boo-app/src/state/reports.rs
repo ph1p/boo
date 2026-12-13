@@ -6,7 +6,7 @@ use crate::events::{serialize_remote_session, Events};
 use crate::frontend::Frontend;
 use boo_core::content::ContentType;
 use boo_core::pane::Pane;
-use boo_core::remote::RemoteSessionType;
+use boo_core::remote::{detect_session, RemoteSessionType};
 use boo_core::Id;
 use boo_ipc::Message;
 use serde_json::{json, Value};
@@ -50,9 +50,13 @@ impl AppState {
 
     /// A terminal's working directory changed: update the tab, emit `cwd_changed`.
     pub fn report_cwd(&mut self, tab: Id, path: &str, events: &Events) -> bool {
+        // During a remote session the shell that reports its folder runs there.
         let Some((pane, (changed, is_remote))) = self.with_tab(tab, |pane, index| {
-            let is_remote = pane.tabs()[index].state.remote_session.is_some();
-            (pane.update_working_directory(index, path), is_remote)
+            if pane.tabs()[index].state.remote_session.is_some() {
+                (pane.update_remote_working_directory(index, Some(path)), true)
+            } else {
+                (pane.update_working_directory(index, path), false)
+            }
         }) else {
             return false;
         };
@@ -64,10 +68,19 @@ impl AppState {
 
     /// A terminal's title changed: update the tab, emit `title_changed`.
     pub fn report_title(&mut self, tab: Id, title: &str, events: &Events) -> bool {
-        let Some((pane, ())) = self.with_tab(tab, |pane, index| pane.update_title(index, title)) else {
+        let Some((pane, remote_cwd)) = self.with_tab(tab, |pane, index| {
+            pane.update_title(index, title);
+            // Remote shells without OSC 7 often show `user@host: ~/dir` as the title.
+            let remote = pane.tabs()[index].state.remote_session.as_ref().is_some_and(RemoteSessionType::is_ssh_based);
+            let cwd = remote.then(|| boo_core::remote::remote_cwd_from_title(title)).flatten();
+            cwd.filter(|cwd| pane.update_remote_working_directory(index, Some(cwd)))
+        }) else {
             return false;
         };
         events.title_changed(title, pane);
+        if let Some(cwd) = remote_cwd {
+            events.cwd_changed(&cwd, true, pane);
+        }
         true
     }
 
@@ -146,9 +159,17 @@ impl AppState {
             .collect();
         let mut changed = false;
         for tab in tabs {
-            let process = frontend.foreground_process(tab).unwrap_or_default();
+            let found = frontend.foreground_process(tab);
+            // A terminal on another machine: its ssh is not ours to browse.
+            let on_remote_host = found.as_ref().is_some_and(|process| process.pid.is_none());
+            let process = found.unwrap_or_default();
             let category = process.agent_kind().map(|_| "ai");
             changed |= self.report_process(tab, &process.name, process.pid, category, BTreeMap::new(), events);
+            if !on_remote_host {
+                // An agent may run ssh, but its tab stays local.
+                let session = category.is_none().then(|| detect_session(&process.name, &process.cmd)).flatten();
+                changed |= self.report_remote_session(tab, session, events);
+            }
         }
         changed
     }

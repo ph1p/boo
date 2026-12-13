@@ -46,6 +46,18 @@ After a restart, Boo reattaches the remote terminals of your restored session th
 
 Remote terminals get `BOO_TERM=1`. The other `BOO_*` variables and the control socket are local to your machine, so the `boo` CLI does not reach your Boo from a remote shell.
 
-## What Boo Does Not Detect
+## SSH, Mosh and Containers in a Tab
 
-Boo does not detect that a local tab runs `ssh`, `mosh`, a container or a VM. It does not list remote files, and rule conditions on host, container and remote folder do not match. See [Rules](/rules-and-profiles#conditions).
+When a local tab runs `ssh`, `mosh` or a container shell, Boo detects it from the foreground process. It checks every few seconds. These count:
+
+- `ssh` to a host, but not a tunnel (`-N`, `-W`, or `-D` without a command) or a git host such as `github.com`.
+- `mosh`.
+- An interactive shell from `docker`, `podman`, `nerdctl`, `kubectl`, `oc`, `lxc`, `limactl`, `colima`, `distrobox`, `toolbox`, `vagrant` or `adb`, such as `docker exec -it web sh`.
+
+A tab where an agent runs `ssh` stays local.
+
+The remote folder comes from OSC 7, or from a prompt title such as `user@host: ~/src`.
+
+The **Files (Remote)** panel lists the remote folder. Over SSH it opens one shared connection per host, in `~/.boo/ssh-sockets`, and every tab on that host uses it. The connection does not prompt for a password: it works with a key that has no passphrase, or one your SSH agent holds. When your SSH config already keeps a ControlMaster for the host, Boo uses that one. Boo closes its connections when it quits.
+
+Rule conditions on host, container and folder match the detected session. See [Rules](/rules-and-profiles#conditions).

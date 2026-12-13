@@ -226,8 +226,14 @@ pub fn find_binary(name: &str) -> Option<String> {
 }
 
 /// The socket for the session, when it is ssh-based.
+/// The socket to reach `session`'s host through: one already open, or a
+/// master opened now. Blocks while it logs in, so call it off the UI thread.
 pub fn session_socket(session: &RemoteSessionType) -> Option<String> {
-    ssh_target(session).and_then(find_socket)
+    let target = ssh_target(session)?;
+    #[cfg(unix)]
+    return find_socket(target).or_else(|| crate::master::open(target));
+    #[cfg(not(unix))]
+    find_socket(target)
 }
 
 /// Runs `command` in the session; `None` when the session is unreachable

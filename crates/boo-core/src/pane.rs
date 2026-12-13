@@ -219,9 +219,11 @@ impl Pane {
     /// Returns true: a remote change always re-evaluates the tab.
     pub fn update_remote_session(&mut self, index: usize, session: Option<RemoteSessionType>) -> bool {
         let Some(tab) = self.tabs.get_mut(index) else { return false };
-        if session.is_none() {
-            tab.state.remote_working_directory = None;
+        if tab.state.remote_session == session {
+            return false;
         }
+        // A new session starts in its own home, not in the last one's folder.
+        tab.state.remote_working_directory = None;
         tab.state.remote_session = session;
         true
     }

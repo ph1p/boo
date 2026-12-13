@@ -84,6 +84,7 @@ fn main() -> ExitCode {
         eprintln!("boo-gui: {error}");
         code = ExitCode::FAILURE;
     }
+    boo_gui::plugins::shutdown();
     if let Err(error) = core.shutdown() {
         eprintln!("boo-gui: cannot save the session: {error}");
         code = ExitCode::FAILURE;
