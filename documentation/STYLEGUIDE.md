@@ -1,52 +1,52 @@
 # Boo Styleguide
 
 How Boo's chrome looks and which control to reach for. Boo themes its whole UI
-from the terminal theme, so no view should hard-code a colour or use a stock
-AppKit/SwiftUI control that paints with the system accent.
+from the terminal theme, so no view should hard-code a colour, a size or use a
+stock egui widget that paints with egui's own visuals.
 
-Code lives in three places:
+Code lives in `boo-plugin`, so the host and every plugin share it:
 
 | What | Where |
 | --- | --- |
-| Colour tokens | `TerminalTheme` (`Boo/Models/Theme.swift`), mirrored for SwiftUI by `Tokens` (`Boo/Views/Settings/SettingsTokens.swift`) |
-| Metrics (spacing, radii, heights, type) | `BooStyle` (`Boo/Views/BooStyle.swift`) |
-| Controls | `Boo/Views/ThemedControls.swift`, `Boo/Views/ThemedPickers.swift` |
+| Colour tokens | `Theme` (`crates/boo-plugin/src/theme.rs`), read with `Theme::of(ctx)` |
+| Metrics (type, spacing, sizes, radii, motion, icons) | `boo_plugin::style` (`crates/boo-plugin/src/style.rs`) |
+| Controls | `style::{Button, Segmented, Switch, Select, Slider}` (`crates/boo-plugin/src/style/`) |
+| Panel widgets and dialogs | `boo_plugin::ui` (`crates/boo-plugin/src/ui.rs`, `ui/`) |
+| Settings forms | `crates/plugins/windows/src/form.rs` |
 
 ## Colour
 
-Read colours from `@Environment(\.tokens) private var t`. Never read
-`Tokens.current` from a leaf view's `body`, because it does not update when the
-theme changes. In AppKit, use the `TerminalTheme` property with the same name.
+Read colours from `Theme::of(ui.ctx())` each frame. Never cache a `Theme`
+across frames: it does not update when the theme changes.
 
-Base colours are generated from the terminal palette: `text` (textPrimary),
-`muted` (textMuted), `accent`, `bg` (surfaceChrome), `backdrop`
-(surfaceBackdrop), `raised` (surfaceRaised), `border` (borderChrome), `termBg`
-and `fg`.
+Base colours are generated from the terminal palette: `text`, `muted`,
+`accent`, `background`, `foreground`, `surface`, `backdrop`, `raised`,
+`border`, plus the ANSI colours.
 
-Derived tokens. Use these instead of `muted.opacity(…)`, so the alphas stay the
-same across the app:
+Derived tokens. Use these instead of `muted.gamma_multiply(…)`, so the alphas
+stay the same across the app:
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `textSecondary` | muted 70 % | Secondary text, glyphs |
-| `textTertiary` | muted 50 % | Placeholders, idle icons |
+| `text_secondary` | muted 70 % | Secondary text |
+| `text_tertiary` | muted 50 % | Placeholders, disabled-looking text |
 | `separator` | muted 20 % | Hairlines, field borders. Only for draws that cannot overlap themselves |
-| `subtleFill` | muted 6 % | Text-field fill, hovered segment |
-| `hoverFill` | muted 10 % | Row hover, idle control fill, segment track |
-| `controlFill` | muted 15 % | Hovered control fill |
-| `raised` | surfaceRaised: one OKLab step from `bg` (opaque) | Cards, raised segment thumb |
-| `accentSelectionFill` | accent 15 % | Selected row |
-| `accentEmphasis` | accent 85 % | Pressed/active accent fills |
-| `focusRing` | accent 70 % | Focused field border |
+| `subtle_fill` | muted 6 % | Text-field fill, hovered segment |
+| `hover_fill` | muted 10 % | Row hover, idle control fill, segment track |
+| `control_fill` | muted 15 % | Hovered control fill |
+| `raised` | one OKLab step from the chrome surface (opaque) | Cards, raised segment thumb |
+| `accent_selection_fill` | accent 15 % | Selected row |
+| `accent_emphasis` | accent 85 % | Pressed/active accent fills |
+| `focus_ring` | accent 70 % | Focused field border |
 | `success` `warning` `error` `info` | theme | Status only, never decoration |
 
-Muted versus secondary (also in the Rust port, `Theme` in `boo-plugin`):
+Muted versus secondary:
 
 - `muted` is a palette colour, not a text colour. Use it for non-text: icon
   tints, glyphs drawn from an icon font, strokes, dots, chevrons and fills.
-- Secondary text uses `textSecondary` (`theme.text_secondary`): labels,
-  captions, detail text, hints and dim paths.
-- Tertiary or disabled-looking text keeps `textTertiary`.
+- Secondary text uses `text_secondary`: labels, captions, detail text, hints
+  and dim paths.
+- Tertiary or disabled-looking text keeps `text_tertiary`.
 - A colour passed to `RichText`, `Type::*.rich`, `painter.text` or a text galley
   is a text colour. Never pass `muted` there.
 
@@ -54,65 +54,79 @@ Rules:
 
 - Do not put a translucent stroke over a translucent fill. The two alphas stack
   into a dark ring. Controls use fill only. Fields are the exception: they draw
-  a hairline over the very light `subtleFill`.
-- Text on `accent` is white. Everything else uses `text`, `textSecondary` or
-  `textTertiary`.
+  a hairline over the very light `subtle_fill`.
+- Text on `accent` is white (`style::on_color` picks it). Everything else uses
+  `text`, `text_secondary` or `text_tertiary`.
 - Use `warning` for "needs you" states, such as an agent waiting for input.
 
 ## Metrics
 
-Pick the nearest step instead of a one-off number.
+Pick the nearest step instead of a one-off number. Every value scales with
+the interface size (Settings → Appearance), so never multiply by a zoom
+yourself.
 
-- **Space** (`BooStyle.Space`): 2 · 4 · 6 · 8 · 12 · 16 · 24 (`xxs` to `xxl`).
-- **Radius** (`BooStyle.Radius`, always `.continuous`):
-  - `tiny` 3.5: checkboxes and badges.
-  - `control` 6: buttons, fields and pickers.
-  - `large` 8: large calls to action.
-  - `card` 10: cards and inline forms.
-- **Height** (`BooStyle.Height`):
-  - `control` 24 for buttons, fields and pickers, so one row lines up.
-  - `large` 32 for full-width calls to action.
-- **Type** (`BooStyle.Font`):
-  - `body` 12: field text.
-  - `control` 11 medium: button and picker labels.
-  - `caption` 11: help text.
-  - `sectionTitle` 11 semibold.
-- Sidebar content follows the user's sidebar font. In the sidebar, use
-  `fontScale.font(.xs / .sm / .base)` instead of `BooStyle.Font`.
+- **Space** (`style::Space`): 2 · 4 · 6 · 8 · 12 · 16 · 24 (`XXS` to `XXL`).
+  Named roles: `ICON_GAP` 6 (icon to label), `CONTENT_INSET` 8 (inside an
+  island), `GAP` 8 (between islands), `BAR_GAP` 4 (bar to panes).
+- **Radius** (`style::Radius`):
+  - `SM` 4: badges, checkboxes, inline code.
+  - `CONTROL` 7: buttons, inputs, pills, hover fills, selected rows.
+  - `INNER` 8: nested islands and cards.
+  - `ISLAND` 10: islands, groups, dialogs.
+- **Size** (`style::Size`):
+  - `CONTROL_SM` 24, `CONTROL` 28, `CONTROL_LG` 32: control heights, so one
+    row lines up. `ICON_BUTTON` 28, `CLOSE` 18.
+  - `ROW` 28, `TREE_ROW` 26, `ROW_TWO_LINE` 40: list rows.
+  - `TAB` 32, `TOOLBAR` 40.
+  - Sidebar: `SIDEBAR_DEFAULT` 260, `SIDEBAR_MIN` 200, `SIDEBAR_MAX` 480,
+    snaps shut under `SIDEBAR_SNAP` 160. `RESIZE_HANDLE` 6.
+  - Lines: `HAIRLINE` 1, `FOCUS_RING` 1.5, `ACTIVE_RING` 2, `DROP_LINE` 2.
+- **Type** (`style::Type`):
+  - `Caption` 11 and `CaptionStrong` 11 semibold: help and detail text.
+  - `Section` 11 semibold: section titles.
+  - `Body` 13 and `BodyStrong` 13 semibold: content text.
+  - `Control` 13 and `ControlStrong` 13 semibold: button and field labels.
+  - `Headline` 15 semibold, `Title` 17 semibold, `Display` 26 bold.
+  - `MonoCaption` 11 and `MonoBody` 13: paths, branches, code.
+- **Motion** (`style::Motion`): durations in seconds, such as `SIDEBAR` 0.18
+  and `CHEVRON` 0.12. Reduce Motion makes every change jump.
+- **Icons**: `style::Icon` with `IconSize`, painted by `paint_icon`. Never
+  draw a glyph from a font by hand.
+- Sidebar content follows the user's sidebar font, and the editor the code
+  font. Both come in through the `Type` roles; do not pick a family yourself.
 
 ## Controls
 
 | Need | Use | Notes |
 | --- | --- | --- |
-| Action | `.buttonStyle(.themed(variant, size:))` | Variants: `.primary` (accent, one per view), `.secondary` (default), `.subtle` (toolbar-like), `.destructive`. Sizes: `.small` (24pt) and `.large` (32pt, full width) |
-| Icon-only action | `SidebarIconButton` (sidebar) / `IconButton` (settings) | Always pass `help:` |
-| Text input | `SettingTextField` / `.themedFieldChrome(focused:)` | `subtleFill` fill, separator hairline, `focusRing` and an accent halo when focused |
-| 2–4 short exclusive options | `ThemedSegmentedPicker` | The selected option sits on a `raised` thumb. Do not use it for options that can grow |
-| Longer or dynamic list | `ThemedMenuPicker` | Opens a native `NSMenu`. Use `itemFont:` to show font faces and `width:` for a fixed width |
-| Font family / size | `FontChooser` / `FontSizePicker` | Built on `ThemedMenuPicker` |
-| On/off setting | `.toggleStyle(.themedSwitch)` (via `ToggleRow`) | Takes effect immediately |
-| Option inside a sentence or form | `.toggleStyle(.themedCheckbox)` | For example "Shorten pauses" next to a value |
-| Bounded number | `ThemedStepper(value:in:step:format:)` | `format` renders the unit ("30 days", "Forever") |
+| Action | `Button::primary / secondary / plain / destructive(label)` | `Primary` is accent, one per view. `Plain` has no fill until hovered. `.size(ButtonSize::Sm / Md / Lg)` gives 24 / 28 / 32. `.shortcut(…)` shows a key hint; `submit_hint` is ⌘↵ or Ctrl+↵ |
+| Icon-only action | `Button::icon_only(icon)` or `ui.icon_button(…)` (`UiExt`) | Always pass a `.tooltip(…)` |
+| Text input | `ui::text_field` (one line), `ui::text_area` | `subtle_fill` fill, separator hairline, `focus_ring` when focused |
+| Search a list | `ui::search` | |
+| 2–4 short exclusive options | `Segmented::new(&mut value)` | The selected option sits on a `raised` thumb. Do not use it for options that can grow |
+| Longer or dynamic list | `Select::new(id, &mut value)` | A pop-up button with a menu. Pass a placeholder for values outside the options |
+| On/off setting | `Switch::new(&mut on)` | Takes effect immediately |
+| Bounded number | `Slider::new(&mut value, range)` | `.step(…)` snaps it |
 
-Do not use `.pickerStyle(.segmented/.menu)`, `NSPopUpButton`, `Stepper` or
-`.toggleStyle(.switch)` in Boo chrome. System alerts are fine as they are,
-for example the `TextField` inside an `.alert`.
+Do not use egui's `Button`, `ComboBox`, `Checkbox` or `Slider` in Boo chrome:
+they paint with egui's visuals, not the theme.
 
 ## Sidebar patterns
 
-- **Section header** (`SidebarSectionHeaderView`, AppKit): an uppercase title
-  with a count, collapsible.
-- **Section separator**: `SidebarLayout.separatorHeight` (9pt) is a band with a
-  centred 1pt `separator` hairline. This gives both headers room to breathe. The
-  drag handle centres on the same line.
-- **List header** (like `FileTreeNavigationBar` or the Agents crew header):
-  - A muted `.xs` summary sits on the left. Example: "3 running · 1 needs you",
-    with the attention part in `warning`.
-  - A `SidebarIconButton` with the primary action sits on the right.
+- **Panel header** (`ui::Header`): every sidebar panel opens with one,
+  `Size::ROW` high. The title names the panel ("Files", "Git"), an optional
+  context line says what it shows now, and up to four icon actions sit on the
+  right (more go behind a "More" menu). Draw it in `Plugin::sidebar_header`,
+  so it stays pinned while the body scrolls. Its doc comment holds the rules.
+- **Section title** (`ui::section`): `Section` type in `text_secondary`.
+- **List header** (like the Agents crew header):
+  - A muted `Caption` summary sits on the left. Example: "3 running · 1 needs
+    you", with the attention part in `warning`.
+  - An icon button with the primary action sits on the right.
   - Show it only when the list has items.
-- **Empty state**: a centred icon, a title and one sentence of help, then a
-  `.themed(.primary, size: .large)` button. The large button appears only here.
-  Once items exist, the action moves to the list header's "+".
+- **Empty state** (`ui::empty_state`): a centred icon, a title and one
+  sentence of help, then a large primary button. The large button appears
+  only here. Once items exist, the action moves to the list header's "+".
 - **Stable order**: never reorder a list because focus or the active workspace
   changed. Group by a stable key, such as workspace-bar order, and mark the
   active group instead of moving it.
@@ -210,23 +224,25 @@ the quick switcher.
 
 ## Settings patterns
 
-- Build a page as `SettingsPage`, then `Section(title:footer:)` cards, then a
-  `SettingRow` (label left, control trailing) or a `SettingStack` (control
-  below the label, for wide controls).
-- `Tokens.labelWidth` is 112, `rowSpacing` is 10 and `sectionPadding` is 12.
-- Put help under the row as `caption` in `textSecondary`. Keep it to one or
-  two sentences.
+- Pages are data: `settings_model` lists each page's `Group`s (a title and
+  its fields), and `settings_window` draws them with `form.rs`.
+- A group is a rounded island (`Radius::ISLAND`) with hairline separators
+  between rows. A row has its label on the left and the control on the right,
+  with a reset button and a modified dot when the value differs from the
+  default. Fields that need a restart show a "Restart" pill.
+- Put help under the row with `.help(…)`: `Caption` in `text_secondary`. Keep
+  it to one or two sentences.
 - To check pages visually, run
-  `BOO_SNAPSHOT_DIR=/some/dir swift test --filter SettingsSnapshotTests`. It
-  writes one PNG per page.
+  `BOO_SNAPSHOT_DIR=/some/dir cargo test -p boo-gui settings_snapshots -- --ignored`.
+  It writes one PNG per shot and needs a GPU.
 
 ## Dialog patterns
 
 A small modal that edits one thing: Rename, New Group, Save as Recipe. In
 the Rust app it is `boo_plugin::ui::Dialog`
 (`crates/boo-plugin/src/ui/dialog.rs`); its doc comment holds the same
-rules. Confirmations with no input (close workspace, discard changes) stay
-native alerts.
+rules. Confirmations with no input (close workspace, discard changes) use
+`Dialog::alert` with an icon and a message.
 
 - **Card**: `raised` fill on a dimmed backdrop, `card` radius (10), a
   `separator` hairline and a soft shadow. Content is inset 16 (`xl`) on every
