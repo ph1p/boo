@@ -195,3 +195,26 @@ fn remote_session_detection_can_be_turned_off() {
     assert!(state.report_remote_session(tab, detect_session("ssh", "ssh me@box"), &events));
     assert_eq!(session(&mut state), None);
 }
+
+/// The local shell reports its folder as soon as ssh exits: the tab checks
+/// its process first, so the folder is not taken as a remote one.
+#[test]
+fn a_folder_reported_after_ssh_exits_is_local() {
+    use crate::frontend::{Frontend, HeadlessFrontend};
+    let events = crate::events::Events::default();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let workspace = Workspace::new("/work", SidebarWorkspaceState::default());
+    let tab = workspace.pane(workspace.active_pane_id()).unwrap().tabs()[0].id;
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    let mut frontend = HeadlessFrontend::new();
+    frontend.open_terminal(tab, "/work", None);
+
+    state.report_remote_session(tab, boo_core::remote::detect_session("ssh", "ssh me@box"), &events);
+    // The headless frontend has no foreground process: ssh is gone.
+    state.recheck_remote_session(tab, &frontend, &events);
+    state.report_cwd(tab, "/work/next", &events);
+    let tab_state = state.with_tab(tab, |pane, index| pane.tabs()[index].state.clone()).unwrap().1;
+    assert_eq!(tab_state.remote_session, None);
+    assert_eq!(tab_state.remote_working_directory, None);
+    assert_eq!(tab_state.working_directory, "/work/next");
+}

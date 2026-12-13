@@ -225,9 +225,11 @@ impl AgentRuntime {
         for event in reports {
             match event {
                 TerminalEvent::Title { tab, title } => {
+                    state.recheck_remote_session(tab, &*frontend, events);
                     state.report_title(tab, &title, events);
                 }
                 TerminalEvent::Cwd { tab, path } => {
+                    state.recheck_remote_session(tab, &*frontend, events);
                     state.report_cwd(tab, &path, events);
                 }
                 TerminalEvent::TitleReset { tab } => {

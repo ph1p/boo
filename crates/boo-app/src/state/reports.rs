@@ -159,19 +159,36 @@ impl AppState {
             .collect();
         let mut changed = false;
         for tab in tabs {
-            let found = frontend.foreground_process(tab);
-            // A terminal on another machine: its ssh is not ours to browse.
-            let on_remote_host = found.as_ref().is_some_and(|process| process.pid.is_none());
-            let process = found.unwrap_or_default();
-            let category = process.agent_kind().map(|_| "ai");
-            changed |= self.report_process(tab, &process.name, process.pid, category, BTreeMap::new(), events);
-            if !on_remote_host {
-                // An agent may run ssh, but its tab stays local.
-                let session = category.is_none().then(|| detect_session(&process.name, &process.cmd)).flatten();
-                changed |= self.report_remote_session(tab, session, events);
-            }
+            changed |= self.read_process(tab, frontend, events);
         }
         changed
+    }
+
+    /// Reads one terminal's foreground process; see [`Self::report_processes`].
+    fn read_process(&mut self, tab: Id, frontend: &dyn Frontend, events: &Events) -> bool {
+        let found = frontend.foreground_process(tab);
+        // A terminal on another machine: its ssh is not ours to browse.
+        let on_remote_host = found.as_ref().is_some_and(|process| process.pid.is_none());
+        let process = found.unwrap_or_default();
+        let category = process.agent_kind().map(|_| "ai");
+        let mut changed = self.report_process(tab, &process.name, process.pid, category, BTreeMap::new(), events);
+        if !on_remote_host {
+            // An agent may run ssh, but its tab stays local.
+            let session = category.is_none().then(|| detect_session(&process.name, &process.cmd)).flatten();
+            changed |= self.report_remote_session(tab, session, events);
+        }
+        changed
+    }
+
+    /// Before a remote tab takes a reported folder or title: the session may
+    /// have just ended, and then the report comes from the local shell. The
+    /// process poll alone would see that up to a second late, and the remote
+    /// explorer would list a local path on the host meanwhile.
+    pub fn recheck_remote_session(&mut self, tab: Id, frontend: &dyn Frontend, events: &Events) {
+        let remote = self.with_tab(tab, |pane, index| pane.tabs()[index].state.remote_session.is_some());
+        if remote.is_some_and(|(_, remote)| remote) && frontend.has_terminal(tab) {
+            self.read_process(tab, frontend, events);
+        }
     }
 
     /// The foreground process changed: update the tab, emit `process_changed`.
