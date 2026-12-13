@@ -1,4 +1,4 @@
-use super::osc::{osc_hit, parse_file_url};
+use super::osc::{clipboard_query, osc_hit, parse_file_url};
 use super::*;
 
 fn term() -> Terminal {
@@ -280,6 +280,30 @@ fn osc_hits_cover_133_boo_cmd_and_cwd() {
     assert_eq!(osc_hit(b"2;BOO_CMD:other;x"), None);
     assert_eq!(osc_hit(b"2;plain title"), None);
     assert_eq!(osc_hit(b"7;file://h/tmp"), Some(OscHit::Cwd("/tmp".into())));
+}
+
+#[test]
+fn clipboard_queries_name_their_selector() {
+    assert_eq!(clipboard_query(b"52;c;?"), Some('c'));
+    assert_eq!(clipboard_query(b"52;;?"), Some('c'));
+    assert_eq!(clipboard_query(b"52;p;?"), Some('p'));
+    assert_eq!(clipboard_query(b"52;c;aGk="), None);
+    assert_eq!(clipboard_query(b"52;;;?"), None);
+}
+
+#[test]
+fn a_clipboard_read_asks_the_host_once() {
+    let mut t = term();
+    t.feed(b"\x1b]52;c;?\x1b\\");
+    let loads: Vec<_> = t
+        .drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            TermEvent::ClipboardLoad(target, reply) => Some((target, reply("hi"))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loads, [(Clipboard::Clipboard, "\x1b]52;c;aGk=\x1b\\".to_string())]);
 }
 
 /// One zsh round as Boo's own integration reports it.

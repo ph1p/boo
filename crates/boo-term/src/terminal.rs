@@ -89,6 +89,20 @@ impl fmt::Debug for TermEvent {
 }
 
 /// Title prefix of the command reports from Boo's shell integration scripts.
+/// The event for an OSC 52 read of `selector`: its reply carries the text in
+/// base64 and ends with `terminator`.
+fn clipboard_load(selector: char, terminator: &'static str) -> TermEvent {
+    use base64::Engine as _;
+    let target = if matches!(selector, 'p' | 's') { Clipboard::Selection } else { Clipboard::Clipboard };
+    TermEvent::ClipboardLoad(
+        target,
+        Arc::new(move |text: &str| {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+            format!("\x1b]52;{selector};{encoded}{terminator}")
+        }),
+    )
+}
+
 const COMMAND_PREFIX: &str = "BOO_CMD:";
 
 /// `cmd_start;<command>` or `cmd_end;<exit code>`; other actions are dropped.
@@ -273,6 +287,14 @@ impl Terminal {
                     self.events.push(TermEvent::PtyWrite(format!("\x1b]7501;{QUERY_REPLY}{terminator}")));
                 }
                 OscHit::Resume(body) => self.events.push(TermEvent::ProgramResume(body)),
+                // Alacritty answers OSC 52 reads itself. Ghostty only answers
+                // them synchronously, so its core leaves them to the host,
+                // which asks the user before it writes the reply.
+                OscHit::ClipboardQuery(selector, terminator) => {
+                    if cfg!(feature = "ghostty") {
+                        self.events.push(clipboard_load(selector, terminator));
+                    }
+                }
                 OscHit::Reset => {
                     status_before.get_or_insert_with(|| self.program_status.summary());
                     self.program_status.reset();

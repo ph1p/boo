@@ -17,6 +17,8 @@ pub(super) enum OscHit {
     Status(Report),
     /// OSC 7501 `?`: the terminator the reply must end with.
     StatusQuery(&'static str),
+    /// OSC 52 `?`: a clipboard read; the selector the reply names and its terminator.
+    ClipboardQuery(char, &'static str),
     /// OSC 7577: a resume report.
     Resume(String),
     /// RIS (`ESC c`).
@@ -90,11 +92,24 @@ impl OscScanner {
         let hit = match self.buf.as_slice() {
             _ if self.overflow => None,
             b"7501;?" => Some(OscHit::StatusQuery(terminator)),
-            payload => osc_hit(payload),
+            payload => match clipboard_query(payload) {
+                Some(selector) => Some(OscHit::ClipboardQuery(selector, terminator)),
+                None => osc_hit(payload),
+            },
         };
         found.extend(hit.map(|hit| (end, hit)));
         self.buf.clear();
         OscState::Ground
+    }
+}
+
+/// The selector of an OSC 52 read (`52;<selector>;?`); `c` when it names none.
+pub(super) fn clipboard_query(payload: &[u8]) -> Option<char> {
+    let selector = payload.strip_prefix(b"52;")?.strip_suffix(b";?")?;
+    match selector.first() {
+        None => Some('c'),
+        Some(&b) if b.is_ascii_alphanumeric() => Some(b as char),
+        Some(_) => None,
     }
 }
 
