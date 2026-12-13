@@ -19,7 +19,9 @@ fn closing_id(ctx: &egui::Context, name: &'static str) -> egui::Id {
 /// Records `state` as the popover shown this frame.
 fn remember_open<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, name: &'static str, state: T) {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(closing_id(ctx, name), Closing { state, frame, closed: None }));
+    // Outside the closure: `data_mut` holds the context lock `viewport_id` needs.
+    let id = closing_id(ctx, name);
+    ctx.data_mut(|d| d.insert_temp(id, Closing { state, frame, closed: None }));
 }
 
 /// The popover that closed since last frame or is still fading out, and
