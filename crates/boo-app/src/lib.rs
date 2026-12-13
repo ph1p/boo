@@ -11,6 +11,7 @@ pub mod events;
 pub mod frontend;
 pub mod handler;
 pub mod hooks;
+pub mod integration;
 pub mod launch;
 pub mod paths;
 pub mod program_resume;

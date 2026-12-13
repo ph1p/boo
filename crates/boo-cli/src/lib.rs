@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
+pub mod hook;
 mod recipes;
 
 /// What the command prints and its exit status. Status 0 prints to stdout,

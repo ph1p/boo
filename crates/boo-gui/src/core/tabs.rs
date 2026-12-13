@@ -133,12 +133,17 @@ impl GuiCore {
 
     /// Changes the app settings; every setter writes `settings.json` when saving is on.
     pub fn write_settings<T>(&self, f: impl FnOnce(&mut AppSettings<MemoryStore>) -> T) -> T {
-        let result = self.handler.with_state(|state| {
+        let (result, agents) = self.handler.with_state(|state| {
+            let before = state.settings.agents_enabled();
             let result = f(&mut state.settings);
             // Cheap, and keeps new browser tabs on the current home page.
             state.settings.publish_new_tab_url();
-            result
+            let after = state.settings.agents_enabled();
+            (result, (before != after).then_some(after))
         });
+        if let (Some(enabled), Some(integration)) = (agents, &self.integration) {
+            super::sync_integration(integration.clone(), enabled);
+        }
         self.shared.wake();
         result
     }

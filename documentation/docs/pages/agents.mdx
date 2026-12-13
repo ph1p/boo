@@ -42,8 +42,26 @@ Boo recognizes `claude`, `codex`, `opencode`, `copilot`, `pi` and `hermes` as ag
 - Agents Boo starts itself, through [New Agent Task](#agent-tasks), `boo run` or the MCP server.
 - Programs that print [OSC 7501](#osc-7501-program-status) status sequences.
 - `boo status` and the `agent_event` socket command (see [IPC Socket](/ipc-socket#agent-inbox)).
+- Boo's [agent hooks](#agent-hooks-and-shell-integration). They report agents that you start by hand.
 
-Boo installs no hooks into the agents' own config files. To report a Claude Code session that you start by hand, call `boo status` from a Claude Code hook, or use a tool that prints OSC 7501.
+### Agent hooks and shell integration
+
+While agents are on, Boo sets up the agents it finds on your machine at every launch. It skips an agent that has no config folder, and it keeps your own entries:
+
+| Agent       | What Boo writes                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| Claude Code | Hook entries in `~/.claude/settings.json`                                                     |
+| Codex       | Hook entries in `~/.codex/hooks.json`; `notify` in `~/.codex/config.toml` if it sets none      |
+| Copilot CLI | `~/.copilot/hooks/boo.json` (`$COPILOT_HOME` moves it)                                        |
+| OpenCode    | `~/.config/opencode/plugins/boo.js`                                                           |
+| pi          | `~/.pi/agent/extensions/boo.ts`                                                               |
+| Hermes      | `~/.hermes/plugins/boo/`                                                                      |
+
+The hooks run `~/.boo/bin/boo hook`. It reports to the inbox of the Boo that runs the terminal. Outside Boo, it does nothing.
+
+Boo also writes `boo.zsh`, `boo.bash` and `boo.fish` to `~/.boo/shell-integration/`. It adds a line that sources the script to `~/.zshrc`, `~/.bashrc`, `~/.bash_profile` and `~/.config/fish/config.fish`, but only to files that exist. The script puts `boo` on your PATH and marks where each command starts and ends.
+
+When you turn agents off, Boo writes `~/.boo/agents-disabled`. The hooks stay in place but do nothing. A development build (`boo-dev.sock`) changes none of these files.
 
 ### OSC 7501 (program status)
 

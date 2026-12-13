@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use boo_app::integration::Integration;
 use boo_app::pty::Waker;
 use boo_app::remote_control::RemoteControl;
 use boo_app::{AppHandler, AppState, BooPaths, Events, Frontend, LoadOptions, PtyFrontend, TerminalEvent};
@@ -79,6 +80,16 @@ impl Shared {
             repaint();
         }
     }
+}
+
+/// Writes the hooks and shell integration off the main thread: the files
+/// are small, but a home on a network drive can be slow.
+fn sync_integration(integration: Integration, agents_enabled: bool) {
+    std::thread::spawn(move || {
+        for problem in integration.sync(agents_enabled) {
+            eprintln!("boo-gui: agent integration: {problem}");
+        }
+    });
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -160,6 +171,10 @@ pub struct GuiCore {
     remote: Mutex<Option<RemoteControl>>,
     /// Why the socket is not served, if it is not.
     pub socket_error: Option<String>,
+    /// Hooks and shell integration, kept in step with the agents switch.
+    /// None for a socket other than the installed app's: a dev build must
+    /// not point `~/.boo/bin/boo` at itself.
+    integration: Option<Integration>,
 }
 
 impl GuiCore {
@@ -207,6 +222,14 @@ impl GuiCore {
         if let Err(e) = boo_app::agents_doc::ensure(&options.paths.config_dir()) {
             eprintln!("boo-gui: could not write AGENTS.md: {e}");
         }
+        let integration = (socket == options.paths.socket_path()).then(|| {
+            let programs = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from));
+            Integration::new(options.paths.home(), programs)
+                .with_copilot_home(std::env::var_os("COPILOT_HOME").map(PathBuf::from))
+        });
+        if let Some(integration) = &integration {
+            sync_integration(integration.clone(), handler.with_state(|s| s.settings.agents_enabled()));
+        }
         let observer_shared = Arc::clone(&shared);
         handler.observe(move || observer_shared.wake());
         let (server, socket_error) =
@@ -229,6 +252,7 @@ impl GuiCore {
             agents: Mutex::default(),
             remote: Mutex::new(None),
             socket_error,
+            integration,
         })
     }
 
