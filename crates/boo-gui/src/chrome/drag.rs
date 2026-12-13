@@ -349,7 +349,7 @@ impl<P: Clone + Send + Sync + 'static> DragController<P> {
     fn arm_sized(&self, response: &egui::Response, payload: P, preview: Option<Vec2>) {
         let ctx = &response.ctx;
         let pressed = ctx.input(|i| i.pointer.primary_pressed());
-        if !pressed || !response.is_pointer_button_down_on() || self.session(ctx).is_some() {
+        if !pressed || press_claimed(ctx) || !response.is_pointer_button_down_on() || self.session(ctx).is_some() {
             return;
         }
         let Some(press) = ctx.input(|i| i.pointer.press_origin()) else { return };
@@ -554,6 +554,23 @@ fn active_id(ctx: &egui::Context) -> egui::Id {
 fn mark_active(ctx: &egui::Context) {
     let (id, pass) = (active_id(ctx), ctx.cumulative_pass_nr());
     ctx.data_mut(|data| data.insert_temp(id, pass));
+}
+
+/// Where [`claim_press`] notes the pass whose press is taken.
+fn claimed_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique("boo.drag.claimed").with(ctx.viewport_id())
+}
+
+/// Keeps this pass's press from arming any drag: a split border under it
+/// took the press, and the header beneath must not start a tab drag too.
+pub fn claim_press(ctx: &egui::Context) {
+    let (id, pass) = (claimed_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data_mut(|data| data.insert_temp(id, pass));
+}
+
+fn press_claimed(ctx: &egui::Context) -> bool {
+    let (id, pass) = (claimed_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data(|data| data.get_temp::<u64>(id)) == Some(pass)
 }
 
 /// The open hand over `response` while nothing drags: a drag can start
@@ -956,6 +973,41 @@ mod tests {
         assert_eq!(edge.right(), 800.0, "stays over its source");
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 30.0));
         assert_eq!(preview_rect(narrow, pos2(10.0, 10.0), vec2(200.0, 20.0)), narrow, "never wider or lower");
+    }
+
+    /// Runs one pass that presses at `at` over a draggable header.
+    fn press(ctx: &egui::Context, at: Pos2, claim: bool, drag: DragController<u8>) {
+        let hover = egui::Event::PointerMoved(at);
+        let down = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // A hover pass first: egui hits widgets laid out the pass before.
+        for events in [vec![hover], vec![down]] {
+            let raw = egui::RawInput { events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                if claim {
+                    claim_press(ui.ctx());
+                }
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 30.0));
+                let response = ui.interact(rect, egui::Id::unique("head"), egui::Sense::click_and_drag());
+                drag.arm(&response, 7);
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn a_claimed_press_arms_no_drag() {
+        let drag = DragController::<u8>::new("test");
+        let ctx = egui::Context::default();
+        press(&ctx, pos2(190.0, 10.0), true, drag);
+        assert!(drag.session(&ctx).is_none(), "the split border took the press");
+        let ctx = egui::Context::default();
+        press(&ctx, pos2(190.0, 10.0), false, drag);
+        assert!(drag.session(&ctx).is_some());
     }
 
     fn input(pos: Pos2, down: bool) -> Pointer {

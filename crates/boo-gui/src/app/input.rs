@@ -146,6 +146,10 @@ impl BooApp {
                 self.apply(ctx, action);
             }
         }
+        // The draw that follows must not start a tab drag from the same press.
+        if self.input.dragging_divider() {
+            crate::chrome::drag::claim_press(ctx);
+        }
     }
 
     pub(super) fn key(
