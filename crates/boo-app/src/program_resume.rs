@@ -47,9 +47,11 @@ fn current_uid() -> Option<u32> {
     Some(unsafe { libc::geteuid() })
 }
 
+/// On Windows the login session stands in for the uid (see
+/// [`boo_ptyd::fgproc::identity`]).
 #[cfg(not(unix))]
 fn current_uid() -> Option<u32> {
-    None
+    boo_ptyd::fgproc::identity(std::process::id() as i32).map(|owner| owner.uid)
 }
 
 /// The token for a new shell's `OSC7577_TOKEN`; `None` while resume is off
@@ -331,7 +333,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn a_gone_owner_keeps_its_record_through_the_grace_window() {
         let mut record = ResumeRecord {
             pid: std::process::id(),

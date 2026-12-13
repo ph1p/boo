@@ -177,8 +177,48 @@ mod platform {
         None
     }
 
+    #[cfg(not(windows))]
     pub fn identity(_pid: i32) -> Option<Identity> {
         None
+    }
+
+    /// The creation time (100 ns ticks since 1601) and the login session of
+    /// a running process. The session stands in for the Unix uid: session 0
+    /// holds services, as uid 0 holds root.
+    #[cfg(windows)]
+    pub fn identity(pid: i32) -> Option<Identity> {
+        use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let pid = u32::try_from(pid).ok()?;
+        // SAFETY: OpenProcess takes no pointers; a null handle means failure.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return None;
+        }
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        let mut code = 0u32;
+        // SAFETY: `process` is a valid handle, every out pointer points to a
+        // live local, and the handle is closed once below.
+        let (timed, alive) = unsafe {
+            let timed = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+            let alive = GetExitCodeProcess(process, &mut code) != 0 && code == STILL_ACTIVE as u32;
+            CloseHandle(process);
+            (timed, alive)
+        };
+        if !timed || !alive {
+            return None;
+        }
+        let mut session = 0u32;
+        // SAFETY: `session` is a live local the call writes to.
+        if unsafe { ProcessIdToSessionId(pid, &mut session) } == 0 {
+            return None;
+        }
+        let started = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        Some(Identity { started, uid: session })
     }
 
     pub fn foreground_group(_pid: i32) -> Option<i32> {

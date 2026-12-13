@@ -281,15 +281,18 @@ fn output_is_watched_only_with_output_rules() {
 }
 
 #[test]
-#[cfg(unix)]
 fn run_captures_output_and_times_out() {
-    let mut command = Command::new("/bin/sh");
-    command.arg("-c").arg("echo \"$BOO_MATCH_1\"; exit 3").env("BOO_MATCH_1", "hi");
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (print_and_fail, wait) = if cfg!(windows) {
+        ("echo %BOO_MATCH_1%& exit 3", "ping -n 6 127.0.0.1 >NUL")
+    } else {
+        ("echo \"$BOO_MATCH_1\"; exit 3", "sleep 5")
+    };
+    let mut command = shell_command(print_and_fail);
+    command.env("BOO_MATCH_1", "hi").stdout(Stdio::piped()).stderr(Stdio::piped());
     assert_eq!(run_capturing(command, Duration::from_secs(5)), Some((3, "hi".into())));
 
-    let mut command = Command::new("/bin/sh");
-    command.arg("-c").arg("sleep 5").stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut command = shell_command(wait);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let started = Instant::now();
     assert_eq!(run_capturing(command, Duration::from_millis(200)), None);
     assert!(started.elapsed() < Duration::from_secs(3));

@@ -413,12 +413,12 @@ fn tab_cwd(state: &AppState, tab: Id) -> Option<String> {
     (!cwd.is_empty()).then_some(cwd)
 }
 
-/// `run`: `/bin/sh -c command` on a background thread with the captures in
+/// `run`: `/bin/sh -c command` (`cmd /C` on Windows) on a background thread with the captures in
 /// `BOO_MATCH_0`…`BOO_MATCH_9`, stopped after [`RUN_TIMEOUT_SECS`]; its
 /// exit status and the start of its output are logged.
 fn run(command: &str, firing: &Firing, cwd: Option<String>) {
-    let mut process = Command::new("/bin/sh");
-    process.arg("-c").arg(command).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut process = shell_command(command);
+    process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     process.envs(run_env(&firing.captures, &firing.rule_id, &firing.tab.to_string()));
     if let Some(cwd) = cwd.filter(|cwd| Path::new(cwd).is_dir()) {
         process.current_dir(cwd);
@@ -490,3 +490,22 @@ pub fn run_capturing(mut process: Command, timeout: Duration) -> Option<(i32, St
 
 #[cfg(test)]
 mod tests;
+
+/// `command` run by the system shell: `/bin/sh -c`, or `cmd /C` on Windows.
+pub fn shell_command(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut process = Command::new("cmd");
+        // raw_arg: cmd parses its own command line, so Rust's quoting of
+        // the argument would reach the command as literal quotes.
+        process.arg("/C").raw_arg(command);
+        process
+    }
+    #[cfg(not(windows))]
+    {
+        let mut process = Command::new("/bin/sh");
+        process.arg("-c").arg(command);
+        process
+    }
+}

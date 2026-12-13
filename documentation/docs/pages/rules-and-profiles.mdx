@@ -148,7 +148,7 @@ Boo does not detect `ssh`, `mosh` or container sessions in a tab (see [Remote Se
 | --- | --- |
 | `notify` | Posts a notification. Takes `{"title": …, "body": …}`. The title defaults to the rule id, the body to the matched line |
 | `markTab` | Marks the tab with activity |
-| `run` | Runs a command with `/bin/sh -c` in the tab's folder. It gets `BOO_MATCH_0` to `BOO_MATCH_9`, `BOO_RULE_ID` and `BOO_TAB_ID`. Boo stops it after 30 seconds. Its output goes to Boo's log, prefixed `boo: [Rules]` |
+| `run` | Runs a command with `/bin/sh -c` (on Windows `cmd /C`) in the tab's folder. It gets `BOO_MATCH_0` to `BOO_MATCH_9`, `BOO_RULE_ID` and `BOO_TAB_ID`. Boo stops it after 30 seconds. Its output goes to Boo's log, prefixed `boo: [Rules]` |
 | `sendText` | Types text into the tab |
 | `openLink` | Opens a link |
 
