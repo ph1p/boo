@@ -409,12 +409,7 @@ impl Server {
             }
             std::fs::remove_file(&config.socket)?;
         }
-        // SAFETY: umask only swaps the process file-creation mask; restored right after.
-        let old = unsafe { libc::umask(0o177) };
-        let bound = UnixListener::bind(&config.socket);
-        unsafe { libc::umask(old) };
-        let listener = bound?;
-        std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(0o600))?;
+        let listener = bind_private(&config.socket)?;
         let shared = Arc::new(Shared {
             socket: config.socket.clone(),
             terms: Mutex::new(HashMap::new()),
@@ -715,6 +710,25 @@ fn safe_replay(ring: &VecDeque<u8>, wrapped: bool) -> Vec<u8> {
 /// Whether a daemon answers on `socket`.
 pub fn is_running(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
+}
+
+/// Binds `socket` so no other user can ever connect: the socket is made in a
+/// fresh 0700 folder, set to 0600 and then moved into place. A umask would do
+/// the same but is process-wide, and races every thread that creates files.
+fn bind_private(socket: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::DirBuilderExt;
+    let name = socket.file_name().unwrap_or_default().to_string_lossy();
+    let staging = socket.with_file_name(format!(".{name}.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    let staged = staging.join("s");
+    let result = UnixListener::bind(&staged).and_then(|listener| {
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&staged, socket)?;
+        Ok(listener)
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    result
 }
 
 #[cfg(test)]
