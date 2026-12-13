@@ -15,11 +15,11 @@ impl PluginHost {
         // found without building either.
         let tab_ids = || ws.panes().values().flat_map(|p| p.tabs().iter().map(|t| t.id));
         let unchanged = self.started
-            && ContextView::of(ws).matches(&self.terminal)
+            && ContextView::of(ws, self.terminal.tab).matches(&self.terminal)
             && tab_ids().count() == self.tabs.len()
             && tab_ids().all(|tab| self.tabs.contains(&tab));
         if !unchanged {
-            let mut terminal = terminal_context(ws);
+            let mut terminal = terminal_context(ws, self.terminal.tab);
             terminal.git_root = if terminal.remote.is_some() {
                 None
             } else if terminal.local_cwd == self.terminal.local_cwd && self.started {

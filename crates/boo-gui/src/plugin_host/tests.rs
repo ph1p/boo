@@ -90,3 +90,18 @@ fn theme_follows_the_palette() {
     let light = Palette::from_theme(boo_app::themes::find("Boo Light"));
     assert!(!theme_from(&light).dark);
 }
+
+#[test]
+fn a_file_opened_beside_the_terminal_keeps_the_context() {
+    let mut ws = Workspace::new("/work", Default::default());
+    let pane_id = ws.active_pane_id();
+    let pane = ws.pane_mut(pane_id).unwrap();
+    let terminal = pane.tabs()[0].id;
+    pane.add_tab_of(ContentType::Editor, "/tmp/boo/main.rs", None);
+    pane.set_active_tab(1);
+    let context = terminal_context(&ws, Some(terminal));
+    assert_eq!(context.tab, Some(terminal));
+    assert_eq!(context.cwd, "/work");
+    // With no terminal before, the pane's terminal is still the one.
+    assert_eq!(terminal_context(&ws, None).tab, Some(terminal));
+}

@@ -1,4 +1,5 @@
 use super::*;
+use boo_core::pane::Tab;
 
 /// The focused terminal of `ws`, borrowed from it: what [`terminal_context`]
 /// copies, so a frame can tell nothing changed without allocating.
@@ -17,9 +18,11 @@ pub(super) struct ContextView<'a> {
 }
 
 impl<'a> ContextView<'a> {
-    pub(super) fn of(ws: &'a Workspace) -> Self {
+    /// `last` is the terminal tab the context held before: when a file
+    /// opens in a tab beside it, the context stays on that terminal.
+    pub(super) fn of(ws: &'a Workspace, last: Option<Id>) -> Self {
         // The terminal the user works in, not a focused plugin panel.
-        let pane = ws.terminal_pane_id();
+        let mut pane = ws.terminal_pane_id();
         let mut view = ContextView {
             folder: &ws.folder_path,
             workspace_id: ws.id,
@@ -33,7 +36,21 @@ impl<'a> ContextView<'a> {
             remote_cwd: None,
             cwd: "",
         };
-        let Some(tab) = ws.pane(pane).and_then(|p| p.active_tab()) else { return view };
+        if ws.terminal_pane().is_none() {
+            if let Some(id) = last_terminal(ws, last) {
+                pane = id;
+                view.pane = id;
+            }
+        }
+        let Some(pane_ref) = ws.pane(pane) else { return view };
+        let terminal = |t: &&Tab| t.content_type() == ContentType::Terminal;
+        let tab = pane_ref
+            .active_tab()
+            .filter(terminal)
+            .or_else(|| pane_ref.tabs().iter().find(|t| Some(t.id) == last).filter(terminal))
+            .or_else(|| pane_ref.tabs().iter().find(terminal))
+            .or_else(|| pane_ref.active_tab());
+        let Some(tab) = tab else { return view };
         let state = &tab.state;
         view.tab = Some(tab.id);
         view.title = &state.title;
@@ -83,8 +100,18 @@ impl<'a> ContextView<'a> {
 }
 
 /// The focused terminal of `ws`.
-pub fn terminal_context(ws: &Workspace) -> TerminalContext {
-    ContextView::of(ws).to_context()
+/// `last` is the tab the previous context held.
+pub fn terminal_context(ws: &Workspace, last: Option<Id>) -> TerminalContext {
+    ContextView::of(ws, last).to_context()
+}
+
+/// The pane holding terminal tab `last`, when no pane shows a terminal.
+fn last_terminal(ws: &Workspace, last: Option<Id>) -> Option<Id> {
+    let last = last?;
+    ws.panes()
+        .values()
+        .find(|p| p.tabs().iter().any(|t| t.id == last && t.content_type() == ContentType::Terminal))
+        .map(|p| p.id)
 }
 
 /// The events that lead from `old` to `new`.
