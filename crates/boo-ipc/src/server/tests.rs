@@ -74,7 +74,9 @@ struct Client {
 impl Client {
     fn connect(path: &Path) -> Client {
         let stream = connect(path).expect("connects");
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // macOS refuses the option (EINVAL) on a socket the server already
+        // closed; reads then see the end of the stream at once anyway.
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         Client { writer: stream.try_clone().unwrap(), reader: BufReader::new(stream) }
     }
 
