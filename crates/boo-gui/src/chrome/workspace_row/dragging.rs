@@ -206,7 +206,7 @@ impl Row {
                 }
                 crate::chrome::drag::paint_ghost(ctx, "workspace_pill", ghost, Radius::CONTROL, |painter| {
                     painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
-                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0, 0.0);
+                    frame.paint_pill(painter, ghost, from, chip, 0.0, 0.0);
                 });
             }
             Dragged::Group(g) => {

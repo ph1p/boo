@@ -89,7 +89,7 @@ pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
         }
         Filler::Pill(index, chip) => {
             frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
-            frame.paint_pill(&ink, rect, *index, *chip, 0.0, 0.0, 0.0);
+            frame.paint_pill(&ink, rect, *index, *chip, 0.0, 0.0);
         }
         Filler::Incoming(name) => {
             frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
@@ -165,13 +165,10 @@ impl Frame<'_> {
         index: usize,
         chip: bool,
         hover: f32,
-        on: f32,
         close: f32,
     ) {
         let tokens = self.cx.tokens;
-        if on > 0.0 {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.selected.gamma_multiply(on));
-        }
+        // The active workspace has no fill: its brighter, bolder name marks it.
         if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
@@ -200,8 +197,8 @@ impl Frame<'_> {
     }
 }
 
-/// The ink of the bar under group `g`'s tray: its colour, or a quiet grey
-/// for a group without one.
-pub(super) fn tray_bar(frame: &Frame, g: usize) -> Color32 {
-    group_tint(&frame.groups[g]).unwrap_or(frame.cx.tokens.text_faint).gamma_multiply(TRAY_BAR_INK)
+/// The ink of the slash between group `g`'s head and its shown member:
+/// its colour, or a quiet grey for a group without one.
+pub(super) fn tray_slash(frame: &Frame, g: usize) -> Color32 {
+    group_tint(&frame.groups[g]).map_or(frame.cx.tokens.text_faint, |tint| tint.gamma_multiply(TRAY_SLASH_INK))
 }

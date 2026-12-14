@@ -60,7 +60,7 @@ mod tests;
 
 pub use fit::{clear_order, strip_digit, strip_target};
 use fit::{fit, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
-use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_bar};
+use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_slash};
 
 /// Height of a pill, a group head, "N more", the jump button and "+".
 pub const HEIGHT: f32 = Size::CONTROL;
@@ -87,15 +87,15 @@ pub const RECENTS: usize = 4;
 /// The pinned separator.
 const SEPARATOR: f32 = 1.0;
 const SEPARATOR_HEIGHT: f32 = 16.0;
-/// A group's tray: no box, its head and shown member side by side over a
-/// thin bar in the group colour. Its height and radius are the drop
-/// target's and the drag hole's, a little taller than a pill.
+/// A group's tray: no box, its head and shown member side by side, a
+/// slash in the group colour between them. Its height and radius are the
+/// drop target's and the drag hole's, a little taller than a pill.
 const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * Space::XS;
 const TRAY_RADIUS: f32 = Radius::CONTROL + Space::XS;
-/// The bar under a tray: its thickness and its ink.
-const TRAY_BAR: f32 = 2.0;
-const TRAY_BAR_INK: f32 = 0.55;
-const TRAY_GAP: f32 = Space::XXS;
+/// The ink of the slash between a head and its shown member.
+const TRAY_SLASH_INK: f32 = 0.7;
+/// The room for that slash: a crumb, as in a path.
+const TRAY_GAP: f32 = Space::LG;
 /// A group head's padding and its chevron.
 const HEAD_PAD_LEFT: f32 = Space::XS;
 const HEAD_PAD_RIGHT: f32 = Space::SM;

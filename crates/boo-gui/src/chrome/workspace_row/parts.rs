@@ -33,7 +33,6 @@ impl Row {
         // Over the close X the pill still counts as hovered.
         let pointed = response.hovered() || (response.contains_pointer() && !crate::chrome::drag::any_active(ctx));
         let hover = ctx.animate_bool_with_time(id.with("hover"), pointed && !is_active, hover_secs);
-        let on = ctx.animate_bool_with_time(id.with("active"), is_active, Motion::secs(ctx, Motion::HOVER));
         let dragged = ctx.dragged_id() == Some(id);
         let mut painter = frame.painter.clone();
         painter.multiply_opacity(shift.1);
@@ -72,7 +71,7 @@ impl Row {
             if response.is_pointer_button_down_on() && !is_active {
                 painter.rect_filled(draw, Radius::CONTROL, tokens.hover_strong);
             }
-            frame.paint_pill(&painter, draw, index, chip, hover, on, close);
+            frame.paint_pill(&painter, draw, index, chip, hover, close);
         }
         if renaming {
             // The text stays where the name was, in its type and ink; only

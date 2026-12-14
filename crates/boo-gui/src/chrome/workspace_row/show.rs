@@ -156,8 +156,15 @@ impl Row {
             .iter()
             .map(|m| frame.painter.layout_no_wrap(m.len().to_string(), Type::Caption.font(), tokens.text_faint))
             .collect();
-        let aggregate: Vec<Status> =
-            members.iter().map(|m| Status::most_urgent(m.iter().map(|&i| frame.statuses[i]))).collect();
+        // A head sums up the members it hides: the one shown beside it
+        // already shows its own status.
+        let aggregate: Vec<Status> = members
+            .iter()
+            .enumerate()
+            .map(|(g, m)| {
+                Status::most_urgent(m.iter().filter(|&&i| tray_pick[g] != Some(i)).map(|&i| frame.statuses[i]))
+            })
+            .collect();
         let head_width = |g: usize| {
             let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
             let count = GLYPH_GAP + counts[g].size().x;
@@ -331,7 +338,7 @@ impl Row {
                             Rect::from_min_size(pos2(x, rect.top()), vec2(leaving.width * (1.0 - e), rect.height()));
                         let mut faded = frame.painter.with_clip_rect(room.intersect(frame.clip));
                         faded.multiply_opacity(1.0 - e);
-                        frame.paint_pill(&faded, slot, i, false, 0.0, 0.0, 0.0);
+                        frame.paint_pill(&faded, slot, i, false, 0.0, 0.0);
                         x += (leaving.width + GAP) * (1.0 - e);
                         ctx.request_repaint();
                     }
@@ -362,13 +369,6 @@ impl Row {
                     if lifted {
                         frame.painter.multiply_opacity(0.0);
                     }
-                    // No box: a thin bar in the group colour under the head
-                    // and its member ties them together.
-                    let bar = Rect::from_x_y_ranges(
-                        shown.left() + Radius::CONTROL..=shown.right() - Radius::CONTROL,
-                        mid + HEIGHT / 2.0 + 1.0..=mid + HEIGHT / 2.0 + 1.0 + TRAY_BAR,
-                    );
-                    frame.painter.rect_filled(bar, TRAY_BAR / 2.0, tray_bar(&frame, g));
                     occupied.push(shown);
                     let head = Rect::from_min_size(pos2(x + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook { name: &head_names[g], count: &counts[g], aggregate: aggregate[g] };
@@ -376,6 +376,14 @@ impl Row {
                     let mut px = head.right();
                     let mut pills = Vec::new();
                     if let Some(i) = tray_pick[g] {
+                        // A slash between head and member, as in a path.
+                        frame.painter.text(
+                            pos2(px + TRAY_GAP / 2.0, mid),
+                            egui::Align2::CENTER_CENTER,
+                            "/",
+                            Type::Control.font(),
+                            tray_slash(&frame, g),
+                        );
                         px += TRAY_GAP;
                         let width = frame.pill_width(i, false);
                         let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));
