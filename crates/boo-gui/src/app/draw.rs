@@ -167,7 +167,7 @@ impl BooApp {
         let window_focused = ctx.input(|i| i.focused);
         let ppp = ctx.pixels_per_point();
         // A profile's font size follows the user's zoom from the default.
-        let zoom = self.font.size - FONT_SIZE;
+        let zoom = self.font.size - self.font_base;
         let mut areas = Vec::new();
         let mut floating_areas = Vec::new();
         let mut float_edits: Vec<FloatEdit> = Vec::new();

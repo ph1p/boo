@@ -305,7 +305,7 @@ pub fn parse_recent_branches(output: &str, limit: usize) -> Vec<String> {
 
 /// `2` ahead and `1` behind as Lucide arrows and counts (`↑2 ↓1`), or
 /// `None` when level. The bundled UI font has no arrow glyphs; the icon
-/// font, last in the proportional family, draws these.
+/// font, ahead of egui's own icon fonts, draws these.
 pub fn ahead_behind(ahead: u32, behind: u32) -> Option<String> {
     let mut parts = Vec::new();
     if ahead > 0 {

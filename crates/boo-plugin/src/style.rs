@@ -553,6 +553,8 @@ impl Scale {
     }
 }
 
+/// egui's bundled fonts with glyphs in Lucide's private-use range.
+const EGUI_ICON_FONTS: &[&str] = &["egui-icons", "emoji-icon-font", "NotoEmoji-Regular"];
 /// The name the bundled Lucide font is registered under.
 pub const ICON_FONT: &str = "lucide";
 /// The egui family of [`Icon`]s.
@@ -569,9 +571,12 @@ pub fn install_fonts(fonts: &mut FontDefinitions) {
     fonts.font_data.insert(ICON_FONT.to_owned(), Arc::new(FontData::from_static(LUCIDE_TTF)));
     fonts.families.insert(FontFamily::Name(ICON_FAMILY.into()), vec![ICON_FONT.to_owned()]);
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
-    if !proportional.iter().any(|name| name == ICON_FONT) {
-        proportional.push(ICON_FONT.to_owned());
-    }
+    // Ahead of egui's bundled icon fonts: they draw other glyphs at some of
+    // Lucide's private-use code points.
+    proportional.retain(|name| name != ICON_FONT);
+    let at =
+        proportional.iter().position(|name| EGUI_ICON_FONTS.contains(&name.as_str())).unwrap_or(proportional.len());
+    proportional.insert(at, ICON_FONT.to_owned());
     let proportional = proportional.clone();
     for weight in Weight::ALL {
         let (Some(family), Some(face)) = (weight.family_name(), weight.face_name()) else { continue };

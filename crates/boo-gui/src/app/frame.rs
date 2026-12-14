@@ -7,6 +7,7 @@ impl eframe::App for BooApp {
         self.frame_hud.begin(&ctx, frame);
         crate::visuals::sync(&ctx, &self.core, &mut self.palette);
         let cfg = self.frame_settings();
+        self.follow_font_setting(cfg.font_size);
         if crate::keymap::sync(&self.core, self.plugins.plugin_commands()) {
             self.menu.refresh_shortcuts();
         }

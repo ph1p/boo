@@ -107,10 +107,6 @@ impl Picker {
         let (rect, _) = ui.allocate_exact_size(vec2(self.width, FOOTER_HEIGHT), Sense::hover());
         let painter = ui.painter_at(rect);
         let mid = rect.center().y;
-        if !self.status.is_empty() {
-            let galley = painter.layout_no_wrap(self.status.clone(), Type::Caption.font(), theme.text_tertiary);
-            painter.galley(pos2(rect.left() + Space::LG, mid - galley.size().y / 2.0), galley, theme.text_tertiary);
-        }
         let mut right = rect.right() - Space::LG;
         for hint in self.hints.iter().rev() {
             let label = painter.layout_no_wrap(hint.label.clone(), Type::Caption.font(), theme.text_tertiary);
@@ -121,6 +117,13 @@ impl Picker {
                 right = keycap(&painter, theme, right, mid, cap) - Space::XXS;
             }
             right -= Space::LG - Space::XXS;
+        }
+        // The status takes what the hints leave, cut short with an ellipsis.
+        let left = rect.left() + Space::LG;
+        let room = right + Space::XXS - Space::MD - left;
+        if !self.status.is_empty() && room > Space::XL {
+            let galley = crate::ui::truncated(&painter, &self.status, Type::Caption.font(), theme.text_tertiary, room);
+            painter.galley(pos2(left, mid - galley.size().y / 2.0), galley, theme.text_tertiary);
         }
     }
 }

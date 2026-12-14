@@ -71,6 +71,8 @@ pub struct BooApp {
     looks: crate::profile_look::ProfileLooks,
     palette: Palette,
     font: FontId,
+    /// The terminal font size from the settings; `font` is this plus zoom.
+    font_base: f32,
     title: String,
     closing: bool,
     /// An editor of another window the quit asks about; that window takes the
@@ -123,6 +125,7 @@ struct FrameSettings {
     editor_font: boo_core::settings::Font,
     cursor_style: boo_core::settings::CursorStyle,
     cursor_blink: bool,
+    font_size: f32,
 }
 
 /// Where new shells start when nothing better is known: the launch folder, or home.
@@ -177,6 +180,7 @@ impl BooApp {
             looks: Default::default(),
             palette: Palette::dark(),
             font: FontId::monospace(FONT_SIZE),
+            font_base: FONT_SIZE,
             title: String::new(),
             closing: false,
             quit_prompt: None,
@@ -257,6 +261,7 @@ impl BooApp {
                 editor_font: s.editor_font(),
                 cursor_style: s.cursor_style(),
                 cursor_blink: s.cursor_blink(),
+                font_size: s.font_size() as f32,
             }
         })
     }

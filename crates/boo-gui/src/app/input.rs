@@ -90,6 +90,14 @@ impl BooApp {
         self.font.size = size.clamp(FONT_MIN, FONT_MAX);
     }
 
+    /// A changed font size setting replaces the zoomed size.
+    pub(super) fn follow_font_setting(&mut self, size: f32) {
+        if self.font_base != size {
+            self.font_base = size;
+            self.set_font_size(size);
+        }
+    }
+
     /// Sends this frame's keyboard, paste, wheel and mouse input to the terminals.
     pub(super) fn handle_input(&mut self, ctx: &egui::Context, cell: CellMetrics) {
         let (events, focused, time) = ctx.input(|i| (i.events.clone(), i.focused, i.time));

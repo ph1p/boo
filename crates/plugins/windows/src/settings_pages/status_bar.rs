@@ -46,25 +46,45 @@ pub fn catalog(host: &dyn Host) -> (Arrangement, Vec<Item>) {
     if published.is_empty() {
         published = status_layout::BUILT_IN.iter().map(|b| (b.id.to_string(), b.name.to_string(), b.left)).collect();
     }
+    let manifests = host.plugins();
     let mut defaults = Arrangement::default();
     let mut items = Vec::new();
     for (key, name, left) in published {
         if left { &mut defaults.left } else { &mut defaults.right }.push(key.clone());
-        items.push(Item { description: describe(&key), icon: icon(&key), key, name });
+        // A plugin item is named "<id> <what it shows now>": list it under
+        // the plugin's name, with the live text in the description.
+        let (name, description) = match plugin_of(&key) {
+            Some(id) => {
+                let title = manifests.iter().find(|m| m.id == id).map_or(id, |m| m.name).to_string();
+                let live = name.strip_prefix(id).unwrap_or(&name).trim();
+                let description = match live {
+                    "" => format!("Shown by the {title} plugin."),
+                    live => format!("Shown by the {title} plugin: {live}"),
+                };
+                (title, description)
+            }
+            None => (name, describe(&key)),
+        };
+        items.push(Item { description, icon: icon(&key), key, name });
     }
     (defaults, items)
 }
 
-/// What an item shows, for the list.
+/// The plugin id of a `plugin/<id>/<n>` key.
+fn plugin_of(key: &str) -> Option<&str> {
+    key.strip_prefix("plugin/").and_then(|rest| rest.split('/').next())
+}
+
+/// What a built-in or script item shows, for the list; `catalog`
+/// describes plugin items itself.
 fn describe(key: &str) -> String {
     if let Some(built_in) = status_layout::built_in(key) {
         return built_in.description.to_string();
     }
-    match key.strip_prefix("plugin/").and_then(|rest| rest.split('/').next()) {
-        Some(plugin) => format!("Shown by the {plugin} plugin."),
-        None if key.starts_with("ipc/") => "Set by a script with boo statusbar.".to_string(),
-        None => String::new(),
+    if key.starts_with("ipc/") {
+        return "Set by a script with boo statusbar.".to_string();
     }
+    String::new()
 }
 
 fn icon(key: &str) -> Icon {
@@ -408,7 +428,6 @@ mod tests {
     #[test]
     fn items_describe_where_they_come_from() {
         assert_eq!(describe("path"), "The pane's working directory.");
-        assert_eq!(describe("plugin/git-panel/0"), "Shown by the git-panel plugin.");
         assert!(describe("ipc/build").contains("script"));
         assert_eq!(icon("plugin/git-panel/0"), Icon::Puzzle);
     }

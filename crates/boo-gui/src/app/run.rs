@@ -86,7 +86,7 @@ impl BooApp {
             }
             Action::FontBigger => self.set_font_size(self.font.size + FONT_STEP),
             Action::FontSmaller => self.set_font_size(self.font.size - FONT_STEP),
-            Action::FontReset => self.set_font_size(FONT_SIZE),
+            Action::FontReset => self.set_font_size(self.font_base),
             Action::NewWorkspace => self.apply(ctx, ChromeAction::NewWorkspace),
             Action::ToggleSidebar => self.control("toggle_sidebar", json!({})),
             Action::WorkspaceBack => {
