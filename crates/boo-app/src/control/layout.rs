@@ -362,8 +362,8 @@ impl Control<'_> {
         let Some(index) = movable else {
             return Err(fail("workspace cannot move (pinned, last, or out of range)"));
         };
+        let workspace = self.take_workspace(index);
         let window = self.window_mut();
-        let workspace = window.workspaces.remove(index);
         window.active_workspace = match window.active_workspace {
             Some(active) if active > index => Some(active - 1),
             Some(active) => Some(active.min(window.workspaces.len() - 1)),
@@ -413,7 +413,7 @@ impl Control<'_> {
             .ok()
             .filter(|index| *index < window.workspaces.len() && !window.workspaces[*index].is_pinned)
             .ok_or_else(|| fail("workspace cannot move (pinned or out of range)"))?;
-        let workspace = self.window_mut().workspaces.remove(index);
+        let workspace = self.take_workspace(index);
         let into = &mut self.state.windows[target];
         // A drop slot from the target's strip; never ahead of its pinned ones.
         let pinned = into.workspaces.iter().take_while(|ws| ws.is_pinned).count();
@@ -438,6 +438,15 @@ impl Control<'_> {
         let mut reply = ok_reply();
         reply.insert("windows".into(), json!(self.state.windows.len()));
         Ok(reply)
+    }
+
+    /// Removes workspace `index` from the active window to move it to
+    /// another. It leaves its group too: a group lives in one window strip,
+    /// so the workspace arrives loose.
+    fn take_workspace(&mut self, index: usize) -> Workspace {
+        let workspace = self.window_mut().workspaces.remove(index);
+        self.state.settings.remove_workspaces_from_groups(&[workspace.id.to_string()]);
+        workspace
     }
 
     pub(super) fn merge_all_windows(&mut self) -> Message {

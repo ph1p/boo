@@ -354,6 +354,33 @@ fn a_tab_tears_off_into_a_new_window() {
 }
 
 #[test]
+fn a_workspace_moved_to_another_window_leaves_its_group() {
+    use boo_core::workspace::WorkspaceGroup;
+    let app = App::fixture();
+    assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
+    // The two loose workspaces form group A.
+    let ids = app.handler.with_state(|state| {
+        let ids: Vec<String> =
+            state.windows[0].workspaces.iter().filter(|ws| !ws.is_pinned).map(|ws| ws.id.to_string()).collect();
+        state.settings.set_workspace_groups(&[WorkspaceGroup::new("A", ids.clone())]);
+        ids
+    });
+    let index_of = |id: &str| {
+        app.handler.with_state(|state| state.windows[0].workspaces.iter().position(|ws| ws.id.to_string() == id))
+    };
+    let grouped = |id: &str| app.handler.with_state(|state| state.settings.workspace_group_for_member(id).is_some());
+    let leaving = index_of(&ids[1]).unwrap();
+    assert_eq!(app.control("move_workspace_to_new_window", json!({"index": leaving})).int("windows"), Some(2));
+    assert!(!grouped(&ids[1]), "the new window shows it loose");
+    assert!(grouped(&ids[0]), "the rest of the group stays");
+    app.handler.with_state(|state| state.active_window = 0);
+    let second = app.handler.with_state(|state| state.windows[1].id.to_string());
+    let moved = app.control("move_workspace_to_window", json!({"index": index_of(&ids[0]), "window": second}));
+    assert_eq!(moved.int("windows"), Some(2), "{moved:?}");
+    assert!(!grouped(&ids[0]));
+}
+
+#[test]
 fn workspaces_windows_and_unknown_commands() {
     let app = App::fixture();
     assert_eq!(error(&app.control("switch_workspace", json!({"index": 5}))), "index out of range");
