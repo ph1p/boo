@@ -18,7 +18,7 @@ use boo_plugin::{ui, PluginContext};
 use crate::model::{crew_summary, AgentRow, AgentState};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
-use crate::widgets::{agent_row_filled, empty_state};
+use crate::widgets::{agent_row_filled, empty_state, row_fill};
 use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
@@ -95,10 +95,12 @@ impl Sidebar {
                 }
             } else {
                 ui.add_space(Space::XS);
+                // The focused tab's id, rendered once rather than per row.
+                let focused = cx.terminal.tab.map(|tab| tab.to_string());
                 ui::rows(ui, |ui| {
                     for row in &rows {
                         let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
-                        if let Some(picked) = crew_row(ui, cx, row, workspace) {
+                        if let Some(picked) = crew_row(ui, cx, row, workspace, focused.as_deref()) {
                             intent = Some(picked);
                         }
                     }
@@ -180,12 +182,20 @@ impl Sidebar {
 }
 
 /// One agent: name, handle, state badge, project; a click jumps to it.
-fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&str>) -> Option<Intent> {
+/// `focused` is the id of the focused tab.
+fn crew_row(
+    ui: &mut Ui,
+    cx: &PluginContext,
+    row: &AgentRow,
+    workspace: Option<&str>,
+    focused: Option<&str>,
+) -> Option<Intent> {
     let item = &row.item;
     let asks = item.state == AgentState::NeedsInput;
     // A blocked agent fills the row and its answer buttons as one block.
     let fill = ui.painter().add(egui::Shape::Noop);
-    let response = agent_row_filled(ui, cx.theme, row, !asks).on_hover_text(item.summary(false));
+    let focused = focused == Some(item.tab_id.as_str());
+    let response = agent_row_filled(ui, cx.theme, row, focused, !asks).on_hover_text(item.summary(false));
     let mut intent = response.clicked().then(|| Intent::Jump(item.tab_id.clone()));
     response.context_menu(|ui| {
         if ui.button("Jump to Tab").clicked() {
@@ -207,10 +217,10 @@ fn crew_row(ui: &mut Ui, cx: &PluginContext, row: &AgentRow, workspace: Option<&
         if let Some(answer) = answer_buttons(ui) {
             intent = Some(Intent::Answer(item.tab_id.clone(), answer, item.updated_at));
         }
-        if item.attention || response.hovered() {
+        if let Some(color) = row_fill(cx.theme, focused, item.attention, response.hovered()) {
             let block =
                 egui::Rect::from_min_max(response.rect.min, egui::pos2(response.rect.right(), ui.cursor().top()));
-            ui.painter().set(fill, egui::Shape::rect_filled(block, Radius::CONTROL, cx.theme.highlight));
+            ui.painter().set(fill, egui::Shape::rect_filled(block, Radius::CONTROL, color));
         }
     }
     intent

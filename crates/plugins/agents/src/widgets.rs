@@ -83,20 +83,40 @@ pub fn paint_state_badge(painter: &Painter, theme: &Theme, right: Pos2, state: A
 /// names the state, except for a done agent the user has seen: its green
 /// icon says enough. Hover highlights it; the caller acts on the click.
 pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
-    agent_row_filled(ui, theme, row, true)
+    agent_row_filled(ui, theme, row, false, true)
 }
 
-/// [`agent_row`], painting its attention fill only when `fill_attention`:
-/// a caller that adds controls under the row fills the whole block itself.
-pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, fill_attention: bool) -> Response {
+/// The fill behind an agent row: the active fill for the focused agent,
+/// else the highlight while it wants attention or is hovered.
+pub fn row_fill(theme: &Theme, focused: bool, attention: bool, hovered: bool) -> Option<Color32> {
+    if focused {
+        Some(theme.tab_active)
+    } else {
+        (attention || hovered).then_some(theme.highlight)
+    }
+}
+
+/// [`agent_row`] for the agent in the `focused` tab, which gets the active
+/// fill and an accent bar. The row paints its fill ([`row_fill`]) only when
+/// `fill`: a caller that adds controls under the row fills the whole block
+/// itself.
+pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: bool, fill: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), Size::ROW_TWO_LINE), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let item = &row.item;
     let painter = ui.painter_at(rect);
-    if response.hovered() || (item.attention && fill_attention) {
-        painter.rect_filled(rect, Radius::CONTROL, theme.highlight);
+    if let Some(color) = row_fill(theme, focused, item.attention, response.hovered()).filter(|_| fill) {
+        painter.rect_filled(rect, Radius::CONTROL, color);
+    }
+    if focused {
+        // The same marker as the vertical tab bar's group line.
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + Space::XXS, rect.center().y),
+            egui::vec2(Size::DROP_LINE, rect.height() / 2.0),
+        );
+        painter.rect_filled(bar, Size::DROP_LINE / 2.0, theme.accent);
     }
     let quiet = item.state == AgentState::Done && !item.attention;
     // A helper sits under the agent that started it, joined by a tree line
