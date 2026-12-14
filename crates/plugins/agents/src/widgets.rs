@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use boo_plugin::egui::{self, Color32, Painter, Pos2, Response, Sense, Stroke, Ui};
+use boo_plugin::egui::{self, Color32, Painter, Response, Sense, Stroke, Ui};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::Theme;
 
@@ -66,22 +66,10 @@ pub fn feedback(ui: &mut Ui, theme: &Theme, result: &Option<Result<String, Strin
     }
 }
 
-/// Paints the state badge of an agent ("Working", "Waiting", …) with its
-/// right edge on `right`, centered on its y. Returns its width.
-pub fn paint_state_badge(painter: &Painter, theme: &Theme, right: Pos2, state: AgentState) -> f32 {
-    let color = state_color(theme, state);
-    let galley = painter.layout_no_wrap(state.badge().to_string(), Type::Caption.font(), color);
-    let size = galley.size() + egui::vec2(Space::SM * 2.0, 2.0);
-    let rect = egui::Rect::from_min_size(egui::pos2(right.x - size.x, right.y - size.y / 2.0), size);
-    painter.rect_filled(rect, Radius::SM, color.gamma_multiply(0.15));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
-    size.x
-}
-
 /// One agent in a list, on two lines: its task (or name) with its handle,
-/// then the agent, its project and when it last changed. A badge on the right
-/// names the state, except for a done agent the user has seen: its green
-/// icon says enough. Hover highlights it; the caller acts on the click.
+/// then its state and its last message. A done agent the user has seen
+/// shows no state word: its green icon says enough. Hover highlights it;
+/// the caller acts on the click.
 pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
     agent_row_filled(ui, theme, row, false, true)
 }
@@ -110,14 +98,6 @@ pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: boo
     if let Some(color) = row_fill(theme, focused, item.attention, response.hovered()).filter(|_| fill) {
         painter.rect_filled(rect, Radius::CONTROL, color);
     }
-    if focused {
-        // The same marker as the vertical tab bar's group line.
-        let bar = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + Space::XXS, rect.center().y),
-            egui::vec2(Size::DROP_LINE, rect.height() / 2.0),
-        );
-        painter.rect_filled(bar, Size::DROP_LINE / 2.0, theme.accent);
-    }
     let quiet = item.state == AgentState::Done && !item.attention;
     // A helper sits under the agent that started it, joined by a tree line
     // from that agent's icon.
@@ -138,13 +118,7 @@ pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: boo
     let fallback = state_color(theme, item.state);
     marks::paint(&painter, theme, center, IconSize::STANDARD, &item.agent, fallback, quiet);
     let x = left + IconSize::STANDARD + Space::ICON_GAP;
-    let badge = if quiet {
-        0.0
-    } else {
-        paint_state_badge(&painter, theme, egui::pos2(rect.right() - Space::SM, rect.center().y), item.state)
-            + Space::SM
-    };
-    let text_right = rect.right() - Space::SM - badge;
+    let text_right = rect.right() - Space::SM;
 
     // The handle sits after the headline, which gives up its room first.
     let handle = item
@@ -153,18 +127,31 @@ pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: boo
         .map(|handle| painter.layout_no_wrap(handle.to_string(), Type::Caption.font(), theme.text_tertiary));
     let handle_room = handle.as_ref().map_or(0.0, |handle| handle.size().x + Space::XS);
     let headline = row.headline();
-    let detail = row.detail(now(), &headline);
     let name = one_line(&painter, headline, Type::ControlStrong.font(), theme.foreground, text_right - x - handle_room);
-    let sub = one_line(&painter, detail, Type::Caption.font(), theme.text_secondary, text_right - x);
+    // Under the task: the state, then the last message. A finished agent
+    // already seen shows only the message.
+    let state = (!quiet).then(|| {
+        let color = state_color(theme, item.state);
+        painter.layout_no_wrap(item.state.badge().to_string(), Type::CaptionStrong.font(), color)
+    });
+    let state_room = state.as_ref().map_or(0.0, |state| state.size().x + Space::XS);
+    let message = row.last_line(now());
+    let sub = one_line(&painter, message, Type::Caption.font(), theme.text_secondary, text_right - x - state_room);
     let gap = Space::XXS;
-    let top = rect.center().y - (name.size().y + gap + sub.size().y) / 2.0;
+    let sub_height = sub.size().y.max(state.as_ref().map_or(0.0, |state| state.size().y));
+    let top = rect.center().y - (name.size().y + gap + sub_height) / 2.0;
     let name_size = name.size();
     painter.galley(egui::pos2(x, top), name, theme.foreground);
     if let Some(handle) = handle {
         let at = egui::pos2(x + name_size.x + Space::XS, top + name_size.y - handle.size().y);
         painter.galley(at, handle, theme.text_tertiary);
     }
-    painter.galley(egui::pos2(x, top + name_size.y + gap), sub, theme.text_secondary);
+    let sub_top = top + name_size.y + gap;
+    if let Some(state) = state {
+        let color = state_color(theme, item.state);
+        painter.galley(egui::pos2(x, sub_top + sub_height - state.size().y), state, color);
+    }
+    painter.galley(egui::pos2(x + state_room, sub_top + sub_height - sub.size().y), sub, theme.text_secondary);
     response
 }
 

@@ -322,11 +322,9 @@ fn the_headline_is_the_task_from_the_tab_title_else_the_agent() {
         row
     };
     assert_eq!(row(Some("\u{2733} Fix the resume order")).headline(), "Fix the resume order");
-    assert_eq!(row(Some("\u{2733} Fix the resume order")).detail(0.0, "Fix the resume order"), "Claude \u{b7} boo");
     for generic in [None, Some("Claude Code"), Some("\u{280b} claude"), Some("boo"), Some("~/dev/boo")] {
         assert_eq!(row(generic).headline(), "Claude", "{generic:?}");
     }
-    assert_eq!(row(None).detail(0.0, "Claude"), "boo", "the name is not repeated");
 }
 
 #[test]
@@ -338,7 +336,6 @@ fn the_headline_prefers_the_crew_task_and_the_detail_names_the_harness() {
     row.title = Some("codex".into());
     row.item.task = Some("Ancient plugin resume".into());
     assert_eq!(row.headline(), "Ancient plugin resume");
-    assert_eq!(row.detail(0.0, &row.headline()), "Codex \u{b7} boo");
     row.item.task = Some("shell".into());
     assert_eq!(row.headline(), "Codex", "a task that names nothing falls back");
 }
@@ -427,11 +424,32 @@ fn a_parent_loop_keeps_every_row() {
 }
 
 #[test]
-fn the_detail_names_the_workspace_unless_the_project_has_its_name() {
+fn the_second_line_is_the_last_message_else_when_it_changed() {
     let mut row = crew_row(AgentState::Done, Some("/Users/me/dev/boo"), None, Some("Website"));
-    row.item.agent = "claude".into();
+    row.item.message = Some("Allow Bash?".into());
+    row.item.reply = Some("\n## **Fixed the tab bar.**\nMore detail".into());
+    assert_eq!(row.last_line(0.0), "Fixed the tab bar.", "a finished agent shows its reply");
+    row.item.state = AgentState::NeedsInput;
+    assert_eq!(row.last_line(0.0), "Allow Bash?", "a waiting agent shows its question");
+    row.item.message = None;
+    row.item.reply = None;
     row.item.updated_at = 0.0;
-    assert_eq!(row.detail(0.0, "Fix it"), "Claude \u{b7} Website \u{b7} boo");
-    row.workspace = Some("Boo".into());
-    assert_eq!(row.detail(0.0, "Fix it"), "Claude \u{b7} boo");
+    assert_eq!(row.last_line(0.0), "");
+}
+
+#[test]
+fn rows_group_by_workspace_with_helpers_under_their_agent() {
+    let row = |workspace: &str, depth: usize, tab: &str| {
+        let mut row = crew_row(AgentState::Working, None, None, Some(workspace));
+        row.depth = depth;
+        row.item.tab_id = tab.into();
+        row
+    };
+    // The helper "b2" runs in another workspace but stays under "b".
+    let rows = [row("api", 0, "a"), row("web", 0, "b"), row("api", 1, "b2"), row("api", 0, "c")];
+    let groups = by_workspace(&rows);
+    let tabs = |index: usize| groups[index].1.iter().map(|row| row.item.tab_id.as_str()).collect::<Vec<_>>();
+    assert_eq!(groups.len(), 2);
+    assert_eq!((groups[0].0, tabs(0)), (Some("api"), vec!["a", "c"]));
+    assert_eq!((groups[1].0, tabs(1)), (Some("web"), vec!["b", "b2"]));
 }

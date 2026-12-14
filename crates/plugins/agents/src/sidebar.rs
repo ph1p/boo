@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use boo_plugin::egui::{self, Ui};
 use boo_plugin::poll::{waker, Poller};
-use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Radius, Space};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::{crew_summary, AgentRow, AgentState};
+use crate::model::{by_workspace, crew_summary, AgentRow, AgentState};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row_filled, empty_state, row_fill};
@@ -97,14 +97,22 @@ impl Sidebar {
                 ui.add_space(Space::XS);
                 // The focused tab's id, rendered once rather than per row.
                 let focused = cx.terminal.tab.map(|tab| tab.to_string());
-                ui::rows(ui, |ui| {
-                    for row in &rows {
-                        let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
-                        if let Some(picked) = crew_row(ui, cx, row, workspace, focused.as_deref()) {
-                            intent = Some(picked);
-                        }
+                // Grouped under their workspace's name, helpers under the
+                // agent that started them.
+                for (index, (name, group)) in by_workspace(&rows).into_iter().enumerate() {
+                    if index > 0 {
+                        ui.add_space(Space::XS);
                     }
-                });
+                    workspace_heading(ui, theme, name.unwrap_or("Other"));
+                    ui::rows(ui, |ui| {
+                        for row in group {
+                            let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
+                            if let Some(picked) = crew_row(ui, cx, row, workspace, focused.as_deref()) {
+                                intent = Some(picked);
+                            }
+                        }
+                    });
+                }
             }
         }
 
@@ -181,7 +189,18 @@ impl Sidebar {
     }
 }
 
-/// One agent: name, handle, state badge, project; a click jumps to it.
+/// A workspace's name over its agents: small and muted, in line with the
+/// rows' icons.
+fn workspace_heading(ui: &mut Ui, theme: &boo_plugin::Theme, name: &str) {
+    let size = egui::vec2(ui.available_width(), Size::CONTROL_SM);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let galley = ui.painter().layout_no_wrap(name.to_string(), Type::Section.font(), theme.text_secondary);
+    let at = egui::pos2(rect.left() + Space::SM, rect.center().y - galley.size().y / 2.0);
+    ui.painter_at(rect).galley(at, galley, theme.text_secondary);
+}
+
+/// One agent: task and handle, then its state and last message; a click
+/// jumps to it.
 /// `focused` is the id of the focused tab.
 fn crew_row(
     ui: &mut Ui,

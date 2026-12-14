@@ -352,29 +352,23 @@ impl AgentRow {
         (!says_nothing).then(|| title.to_string())
     }
 
-    /// The row's second line: the harness (Claude, Codex, Pi, ...) when the
-    /// first line shows the task, its workspace (unless the project has its
-    /// name), its project, its tool while it works, and
-    /// when it last changed, joined by middle dots.
-    /// `headline` is the row's [`headline`](Self::headline), worked out once.
-    pub fn detail(&self, now: f64, headline: &str) -> String {
-        let name = self.item.name();
-        let mut parts = Vec::new();
-        if headline != name {
-            parts.push(name);
+    /// The row's second line after the state word: the agent's last
+    /// message (its question while it waits, else its last reply), first
+    /// line only; without one, when it last changed.
+    pub fn last_line(&self, now: f64) -> String {
+        let asks = matches!(self.item.state, AgentState::NeedsInput | AgentState::Error);
+        let (first, second) =
+            if asks { (&self.item.message, &self.item.reply) } else { (&self.item.reply, &self.item.message) };
+        let line = [first, second]
+            .into_iter()
+            .flatten()
+            .find_map(|text| text.lines().map(str::trim).find(|line| !line.is_empty()))
+            .map(|line| line.trim_start_matches(['#', '*', '>', '-', ' ']).trim_end_matches(['*', ' ']).to_string());
+        match line {
+            Some(line) if !line.is_empty() => line,
+            _ if self.item.updated_at > 0.0 => relative_time(now, self.item.updated_at),
+            _ => String::new(),
         }
-        let project = self.project();
-        let workspace =
-            self.workspace.clone().filter(|w| project.as_deref().is_none_or(|p| !p.eq_ignore_ascii_case(w)));
-        parts.extend(workspace);
-        parts.extend(project);
-        if self.item.state == AgentState::Working {
-            parts.extend(self.item.tool.clone());
-        }
-        if self.item.updated_at > 0.0 {
-            parts.push(relative_time(now, self.item.updated_at));
-        }
-        parts.join(" \u{b7} ")
     }
 
     /// The project the agent works in: the last folder of its tab, else of
@@ -390,6 +384,27 @@ impl AgentRow {
             .or_else(|| self.item.cwd.as_deref().and_then(folder))
             .or_else(|| self.workspace.clone())
     }
+}
+
+/// `rows` by workspace, in the order each workspace first shows up. A
+/// helper stays under the agent that started it, in that agent's group.
+pub fn by_workspace(rows: &[AgentRow]) -> Vec<(Option<&str>, Vec<&AgentRow>)> {
+    let mut groups: Vec<(Option<&str>, Vec<&AgentRow>)> = Vec::new();
+    let mut current = 0;
+    for row in rows {
+        if row.depth == 0 || groups.is_empty() {
+            let workspace = row.workspace.as_deref();
+            current = match groups.iter().position(|(name, _)| *name == workspace) {
+                Some(index) => index,
+                None => {
+                    groups.push((workspace, Vec::new()));
+                    groups.len() - 1
+                }
+            };
+        }
+        groups[current].1.push(row);
+    }
+    groups
 }
 
 /// How many agents wait for the user.
