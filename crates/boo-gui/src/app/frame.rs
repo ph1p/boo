@@ -48,6 +48,7 @@ impl eframe::App for BooApp {
         let material = self.core.read_settings(crate::native::vibrancy::Material::of);
         let material = crate::native::vibrancy::sync(&ctx, frame, material);
         crate::native::window::hold_still(&ctx, egui::ViewportId::ROOT, frame);
+        crate::native::app_icon::sync(self.core.read_settings(|settings| settings.app_icon()));
         // Embedded web pages are child views of this window.
         #[cfg(feature = "viewer-browser")]
         boo_plugin_viewer_browser::set_parent_window(frame);

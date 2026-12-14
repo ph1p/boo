@@ -1,5 +1,6 @@
 //! Platform look: the window frame each OS expects and its system UI font.
 //!
+//! - [`app_icon`]: the app icon, in the style the settings pick.
 //! - [`window`]: viewport options per OS, the macOS title bar inset for the
 //!   traffic lights, and window dragging from the top bar.
 //! - [`fonts`]: the system UI font for egui's proportional family.
@@ -14,6 +15,7 @@
 //! - [`clicks`]: the system double-click speed.
 //! - [`pointer`]: the pointer position read from the OS, for file drops.
 
+pub mod app_icon;
 pub mod beep;
 pub mod clicks;
 pub mod context_menu;
