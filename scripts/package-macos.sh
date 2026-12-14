@@ -30,9 +30,13 @@ fi
 
 version="$(crate_version)"
 tpl=packaging/macos
-contents="$app/Contents"
+# The bundle is put together under a name without .app and moved into
+# place once complete: once a folder looks like an app, macOS fails writes
+# into it now and then (EBADF, EIO), which broke the theme pack.
+stage="$app.partial"
+contents="$stage/Contents"
 
-rm -rf "$app"
+rm -rf "$stage"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
 for bin in $BINS; do
@@ -50,6 +54,9 @@ cp LICENSE NOTICE "$contents/Resources/" 2>/dev/null || true
 if [ "${BOO_NO_THEMES:-}" != 1 ]; then
   scripts/ghostty-themes.sh "$contents/Resources/ghostty/themes.pack"
 fi
+rm -rf "$app"
+mv "$stage" "$app"
+contents="$app/Contents"
 
 # Sign the helpers first, then the bundle, which seals them in.
 entitlements="$tpl/Boo.entitlements"
