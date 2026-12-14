@@ -2,8 +2,8 @@ use super::*;
 
 impl PluginHost {
     /// The switcher in `strip` (a column of cells when `vertical`): a cell
-    /// per tab, "…" for the ones that do not fit, "+" to keep a panel or
-    /// island open. Its background moves it; a right click places it, with
+    /// per tab, then, apart from them, a "…" for the ones that do not fit
+    /// and the panels and islands the column can keep open. Its background moves it; a right click places it, with
     /// `stacks` saying whether its column holds more (`None`: as drawn last
     /// frame).
     #[allow(clippy::too_many_arguments)]
@@ -63,8 +63,14 @@ impl PluginHost {
             place_menu(layout, stacks).show(&ctx, switcher_menu());
         }
 
-        let room = if vertical { strip.height() } else { strip.width() } - TAB_CELL_MIN;
-        let lay = switcher(room, tabs.len(), tabs.iter().position(|t| t.0 == selected));
+        let length = if vertical { strip.height() } else { strip.width() };
+        let selected_index = tabs.iter().position(|t| t.0 == selected);
+        // The last cell is kept for "…"; once tabs overflow, their own "…"
+        // takes it, so they lay out in the whole length.
+        let mut lay = switcher(length - TAB_CELL_MIN, tabs.len(), selected_index);
+        if lay.overflow {
+            lay = switcher(length, tabs.len(), selected_index);
+        }
         let mut drawn: Vec<(usize, Rect)> = Vec::new();
         for (slot, &index) in lay.shown.iter().enumerate() {
             let (id, name, icon) = &tabs[index];
@@ -82,40 +88,51 @@ impl PluginHost {
                 self.selected = Some(id.clone());
             }
         }
-        let mut next = lay.shown.len();
-        // The tabs without a cell, in a native menu behind "…".
+        // "…": the tabs without a cell, and the panels and islands the
+        // column can keep open, in one native menu.
         let more = egui::Id::unique("boo.sidebar.more");
-        if lay.overflow {
-            let r = cell_at(strip, vertical, lay.cell, next);
-            next += 1;
-            if self.strip_button(ui, r, more, Icon::Ellipsis, "More Panels").clicked() {
+        let addable = self.addable(layout);
+        if lay.overflow || !addable.is_empty() {
+            let r = cell_at(strip, vertical, lay.cell.max(TAB_CELL_MIN), lay.shown.len());
+            if !drawn.is_empty() {
+                // A hairline sets it apart from the tabs.
+                let stroke = Stroke::new(1.0, self.theme.separator);
+                let inset = Space::SM;
+                if vertical {
+                    painter.hline(r.x_range().shrink(inset), r.top(), stroke);
+                } else {
+                    painter.vline(r.left(), r.y_range().shrink(inset), stroke);
+                }
+            }
+            let tip = if lay.overflow { "More Panels" } else { "Add Island" };
+            if self.strip_button(ui, r, more, Icon::Ellipsis, tip).clicked() {
                 let mut menu = ActionMenu::new();
                 for (index, (id, name, icon)) in tabs.iter().enumerate() {
                     if !lay.shown.contains(&index) {
-                        menu.add(MenuItem::new("", name.clone()).icon(*icon), id.clone());
+                        menu.add(MenuItem::new("", name.clone()).icon(*icon), More::Show(id.clone()));
+                    }
+                }
+                if lay.overflow && !addable.is_empty() {
+                    menu.separator();
+                    menu.submenu("Add Island", |menu| {
+                        for (id, name, icon) in addable {
+                            menu.add(MenuItem::new("", name).icon(icon), More::Add(id));
+                        }
+                    });
+                } else {
+                    for (id, name, icon) in addable {
+                        menu.add(MenuItem::new("", name).icon(icon), More::Add(id));
                     }
                 }
                 menu.show(&ctx, more);
             }
         }
-        if let Some(id) = ActionMenu::<String>::take(&ctx, more) {
-            self.selected = Some(id);
-        }
-        // "+": keep a panel or island open in the column, while one is left.
-        let add = egui::Id::unique("boo.sidebar.add");
-        let addable = self.addable(layout);
-        let r = cell_at(strip, vertical, lay.cell.max(TAB_CELL_MIN), next);
-        if !addable.is_empty() && self.strip_button(ui, r, add, Icon::Plus, "Add Island").clicked() {
-            let mut menu = ActionMenu::new();
-            for (id, name, icon) in addable {
-                menu.add(MenuItem::new("", name).icon(icon), id);
-            }
-            menu.show(&ctx, add);
-        }
-        if let Some(id) = ActionMenu::<String>::take(&ctx, add) {
-            self.edit_layout(core, |l| {
+        match ActionMenu::<More>::take(&ctx, more) {
+            Some(More::Show(id)) => self.selected = Some(id),
+            Some(More::Add(id)) => self.edit_layout(core, |l| {
                 l.insert(&id, None);
-            });
+            }),
+            None => {}
         }
 
         let order: Vec<String> = tabs.iter().map(|t| t.0.clone()).collect();
@@ -399,4 +416,13 @@ impl PluginHost {
             }
         }
     }
+}
+
+/// A choice in the switcher's "…" menu.
+#[derive(Clone)]
+enum More {
+    /// Shows a tab that has no cell.
+    Show(String),
+    /// Keeps a panel or island open in the column.
+    Add(String),
 }

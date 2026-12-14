@@ -140,14 +140,14 @@ impl PluginHost {
         let (mut tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let add = !self.addable(&layout).is_empty();
         // A lone tab is always the one showing: nothing to switch to, so
-        // only the "+" stays, and without it no switcher at all.
+        // only the "…" stays, and without it no switcher at all.
         if tabs.len() <= 1 {
             tabs.clear();
         }
         if tabs.is_empty() && !add {
             return None;
         }
-        // The switcher keeps room for a "+" either way; the "+" takes a
+        // The switcher keeps room for a "…" either way; the "…" takes a
         // full cell, so its margin matches the first tab's.
         let cells = tabs.len() as f32 * TAB_CELL_WIDTH + if add { TAB_CELL_WIDTH } else { TAB_CELL_MIN };
         let width = cells.min(rect.width() / 2.0);

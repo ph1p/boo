@@ -247,13 +247,13 @@ impl PluginHost {
 
     /// The workspace's layout as drawn: a stacked switcher with at most one
     /// tab, or in a column with no panel or island, moves to the toolbar:
-    /// a card holding only its "+" says nothing. A rail stays where it was
+    /// a card holding only its "…" says nothing. A rail stays where it was
     /// put, empty or not.
     fn drawn_layout(&self, core: &GuiCore, ws: &Workspace) -> (SidebarLayout, bool) {
         let mut layout = core.sidebar_layout(ws);
         let (tabs, selected) = self.switcher_tabs(core, ws, &layout);
         let empty = self.entries(&layout, !selected.is_empty()).iter().all(|(_, id)| *id == SWITCHER);
-        // Nothing to switch to (the one tab already shows): only its "+",
+        // Nothing to switch to (the one tab already shows): only its "…",
         // which the toolbar keeps.
         let idle = tabs.len() <= 1 && layout.switcher == SwitcherPlace::Stack;
         if idle || (empty && layout.switcher == SwitcherPlace::Stack) {
@@ -275,7 +275,7 @@ impl PluginHost {
         self.builtin.iter().any(|(builtin, _, _)| *builtin == id)
     }
 
-    /// The panels and islands "+" can add to the column: those not in it.
+    /// The panels and islands "…" can add to the column: those not in it.
     fn addable(&self, layout: &SidebarLayout) -> Vec<(String, String, Icon)> {
         let panels = self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon)));
         let islands = self.islands.iter().map(|(id, name, icon)| (id.clone(), name.clone(), icons::icon(icon)));
