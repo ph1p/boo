@@ -72,6 +72,11 @@ impl Part for Header {
                     actions.push(ChromeAction::Refresh);
                 }
             }
+        } else {
+            // A hidden sidebar leaves a button at the end to bring it back.
+            let button = show_sidebar(ui, rect, cx, &mut actions);
+            occupied.push(button);
+            rect.max.x = (button.left() - Space::XS).max(rect.left());
         }
         let elsewhere = cx.model.workspaces_in_pane();
         if shows_switcher(cx.model.workspaces_slot, cx.model.sidebar_visible) && !elsewhere {
@@ -170,26 +175,49 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) -> Option<branch::ChipAt> {
     branch.map(|label| branch::ChipAt { x, label })
 }
 
+/// The button that shows a hidden sidebar, at the end of `rect`; its
+/// icon is a panel open on the side the sidebar comes back on.
+fn show_sidebar(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
+    let icon = if cx.model.sidebar_left { Icon::PanelLeft } else { Icon::PanelRight };
+    end_button(ui, rect, cx, actions, ("boo.header.show_sidebar", icon, "Show Sidebar", Action::ToggleSidebar))
+}
+
 /// The jump button at the end of `rect`: opens the quick switcher.
-/// Returns the rect it took. The shared icon button gives it the pressed
-/// fill and focus ring, and the inline icon size of the strip's `+`.
 fn jump(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
+    end_button(
+        ui,
+        rect,
+        cx,
+        actions,
+        ("boo.header.title_jump", Icon::Search, "Jump to Workspace", Action::QuickSwitcher),
+    )
+}
+
+/// An icon button at the end of `rect` that runs `action`, with its
+/// tooltip and key hint. Returns the rect it took. The shared icon button
+/// gives it the pressed fill and focus ring, and the inline icon size of
+/// the strip's `+`.
+fn end_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    cx: &Cx,
+    actions: &mut Vec<ChromeAction>,
+    (id, icon, label, action): (&'static str, Icon, &str, Action),
+) -> Rect {
     let size = Size::CONTROL_SM;
     let button = Rect::from_center_size(pos2(rect.right() - Space::SM - size / 2.0, rect.center().y), vec2(size, size));
     // Per window: the button's hover and press fades are keyed by its id.
-    let id = egui::Id::unique("boo.header.title_jump").with(ui.ctx().viewport_id());
-    let tooltip = super::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher);
+    let id = egui::Id::unique(id).with(ui.ctx().viewport_id());
+    let tooltip = super::tab_bar::action_tooltip(label, action);
     let builder = egui::UiBuilder::new().id_salt(id).max_rect(button);
     let response = ui
-        .scope_builder(builder, |ui| {
-            ui.add(Button::icon_only(Icon::Search).square(size, IconSize::INLINE).tooltip(tooltip))
-        })
+        .scope_builder(builder, |ui| ui.add(Button::icon_only(icon).square(size, IconSize::INLINE).tooltip(tooltip)))
         .inner
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let place = super::key_hints::Place::Bottom;
-    super::key_hints::register_action(ui.ctx(), button, Action::QuickSwitcher, cx.model.mac, place);
+    super::key_hints::register_action(ui.ctx(), button, action, cx.model.mac, place);
     if response.clicked() {
-        actions.push(ChromeAction::Run(Action::QuickSwitcher));
+        actions.push(ChromeAction::Run(action));
     }
     button
 }

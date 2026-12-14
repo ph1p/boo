@@ -81,6 +81,7 @@ pub const SYNCED_KEYS: &[&str] = &[
     "sidebarTabBarPosition",
     "autoColorWorkspaces",
     "openWorkspaceEditorOnCreate",
+    "workspaceGroupShowsLastOpened",
     "openGroupEditorOnCreate",
     "newTabsJoinActiveGroup",
     "paneControlsVisibility",

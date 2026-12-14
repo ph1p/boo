@@ -36,7 +36,8 @@ impl Row {
         let now = ctx.input(|i| i.time);
         let reduced = Motion::reduced(&ctx);
 
-        let groups = cx.core.read_settings(|settings| settings.workspace_groups());
+        let (groups, show_last) =
+            cx.core.read_settings(|settings| (settings.workspace_groups(), settings.group_shows_last_opened()));
         let group_of = workspace_menu::group_of_each(workspaces, &groups);
         let members: Vec<Vec<usize>> =
             (0..groups.len()).map(|g| (0..count).filter(|&i| group_of[i] == Some(g)).collect()).collect();
@@ -49,7 +50,18 @@ impl Row {
         }
         let loose: Vec<usize> = (0..count).filter(|&i| !workspaces[i].pinned && group_of[i].is_none()).collect();
         let eligible: Vec<Id> = loose.iter().map(|&i| ids[i]).collect();
-        let mru: Vec<Id> = self.mru.order(&ids).into_iter().map(|i| ids[i]).collect();
+        let recency = self.mru.order(&ids);
+        let mru: Vec<Id> = recency.iter().map(|&i| ids[i]).collect();
+        // A tray shows its head and one member: the active one, else (when
+        // the setting asks) the one opened last. The head drops the rest
+        // down.
+        let tray_pick: Vec<Option<usize>> = (0..groups.len())
+            .map(|g| {
+                let active = active.filter(|&a| group_of[a] == Some(g));
+                let last = || recency.iter().copied().find(|&i| group_of[i] == Some(g));
+                active.or_else(|| show_last.then(last).flatten())
+            })
+            .collect();
         let before = self.recent.clone();
         let cap = self.fits.max(RECENTS);
         let (dealt, left) = update_recents(&mut self.recent, &eligible, &mru, active.map(|a| ids[a]), cap);
@@ -103,7 +115,12 @@ impl Row {
         let branch = active
             .and_then(|a| workspaces[a].branch.as_deref())
             .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX));
-        let statuses = Status::each(workspaces, &model.agents);
+        let mut statuses = Status::each(workspaces, &model.agents);
+        // The workspace on screen shows its agents itself: its pill (and its
+        // group head) carry no spinner or badge for them.
+        if let Some(a) = active {
+            statuses[a] = Status::Idle;
+        }
         let mut frame = Frame {
             ctx: ctx.clone(),
             cx,
@@ -141,19 +158,14 @@ impl Row {
             .collect();
         let aggregate: Vec<Status> =
             members.iter().map(|m| Status::most_urgent(m.iter().map(|&i| frame.statuses[i]))).collect();
-        // The count only while collapsed: an open tray shows its members.
-        let head_width = |g: usize, collapsed: bool| {
+        let head_width = |g: usize| {
             let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
-            let badge =
-                if collapsed { GLYPH_GAP + (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT) } else { 0.0 };
+            let badge = GLYPH_GAP + (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT);
             (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + badge + glyph + HEAD_PAD_RIGHT).ceil()
         };
-        let tray_members = |g: usize, collapsed: bool| -> Vec<usize> {
-            members[g].iter().copied().filter(|&i| !collapsed || active == Some(i)).collect()
-        };
-        let tray_width = |frame: &Frame, g: usize, collapsed: bool| {
-            let pills: f32 = tray_members(g, collapsed).iter().map(|&i| TRAY_GAP + frame.pill_width(i, false)).sum();
-            TRAY_PAD + head_width(g, collapsed) + pills + TRAY_PAD
+        let tray_width = |frame: &Frame, g: usize| {
+            let pill = tray_pick[g].map_or(0.0, |i| TRAY_GAP + frame.pill_width(i, false));
+            TRAY_PAD + head_width(g) + pill + TRAY_PAD
         };
         let more_label = |frame: &Frame, n: usize| {
             frame.painter.layout_no_wrap(format!("{n} more"), Type::Control.font(), tokens.text_muted)
@@ -185,11 +197,8 @@ impl Row {
             trays: trays
                 .iter()
                 .map(|&g| TrayWidth {
-                    open: tray_width(&frame, g, false),
-                    shut: tray_width(&frame, g, true),
+                    width: tray_width(&frame, g),
                     active: active.is_some_and(|a| members[g].contains(&a)),
-                    collapsed: frame.groups[g].is_collapsed,
-                    keep: self.opened.as_deref() == Some(frame.groups[g].id.as_str()),
                 })
                 .collect(),
             hidden: loose.len() - recents.len(),
@@ -199,25 +208,10 @@ impl Row {
         };
         let room = span.end - span.start - HEIGHT - GAP;
         let fitted = fit(&widths, room);
-        // Whether each tray would show open if it were the one kept.
-        let fits_open: Vec<bool> = (0..trays.len())
-            .map(|t| {
-                if !fitted.collapsed[t] {
-                    return true;
-                }
-                let mut w = widths.clone();
-                for (i, tray) in w.trays.iter_mut().enumerate() {
-                    tray.keep = i == t;
-                }
-                w.trays[t].collapsed = false;
-                !fit(&w, room).collapsed[t]
-            })
-            .collect();
         // How many loose pills the room holds beside the rest, most recent
         // first; next frame's recents grow or shrink to it.
-        let trays_width: f32 =
-            widths.trays.iter().map(|tray| if tray.collapsed { tray.shut } else { tray.open } + GAP).sum();
-        let by_recency: Vec<usize> = mru.iter().filter_map(position).filter(|i| loose.contains(i)).collect();
+        let trays_width: f32 = widths.trays.iter().map(|tray| tray.width + GAP).sum();
+        let by_recency: Vec<usize> = recency.iter().copied().filter(|i| loose.contains(i)).collect();
         let fits = loose_fit(
             &by_recency.iter().map(|&i| frame.pill_width(i, true)).collect::<Vec<_>>(),
             room - widths.fixed - trays_width - widths.jump,
@@ -243,12 +237,8 @@ impl Row {
         // Who shows where, and the strip's order for ⌘1-⌘9.
         let shown_recents: Vec<usize> =
             recents.iter().zip(&fitted.recents).filter(|(_, shown)| **shown).map(|(&i, _)| i).collect();
-        let shown_trays: Vec<(usize, bool, bool)> = trays
-            .iter()
-            .enumerate()
-            .filter(|&(t, _)| !fitted.dropped[t])
-            .map(|(t, &g)| (g, fitted.collapsed[t], fits_open[t]))
-            .collect();
+        let shown_trays: Vec<usize> =
+            trays.iter().enumerate().filter(|&(t, _)| !fitted.dropped[t]).map(|(_, &g)| g).collect();
         let mut hidden: Vec<usize> = loose.iter().copied().filter(|i| !shown_recents.contains(i)).collect();
         for (t, &g) in trays.iter().enumerate() {
             if fitted.dropped[t] {
@@ -260,7 +250,7 @@ impl Row {
             match top {
                 top_level::TopItem::Workspace(i) if shown_recents.contains(i) => strip.push(*i),
                 top_level::TopItem::Group { members: run, .. }
-                    if shown_trays.iter().any(|&(g, ..)| frame.group_of[run.start] == Some(g)) =>
+                    if shown_trays.iter().any(|&g| frame.group_of[run.start] == Some(g)) =>
                 {
                     strip.extend(run.clone());
                 }
@@ -350,8 +340,10 @@ impl Row {
                     let Some(g) = frame.group_of[run_members.start] else { continue };
                     let run = self.runs.len();
                     self.runs.push((g, run_members.clone()));
-                    let Some(&(_, collapsed, fits_open)) = shown_trays.iter().find(|(t, ..)| *t == g) else { continue };
-                    let width = tray_width(&frame, g, collapsed);
+                    if !shown_trays.contains(&g) {
+                        continue;
+                    }
+                    let width = tray_width(&frame, g);
                     let tray = Rect::from_min_size(pos2(x, mid - TRAY_HEIGHT / 2.0), vec2(width, TRAY_HEIGHT));
                     // A dragged tray leaves the strip: the fill stands in for
                     // it. The others make room by their edges, so a tray a
@@ -382,21 +374,13 @@ impl Row {
                         StrokeKind::Inside,
                     );
                     occupied.push(shown);
-                    let head = Rect::from_min_size(
-                        pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0),
-                        vec2(head_width(g, collapsed), HEIGHT),
-                    );
-                    let look = HeadLook {
-                        name: &head_names[g],
-                        count: &counts[g],
-                        aggregate: aggregate[g],
-                        collapsed,
-                        fits_open,
-                    };
+                    let head =
+                        Rect::from_min_size(pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
+                    let look = HeadLook { name: &head_names[g], count: &counts[g], aggregate: aggregate[g] };
                     self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);
                     let mut px = head.right();
                     let mut pills = Vec::new();
-                    for i in tray_members(g, collapsed) {
+                    if let Some(i) = tray_pick[g] {
                         px += TRAY_GAP;
                         let width = frame.pill_width(i, false);
                         let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));

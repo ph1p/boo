@@ -33,16 +33,12 @@ pub(super) fn update_recents(
     (dealt, leaving)
 }
 
-/// A group tray's widths, expanded and collapsed, whether it holds the
-/// active workspace and whether the user collapsed it.
+/// A group tray's width (its head and the one member it shows) and
+/// whether it holds the active workspace.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct TrayWidth {
-    pub(super) open: f32,
-    pub(super) shut: f32,
+    pub(super) width: f32,
     pub(super) active: bool,
-    pub(super) collapsed: bool,
-    /// The tray the user opened last: it collapses after every other.
-    pub(super) keep: bool,
 }
 
 /// What [`fit`] measures: everything left of "+".
@@ -66,7 +62,6 @@ pub(super) struct Widths {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Fit {
     pub(super) recents: Vec<bool>,
-    pub(super) collapsed: Vec<bool>,
     pub(super) dropped: Vec<bool>,
     pub(super) compact: bool,
 }
@@ -94,17 +89,12 @@ pub(super) fn loose_fit(pills: &[f32], room: f32, more: f32) -> usize {
 }
 
 /// Fits the strip into `room`: gives way recent by recent from the oldest
-/// (never the active one), then collapses trays from the last (the one
-/// the user opened last after all others), then drops
-/// collapsed trays without the active workspace, then makes the jump
+/// (never the active one), then drops trays without the active
+/// workspace from the last, then makes the jump
 /// button compact. Pinned pills always show, so it may still overflow.
 pub(super) fn fit(widths: &Widths, room: f32) -> Fit {
-    let mut fit = Fit {
-        recents: vec![true; widths.recents.len()],
-        collapsed: widths.trays.iter().map(|tray| tray.collapsed).collect(),
-        dropped: vec![false; widths.trays.len()],
-        compact: false,
-    };
+    let mut fit =
+        Fit { recents: vec![true; widths.recents.len()], dropped: vec![false; widths.trays.len()], compact: false };
     let total = |fit: &Fit| {
         let mut sum = widths.fixed;
         for (width, shown) in widths.recents.iter().zip(&fit.recents) {
@@ -114,7 +104,7 @@ pub(super) fn fit(widths: &Widths, room: f32) -> Fit {
         }
         for (i, tray) in widths.trays.iter().enumerate() {
             if !fit.dropped[i] {
-                sum += if fit.collapsed[i] { tray.shut } else { tray.open } + GAP;
+                sum += tray.width + GAP;
             }
         }
         if fit.hides(widths.hidden) {
@@ -129,12 +119,6 @@ pub(super) fn fit(widths: &Widths, room: f32) -> Fit {
             continue;
         }
         let trays = widths.trays.len();
-        let open = |i: &usize| !fit.collapsed[*i] && !fit.dropped[*i];
-        let next = (0..trays).rev().filter(open).find(|&i| !widths.trays[i].keep);
-        if let Some(i) = next.or_else(|| (0..trays).rev().find(open)) {
-            fit.collapsed[i] = true;
-            continue;
-        }
         if let Some(i) = (0..trays).rev().find(|&i| !fit.dropped[i] && !widths.trays[i].active) {
             fit.dropped[i] = true;
             continue;

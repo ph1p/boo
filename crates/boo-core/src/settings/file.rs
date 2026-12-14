@@ -68,6 +68,7 @@ impl<S: SettingsStore> AppSettings<S> {
             ("sidebarStateScope", Value::from(self.sidebar_state_scope().raw())),
             ("autoColorWorkspaces", b(self.auto_color_workspaces())),
             ("openWorkspaceEditorOnCreate", b(self.open_workspace_editor_on_create())),
+            ("workspaceGroupShowsLastOpened", b(self.group_shows_last_opened())),
             ("openGroupEditorOnCreate", b(self.open_group_editor_on_create())),
             ("newTabsJoinActiveGroup", b(self.new_tabs_join_active_group())),
             ("paneControlsVisibility", Value::from(self.pane_controls_visibility().raw())),

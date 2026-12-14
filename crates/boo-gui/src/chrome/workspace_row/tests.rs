@@ -63,7 +63,7 @@ fn widths(recents: usize, trays: usize) -> Widths {
         fixed: 0.0,
         recents: vec![100.0; recents],
         active_recent: Some(0),
-        trays: vec![TrayWidth { open: 200.0, shut: 80.0, active: false, collapsed: false, keep: false }; trays],
+        trays: vec![TrayWidth { width: 80.0, active: false }; trays],
         hidden: 0,
         more: 60.0,
         jump: 50.0,
@@ -75,7 +75,7 @@ fn widths(recents: usize, trays: usize) -> Widths {
 fn everything_shows_when_it_fits() {
     let fit = fit(&widths(3, 1), 1000.0);
     assert_eq!(fit.recents, vec![true; 3]);
-    assert_eq!(fit.collapsed, vec![false]);
+    assert_eq!(fit.dropped, vec![false]);
     assert!(!fit.compact);
 }
 
@@ -92,24 +92,11 @@ fn recents_give_way_from_the_oldest_but_never_the_active_one() {
 }
 
 #[test]
-fn the_tray_opened_last_collapses_after_the_others() {
-    let mut w = widths(1, 2);
-    w.trays[1].keep = true;
-    // Room for one open tray: the kept one stays, though it is last.
-    assert_eq!(fit(&w, 450.0).collapsed, vec![true, false]);
-    assert_eq!(fit(&w, 340.0).collapsed, vec![true, true]);
-}
-
-#[test]
-fn then_trays_collapse_then_drop_then_the_jump_turns_compact() {
+fn then_trays_drop_then_the_jump_turns_compact() {
     let w = widths(1, 2);
-    // recent 104 + trays 2 × 204 + jump 50 = 562.
-    assert_eq!(fit(&w, 450.0).collapsed, vec![false, true]);
-    let both = fit(&w, 340.0);
-    assert_eq!(both.collapsed, vec![true, true]);
-    assert_eq!(both.dropped, vec![false, false]);
-    // collapsed: 104 + 2 × 84 + 50 = 322; dropping one adds "N more":
+    // 104 + 2 × 84 + 50 = 322 fits; dropping one adds "N more":
     // 104 + 84 + 64 + 50 = 302.
+    assert_eq!(fit(&w, 330.0).dropped, vec![false, false]);
     let one = fit(&w, 310.0);
     assert_eq!(one.dropped, vec![false, true]);
     let all = fit(&w, 100.0);

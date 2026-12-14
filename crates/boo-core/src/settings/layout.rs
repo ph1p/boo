@@ -18,6 +18,9 @@ impl<S: SettingsStore> AppSettings<S> {
         sidebar_global_state / set_sidebar_global_state = "sidebarGlobalState", false;
         auto_color_workspaces / set_auto_color_workspaces = "autoColorWorkspaces", false;
         open_workspace_editor_on_create / set_open_workspace_editor_on_create = "openWorkspaceEditorOnCreate", true;
+        // A workspace group in the title bar shows its last opened member
+        // beside its name even while none of its members is active.
+        group_shows_last_opened / set_group_shows_last_opened = "workspaceGroupShowsLastOpened", false;
         open_group_editor_on_create / set_open_group_editor_on_create = "openGroupEditorOnCreate", true;
         new_tabs_join_active_group / set_new_tabs_join_active_group = "newTabsJoinActiveGroup", true;
     }

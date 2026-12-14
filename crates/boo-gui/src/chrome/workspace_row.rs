@@ -7,7 +7,9 @@
 //! that it joins (dropped on the head or between two members), a ring on a
 //! pill it stacks onto. A group head drags the whole group. A double click
 //! on a pill, or Rename… in a head's menu, renames it in place
-//! ([`super::inline_rename`]); a click on a head folds it at once.
+//! ([`super::inline_rename`]). A tray shows its head and the active member
+//! (or, with `workspaceGroupShowsLastOpened`, the one opened last); a click
+//! on the head drops all its members down in a popover.
 //!
 //! Every pill leads with its agent status glyph ([`agent_status`]); the
 //! active one carries its branch. Switching to a workspace that is not in
@@ -15,8 +17,8 @@
 //! out, then the recents slide in from the left one after another.
 //!
 //! When the strip is too narrow, [`fit`] gives way in a fixed order: recents
-//! from the oldest (never the active one), then groups collapse, then
-//! collapsed groups without the active workspace move into "N more", then
+//! from the oldest (never the active one), then groups without the active
+//! workspace move into "N more", then
 //! the jump button drops its shortcut. Pinned pills always show.
 //!
 //! ⌘1-⌘9 follow the strip's order, which the row publishes for the app and
@@ -286,8 +288,6 @@ pub struct Row {
     /// How many loose pills the room held last frame: the recents grow to
     /// it, so "N more" only takes what does not fit.
     fits: usize,
-    /// The group the user opened last: its tray stays open the longest.
-    opened: Option<String>,
     group_pop: Option<GroupPop>,
     /// The room a drag, here or from another window, opens.
     gap: Gap,
@@ -319,10 +319,6 @@ struct HeadLook<'a> {
     name: &'a Arc<Galley>,
     count: &'a Arc<Galley>,
     aggregate: Status,
-    collapsed: bool,
-    /// Whether it would show open, kept over the other trays: if not, a
-    /// click drops its members down in a popover instead.
-    fits_open: bool,
 }
 
 /// A group's members dropped down from its head, for a tray the strip has

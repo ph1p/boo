@@ -147,8 +147,9 @@ impl Row {
             *drag = Some(Drag { what: Dragged::Group(g), released: response.drag_stopped() });
         }
         let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
-        let open = ctx.animate_bool_with_time(id.with("open"), !look.collapsed, Motion::secs(ctx, Motion::CHEVRON));
         let popped = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
+        // The chevron turns down while the head drops its members down.
+        let open = ctx.animate_bool_with_time(id.with("open"), popped, Motion::secs(ctx, Motion::CHEVRON));
         if popped {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
         } else if hover > 0.0 {
@@ -158,7 +159,7 @@ impl Row {
         let ink = if popped { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
         let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
         agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
-        let mut left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
+        let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
         let name = pos2(left, cap_top(look.name, Type::ControlStrong.size(), mid));
         let room = name_room(look.name.size().x, renaming);
         if renaming {
@@ -170,20 +171,15 @@ impl Row {
         } else {
             painter.galley(name, look.name.clone(), ink);
         }
-        left += room;
-        if look.collapsed {
-            let badge = Rect::from_min_size(
-                pos2(left + GLYPH_GAP, mid - COUNT_HEIGHT / 2.0),
-                vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
-            );
-            painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
-            let at = pos2(
-                badge.center().x - look.count.size().x / 2.0,
-                cap_top(look.count, Type::CaptionStrong.size(), mid),
-            );
-            painter.galley(at, look.count.clone(), tokens.text_muted);
-            left = badge.right();
-        }
+        let badge = Rect::from_min_size(
+            pos2(left + room + GLYPH_GAP, mid - COUNT_HEIGHT / 2.0),
+            vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
+        );
+        painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
+        let at =
+            pos2(badge.center().x - look.count.size().x / 2.0, cap_top(look.count, Type::CaptionStrong.size(), mid));
+        painter.galley(at, look.count.clone(), tokens.text_muted);
+        let left = badge.right();
         if look.aggregate != Status::Idle {
             let center = pos2(left + GLYPH_GAP + GLYPH / 2.0, mid);
             agent_status::paint(ctx, painter, id.with("status"), center, look.aggregate, None, tokens);
@@ -192,30 +188,12 @@ impl Row {
         if crate::chrome::drag::any_active(ctx) {
             // A drag elsewhere owns the release.
         } else {
-            let toggle = || ChromeAction::Workspace(WorkspaceOp::ToggleGroup(group.id.clone()));
-            // A click folds or unfolds at once; Rename… in its menu renames.
+            // A click drops the members down; Rename… in its menu renames.
             if inline_rename::requested(ctx, &Target::Group(group.id.clone())) {
                 self.renaming = Some(Rename::group(&group.id, &group.name));
                 self.group_pop = None;
             } else if response.clicked() {
-                if !look.collapsed {
-                    actions.push(toggle());
-                    if self.opened.as_deref() == Some(group.id.as_str()) {
-                        self.opened = None;
-                    }
-                } else if look.fits_open {
-                    // Kept open from now on, over the other trays.
-                    if group.is_collapsed {
-                        actions.push(toggle());
-                    }
-                    self.opened = Some(group.id.clone());
-                    self.group_pop = None;
-                } else {
-                    // No room to open it: drop its members down.
-                    let open = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
-                    self.group_pop =
-                        (!open).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
-                }
+                self.group_pop = (!popped).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
             }
         }
         group_menu(&response, group);
