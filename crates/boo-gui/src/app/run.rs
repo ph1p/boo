@@ -84,9 +84,9 @@ impl BooApp {
                     view.with_terminal(|t| t.scroll_to_bottom());
                 }
             }
-            Action::FontBigger => self.set_font_size(self.font.size + FONT_STEP),
-            Action::FontSmaller => self.set_font_size(self.font.size - FONT_STEP),
-            Action::FontReset => self.set_font_size(self.font_base),
+            Action::FontBigger => self.save_font_size(Some(self.font.size + FONT_STEP)),
+            Action::FontSmaller => self.save_font_size(Some(self.font.size - FONT_STEP)),
+            Action::FontReset => self.save_font_size(None),
             Action::NewWorkspace => self.apply(ctx, ChromeAction::NewWorkspace),
             Action::ToggleSidebar => self.control("toggle_sidebar", json!({})),
             Action::WorkspaceBack => {

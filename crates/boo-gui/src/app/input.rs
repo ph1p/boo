@@ -90,6 +90,21 @@ impl BooApp {
         self.font.size = size.clamp(FONT_MIN, FONT_MAX);
     }
 
+    /// Zooms the terminal font to `size` (None: the default) and saves it
+    /// as the font size setting, so the next launch keeps it.
+    pub(super) fn save_font_size(&mut self, size: Option<f32>) {
+        let size = size.map(|size| f64::from(size.clamp(FONT_MIN, FONT_MAX)));
+        let saved = self.core.handler().update(|state, _, _| {
+            // Zero reads back as the default.
+            state.settings.set_font_size(size.unwrap_or(0.0));
+            let size = state.settings.font_size();
+            state.settings.set_font_size(size);
+            size
+        });
+        self.font_base = saved as f32;
+        self.set_font_size(self.font_base);
+    }
+
     /// A changed font size setting replaces the zoomed size.
     pub(super) fn follow_font_setting(&mut self, size: f32) {
         if self.font_base != size {
