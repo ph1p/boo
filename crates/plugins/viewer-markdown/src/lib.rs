@@ -492,12 +492,12 @@ impl View<'_> {
                         ui,
                         |ui| {
                             for cell in header {
-                                self.spans(ui, cell, Type::ControlStrong, theme.foreground);
+                                self.cell(ui, cell, Type::ControlStrong, theme.foreground);
                             }
                             ui.end_row();
                             for row in rows {
                                 for cell in row {
-                                    self.spans(ui, cell, Type::Control, theme.foreground);
+                                    self.cell(ui, cell, Type::Control, theme.foreground);
                                 }
                                 ui.end_row();
                             }
@@ -542,36 +542,48 @@ impl View<'_> {
     }
 
     fn spans(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) -> egui::Response {
+        ui.horizontal_wrapped(|ui| self.span_widgets(ui, spans, role, color)).response
+    }
+
+    /// A table cell: one unwrapped line. A grid lays a cell out at its last
+    /// measured column width, which starts near zero, so wrapped text would
+    /// break after every word and keep the column that narrow.
+    fn cell(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) {
+        ui.scope(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            ui.horizontal(|ui| self.span_widgets(ui, spans, role, color));
+        });
+    }
+
+    /// The widgets for `spans`, side by side in `ui`.
+    fn span_widgets(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) {
         let theme = self.theme;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for span in spans {
-                let role = if span.style.bold { strong(role) } else { role };
-                let mut text = role.rich(&span.text).color(color);
-                if span.style.italic {
-                    text = text.italics();
-                }
-                if span.style.strike {
-                    text = text.strikethrough();
-                }
-                if span.style.code {
-                    text = text.code().font(code_font(role));
-                }
-                match &span.link {
-                    Some(href) => {
-                        let response = ui.add(egui::Link::new(text.color(theme.accent)));
-                        if response.clicked() {
-                            self.actions.push(Action::Link(href.clone()));
-                        }
-                        response.on_hover_text(href);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for span in spans {
+            let role = if span.style.bold { strong(role) } else { role };
+            let mut text = role.rich(&span.text).color(color);
+            if span.style.italic {
+                text = text.italics();
+            }
+            if span.style.strike {
+                text = text.strikethrough();
+            }
+            if span.style.code {
+                text = text.code().font(code_font(role));
+            }
+            match &span.link {
+                Some(href) => {
+                    let response = ui.add(egui::Link::new(text.color(theme.accent)));
+                    if response.clicked() {
+                        self.actions.push(Action::Link(href.clone()));
                     }
-                    None => {
-                        ui.add(egui::Label::new(text).selectable(true));
-                    }
+                    response.on_hover_text(href);
+                }
+                None => {
+                    ui.add(egui::Label::new(text).selectable(true));
                 }
             }
-        })
-        .response
+        }
     }
 
     fn image(&mut self, ui: &mut Ui, src: &str, alt: &str) {
