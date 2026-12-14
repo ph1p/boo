@@ -361,7 +361,7 @@ impl PtyFrontend {
             let _ = session.write(text.as_bytes());
         };
         let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
-        self.resumes.started(tab, resume_token, reattached, resumable.then_some(&write as &dyn Fn(&str)));
+        self.resumes.started(tab, resume_token, reattached, resumable);
         // A reattached shell already ran its command.
         if let (Some(command), false) = (typed, reattached) {
             write(&format!(" {command}\n"));
@@ -577,6 +577,23 @@ impl Frontend for PtyFrontend {
 
     fn is_remote(&self, tab: Id) -> bool {
         self.terminals.get(&tab).is_some_and(|terminal| terminal.remote.is_some())
+    }
+
+    fn resume_shown(&mut self, shown: &dyn Fn(Id) -> bool) -> bool {
+        let mut changed = false;
+        for tab in self.resumes.deferred() {
+            if !shown(tab) {
+                continue;
+            }
+            // Unknown while the shell starts up: the command waits in its input.
+            let at_shell = self.at_shell(tab) != Some(false);
+            let Some(terminal) = self.terminals.get(&tab) else { continue };
+            let write = |text: &str| {
+                let _ = terminal.session.write(text.as_bytes());
+            };
+            changed |= self.resumes.launch_shown(tab, at_shell, &write);
+        }
+        changed
     }
 
     fn at_shell(&self, tab: Id) -> Option<bool> {

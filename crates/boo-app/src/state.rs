@@ -477,6 +477,16 @@ impl AppState {
         true
     }
 
+    /// Whether the tab is on screen: its pane's active tab, in the workspace
+    /// its window shows.
+    pub fn is_tab_shown(&self, id: Id) -> bool {
+        let Some(location) = self.locate_tab(id) else { return false };
+        let Some(window) = self.windows.get(location.window) else { return false };
+        window.active_workspace == Some(location.workspace)
+            && window.workspaces[location.workspace].pane(location.pane).and_then(|pane| pane.active_tab_index())
+                == Some(location.tab_index)
+    }
+
     /// (window, workspace) holding pane `id`.
     pub fn locate_pane(&self, id: Id) -> Option<(usize, usize)> {
         self.windows

@@ -75,6 +75,9 @@ struct TabResume {
     last_times: HashMap<u32, u64>,
     /// When the typed saved command must have taken over by.
     adopt_by: Option<Instant>,
+    /// The saved command waits for the tab to be shown: see
+    /// [`Resumes::launch_shown`].
+    deferred: bool,
 }
 
 /// What a check found of a record's owner.
@@ -133,6 +136,7 @@ impl Resumes {
                     exited: None,
                 };
                 state.adopt_by = None;
+                state.deferred = false;
                 with_resume(tab, |resume| resume.map(|resume| resume.record = Some(record)));
                 true
             }
@@ -140,9 +144,9 @@ impl Resumes {
     }
 
     /// Sets up the resume state of a terminal that just started. A reattached
-    /// shell keeps its token and record; a fresh one gets `token` and runs
-    /// the saved command when `resume` allows it.
-    pub fn started(&mut self, tab: Id, token: Option<String>, reattached: bool, resume: Option<&dyn Fn(&str)>) {
+    /// shell keeps its token and record; a fresh one gets `token` and keeps
+    /// the saved command, when `resumable`, until [`Resumes::launch_shown`].
+    pub fn started(&mut self, tab: Id, token: Option<String>, reattached: bool, resumable: bool) {
         if reattached {
             return;
         }
@@ -152,11 +156,40 @@ impl Resumes {
             return;
         };
         let saved = with_resume(tab, |resume| resume.and_then(|resume| resume.record.take()));
-        let record = saved.zip(resume).and_then(|(record, write)| launch(&record, write).then_some(record));
+        // The record stays (and is saved) until the tab is shown and runs it.
+        let record = saved.filter(|record| resumable && !record.argv.is_empty() && Some(record.uid) == current_uid());
         if record.is_some() {
-            self.tabs.entry(tab).or_default().adopt_by = Some(Instant::now() + ADOPT_WITHIN);
+            self.tabs.entry(tab).or_default().deferred = true;
         }
         set_program_resume(tab, Some(ProgramResume { token, record }));
+    }
+
+    /// Tabs whose saved command waits to be shown.
+    pub(crate) fn deferred(&self) -> Vec<Id> {
+        self.tabs.iter().filter(|(_, state)| state.deferred).map(|(tab, _)| *tab).collect()
+    }
+
+    /// Runs the deferred saved command of `tab`, now shown, through `write`.
+    /// A tab whose shell no longer holds the foreground drops it instead.
+    /// True when the record changed.
+    pub(crate) fn launch_shown(&mut self, tab: Id, at_shell: bool, write: &dyn Fn(&str)) -> bool {
+        let Some(state) = self.tabs.get_mut(&tab).filter(|state| state.deferred) else { return false };
+        state.deferred = false;
+        // None without a record; else whether it launched (and stays until
+        // the program adopts it) or was dropped.
+        let launched = with_resume(tab, |resume| {
+            let resume = resume?;
+            let record = resume.record.take()?;
+            let launched = at_shell && launch(&record, write);
+            if launched {
+                resume.record = Some(record);
+            }
+            Some(launched)
+        });
+        if launched == Some(true) {
+            state.adopt_by = Some(Instant::now() + ADOPT_WITHIN);
+        }
+        launched == Some(false)
     }
 
     /// Whether the owners are due a check: at most once a second.
@@ -181,6 +214,10 @@ impl Resumes {
         self.tabs.retain(|tab, _| running.iter().any(|terminal| terminal.tab == *tab));
         let mut changed = Vec::new();
         for terminal in running {
+            // Its record belongs to a program not started yet.
+            if self.tabs.get(&terminal.tab).is_some_and(|state| state.deferred) {
+                continue;
+            }
             let adopt_by = self.tabs.get(&terminal.tab).and_then(|state| state.adopt_by);
             let owner = with_resume(terminal.tab, |resume| {
                 let resume = resume?;
@@ -327,6 +364,34 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_command_waits_until_its_tab_is_shown() {
+        let Some(uid) = current_uid() else { return };
+        let tab = Id::new();
+        let record = ResumeRecord {
+            pid: 1,
+            argv: vec!["/bin/sh".to_string()],
+            cwd: None,
+            cwd_reported: false,
+            started: 0,
+            uid,
+            exited: None,
+        };
+        set_program_resume(tab, Some(ProgramResume { token: "old".to_string(), record: Some(record) }));
+        let mut resumes = Resumes::default();
+        resumes.started(tab, Some(TOKEN.to_string()), false, true);
+        assert_eq!(resumes.deferred(), [tab]);
+        assert!(crate::pty::has_resume_record(tab), "kept for the saved session");
+        assert!(resumes.tick(&[Running { tab, program: None }]).is_empty(), "no owner check before it runs");
+        let typed = std::cell::RefCell::new(Vec::new());
+        let write = |text: &str| typed.borrow_mut().push(text.to_string());
+        assert!(resumes.launch_shown(tab, false, &write), "a busy shell drops it");
+        assert!(typed.borrow().is_empty());
+        assert!(!crate::pty::has_resume_record(tab));
+        assert!(resumes.deferred().is_empty());
+        crate::pty::forget_terminal(tab);
+    }
+
+    #[test]
     fn a_gone_owner_keeps_its_record_through_the_grace_window() {
         let mut record = ResumeRecord {
             pid: std::process::id(),
@@ -359,14 +424,12 @@ mod tests {
             exited: None,
         };
         set_program_resume(tab, Some(ProgramResume { token: "old".to_string(), record: Some(record) }));
-        let typed = std::cell::RefCell::new(Vec::new());
-        let write = |text: &str| typed.borrow_mut().push(text.to_string());
         let mut resumes = Resumes::default();
-        resumes.started(tab, Some(TOKEN.to_string()), false, Some(&write));
-        assert!(typed.borrow().is_empty(), "another user's command never runs");
+        resumes.started(tab, Some(TOKEN.to_string()), false, true);
+        assert!(resumes.deferred().is_empty(), "another user's command never runs");
         let resume = resume_of(tab).unwrap();
         assert_eq!((resume.token.as_str(), resume.record), (TOKEN, None));
-        resumes.started(tab, None, false, None);
+        resumes.started(tab, None, false, false);
         assert_eq!(resume_of(tab), None, "no token while resume is off");
         crate::pty::forget_terminal(tab);
     }

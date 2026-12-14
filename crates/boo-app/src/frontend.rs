@@ -155,6 +155,12 @@ pub trait Frontend: Send {
         None
     }
 
+    /// Runs the saved program (OSC 7577) of each terminal that waits for its
+    /// tab to be shown and now is; true when a record changed.
+    fn resume_shown(&mut self, _shown: &dyn Fn(Id) -> bool) -> bool {
+        false
+    }
+
     /// Whether the tab's own shell holds its foreground; None when unknown.
     fn at_shell(&self, tab: Id) -> Option<bool> {
         Some(self.foreground_pid(tab)? == self.shell_pid(tab)?)

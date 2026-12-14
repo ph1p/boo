@@ -56,7 +56,8 @@ pub struct AgentRuntime {
     last_liveness: Instant,
     last_background: Instant,
     last_start: Instant,
-    /// Restored agents whose resume command waits for their shell.
+    /// Restored agents whose resume command waits for their tab to show and
+    /// its shell to be ready.
     resuming: Vec<PendingResume>,
     /// Restored agents that have not reported yet: kept in the saved session.
     carried: HashMap<Id, Value>,
@@ -71,7 +72,7 @@ fn handoff_source(host: &Host<'_>, message: &Message) -> Option<Id> {
 /// command is typed: time to draw the first prompt.
 const RESUME_SETTLE: Duration = Duration::from_millis(500);
 
-/// How long a resume waits for its shell before it is dropped.
+/// How long a shown tab's resume waits for its shell before it is dropped.
 const RESUME_GIVE_UP: Duration = Duration::from_secs(60);
 
 /// A restored agent's resume command, waiting for its tab's shell.
@@ -261,6 +262,7 @@ impl AgentRuntime {
                 }
             }
         }
+        resumes_changed |= frontend.resume_shown(&|tab| state.is_tab_shown(tab));
         // One save however many records changed in this poll.
         if resumes_changed {
             if let Err(error) = state.save() {
@@ -314,7 +316,7 @@ impl AgentRuntime {
         }
     }
 
-    /// Types each queued resume command once its tab's shell is the foreground
+    /// Types each queued resume command once its tab is shown and its shell is the foreground
     /// and has had [`RESUME_SETTLE`] to draw its prompt; gives up after
     /// [`RESUME_GIVE_UP`] or when the tab closed.
     fn type_resumes(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events, now: Instant) {
@@ -323,7 +325,17 @@ impl AgentRuntime {
         }
         let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
         self.resuming.retain_mut(|resume| {
-            if host.locate(resume.tab).is_none() || now.duration_since(resume.queued) > RESUME_GIVE_UP {
+            if host.locate(resume.tab).is_none() {
+                return false;
+            }
+            // Only the tab on screen resumes: one in a background tab or
+            // another workspace waits, however long, until it is shown.
+            if !host.state.is_tab_shown(resume.tab) {
+                resume.queued = now;
+                resume.ready_at = None;
+                return true;
+            }
+            if now.duration_since(resume.queued) > RESUME_GIVE_UP {
                 return false;
             }
             if host.at_shell(resume.tab) != Some(true) {

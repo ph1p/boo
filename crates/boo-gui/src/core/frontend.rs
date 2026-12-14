@@ -77,6 +77,10 @@ impl Frontend for GuiFrontend {
         self.inner.at_shell(tab)
     }
 
+    fn resume_shown(&mut self, shown: &dyn Fn(Id) -> bool) -> bool {
+        self.inner.resume_shown(shown)
+    }
+
     fn is_remote(&self, tab: Id) -> bool {
         self.inner.is_remote(tab)
     }
