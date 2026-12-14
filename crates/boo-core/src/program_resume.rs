@@ -112,7 +112,7 @@ pub fn verify(body: &str, token: &str, now: u64, last_time: impl Fn(u32) -> Opti
     let Some((signed, given)) = body.rsplit_once(":mac=") else {
         return Verdict::Ignored;
     };
-    if given.contains(':') || !given.eq_ignore_ascii_case(&mac(signed, token)) {
+    if given != mac(signed, token) {
         return Verdict::Ignored;
     }
     let pairs: Vec<Option<(&str, &str)>> = signed.split(':').map(|pair| pair.split_once('=')).collect();
@@ -134,8 +134,8 @@ pub fn verify(body: &str, token: &str, now: u64, last_time: impl Fn(u32) -> Opti
     let reject = Verdict::Rejected { pid };
     let mut seen = Vec::new();
     for pair in &pairs {
-        let Some((key, _)) = pair else { return reject };
-        if key.is_empty() || seen.contains(key) {
+        let Some((key, value)) = pair else { return reject };
+        if !valid_key(key) || !value.bytes().all(is_value_byte) || seen.contains(key) {
             return reject;
         }
         seen.push(*key);
@@ -167,6 +167,16 @@ fn quote(arg: &str) -> String {
         return arg.to_string();
     }
     crate::agents::kind::ShellSyntax::Posix.quote(arg)
+}
+
+/// `key := [a-z]+`
+fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+/// `value := [A-Za-z0-9_.,+/=-]*`
+fn is_value_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"_.,+/=-".contains(&b)
 }
 
 fn number(text: &str) -> Option<u64> {
@@ -252,6 +262,8 @@ mod tests {
         assert_eq!(verify(&signed(&body), TOKEN, NOW, |_| Some(NOW)), Verdict::Clear { pid: 9, time: NOW });
         assert_eq!(check("pid=9:clear=1"), Verdict::Ignored);
         assert_eq!(verify("?", TOKEN, NOW, |_| None), Verdict::Ignored);
+        let upper = format!("{body}:mac={}", mac(&body, TOKEN).to_uppercase());
+        assert_eq!(verify(&upper, TOKEN, NOW, |_| None), Verdict::Ignored, "mac is lowercase hex");
     }
 
     #[test]
@@ -269,6 +281,9 @@ mod tests {
             format!("pid=9:time={NOW}:argv={}:need=later", b64("vi")),
             format!("pid=9:time={NOW}:clear=1:clear=1"),
             format!("pid=9:time={NOW}:clear"),
+            format!("pid=9:time={NOW}:Later=x:clear=1"),
+            format!("pid=9:time={NOW}:later=a b:clear=1"),
+            format!("pid=9:time={NOW}:later=~:clear=1"),
         ] {
             assert_eq!(check(&body), rejected, "{body}");
         }

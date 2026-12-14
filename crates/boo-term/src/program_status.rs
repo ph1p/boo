@@ -20,6 +20,7 @@ const MAX_APP: usize = 32;
 const MAX_TITLE_ENCODED: usize = 256;
 const MAX_TITLE: usize = 192;
 const MAX_MSG_ENCODED: usize = 2732;
+const MAX_MSG: usize = 2048;
 const MAX_ID: usize = 128;
 const MAX_ID_SEGMENT: usize = 32;
 const MAX_ID_DEPTH: usize = 8;
@@ -123,6 +124,9 @@ pub(crate) fn parse(body: &[u8]) -> Option<Report> {
         return None;
     }
     let msg = last("msg").map(decode_text).transpose().ok()?.flatten();
+    if msg.as_ref().is_some_and(|msg| msg.len() > MAX_MSG) {
+        return None;
+    }
     let kind = match (state, last("kind")) {
         (ProgramState::Blocked, Some("permission")) => Some(BlockedKind::Permission),
         (ProgramState::Blocked, Some("question")) => Some(BlockedKind::Question),
@@ -294,6 +298,9 @@ mod tests {
         assert_eq!(parse(b"state=idle:title=@@@"), parse(b"state=idle"), "a value outside the alphabet is skipped");
         assert_eq!(parse(b"state=idle:title=Zm9v="), None, "bad padding");
         assert_eq!(parse(&[b'x'; MAX_BODY + 1]), None);
+        let msg = |len: usize| format!("state=idle:msg={}", BASE64.encode("m".repeat(len)));
+        assert!(parse(msg(MAX_MSG).as_bytes()).is_some());
+        assert_eq!(parse(msg(MAX_MSG + 1).as_bytes()), None, "decoded msg over 2048 bytes");
     }
 
     #[test]
