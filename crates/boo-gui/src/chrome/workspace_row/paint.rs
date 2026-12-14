@@ -47,16 +47,14 @@ pub(super) fn follow(ctx: &egui::Context, rect: Rect) -> Rect {
     }
 }
 
-/// Paints the shape that marks where a drag lands: the dragged pill or
-/// tray, faint, sliding to the room the strip makes for it.
-/// A tray's wash and hairline: its group colour, or a neutral grey for an
-/// uncoloured group, a step stronger than any loose pill's fill. Translucent
-/// materials wash out fills, so they get the bar's boost.
 /// A pill's width around a name `name` wide, with `extra` beside it.
 pub(super) fn pill_width(name: f32, extra: f32) -> f32 {
     (PAD_LEFT + GLYPH + GLYPH_GAP + name + extra + PAD_RIGHT).ceil()
 }
 
+/// A tray's wash and hairline: its group colour, or a neutral grey for an
+/// uncoloured group, a step stronger than any loose pill's fill. Translucent
+/// materials wash out fills, so they get the bar's boost.
 fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
     let tokens = frame.cx.tokens;
     let boost = if tokens.material.island_alpha() < 1.0 { PILL_FILL_BOOST as f32 } else { 1.0 };
@@ -69,18 +67,30 @@ fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
     (base.gamma_multiply(fill * boost), base.gamma_multiply(edge))
 }
 
+/// Paints the shape that marks where a drag lands: the dragged pill or
+/// tray, faint, sliding to the room the strip makes for it.
 pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
-    let Some(fill) = &gap.fill else { return };
     let ctx = &frame.ctx;
+    // A fill with no rest place in the strip (out of a popover, from
+    // another window) grows with the room its neighbours make, so it never
+    // covers one still sliding aside. Eased every frame, so it closes too.
+    let line = gap.slide.open.map_or(f32::NEG_INFINITY, |(line, _)| line);
+    let room = (gap.slide.shift(ctx, "boo.workspace_row.fill_room", line) - GAP).max(0.0);
+    let Some(fill) = &gap.fill else { return };
     let tokens = frame.cx.tokens;
     let id = egui::Id::unique(("boo.workspace_row.fill", fill.key));
     // Eased like every other slide in the strip; a linear one stops dead.
     let id = id.with(ctx.viewport_id());
     let left = Motion::ease(ctx, id, fill.left, SLIDE_SECS);
     let height = if matches!(fill.what, Filler::Tray(_)) { TRAY_HEIGHT } else { HEIGHT };
-    let rect = Rect::from_min_size(pos2(left, frame.mid - height / 2.0), vec2(fill.width, height));
-    let mut ink = frame.painter.clone();
-    ink.multiply_opacity(FILL_INK);
+    let full = Rect::from_min_size(pos2(left, frame.mid - height / 2.0), vec2(fill.width, height));
+    let grown = if fill.lifted.is_none() { (room / fill.width.max(1.0)).min(1.0) } else { 1.0 };
+    if grown <= 0.0 {
+        return;
+    }
+    let rect = Rect::from_min_size(full.min, vec2(fill.width * grown, height));
+    let mut ink = frame.painter.with_clip_rect(rect.intersect(frame.clip));
+    ink.multiply_opacity(FILL_INK * grown);
     match &fill.what {
         Filler::Tray(g) => {
             let (fill, edge) = tray_colors(frame, *g);
@@ -89,12 +99,12 @@ pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
         }
         Filler::Pill(index, chip) => {
             frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
-            frame.paint_pill(&ink, rect, *index, *chip, 0.0, 0.0);
+            frame.paint_pill(&ink, full, *index, *chip, 0.0, 0.0);
         }
         Filler::Incoming(name) => {
             frame.painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
             let name = name.clone();
-            let at = pos2(rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP, cap_top(&name, Type::Control.size(), frame.mid));
+            let at = pos2(full.left() + PAD_LEFT + GLYPH + GLYPH_GAP, cap_top(&name, Type::Control.size(), frame.mid));
             ink.galley(at, name, tokens.text);
         }
     }

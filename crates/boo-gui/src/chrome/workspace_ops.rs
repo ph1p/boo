@@ -20,6 +20,12 @@ pub enum WorkspaceOp {
         from: usize,
         to: usize,
     },
+    /// Drag of a group member out of a dropdown to insertion index `to`: it
+    /// leaves its group unless it lands between two fellow members.
+    MoveOut {
+        from: usize,
+        to: usize,
+    },
     /// Drop of `from` onto the pill `onto`: join its group, or start one.
     Stack {
         from: usize,
@@ -84,6 +90,7 @@ fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: Workspa
     let member = |id: Id| id.to_string();
     match op {
         WorkspaceOp::Reorder { from, to } => order::reorder(window, list, from, to),
+        WorkspaceOp::MoveOut { from, to } => order::move_out(window, list, from, to),
         WorkspaceOp::Stack { from, onto } => order::stack(window, list, from, onto),
         WorkspaceOp::JoinGroup { from, group } => order::move_into_group(window, list, from, &group),
         WorkspaceOp::MoveGroup { group, to } => order::move_group(window, list, &group, to),

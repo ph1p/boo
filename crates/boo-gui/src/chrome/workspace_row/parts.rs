@@ -30,8 +30,10 @@ impl Row {
         }
         let is_active = frame.active == Some(index);
         let hover_secs = Motion::secs(ctx, Motion::HOVER);
-        // Over the close X the pill still counts as hovered.
-        let pointed = response.hovered() || (response.contains_pointer() && !crate::chrome::drag::any_active(ctx));
+        // Over the close X the pill still counts as hovered; under a drag
+        // nothing does.
+        let busy = self.dragging(ctx);
+        let pointed = response.contains_pointer() && !busy;
         let hover = ctx.animate_bool_with_time(id.with("hover"), pointed && !is_active, hover_secs);
         let dragged = ctx.dragged_id() == Some(id);
         let mut painter = frame.painter.clone();
@@ -42,8 +44,7 @@ impl Row {
         // Hovering a pill turns its glyph into a close X: the X needs no
         // room of its own, so the pill stays as narrow as its name.
         let closable = model.workspaces.len() > 1 && !ws.pinned;
-        let reach =
-            closable && response.contains_pointer() && !renaming && !dragged && !crate::chrome::drag::any_active(ctx);
+        let reach = closable && pointed && !renaming;
         let close = ctx.animate_bool_with_time(id.with("close"), reach, hover_secs);
         // The X takes clicks only once it fully shows, and never as the
         // second click of a double-click: that one renames the pill.
@@ -145,7 +146,8 @@ impl Row {
         if dragged || response.drag_stopped() {
             *drag = Some(Drag { what: Dragged::Group(g), released: response.drag_stopped() });
         }
-        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
+        let pointed = response.hovered() && !self.dragging(ctx);
+        let hover = ctx.animate_bool_with_time(id.with("hover"), pointed, Motion::secs(ctx, Motion::HOVER));
         let popped = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
         // The chevron turns down while the head drops its members down.
         let open = ctx.animate_bool_with_time(id.with("open"), popped, Motion::secs(ctx, Motion::CHEVRON));

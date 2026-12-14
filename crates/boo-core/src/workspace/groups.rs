@@ -1,6 +1,7 @@
 //! List operations `AppSettings` runs on the saved groups. Each returns
 //! whether it changed something; a group left without members is dropped,
-//! as saving does.
+//! as saving does, and so is one a change leaves with a single member: that
+//! one goes back to the top level.
 
 use super::WorkspaceGroup;
 use std::collections::HashMap;
@@ -24,7 +25,11 @@ pub fn group_id_by_member(groups: &[WorkspaceGroup]) -> HashMap<String, String> 
 fn update(groups: &mut Vec<WorkspaceGroup>, body: impl FnOnce(&mut Vec<WorkspaceGroup>)) -> bool {
     let before = groups.clone();
     body(groups);
-    groups.retain(|group| !group.members.is_empty());
+    // A group of one that was one already (just made, say) stays.
+    let shrunk = |group: &WorkspaceGroup| {
+        group.members.len() == 1 && before.iter().any(|old| old.id == group.id && old.members.len() > 1)
+    };
+    groups.retain(|group| !group.members.is_empty() && !shrunk(group));
     *groups != before
 }
 

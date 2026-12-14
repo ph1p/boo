@@ -493,7 +493,21 @@ fn assigning_moves_member_between_groups_and_drops_empty_ones() {
 
     groups::assign(&mut list, "a", None);
     assert!(groups::group_for_member(&list, "a").is_none());
-    assert_eq!(groups::group_for_member(&list, "b").unwrap().id, second);
+    assert!(list.is_empty(), "Two, left with b alone, is no group any more");
+}
+
+#[test]
+fn a_group_of_one_stays_until_it_shrinks_to_one() {
+    let mut list = Vec::new();
+    let id = groups::create(&mut list, "Solo", &members(&["a"])).unwrap();
+    assert!(groups::rename(&mut list, &id, "Still solo"));
+    assert_eq!(list.len(), 1, "made with one member, it stays");
+    groups::assign(&mut list, "b", Some(&id));
+    groups::assign(&mut list, "c", Some(&id));
+    groups::assign(&mut list, "c", None);
+    assert_eq!(groups::group_for_member(&list, "b").unwrap().id, id, "two left: still a group");
+    groups::assign(&mut list, "b", None);
+    assert!(list.is_empty(), "a alone goes back to the top level");
 }
 
 #[test]
@@ -512,12 +526,12 @@ fn several_groups_coexist() {
 #[test]
 fn remove_workspaces_from_groups() {
     let mut list = Vec::new();
-    let id = groups::create(&mut list, "G", &members(&["a", "b"])).unwrap();
-    groups::remove_members(&mut list, &members(&["a"]));
-    assert!(groups::group_for_member(&list, "a").is_none());
-    assert_eq!(groups::group_for_member(&list, "b").unwrap().id, id);
-    groups::remove_members(&mut list, &members(&["b"]));
-    assert!(list.is_empty());
+    let id = groups::create(&mut list, "H", &members(&["c", "d", "e"])).unwrap();
+    groups::remove_members(&mut list, &members(&["c"]));
+    assert!(groups::group_for_member(&list, "c").is_none());
+    assert_eq!(groups::group_for_member(&list, "d").unwrap().id, id);
+    groups::remove_members(&mut list, &members(&["d"]));
+    assert!(list.is_empty(), "e alone is no group");
 }
 
 #[test]

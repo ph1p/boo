@@ -672,7 +672,7 @@ fn float_ghost(
 
 /// How far past its strip or list a dragged workspace goes before a release
 /// opens it as a window of its own.
-const DETACH_REACH: f32 = 48.0;
+pub(crate) const DETACH_REACH: f32 = 48.0;
 /// The window a dragged workspace turns into far from home.
 const WINDOW_GHOST: Vec2 = Vec2::new(176.0, 112.0);
 /// That window's title bar.

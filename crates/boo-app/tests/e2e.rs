@@ -358,7 +358,8 @@ fn a_workspace_moved_to_another_window_leaves_its_group() {
     use boo_core::workspace::WorkspaceGroup;
     let app = App::fixture();
     assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
-    // The two loose workspaces form group A.
+    assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
+    // The three loose workspaces form group A: two stay when one leaves.
     let ids = app.handler.with_state(|state| {
         let ids: Vec<String> =
             state.windows[0].workspaces.iter().filter(|ws| !ws.is_pinned).map(|ws| ws.id.to_string()).collect();

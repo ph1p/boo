@@ -236,3 +236,27 @@ fn apply_order_refuses_anything_but_a_permutation() {
     assert!(apply_order(&mut w, &[2, 0, 1]));
     assert_eq!(names(&w), ["c", "a", "b"]);
 }
+
+#[test]
+fn dragging_out_of_a_dropdown_leaves_the_group_even_right_beside_it() {
+    // The bar shows the group as one head: a drop beside it is outside it.
+    let mut w = window(&["f", "a", "b", "c"]);
+    let mut list = vec![group(&w, "G", &["a", "b", "c"])];
+    assert!(move_out(&mut w, &mut list, 1, 4));
+    assert_eq!(names(&w), ["f", "b", "c", "a"]);
+    assert_eq!(group_of(&w, &list, "a"), None);
+    assert!(move_out(&mut w, &mut list, 2, 3));
+    assert_eq!(names(&w), ["f", "b", "c", "a"]);
+    assert_eq!(group_of(&w, &list, "c"), None);
+    // Down to one member, the group goes and the last one is loose.
+    assert!(list.is_empty());
+}
+
+#[test]
+fn dragging_out_between_fellow_members_stays_in_the_group() {
+    let mut w = window(&["a", "b", "c", "d"]);
+    let mut list = vec![group(&w, "G", &["a", "b", "c"])];
+    assert!(move_out(&mut w, &mut list, 0, 2));
+    assert_eq!(names(&w), ["b", "a", "c", "d"]);
+    assert_eq!(group_of(&w, &list, "a").as_deref(), Some("G"));
+}

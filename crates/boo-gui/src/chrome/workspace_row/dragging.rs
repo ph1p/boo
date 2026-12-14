@@ -1,6 +1,18 @@
 use super::*;
 
+/// How far above and below the strip a drag still aims at it: as far as a
+/// release still lands home, so no release between the two does nothing.
+fn band(frame: &Frame) -> Rect {
+    frame.clip.expand2(vec2(Space::MD, crate::chrome::drag::DETACH_REACH))
+}
+
 impl Row {
+    /// Whether a pill, a head or a popover row is being dragged: nothing
+    /// in the strip then shows hover.
+    pub(super) fn dragging(&self, ctx: &egui::Context) -> bool {
+        self.pop_drag.is_some() || ctx.dragged_id().is_some() || crate::chrome::drag::any_active(ctx)
+    }
+
     /// Finishes a drag: a ghost under the pointer and what the drop would
     /// do. The strip makes room where it lands among the top level or in a
     /// tray, and the dragged shape slides there; a wash marks a tray that
@@ -28,9 +40,11 @@ impl Row {
         }
         // Out of a popover the strip has no hole to fill: room opens only
         // where a drop would insert it.
-        let from_pop = self.gap.fill.as_ref().is_some_and(|fill| fill.lifted.is_none());
+        // A pill the strip does not show was lifted out of a popover. Asked
+        // of the pills, not the fill: a release frame lifts no fill.
+        let from_pop = matches!(drag.what, Dragged::Pill(from, _) if !self.pills.iter().any(|p| p.index == from));
         let opens = if from_pop { self.gap.fill.take() } else { None };
-        if !frame.clip.expand(Space::MD).contains(pointer) {
+        if !band(frame).contains(pointer) {
             // Far from the row: onto another window, or into one of its own.
             if let (true, Dragged::Pill(index, _)) = (drag.released, drag.what) {
                 actions.extend(crate::chrome::drag::drop_away(ctx, pointer, index, frame.clip));
@@ -49,12 +63,15 @@ impl Row {
         let Some((hover, nearest)) = rules::aim(&self.laid, pointer.x, GAP, top_only) else { return };
         let runs: Vec<Range<usize>> = self.runs.iter().map(|(_, run)| run.clone()).collect();
         let (op, shown) = match drag.what {
-            Dragged::Pill(from, _) => match rules::resolve(hover, from, &entries) {
+            Dragged::Pill(from, _) => match Self::resolve(hover, from, &entries, from_pop) {
                 Some(Drop::JoinGroup(run)) => {
                     let Some((g, _)) = self.runs.get(run) else { return };
                     (WorkspaceOp::JoinGroup { from, group: frame.groups[*g].id.clone() }, Shown::Tray(run))
                 }
                 Some(Drop::Stack(onto)) => (WorkspaceOp::Stack { from, onto }, Shown::Ring(onto)),
+                Some(Drop::Reorder(to)) if from_pop && entries[from].group.is_some() => {
+                    (WorkspaceOp::MoveOut { from, to }, Shown::Line(nearest.pos))
+                }
                 Some(Drop::Reorder(to)) => (WorkspaceOp::Reorder { from, to }, Shown::Line(nearest.pos)),
                 None => return,
             },
@@ -106,6 +123,16 @@ impl Row {
                 self.gap.open_at(&self.laid, x);
             }
         }
+    }
+
+    /// What dropping `from` at `hover` does. A member lifted out of a
+    /// dropdown also leaves its group when dropped right beside its old
+    /// place, which a strip reorder counts as no move.
+    fn resolve(hover: rules::Hover, from: usize, entries: &[Entry], from_pop: bool) -> Option<Drop> {
+        let leaving = from_pop && hover.header.is_none() && entries.get(from).is_some_and(|e| e.group.is_some());
+        rules::resolve(hover, from, entries).or_else(|| {
+            (leaving && hover.insertion >= rules::first_unpinned(entries)).then_some(Drop::Reorder(hover.insertion))
+        })
     }
 
     /// The fill for what is dragged, resting where it was lifted from.
@@ -179,13 +206,17 @@ impl Row {
         match what {
             Dragged::Pill(from, zone) => {
                 let strip = self.pills.iter().find(|p| p.index == from).map(|p| p.rect);
-                // Out of a popover: a pill as wide as its strip one, where the row was.
+                // Out of a popover: a pill as wide as its strip one, where
+                // the row was, held where it was grabbed (within its width).
                 let row = || {
                     let pop = self.pop_drag.filter(|pop| pop.index == from)?;
-                    Some(Rect::from_min_size(pop.from.min, vec2(frame.pill_width(from, false), HEIGHT)))
+                    let width = frame.pill_width(from, false);
+                    let press = ctx.input(|i| i.pointer.press_origin()).unwrap_or(pop.from.min);
+                    let grab = (press.x - pop.from.left()).clamp(Space::SM, (width - Space::SM).max(Space::SM));
+                    Some(Rect::from_min_size(pos2(press.x - grab, pop.from.top()), vec2(width, HEIGHT)))
                 };
                 let Some(origin) = strip.or_else(row) else { return };
-                let ghost = follow(ctx, origin);
+                let ghost = self.on_row(frame, follow(ctx, origin));
                 let chip = strip.is_some() && !matches!(zone, Zone::Tray(_));
                 // Far from the row, a release opens a window: the ghost shows one.
                 if let Some(pointer) = ctx.pointer_interact_pos() {
@@ -211,7 +242,7 @@ impl Row {
             }
             Dragged::Group(g) => {
                 let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
-                let ghost = follow(ctx, head);
+                let ghost = self.on_row(frame, follow(ctx, head));
                 let group = &frame.groups[g];
                 let name = line(&frame.painter, ctx, &group.name, Type::Control, tokens.text, NAME_MAX);
                 crate::chrome::drag::paint_ghost(ctx, "workspace_group", ghost, Radius::CONTROL, |painter| {
@@ -225,5 +256,18 @@ impl Row {
                 });
             }
         }
+    }
+}
+
+impl Row {
+    /// `ghost` held on the strip's row while the pointer is near it, so a
+    /// drag along the strip does not wander up and down; free once it heads
+    /// away.
+    fn on_row(&self, frame: &Frame, ghost: Rect) -> Rect {
+        let ctx = &frame.ctx;
+        let near = ctx.pointer_interact_pos().is_some_and(|pointer| band(frame).contains(pointer));
+        let id = egui::Id::unique("boo.workspace_row.ghost_on_row").with(ctx.viewport_id());
+        let t = ctx.animate_bool_with_time(id, near, Motion::secs(ctx, Motion::HOVER));
+        ghost.translate(vec2(0.0, (frame.mid - ghost.center().y) * t))
     }
 }

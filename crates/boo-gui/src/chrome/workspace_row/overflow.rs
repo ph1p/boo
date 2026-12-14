@@ -58,8 +58,6 @@ struct Picked {
     all: bool,
     /// A row dragged out: its workspace and rect.
     lifted: Option<(usize, Rect)>,
-    /// A row right-clicked: its menu opened, so the popover closes.
-    menu: bool,
 }
 
 impl Row {
@@ -92,9 +90,6 @@ impl Row {
         let (area, picked) = Self::group_area(frame, members, g, head, t, true, now - pop.opened < f64::from(POP_IN));
         if let Some((index, from)) = picked.lifted {
             self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
-            return;
-        }
-        if picked.menu {
             return;
         }
         if let Some(index) = picked.chosen {
@@ -161,16 +156,14 @@ impl Row {
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         // No title: the head it drops from already names the group.
                         ui.add_space(Space::SM);
-                        egui::ScrollArea::vertical().max_height(list_max(ui, Space::SM)).show(ui, |ui| {
+                        list_scroll(ui, Space::SM, ("group", g)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             for &index in &members[g] {
                                 let selected = frame.active == Some(index);
                                 Self::overflow_row(ui, frame, width, index, selected, selected && reveal, &mut picked);
                             }
                             ui.add_space(Space::SM);
-                            if live {
-                                edge_scroll(ui);
-                            }
+                            edge_scroll(ui, live, tokens);
                         });
                     });
             });
@@ -249,9 +242,6 @@ impl Row {
             actions.push(ChromeAction::Run(Action::QuickSwitcher));
             return;
         }
-        if picked.menu {
-            return;
-        }
         if let Some(index) = picked.chosen.or(entered) {
             if frame.active != Some(index) {
                 actions.push(ChromeAction::Switch(index));
@@ -307,7 +297,7 @@ impl Row {
                         }
                         filter_field(ui, pop, width, tokens);
 
-                        egui::ScrollArea::vertical().max_height(list_max(ui, POP_FOOTER + Space::SM)).show(ui, |ui| {
+                        list_scroll(ui, POP_FOOTER + Space::SM, "overflow").show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             if empty {
                                 let (rect, _) = ui.allocate_exact_size(vec2(width, 2.0 * HEIGHT), Sense::hover());
@@ -338,9 +328,7 @@ impl Row {
                                 }
                             }
                             ui.add_space(Space::SM);
-                            if live {
-                                edge_scroll(ui);
-                            }
+                            edge_scroll(ui, live, tokens);
                         });
 
                         picked.all = footer(ui, width, cx.model.mac, tokens);
@@ -386,7 +374,6 @@ impl Row {
         // The same menu as the pill's; Rename… in it opens the edit dialog.
         let group = frame.group_of.get(index).copied().flatten();
         workspace_menu::workspace_menu(&response, &frame.cx.model.workspaces, index, group, &frame.groups);
-        picked.menu |= response.secondary_clicked();
         let painter = ui.painter();
         if selected {
             painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
@@ -501,30 +488,64 @@ fn footer(ui: &mut egui::Ui, width: f32, mac: bool, tokens: &Tokens) -> bool {
     response.clicked()
 }
 
-/// A popover list's height: down to the window's bottom edge, less `below`
-/// (what the popover still draws under the list) and a margin. The list
-/// scrolls only when even that is too short.
-fn list_max(ui: &egui::Ui, below: f32) -> f32 {
+/// A popover list, as tall as its rows or down to the window's bottom
+/// edge, less `below` (what the popover still draws under the list) and a
+/// margin. It scrolls only when even that is too short; the scroll state is
+/// its own per `salt`, so one list never opens at another's offset.
+fn list_scroll(ui: &egui::Ui, below: f32, salt: impl std::hash::Hash + std::fmt::Debug) -> egui::ScrollArea {
     let bottom = ui.ctx().content_rect().bottom() - Space::SM - below - Space::SM;
-    (bottom - ui.cursor().top()).max(3.0 * HEIGHT)
+    let max = (bottom - ui.cursor().top()).max(3.0 * HEIGHT);
+    // Without the minimum a long list settles at egui's default of a
+    // couple of rows instead of taking the room it has.
+    egui::ScrollArea::vertical()
+        .id_salt(egui::Id::unique(("boo.workspace_row.list", salt)))
+        .max_height(max)
+        .min_scrolled_height(max)
 }
 
 /// How near a popover list's top or bottom edge the pointer scrolls it, and
 /// how fast at the very edge, in points a second.
 const EDGE: f32 = 2.0 * Space::LG;
 const EDGE_SPEED: f32 = 480.0;
+/// How far into the list an edge with more rows beyond it fades.
+const EDGE_FADE: f32 = Space::LG;
 
-/// Scrolls the popover list `ui` is drawing while the pointer rests near an
-/// edge with more rows beyond it, faster the nearer. A list that hides rows
-/// shows it this way, with no scroll bar to find. Call last in the scroll
-/// area, so `ui` holds every row.
-fn edge_scroll(ui: &mut egui::Ui) {
+/// Marks the edges of the popover list `ui` is drawing that have more rows
+/// beyond them: a fade into the popover, and a chevron under the last row.
+/// While `live`, the pointer resting near such an edge scrolls the list,
+/// faster the nearer. A list that hides rows shows it this way, with no
+/// scroll bar to find. Call last in the scroll area, so `ui` holds every row.
+fn edge_scroll(ui: &mut egui::Ui, live: bool, tokens: &Tokens) {
     let view = ui.clip_rect();
-    let Some(pos) = ui.ctx().pointer_hover_pos().filter(|pos| view.contains(*pos)) else { return };
     let content = ui.min_rect();
+    let above = content.top() < view.top() - 0.5;
+    let below = content.bottom() > view.bottom() + 0.5;
+    let fade = |edge: f32, inner: f32| {
+        let mut mesh = egui::Mesh::default();
+        let clear = Color32::TRANSPARENT;
+        mesh.colored_vertex(pos2(view.left(), edge), tokens.floating);
+        mesh.colored_vertex(pos2(view.right(), edge), tokens.floating);
+        mesh.colored_vertex(pos2(view.right(), inner), clear);
+        mesh.colored_vertex(pos2(view.left(), inner), clear);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    };
+    if above {
+        fade(view.top(), view.top() + EDGE_FADE);
+    }
+    if below {
+        fade(view.bottom(), view.bottom() - EDGE_FADE);
+        let at = pos2(view.center().x, view.bottom() - Space::SM);
+        agent_status::paint_chevron(ui.painter(), at, CHEVRON, 1.0, tokens.text_muted);
+    }
+    if !live {
+        return;
+    }
+    let Some(pos) = ui.ctx().pointer_hover_pos().filter(|pos| view.contains(*pos)) else { return };
     let near = |distance: f32| (1.0 - distance / EDGE).clamp(0.0, 1.0);
-    let up = if content.top() < view.top() { near(pos.y - view.top()) } else { 0.0 };
-    let down = if content.bottom() > view.bottom() { near(view.bottom() - pos.y) } else { 0.0 };
+    let up = if above { near(pos.y - view.top()) } else { 0.0 };
+    let down = if below { near(view.bottom() - pos.y) } else { 0.0 };
     if up == down {
         return;
     }

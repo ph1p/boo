@@ -70,6 +70,35 @@ pub fn reorder(window: &mut Window, list: &mut Vec<WorkspaceGroup>, from: usize,
     true
 }
 
+/// A drag out of a group's dropdown: moves `from` to insertion index `to`
+/// and takes it out of its group, unless it lands between two fellow members
+/// (of a group the bar shows open). A drop right beside its old place still
+/// takes it out. Returns whether anything changed.
+pub fn move_out(window: &mut Window, list: &mut Vec<WorkspaceGroup>, from: usize, to: usize) -> bool {
+    if !joins_groups(window, from) {
+        return false;
+    }
+    let moved = move_workspace(window, from, to);
+    let index = if moved && to > from {
+        to - 1
+    } else if moved {
+        to
+    } else {
+        from
+    };
+    let ids = group_ids(window, list);
+    let own = ids[index].as_deref();
+    let beside = |i: Option<usize>| i.and_then(|i| ids.get(i)).is_some_and(|gid| gid.as_deref() == own);
+    let inside = own.is_some() && beside(index.checked_sub(1)) && beside(Some(index + 1));
+    let mut changed = moved;
+    if !inside {
+        changed |= groups::assign(list, &member(window, index), None);
+    }
+    changed |= sync_after_move(window, list, index);
+    cluster(window, list);
+    changed
+}
+
 /// After a drag reorder of the workspace now at `index`: dropping between two
 /// members of a group joins it, dragging a member away from all of its group
 /// leaves it (unless its other members live only in another window).
