@@ -12,7 +12,7 @@ use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, P
 
 use super::{ChromeAction, Model, PaneLayout, TermMode};
 use crate::keys::{encode_paste, encode_text, Action};
-use crate::layout::{autoscroll_lines, balanced, cell_at, CellHit, CellMetrics, Divider};
+use crate::layout::{autoscroll_lines, cell_at, CellHit, CellMetrics, Divider};
 use crate::mouse::{encode_mouse, Button, ClickCounter, MouseAction, MouseMods, MouseReport};
 use crate::term_view::TabView;
 
@@ -231,13 +231,15 @@ impl InputRouter {
         }
         if button == PointerButton::Primary && !over_floating(model, pos) {
             if let Some(divider) = cx.layout.divider_at(&model.dividers, pos) {
-                // A double click shares the split evenly between its panes.
+                // A double click shares the room evenly between all panes.
+                // The sidebars sit outside the split tree, so they keep
+                // their widths: only the panes between them move.
                 let again = self
                     .divider_press
                     .take()
                     .is_some_and(|(t, path)| path == divider.path && cx.time - t <= crate::mouse::MULTI_CLICK);
                 if again {
-                    return vec![ChromeAction::SetSplitTree(balanced(model.ws.split_tree(), &divider.path))];
+                    return vec![ChromeAction::SetSplitTree(model.ws.split_tree().equalized())];
                 }
                 self.divider_press = Some((cx.time, divider.path.clone()));
                 let along = match divider.direction {

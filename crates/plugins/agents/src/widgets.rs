@@ -85,7 +85,7 @@ pub fn row_fill(theme: &Theme, focused: bool, attention: bool, hovered: bool) ->
 }
 
 /// [`agent_row`] for the agent in the `focused` tab, which gets the active
-/// fill and an accent bar. The row paints its fill ([`row_fill`]) only when
+/// fill. The row paints its fill ([`row_fill`]) only when
 /// `fill`: a caller that adds controls under the row fills the whole block
 /// itself.
 pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: bool, fill: bool) -> Response {
