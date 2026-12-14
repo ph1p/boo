@@ -67,6 +67,13 @@ pub enum Block {
     Rule,
 }
 
+impl Block {
+    /// Whether it is drawn inside a blockquote.
+    pub fn quoted(&self) -> bool {
+        matches!(self, Block::Quote(_) | Block::Code { quote: true, .. })
+    }
+}
+
 /// Plain text of `spans`.
 pub fn plain(spans: &[Span]) -> String {
     spans.iter().map(|s| s.text.as_str()).collect()
@@ -657,6 +664,8 @@ mod tests {
             })
             .collect();
         assert_eq!(code, [("echo hi", Some(0), false), ("plain", None, true)]);
+        let quoted: Vec<bool> = blocks.iter().map(Block::quoted).collect();
+        assert_eq!(quoted, [false, false, true, true]);
     }
 
     #[test]

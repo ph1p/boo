@@ -324,7 +324,9 @@ impl MarkdownTab {
                     ui.vertical(|ui| {
                         ui.set_max_width(width - 2.0 * Space::LG);
                         for (index, block) in doc.blocks.iter().enumerate() {
-                            cx_view.block(ui, index, block);
+                            // A quote that goes on in the next block keeps its bar across the gap.
+                            let joined = doc.blocks.get(index + 1).is_some_and(Block::quoted);
+                            cx_view.block(ui, index, block, joined);
                         }
                         ui.add_space(Space::XXL);
                     });
@@ -394,7 +396,7 @@ struct View<'a> {
 }
 
 impl View<'_> {
-    fn block(&mut self, ui: &mut Ui, index: usize, block: &Block) {
+    fn block(&mut self, ui: &mut Ui, index: usize, block: &Block, joined: bool) {
         let theme = self.theme;
         match block {
             Block::Heading { level, spans, anchor } => {
@@ -460,9 +462,8 @@ impl View<'_> {
                     ui.add_space(Space::XL);
                     ui.vertical(|ui| self.spans(ui, spans, Type::Control, theme.text_secondary));
                 });
-                let rect = response.response.rect;
-                ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
                 ui.add_space(Space::MD);
+                quote_bar(ui, response.response.rect, joined, theme);
             }
             Block::Code { lang, text, syntax, depth, quote } => {
                 // Inside a list the block lines up with its item's text; inside
@@ -476,11 +477,10 @@ impl View<'_> {
                     ui.add_space(indent);
                     ui.vertical(|ui| self.code(ui, index, lang, text, syntax));
                 });
-                if *quote {
-                    let rect = response.response.rect;
-                    ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
-                }
                 ui.add_space(Space::MD);
+                if *quote {
+                    quote_bar(ui, response.response.rect, joined, theme);
+                }
             }
             Block::Image { src, alt } => {
                 self.image(ui, src, alt);
@@ -526,18 +526,43 @@ impl View<'_> {
             .inner_margin(Space::LG)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(Type::Caption.rich(lang).color(theme.text_secondary));
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        if kit::tool_button(ui, Icon::Copy, "Copy code").clicked() {
-                            self.actions.push(Action::Copy(text.to_string()));
-                        }
+                let copy = |ui: &mut Ui, actions: &mut Vec<Action>| {
+                    let response = kit::tool_button(ui, Icon::Copy, "Copy code");
+                    if response.clicked() {
+                        actions.push(Action::Copy(text.to_string()));
+                    }
+                    response
+                };
+                let code = |ui: &mut Ui| {
+                    egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
+                        ui.add(egui::Label::new(code_job(text, syntax, theme)).selectable(true).extend());
                     });
-                });
-                egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
-                    let job = code_job(text, syntax, theme);
-                    ui.add(egui::Label::new(job).selectable(true).extend());
-                });
+                };
+                if lang.is_empty() {
+                    // No language to caption: the button sits beside the code
+                    // instead of on a row of its own.
+                    ui.horizontal_top(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(Align::Min), |ui| {
+                            // The first line sits level with the button.
+                            let button = copy(ui, self.actions).rect.height();
+                            let row = ui.fonts_mut(|f| f.row_height(&Type::MonoBody.font()));
+                            ui.with_layout(egui::Layout::left_to_right(Align::Min), |ui| {
+                                ui.vertical(|ui| {
+                                    ui.add_space(((button - row) / 2.0).max(0.0));
+                                    code(ui);
+                                });
+                            });
+                        });
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(Type::Caption.rich(lang).color(theme.text_secondary));
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            copy(ui, self.actions);
+                        });
+                    });
+                    code(ui);
+                }
             });
     }
 
@@ -643,4 +668,12 @@ fn code_job(text: &str, syntax: &[Syntax], theme: &Theme) -> egui::text::LayoutJ
     }
     push(text.get(at..).unwrap_or(""), theme.foreground);
     job
+}
+
+/// The bar beside quoted text, drawn after the gap below it. A quote that
+/// goes on in the next block draws it across that gap, down to where the next
+/// block starts.
+fn quote_bar(ui: &Ui, rect: egui::Rect, joined: bool, theme: &Theme) {
+    let bottom = if joined { ui.cursor().top() } else { rect.bottom() };
+    ui.painter().vline(rect.left() + 3.0, rect.top()..=bottom, Stroke::new(3.0, theme.border));
 }
