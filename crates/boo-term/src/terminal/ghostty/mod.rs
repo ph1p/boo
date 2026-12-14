@@ -20,6 +20,7 @@
 //! core).
 
 mod ffi;
+mod key;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -63,6 +64,7 @@ pub(super) struct Grid {
     /// The colors OSC 4/10/11/12 set, by color table slot; read on first
     /// use after bytes came in.
     overrides: RefCell<Option<Box<[Option<Rgb>]>>>,
+    keys: key::KeyEncoder,
 }
 
 // The terminal is owned by this grid alone; Ghostty keeps no thread state.
@@ -192,6 +194,7 @@ impl Grid {
             real_history: 0,
             offset: 0,
             overrides: RefCell::default(),
+            keys: key::KeyEncoder::new(),
         };
         grid.refresh();
         grid
@@ -260,6 +263,15 @@ impl Grid {
         let row = unsafe { self.get(ffi::DATA_CURSOR_Y, 0u16) }.unwrap_or(0);
         let col = unsafe { self.get(ffi::DATA_CURSOR_X, 0u16) }.unwrap_or(0);
         (usize::from(row), usize::from(col))
+    }
+
+    /// The bytes Ghostty sends for pressing `key` with `mods` now.
+    pub(super) fn encode_key(
+        &mut self,
+        key: crate::terminal::TermKey,
+        mods: crate::terminal::KeyMods,
+    ) -> Option<Vec<u8>> {
+        self.keys.encode(self.t, key, mods)
     }
 
     pub(super) fn modes(&self) -> Modes {
@@ -817,6 +829,36 @@ mod tests {
         for piece in bytes.chunks((grid.history() + grid.rows()).saturating_sub(1).max(1)) {
             grid.advance_piece(piece, true);
         }
+    }
+
+    fn key(grid: &mut Grid, key: crate::terminal::TermKey, ctrl: bool, shift: bool) -> Option<Vec<u8>> {
+        grid.encode_key(key, crate::terminal::KeyMods { ctrl, shift, ..Default::default() })
+    }
+
+    #[test]
+    fn keys_encode_as_in_legacy_mode_by_default() {
+        use crate::terminal::TermKey::*;
+        let mut grid = Grid::new(TermSize { cols: 20, rows: 4 }, 100);
+        assert_eq!(key(&mut grid, Enter, false, false).as_deref(), Some(&b"\r"[..]));
+        assert_eq!(key(&mut grid, Char('a'), true, false).as_deref(), Some(&b"\x01"[..]));
+        assert_eq!(key(&mut grid, Tab, false, true).as_deref(), Some(&b"\x1b[Z"[..]));
+        assert_eq!(key(&mut grid, Up, false, false).as_deref(), Some(&b"\x1b[A"[..]));
+        assert_eq!(key(&mut grid, Backspace, false, false).as_deref(), Some(&b"\x7f"[..]));
+        let alt = crate::terminal::KeyMods { alt: true, ..Default::default() };
+        assert_eq!(grid.encode_key(Enter, alt).as_deref(), Some(&b"\x1b\r"[..]));
+        feed(&mut grid, b"\x1b[?1h");
+        assert_eq!(key(&mut grid, Up, false, false).as_deref(), Some(&b"\x1bOA"[..]));
+    }
+
+    #[test]
+    fn ctrl_enter_follows_the_programs_keyboard_mode() {
+        use crate::terminal::TermKey::Enter;
+        let mut grid = Grid::new(TermSize { cols: 20, rows: 4 }, 100);
+        feed(&mut grid, b"\x1b[>4;2m");
+        assert_eq!(key(&mut grid, Enter, true, false).as_deref(), Some(&b"\x1b[27;5;13~"[..]));
+        feed(&mut grid, b"\x1b[>4;0m\x1b[>1u");
+        assert_eq!(key(&mut grid, Enter, true, false).as_deref(), Some(&b"\x1b[13;5u"[..]));
+        assert_eq!(key(&mut grid, Enter, false, true).as_deref(), Some(&b"\x1b[13;2u"[..]));
     }
 
     /// The viewport rows through grid refs, as the frame should hold them.

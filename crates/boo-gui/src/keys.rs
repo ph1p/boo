@@ -5,6 +5,7 @@
 //! encode keys without text: Enter, arrows, function keys and Ctrl combinations.
 
 use boo_core::PaneDirection;
+use boo_term::{KeyMods, TermKey};
 use eframe::egui::{Key, Modifiers};
 
 /// Terminal and platform state that changes how keys encode.
@@ -52,6 +53,54 @@ fn ss3_key(final_byte: char, mods: Modifiers) -> Vec<u8> {
     } else {
         format!("\x1bO{final_byte}").into_bytes()
     }
+}
+
+/// `key` with `mods` as the terminal core takes it, for keys
+/// [`encode_key`] encodes too: named keys always, letters, digits and space
+/// only under Ctrl (otherwise they arrive as text). `None` under Cmd, which
+/// never reaches the program.
+pub fn term_key(key: Key, mods: Modifiers) -> Option<(TermKey, KeyMods)> {
+    if mods.mac_cmd {
+        return None;
+    }
+    let key = match key {
+        Key::Enter => TermKey::Enter,
+        Key::Tab => TermKey::Tab,
+        Key::Backspace => TermKey::Backspace,
+        Key::Escape => TermKey::Escape,
+        Key::ArrowUp => TermKey::Up,
+        Key::ArrowDown => TermKey::Down,
+        Key::ArrowLeft => TermKey::Left,
+        Key::ArrowRight => TermKey::Right,
+        Key::Home => TermKey::Home,
+        Key::End => TermKey::End,
+        Key::Insert => TermKey::Insert,
+        Key::Delete => TermKey::Delete,
+        Key::PageUp => TermKey::PageUp,
+        Key::PageDown => TermKey::PageDown,
+        Key::F1 => TermKey::F(1),
+        Key::F2 => TermKey::F(2),
+        Key::F3 => TermKey::F(3),
+        Key::F4 => TermKey::F(4),
+        Key::F5 => TermKey::F(5),
+        Key::F6 => TermKey::F(6),
+        Key::F7 => TermKey::F(7),
+        Key::F8 => TermKey::F(8),
+        Key::F9 => TermKey::F(9),
+        Key::F10 => TermKey::F(10),
+        Key::F11 => TermKey::F(11),
+        Key::F12 => TermKey::F(12),
+        Key::Space if mods.ctrl => TermKey::Char(' '),
+        _ if mods.ctrl => {
+            let mut chars = key.name().chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphanumeric() => TermKey::Char(c.to_ascii_lowercase()),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some((key, KeyMods { shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt, super_: false }))
 }
 
 /// Prefixes ESC when Alt is held (meta sends escape).
@@ -371,6 +420,18 @@ mod tests {
 
     const NONE: Modifiers = Modifiers::NONE;
     const PLAIN: KeyMode = KeyMode { app_cursor: false, mac: false };
+
+    #[test]
+    fn term_key_takes_named_keys_and_ctrl_combos_only() {
+        let ctrl = Modifiers { ctrl: true, ..NONE };
+        assert_eq!(term_key(Key::Enter, ctrl), Some((TermKey::Enter, KeyMods { ctrl: true, ..KeyMods::default() })));
+        assert_eq!(term_key(Key::A, ctrl).map(|k| k.0), Some(TermKey::Char('a')));
+        assert_eq!(term_key(Key::Num5, ctrl).map(|k| k.0), Some(TermKey::Char('5')));
+        assert_eq!(term_key(Key::Space, ctrl).map(|k| k.0), Some(TermKey::Char(' ')));
+        assert_eq!(term_key(Key::A, NONE), None, "plain letters arrive as text");
+        assert_eq!(term_key(Key::OpenBracket, ctrl), None, "left to the legacy encoder");
+        assert_eq!(term_key(Key::Enter, Modifiers { mac_cmd: true, ..NONE }), None);
+    }
     const APP: KeyMode = KeyMode { app_cursor: true, mac: false };
 
     fn ctrl() -> Modifiers {

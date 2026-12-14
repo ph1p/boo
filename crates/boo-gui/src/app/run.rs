@@ -64,7 +64,7 @@ impl BooApp {
                 if view.alt_screen() {
                     // A full-screen program has no history here: it gets Shift+PageUp/Down.
                     let key = if up { Key::PageUp } else { Key::PageDown };
-                    if let Some(bytes) = encode_key(key, mods, view.key_mode(self.model.mac)) {
+                    if let Some(bytes) = view.encode_key(key, mods, self.model.mac) {
                         view.write(&bytes);
                     }
                 } else {

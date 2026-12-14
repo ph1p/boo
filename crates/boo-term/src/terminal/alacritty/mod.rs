@@ -107,6 +107,11 @@ impl Grid {
         (point.line.0.max(0) as usize, point.column.0)
     }
 
+    /// Alacritty's encoder lives in its frontend: the GUI encodes keys itself.
+    pub(super) fn encode_key(&mut self, _key: super::TermKey, _mods: super::KeyMods) -> Option<Vec<u8>> {
+        None
+    }
+
     pub(super) fn modes(&self) -> Modes {
         convert::modes(*self.term.mode())
     }

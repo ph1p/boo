@@ -14,6 +14,7 @@ pub use crate::style::{Color, CursorShape, CursorStyle, Flags, Modes, Rgb, Side}
 use crate::program_status::{ProgramStatus, ProgramStatusStore, QUERY_REPLY};
 use crate::TermSize;
 
+pub use key::{KeyMods, TermKey};
 use osc::{OscHit, OscScanner};
 pub use prompt_edit::PromptEdit;
 
@@ -29,6 +30,7 @@ mod ghostty;
 #[cfg(ghostty_core)]
 use ghostty::Grid;
 
+mod key;
 mod marks;
 mod osc;
 mod prompt_edit;
@@ -476,6 +478,13 @@ impl Terminal {
     /// Takes every event queued since the last call.
     pub fn drain_events(&mut self) -> Vec<TermEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// The bytes for pressing `key` with `mods`, encoded by the core from
+    /// the program's keyboard modes (Kitty flags, modifyOtherKeys), or
+    /// `None` when the core leaves the key to the frontend's own encoder.
+    pub fn encode_key(&mut self, key: TermKey, mods: KeyMods) -> Option<Vec<u8>> {
+        self.grid.encode_key(key, mods)
     }
 
     /// The modes the program set that a frontend acts on.

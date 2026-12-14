@@ -150,6 +150,15 @@ impl TabView {
         }
     }
 
+    /// The bytes for pressing `key` with `mods`: the terminal core's
+    /// encoder first, which follows the program's keyboard modes (Ctrl+Enter
+    /// under Kitty flags), then Boo's own.
+    pub fn encode_key(&self, key: egui::Key, mods: egui::Modifiers, mac: bool) -> Option<Vec<u8>> {
+        let core = crate::keys::term_key(key, mods)
+            .and_then(|(term_key, term_mods)| self.with_terminal(|t| t.encode_key(term_key, term_mods)).flatten());
+        core.or_else(|| crate::keys::encode_key(key, mods, self.key_mode(mac)))
+    }
+
     pub fn key_mode(&self, mac: bool) -> KeyMode {
         KeyMode { app_cursor: self.modes().app_cursor, mac }
     }

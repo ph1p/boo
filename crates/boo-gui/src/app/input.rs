@@ -216,7 +216,7 @@ impl BooApp {
                     return;
                 }
             }
-            if let Some(bytes) = encode_key(key, mods, view.key_mode(mac)) {
+            if let Some(bytes) = view.encode_key(key, mods, mac) {
                 self.model.write_typed(&bytes);
             }
         }

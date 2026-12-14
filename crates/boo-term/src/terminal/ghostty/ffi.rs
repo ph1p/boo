@@ -390,3 +390,59 @@ extern "C" {
     pub fn ghostty_render_state_row_cells_select(cells: RowCells, x: u16) -> Result;
     pub fn ghostty_render_state_row_cells_get(cells: RowCells, data: i32, out: *mut c_void) -> Result;
 }
+
+// Key encoding (`vt/key/encoder.h`, `vt/key/event.h`).
+
+pub type KeyEncoder = *mut c_void;
+pub type KeyEvent = *mut c_void;
+
+pub const KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT: i32 = 7;
+pub const OPTION_AS_ALT_TRUE: i32 = 1;
+
+pub const KEY_ACTION_PRESS: i32 = 1;
+
+pub const MOD_SHIFT: u16 = 1 << 0;
+pub const MOD_CTRL: u16 = 1 << 1;
+pub const MOD_ALT: u16 = 1 << 2;
+pub const MOD_SUPER: u16 = 1 << 3;
+
+/// `GhosttyKey`: W3C key codes, numbered as in `event.h`.
+pub const KEY_DIGIT_0: i32 = 6;
+pub const KEY_A: i32 = 20;
+pub const KEY_BACKSPACE: i32 = 53;
+pub const KEY_ENTER: i32 = 58;
+pub const KEY_SPACE: i32 = 63;
+pub const KEY_TAB: i32 = 64;
+pub const KEY_DELETE: i32 = 68;
+pub const KEY_END: i32 = 69;
+pub const KEY_HOME: i32 = 71;
+pub const KEY_INSERT: i32 = 72;
+pub const KEY_PAGE_DOWN: i32 = 73;
+pub const KEY_PAGE_UP: i32 = 74;
+pub const KEY_ARROW_DOWN: i32 = 75;
+pub const KEY_ARROW_LEFT: i32 = 76;
+pub const KEY_ARROW_RIGHT: i32 = 77;
+pub const KEY_ARROW_UP: i32 = 78;
+pub const KEY_ESCAPE: i32 = 120;
+pub const KEY_F1: i32 = 121;
+
+extern "C" {
+    pub fn ghostty_key_encoder_new(alloc: *const c_void, out: *mut KeyEncoder) -> Result;
+    pub fn ghostty_key_encoder_free(encoder: KeyEncoder);
+    pub fn ghostty_key_encoder_set(encoder: KeyEncoder, option: i32, value: *const c_void) -> Result;
+    pub fn ghostty_key_encoder_set_from_terminal(encoder: KeyEncoder, t: Terminal) -> Result;
+    pub fn ghostty_key_encoder_encode(
+        encoder: KeyEncoder,
+        event: KeyEvent,
+        buf: *mut u8,
+        len: usize,
+        written: *mut usize,
+    ) -> Result;
+    pub fn ghostty_key_event_new(alloc: *const c_void, out: *mut KeyEvent) -> Result;
+    pub fn ghostty_key_event_free(event: KeyEvent);
+    pub fn ghostty_key_event_set_action(event: KeyEvent, action: i32) -> Result;
+    pub fn ghostty_key_event_set_key(event: KeyEvent, key: i32) -> Result;
+    pub fn ghostty_key_event_set_mods(event: KeyEvent, mods: u16) -> Result;
+    pub fn ghostty_key_event_set_utf8(event: KeyEvent, utf8: GString) -> Result;
+    pub fn ghostty_key_event_set_unshifted_codepoint(event: KeyEvent, codepoint: u32) -> Result;
+}

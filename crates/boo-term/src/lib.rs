@@ -15,8 +15,8 @@ pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
 pub use pty::{default_shell, login_flag, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{
-    CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, Modes, PromptEdit, Rgb, SelectionKind,
-    Side, TermEvent, Terminal, WIDE_SPACER,
+    CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, KeyMods, Modes, PromptEdit, Rgb,
+    SelectionKind, Side, TermEvent, TermKey, Terminal, WIDE_SPACER,
 };
 
 /// Terminal grid size in cells.

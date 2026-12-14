@@ -11,7 +11,7 @@ use boo_term::{SelectionKind, Side, TermSize};
 use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2};
 
 use super::{ChromeAction, Model, PaneLayout, TermMode};
-use crate::keys::{encode_key, encode_paste, encode_text, Action};
+use crate::keys::{encode_paste, encode_text, Action};
 use crate::layout::{autoscroll_lines, balanced, cell_at, CellHit, CellMetrics, Divider};
 use crate::mouse::{encode_mouse, Button, ClickCounter, MouseAction, MouseMods, MouseReport};
 use crate::term_view::TabView;
@@ -205,7 +205,7 @@ impl InputRouter {
         } else if view.alt_screen() {
             if view.wheel_sends_arrows() {
                 let key = if up { Key::ArrowUp } else { Key::ArrowDown };
-                let bytes = encode_key(key, Modifiers::NONE, view.key_mode(model.mac)).unwrap_or_default();
+                let bytes = view.encode_key(key, Modifiers::NONE, model.mac).unwrap_or_default();
                 view.write(&bytes.repeat(count));
             }
         } else {

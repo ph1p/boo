@@ -19,7 +19,7 @@ use crate::chrome::{islands, panel_drop, Chrome, ChromeAction, Cx, Keyboard, Mod
 use crate::content_view::{self, Block, Body, EditorView};
 use crate::core::GuiCore;
 use crate::digits;
-use crate::keys::{encode_key, Action};
+use crate::keys::Action;
 use crate::layout::{grid_size, CellMetrics};
 use crate::palette::Palette;
 use crate::plugin_host::PluginHost;
