@@ -138,12 +138,12 @@ impl PluginHost {
             return None;
         }
         let (mut tabs, selected) = self.switcher_tabs(core, ws, &layout);
-        let add = !self.addable(&layout).is_empty();
         // A lone tab is always the one showing: nothing to switch to, so
         // only the "…" stays, and without it no switcher at all.
         if tabs.len() <= 1 {
             tabs.clear();
         }
+        let add = !self.addable(&layout, &tabs).is_empty();
         if tabs.is_empty() && !add {
             return None;
         }

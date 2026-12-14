@@ -275,11 +275,15 @@ impl PluginHost {
         self.builtin.iter().any(|(builtin, _, _)| *builtin == id)
     }
 
-    /// The panels and islands "…" can add to the column: those not in it.
-    fn addable(&self, layout: &SidebarLayout) -> Vec<(String, String, Icon)> {
+    /// The panels and islands "…" can add to the column: those neither in
+    /// it nor among the switcher's `tabs`.
+    fn addable(&self, layout: &SidebarLayout, tabs: &[Tab]) -> Vec<(String, String, Icon)> {
         let panels = self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon)));
         let islands = self.islands.iter().map(|(id, name, icon)| (id.clone(), name.clone(), icons::icon(icon)));
-        panels.chain(islands).filter(|(id, _, _)| !layout.contains(id)).collect()
+        panels
+            .chain(islands)
+            .filter(|(id, _, _)| !layout.contains(id) && !tabs.iter().any(|tab| &tab.0 == id))
+            .collect()
     }
 }
 

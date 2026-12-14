@@ -3,7 +3,8 @@ use super::*;
 impl PluginHost {
     /// The switcher in `strip` (a column of cells when `vertical`): a cell
     /// per tab, then, apart from them, a "…" for the ones that do not fit
-    /// and the panels and islands the column can keep open. Its background moves it; a right click places it, with
+    /// and the panels and islands the column can keep open, at its far end.
+    /// Its background moves it; a right click places it, with
     /// `stacks` saying whether its column holds more (`None`: as drawn last
     /// frame).
     #[allow(clippy::too_many_arguments)]
@@ -89,11 +90,18 @@ impl PluginHost {
             }
         }
         // "…": the tabs without a cell, and the panels and islands the
-        // column can keep open, in one native menu.
+        // column can keep open that are not switcher tabs (a tab opens as
+        // an island from its own context menu), in one native menu.
         let more = egui::Id::unique("boo.sidebar.more");
-        let addable = self.addable(layout);
+        let addable = self.addable(layout, tabs);
         if lay.overflow || !addable.is_empty() {
-            let r = cell_at(strip, vertical, lay.cell.max(TAB_CELL_MIN), lay.shown.len());
+            // At the far end of the strip, whatever room the tabs leave.
+            let cell = lay.cell.max(TAB_CELL_MIN);
+            let r = if vertical {
+                Rect::from_min_size(pos2(strip.left(), strip.bottom() - cell), vec2(strip.width(), cell))
+            } else {
+                Rect::from_min_size(pos2(strip.right() - cell, strip.top()), vec2(cell, strip.height()))
+            };
             if !drawn.is_empty() {
                 // A hairline sets it apart from the tabs.
                 let stroke = Stroke::new(1.0, self.theme.separator);
