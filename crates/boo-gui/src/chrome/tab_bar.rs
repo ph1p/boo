@@ -132,7 +132,7 @@ pub struct HorizontalTabBar {
 
 impl Default for HorizontalTabBar {
     fn default() -> Self {
-        HorizontalTabBar { height: Size::TAB, preferred: 200.0, min: 100.0 }
+        HorizontalTabBar { height: Size::TAB, preferred: 320.0, min: 100.0 }
     }
 }
 
