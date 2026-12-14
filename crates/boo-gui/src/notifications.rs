@@ -262,7 +262,7 @@ fn run(action: Action) {
         Action::Badge(count) => crate::native::dock::set_badge(count),
         Action::Desktop { title, body } => {
             std::thread::spawn(move || {
-                let _ = crate::plugin_host::notify(&title, &body);
+                let _ = crate::native::notify::send(&title, &body);
             });
         }
         Action::Sound { error } => {

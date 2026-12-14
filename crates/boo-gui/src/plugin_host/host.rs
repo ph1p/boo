@@ -71,7 +71,7 @@ impl Host for GuiHost<'_> {
     }
 
     fn notify(&mut self, title: &str, body: &str) {
-        let _ = notify(title, body);
+        let _ = crate::native::notify::send(title, body);
     }
 
     fn plugin_setting(&self, plugin: &str, key: &str) -> Option<Value> {

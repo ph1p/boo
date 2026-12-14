@@ -10,6 +10,7 @@
 //! - [`motion`]: the system's Reduce Motion setting.
 //! - [`beep`]: the system alert sound.
 //! - [`dock`]: the dock icon badge.
+//! - [`notify`]: desktop notifications, under Boo's name on macOS.
 //! - [`os_window`]: native handles of non-root viewports, session frames.
 //! - [`text_input`]: text macOS inserts without a key press, such as emoji.
 //! - [`clicks`]: the system double-click speed.
@@ -23,6 +24,7 @@ pub mod dock;
 pub mod fonts;
 pub mod menu;
 pub mod motion;
+pub mod notify;
 pub mod os_window;
 pub mod pointer;
 pub mod text_input;

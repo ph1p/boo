@@ -204,9 +204,9 @@ mod panels;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use context::reveal;
 pub use context::{diff, terminal_context, theme_from};
 use context::{git_root, ContextView};
-pub(crate) use context::{notify, reveal};
 
 impl PluginHost {
     /// App and plugin commands with their enabled state, for the palettes.

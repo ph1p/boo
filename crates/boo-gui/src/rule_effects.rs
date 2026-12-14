@@ -22,7 +22,7 @@ pub fn apply(core: &GuiCore, plugins: &mut PluginHost) -> Vec<String> {
     for effect in core.handler().take_rule_effects() {
         match effect {
             RuleEffect::Notify { title, body, .. } => {
-                let _ = crate::plugin_host::notify(&title, &body);
+                let _ = crate::native::notify::send(&title, &body);
             }
             RuleEffect::OpenLink { link, cwd, .. } => links.push(resolve_link(&link, cwd.as_deref())),
             RuleEffect::Approve { rule_id, fingerprint } => plugins.ask(
