@@ -137,8 +137,20 @@ fn show_row(
     let grip = workspace_dock::Grip { handle, bar: Some(handle.center()), vertical: true, near, id: "title-bar" };
     grip.show(ui, cx, actions);
     occupied.push(handle);
-    let span = start..rect.right() - Space::SM;
+    let span = start..row_end(ui.ctx().content_rect(), rect);
     row.show(ui, rect, span, cx, occupied, actions);
+}
+
+/// Where the row's "+" ends: at the window's right edge, as far from it
+/// as from the window's top; elsewhere (before the switcher pill) one
+/// small space before `rect`'s end.
+fn row_end(window: Rect, rect: Rect) -> f32 {
+    let end = rect.right() - Space::SM;
+    if rect.right() < window.right() - Space::GAP - 0.5 {
+        return end;
+    }
+    let top = rect.top() - window.top() + (rect.height() - workspace_row::HEIGHT) / 2.0;
+    (window.right() - top).max(end)
 }
 
 /// The shown workspace's colour and name, from the leading edge clear of
@@ -249,6 +261,18 @@ mod tests {
         assert!(shows_switcher(WorkspacesSlot::Titlebar, false));
         assert!(shows_switcher(WorkspacesSlot::Sidebar, false));
         assert!(!shows_switcher(WorkspacesSlot::Sidebar, true));
+    }
+
+    #[test]
+    fn the_plus_is_as_far_from_the_window_side_as_from_its_top() {
+        let window = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        // The header: 4pt under the top, 8pt in from the sides, 40pt tall.
+        let rect = Rect::from_min_max(egui::pos2(8.0, 4.0), egui::pos2(792.0, 44.0));
+        let top = 4.0 + (40.0 - workspace_row::HEIGHT) / 2.0;
+        assert_eq!(row_end(window, rect), 800.0 - top);
+        // Before the switcher pill the row keeps its small end margin.
+        let short = Rect::from_min_max(rect.min, egui::pos2(600.0, 44.0));
+        assert_eq!(row_end(window, short), 600.0 - Space::SM);
     }
 }
 
