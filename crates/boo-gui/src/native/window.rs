@@ -43,10 +43,12 @@ fn custom_title_bar_on(os: Os) -> bool {
 
 /// The main window's viewport for this OS.
 pub fn viewport(title: &str) -> ViewportBuilder {
-    let builder = frame(
-        ViewportBuilder::default().with_title(title).with_inner_size(START_SIZE).with_min_inner_size(MIN_SIZE),
-        Os::current(),
-    );
+    let mut builder =
+        ViewportBuilder::default().with_title(title).with_inner_size(START_SIZE).with_min_inner_size(MIN_SIZE);
+    if let Some(icon) = icon() {
+        builder = builder.with_icon(icon);
+    }
+    let builder = frame(builder, Os::current());
     // The window (and its wgpu surface alpha mode) is set up at creation, so ask for it
     // whatever the setting: an opaque material clears to an opaque color.
     if super::vibrancy::Backend::current().transparent_surface() {
@@ -54,6 +56,18 @@ pub fn viewport(title: &str) -> ViewportBuilder {
     } else {
         builder
     }
+}
+
+/// Boo's app icon. Without one eframe puts the egui logo on the window and,
+/// on macOS, in the Dock, over the app bundle's icon. The macOS image keeps
+/// the margin the system draws its icons with.
+fn icon() -> Option<egui::IconData> {
+    let png: &[u8] = if cfg!(target_os = "macos") {
+        include_bytes!("../../assets/icon-macos.png")
+    } else {
+        include_bytes!("../../../../packaging/linux/icons/hicolor/256x256/apps/boo.png")
+    };
+    eframe::icon_data::from_png_bytes(png).ok()
 }
 
 /// `builder` with the window frame `os` expects.
