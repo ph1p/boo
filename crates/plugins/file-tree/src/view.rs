@@ -189,12 +189,14 @@ impl FileTreePlugin {
         }
         // The empty space below the rows takes the folder-level menu. It
         // fills what is left of the viewport only, so a long tree does not
-        // scroll on into a screen of blank space.
-        let width = ui.available_width();
-        let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(ROW);
-        let (_, background) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-        if background.secondary_clicked() {
-            root_menu(&root).show(ui.ctx(), menu_owner());
+        // scroll on into a screen of blank space. A tree that fills the
+        // viewport gets none, or it would scroll on past its last row.
+        let height = ui.clip_rect().bottom() - ui.cursor().top();
+        if height > 1.0 {
+            let (_, background) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+            if background.secondary_clicked() {
+                root_menu(&root).show(ui.ctx(), menu_owner());
+            }
         }
         drag_ghost(ui.ctx(), theme);
         actions
