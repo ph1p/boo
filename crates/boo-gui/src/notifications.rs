@@ -87,9 +87,21 @@ impl NotifyConfig {
 /// One agent that changed into a state worth telling about.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
-    pub label: String,
+    pub name: String,
+    pub handle: String,
     pub state: State,
     pub detail: String,
+}
+
+impl Event {
+    /// Handle and name, for a line in a burst.
+    fn label(&self) -> String {
+        if self.handle.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} {}", self.handle, self.name)
+        }
+    }
 }
 
 /// Something to do for the user.
@@ -172,8 +184,8 @@ impl Notifier {
             if focused_tab == Some(row.tab) && window_focused {
                 continue;
             }
-            let label = if row.handle.is_empty() { row.name.clone() } else { format!("{} {}", row.handle, row.name) };
-            self.pending.push(Event { label, state: row.state, detail: row.detail.clone() });
+            let (name, handle) = (row.name.clone(), row.handle.clone());
+            self.pending.push(Event { name, handle, state: row.state, detail: row.detail.clone() });
         }
         self.scratch = std::mem::replace(&mut self.last, seen);
 
@@ -209,15 +221,30 @@ fn state_text(state: State) -> &'static str {
     }
 }
 
+/// The body of a lone notification whose agent said nothing: its handle
+/// and what it wants.
+fn next_step(handle: &str, state: State) -> String {
+    let who = if handle.is_empty() { "The agent".to_string() } else { format!("Agent {handle}") };
+    match state {
+        State::NeedsInput => format!("{who} waits for your answer."),
+        State::Done => format!("{who} finished its turn."),
+        State::Error => format!("{who} stopped with an error."),
+        State::Working => format!("{who} is working."),
+    }
+}
+
 fn deliver(events: &[Event], config: &NotifyConfig) -> Vec<Action> {
     let (title, body) = match events {
         [] => return Vec::new(),
+        // The title names the agent and what happened; the body adds what
+        // it said, or else who it is and what to do: never the title again.
         [one] => {
-            let body = if one.detail.is_empty() { one.label.clone() } else { one.detail.clone() };
-            (format!("{} {}", one.label, state_text(one.state)), body)
+            let said = !one.detail.is_empty() && !one.detail.eq_ignore_ascii_case(&one.name);
+            let body = if said { one.detail.clone() } else { next_step(&one.handle, one.state) };
+            (format!("{} {}", one.name, state_text(one.state)), body)
         }
         many => {
-            let lines: Vec<String> = many.iter().map(|e| format!("{} {}", e.label, state_text(e.state))).collect();
+            let lines: Vec<String> = many.iter().map(|e| format!("{} {}", e.label(), state_text(e.state))).collect();
             (format!("{} agents need a look", many.len()), lines.join("\n"))
         }
     };
@@ -403,5 +430,30 @@ mod tests {
         n.plan(&[], None, false, now);
         // Back as done: no earlier state to compare, so it counts as a change.
         assert_eq!(desktop(&n.plan(&[row(1, State::Done)], None, false, now)), 1);
+    }
+
+    #[test]
+    fn a_lone_notification_never_repeats_its_title() {
+        let lone = |row: AgentRow| {
+            let mut n = quiet();
+            let mut before = row.clone();
+            before.state = State::Working;
+            n.plan(&[before], None, false, Instant::now());
+            match n.plan(&[row], None, false, Instant::now()).into_iter().next() {
+                Some(Action::Desktop { title, body }) => (title, body),
+                other => panic!("{other:?}"),
+            }
+        };
+        // Silent: the body says who it is.
+        let (title, body) = lone(row(1, State::Done));
+        assert_eq!((title.as_str(), body.as_str()), ("agent1 is done", "Agent t1 finished its turn."));
+        // A reply that only repeats the name counts as silent.
+        let mut echo = row(1, State::Done);
+        echo.detail = "Agent1".into();
+        assert_eq!(lone(echo).1, "Agent t1 finished its turn.");
+        // A reply is the body.
+        let mut said = row(2, State::NeedsInput);
+        said.detail = "Which branch?".into();
+        assert_eq!(lone(said), ("agent2 needs input".into(), "Which branch?".into()));
     }
 }
