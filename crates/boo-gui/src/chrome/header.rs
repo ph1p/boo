@@ -72,15 +72,16 @@ impl Part for Header {
                 // the grip's wider hit area: the row's own end margin
                 // makes up the rest.
                 rect.max.x = (pill.left() - Space::GAP + Space::SM).max(rect.left());
+                // With the pill over a sidebar at the window's right end, the
+                // row stops where the sidebar starts: its "+" lines up with
+                // the sidebar's edge. Without the pill the row runs on.
+                let sidebar = cx.model.regions.iter().find(|(id, _)| *id == super::islands::part::SIDEBAR);
+                if let Some(&(_, side)) = sidebar.filter(|(_, side)| side.right() >= end - Space::SM) {
+                    rect.max.x = rect.max.x.min(side.left() + Space::SM).max(rect.left());
+                }
                 if plugins.take_refresh() {
                     actions.push(ChromeAction::Refresh);
                 }
-            }
-            // Over a sidebar at the window's right end, the row stops where
-            // the sidebar starts: its "+" lines up with the sidebar's edge.
-            let sidebar = cx.model.regions.iter().find(|(id, _)| *id == super::islands::part::SIDEBAR);
-            if let Some(&(_, side)) = sidebar.filter(|(_, side)| side.right() >= end - Space::SM) {
-                rect.max.x = rect.max.x.min(side.left() + Space::SM).max(rect.left());
             }
         } else {
             // A hidden sidebar leaves a button at the end to bring it back.
