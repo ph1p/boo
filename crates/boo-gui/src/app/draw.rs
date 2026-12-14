@@ -276,7 +276,6 @@ impl BooApp {
             {
                 let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
                 (bar, body) = self.chrome.tab_bar.split_for(ui, to_egui(frame), pane, &cx);
-                actions.extend(self.chrome.tab_bar.show(ui, bar, pane, pane_focused, &cx));
             }
 
             // The active tab's profile sets the pane's padding and font; the
@@ -286,6 +285,14 @@ impl BooApp {
             let profiled = self.looks.style(&ctx, &self.core, profile, style, zoom);
             let pane_style = profiled.as_ref().unwrap_or(style);
             let pane_padding = self.looks.fit(&ctx, &self.core, profile, style, zoom, padding).1;
+            {
+                // The terminal's padding adds to the gap under the tabs: the
+                // bar's contents move down by half of it, so a tab sits as far
+                // from the pane's top edge as from the text below.
+                let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
+                let shown = tab_bar_contents(bar, body, pane_padding);
+                actions.extend(self.chrome.tab_bar.show(ui, shown, pane, pane_focused, &cx));
+            }
             // Parts docked under the terminal (the compose editor) take the
             // bottom of the body: the grid keeps clear of them, so the
             // prompt stays in view.
@@ -512,4 +519,34 @@ fn split_footer(body: egui::Rect, height: f32, keep: f32) -> (egui::Rect, egui::
     term.max.y = top;
     footer.min.y = top;
     (term, footer)
+}
+
+/// Where a horizontal tab bar draws its tabs: `bar` moved down by half the
+/// terminal's `padding` (at most the pill's own inset), so a pill's gap to
+/// the pane's top edge matches its gap to the text. A bar beside the body
+/// (vertical tabs) stays put.
+fn tab_bar_contents(bar: egui::Rect, body: egui::Rect, padding: f32) -> egui::Rect {
+    if (bar.bottom() - body.top()).abs() > 0.5 || bar.width() < bar.height() {
+        return bar;
+    }
+    bar.translate(egui::vec2(0.0, (padding / 2.0).clamp(0.0, boo_plugin::style::Space::XS)))
+}
+
+#[cfg(test)]
+mod tab_bar_contents_tests {
+    use super::tab_bar_contents;
+    use eframe::egui::{pos2, Rect};
+
+    #[test]
+    fn tabs_move_down_by_half_the_padding_up_to_the_pill_inset() {
+        let bar = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 32.0));
+        let body = Rect::from_min_max(pos2(0.0, 32.0), pos2(400.0, 300.0));
+        assert_eq!(tab_bar_contents(bar, body, 6.0).top(), 3.0);
+        assert_eq!(tab_bar_contents(bar, body, 0.0).top(), 0.0);
+        assert_eq!(tab_bar_contents(bar, body, 20.0).top(), boo_plugin::style::Space::XS);
+        // A column of tabs beside the body stays put.
+        let column = Rect::from_min_max(pos2(0.0, 0.0), pos2(160.0, 300.0));
+        let beside = Rect::from_min_max(pos2(160.0, 0.0), pos2(400.0, 300.0));
+        assert_eq!(tab_bar_contents(column, beside, 6.0), column);
+    }
 }
