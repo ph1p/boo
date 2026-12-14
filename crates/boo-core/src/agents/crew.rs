@@ -189,6 +189,19 @@ impl AgentCrew {
         title.trim_start_matches(|character: char| !character.is_alphanumeric()).to_string()
     }
 
+    /// Whether `title` is the command line that started the `agent` harness
+    /// (`claude --resume 7f3a…`): a shell puts that in the tab title until
+    /// the agent sets its own, and it names no task.
+    pub fn is_launch_line(title: &str, agent: &str) -> bool {
+        let title = title.trim();
+        let (program, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
+        let program = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        let rest = rest.trim_start();
+        !agent.is_empty()
+            && program.eq_ignore_ascii_case(agent)
+            && (rest.is_empty() || rest.starts_with(['-', '"', '\'']))
+    }
+
     /// A helper's name from its prompt: the first sentence of its first
     /// line, cut at a word after `limit` characters.
     pub fn short_name(prompt: &str, limit: usize) -> String {
@@ -219,7 +232,11 @@ impl AgentCrew {
         if !inbox.items.contains_key(&tab) {
             return if title.is_none() { String::new() } else { "shell".to_string() };
         }
-        title.map(|title| Self::display_name(&title)).unwrap_or_default()
+        let agent = inbox.items.get(&tab).map(|item| item.agent.as_str()).unwrap_or_default();
+        title
+            .map(|title| Self::display_name(&title))
+            .filter(|title| !Self::is_launch_line(title, agent))
+            .unwrap_or_default()
     }
 
     /// Crew columns for `agent_inbox` rows.

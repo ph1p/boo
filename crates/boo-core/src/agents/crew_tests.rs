@@ -467,6 +467,15 @@ fn names_drop_status_glyphs() {
 }
 
 #[test]
+fn a_launch_command_line_is_no_name() {
+    assert!(AgentCrew::is_launch_line("claude --resume 7336e729-b244", "claude"));
+    assert!(AgentCrew::is_launch_line("/opt/bin/codex \"fix it\"", "codex"));
+    assert!(AgentCrew::is_launch_line("claude", "claude"));
+    assert!(!AgentCrew::is_launch_line("Claude improvements", "claude"));
+    assert!(!AgentCrew::is_launch_line("fix the notification title", "claude"));
+}
+
+#[test]
 fn a_wait_collected_report_is_not_typed_again() {
     let mut w = World::new();
     let parent = w.tab();

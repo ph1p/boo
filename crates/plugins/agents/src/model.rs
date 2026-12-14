@@ -4,6 +4,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use boo_core::agents::crew::AgentCrew;
 use boo_core::agents::inbox::AgentInbox;
 use boo_core::agents::timeline::{AgentTimeline, Turn, TurnKind};
 use boo_core::review::{FileDiff, FileStatus, LineKind};
@@ -336,6 +337,7 @@ impl AgentRow {
             || generic(&self.item.agent)
             || generic(&format!("{name} Code"))
             || generic("shell")
+            || AgentCrew::is_launch_line(title, &self.item.agent)
             || self.project().is_some_and(|project| generic(&project))
             || path;
         (!says_nothing).then(|| title.to_string())
