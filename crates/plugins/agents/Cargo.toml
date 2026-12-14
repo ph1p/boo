@@ -8,3 +8,4 @@ version.workspace = true
 [dependencies]
 boo-plugin = { path = "../../boo-plugin" }
 boo-core = { path = "../../boo-core" }
+resvg = { version = "0.51", default-features = false }
