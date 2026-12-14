@@ -12,7 +12,7 @@ use boo_plugin::poll::{waker, Task};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Segmented, Space, Type, UiExt};
 use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
-use boo_plugin_viewer_editor::EditorTab;
+use boo_plugin_viewer_editor::{syntax_color, EditorTab, Span as Syntax};
 
 pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link, Marker, Row, Span, Style};
 
@@ -464,30 +464,22 @@ impl View<'_> {
                 ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
                 ui.add_space(Space::MD);
             }
-            Block::Code { lang, text } => {
-                egui::Frame::new()
-                    .fill(theme.surface)
-                    .stroke(Stroke::new(1.0, theme.border))
-                    .corner_radius(Radius::CONTROL)
-                    .inner_margin(Space::LG)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.label(Type::Caption.rich(lang).color(theme.text_secondary));
-                            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                if kit::tool_button(ui, Icon::Copy, "Copy code").clicked() {
-                                    self.actions.push(Action::Copy(text.clone()));
-                                }
-                            });
-                        });
-                        egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(Type::MonoBody.rich(text).color(theme.foreground))
-                                    .selectable(true)
-                                    .extend(),
-                            );
-                        });
-                    });
+            Block::Code { lang, text, syntax, depth, quote } => {
+                // Inside a list the block lines up with its item's text; inside
+                // a quote it keeps the quote's bar.
+                let indent = match depth {
+                    Some(depth) => Space::XS + *depth as f32 * Space::XXL + MARKER_SIZE.x,
+                    None if *quote => Space::XL,
+                    None => 0.0,
+                };
+                let response = ui.horizontal_top(|ui| {
+                    ui.add_space(indent);
+                    ui.vertical(|ui| self.code(ui, index, lang, text, syntax));
+                });
+                if *quote {
+                    let rect = response.response.rect;
+                    ui.painter().vline(rect.left() + 3.0, rect.y_range(), Stroke::new(3.0, theme.border));
+                }
                 ui.add_space(Space::MD);
             }
             Block::Image { src, alt } => {
@@ -524,6 +516,31 @@ impl View<'_> {
 
     /// Lays out a run of styled text in `role`; links report clicks as
     /// actions. Bold spans take the role's semibold weight.
+    /// A code block: its language and a copy button over the highlighted text.
+    fn code(&mut self, ui: &mut Ui, index: usize, lang: &str, text: &str, syntax: &[Syntax]) {
+        let theme = self.theme;
+        egui::Frame::new()
+            .fill(theme.surface)
+            .stroke(Stroke::new(1.0, theme.border))
+            .corner_radius(Radius::CONTROL)
+            .inner_margin(Space::LG)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(Type::Caption.rich(lang).color(theme.text_secondary));
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        if kit::tool_button(ui, Icon::Copy, "Copy code").clicked() {
+                            self.actions.push(Action::Copy(text.to_string()));
+                        }
+                    });
+                });
+                egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
+                    let job = code_job(text, syntax, theme);
+                    ui.add(egui::Label::new(job).selectable(true).extend());
+                });
+            });
+    }
+
     fn spans(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) -> egui::Response {
         let theme = self.theme;
         ui.horizontal_wrapped(|ui| {
@@ -591,4 +608,27 @@ impl View<'_> {
             }
         }
     }
+}
+
+/// `text` in the mono font, coloured by its `syntax` ranges the way the editor
+/// colours them.
+fn code_job(text: &str, syntax: &[Syntax], theme: &Theme) -> egui::text::LayoutJob {
+    let font = Type::MonoBody.font();
+    let mut job = egui::text::LayoutJob::default();
+    let mut push = |part: &str, color| {
+        if !part.is_empty() {
+            job.append(part, 0.0, egui::TextFormat::simple(font.clone(), color));
+        }
+    };
+    let mut at = 0;
+    for span in syntax {
+        let (Some(before), Some(part)) = (text.get(at..span.range.start), text.get(span.range.clone())) else {
+            continue;
+        };
+        push(before, theme.foreground);
+        push(part, syntax_color(theme, span.kind));
+        at = span.range.end;
+    }
+    push(text.get(at..).unwrap_or(""), theme.foreground);
+    job
 }

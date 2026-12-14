@@ -27,6 +27,7 @@ mod input;
 mod render;
 
 use input::*;
+pub use render::syntax_color;
 use render::*;
 
 /// Above this size the editor shows plain text.

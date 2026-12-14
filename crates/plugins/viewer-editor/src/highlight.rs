@@ -122,7 +122,23 @@ pub fn language_for(path: &str) -> Option<&'static Language> {
         .find(|l| l.files.contains(&name) || extension.as_deref().is_some_and(|e| l.extensions.contains(&e)))
 }
 
-/// Capture names the grammars' queries are matched against. A capture such as
+/// The language a Markdown fence names, such as `rust`, `sh` or `ts`: its
+/// name, one of its extensions or a common alias.
+pub fn language_named(name: &str) -> Option<&'static Language> {
+    let name = name.trim().to_ascii_lowercase();
+    let extension = match name.as_str() {
+        "rust" => "rs",
+        "javascript" | "node" => "js",
+        "typescript" => "ts",
+        "python" | "python3" => "py",
+        "shell" | "console" | "shellsession" | "fish" => "sh",
+        "golang" => "go",
+        other => other,
+    };
+    LANGUAGES.iter().find(|l| l.name.eq_ignore_ascii_case(&name) || l.extensions.contains(&extension))
+}
+
+/// Capture names the grammars'' queries are matched against. A capture such as
 /// `keyword.control` takes the longest name here that is a dotted prefix of it.
 const NAMES: &[&str] = &[
     "attribute",

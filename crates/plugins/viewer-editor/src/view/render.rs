@@ -163,6 +163,11 @@ pub(super) struct Colors {
     pub(super) bracket: Color32,
 }
 
+/// The colour the editor paints `kind` in under `theme`.
+pub fn syntax_color(theme: &Theme, kind: Kind) -> Color32 {
+    Colors::new(theme).of(kind)
+}
+
 impl Colors {
     pub(super) fn new(theme: &Theme) -> Self {
         Self {

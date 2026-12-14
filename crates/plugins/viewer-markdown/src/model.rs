@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use boo_plugin_viewer_editor::{highlight, language_named, Span as Syntax};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
     pub bold: bool,
@@ -32,13 +34,36 @@ pub enum Marker {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    Heading { level: u8, spans: Vec<Span>, anchor: String },
+    Heading {
+        level: u8,
+        spans: Vec<Span>,
+        anchor: String,
+    },
     Paragraph(Vec<Span>),
-    Item { depth: usize, marker: Marker, spans: Vec<Span> },
+    Item {
+        depth: usize,
+        marker: Marker,
+        spans: Vec<Span>,
+    },
     Quote(Vec<Span>),
-    Code { lang: String, text: String },
-    Image { src: String, alt: String },
-    Table { header: Row, rows: Vec<Row> },
+    /// A fenced or indented code block. `depth` is the list it sits in, if
+    /// any, so it lines up with that item's text; `quote` marks one inside a
+    /// blockquote. `syntax` holds its highlighted ranges.
+    Code {
+        lang: String,
+        text: String,
+        syntax: Vec<Syntax>,
+        depth: Option<usize>,
+        quote: bool,
+    },
+    Image {
+        src: String,
+        alt: String,
+    },
+    Table {
+        header: Row,
+        rows: Vec<Row>,
+    },
     Rule,
 }
 
@@ -262,7 +287,9 @@ impl Builder {
                     if text.ends_with('\n') {
                         text.pop();
                     }
-                    self.blocks.push(Block::Code { lang, text });
+                    let syntax = language_named(&lang).map(|l| highlight(l, &text)).unwrap_or_default();
+                    let depth = self.lists.len().checked_sub(1);
+                    self.blocks.push(Block::Code { lang, text, syntax, depth, quote: self.quote > 0 });
                 }
             }
             "code" => self.style.code = false,
@@ -620,11 +647,26 @@ mod tests {
     }
 
     #[test]
+    fn code_keeps_its_list_and_quote() {
+        let blocks = parse("- item\n\n  ```sh\n  echo hi\n  ```\n\n> note\n>\n> ```\n> plain\n> ```\n");
+        let code: Vec<_> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Code { text, depth, quote, .. } => Some((text.as_str(), *depth, *quote)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(code, [("echo hi", Some(0), false), ("plain", None, true)]);
+    }
+
+    #[test]
     fn code_quotes_tables_images_rules() {
         let src =
             "```rust\nfn x() {}\n```\n\n> quoted\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n![alt text](img/a.png)\n\n---\n";
         let blocks = parse(src);
-        assert_eq!(blocks[0], Block::Code { lang: "rust".into(), text: "fn x() {}".into() });
+        let Block::Code { lang, text, syntax, depth, quote } = &blocks[0] else { panic!("{:?}", blocks[0]) };
+        assert_eq!((lang.as_str(), text.as_str(), *depth, *quote), ("rust", "fn x() {}", None, false));
+        assert!(!syntax.is_empty(), "rust code is highlighted");
         assert_eq!(blocks[1], Block::Quote(vec![span("quoted")]));
         let Block::Table { header, rows } = &blocks[2] else { panic!("{:?}", blocks[2]) };
         assert_eq!(header.len(), 2);

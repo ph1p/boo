@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use boo_plugin::{ContentState, ContentType, ContentViewer, Id, PluginContext, Registry};
 
 pub use document::{find_all, line_column, load, Document, Loaded, MAX_EDIT_BYTES};
-pub use highlight::{highlight, language_for, Kind, Language, Span};
-pub use view::EditorTab;
+pub use highlight::{highlight, language_for, language_named, Kind, Language, Span};
+pub use view::{syntax_color, EditorTab};
 
 /// Command prefix that opens a tab's find bar; the tab id follows. The app
 /// sends it for Find (Cmd+F) while an editor tab has focus: the menu owns the
