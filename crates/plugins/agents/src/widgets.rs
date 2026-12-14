@@ -1,12 +1,13 @@
 //! Small drawing helpers the agent windows share.
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use boo_plugin::egui::{self, Color32, Painter, Pos2, Response, Sense, Ui};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::Theme;
 
-use crate::model::{relative_time, AgentRow, AgentState, Tone};
+use crate::model::{AgentRow, AgentState, Tone};
 
 /// Unix seconds now.
 pub fn now() -> f64 {
@@ -73,9 +74,10 @@ pub fn paint_state_badge(painter: &Painter, theme: &Theme, right: Pos2, state: A
     size.x
 }
 
-/// One agent in a list, on two lines: its name and handle with the state
-/// badge on the right, then its project and when it last changed. Hover
-/// highlights it; the caller acts on the click.
+/// One agent in a list, on two lines: its task (or name) with its handle,
+/// then the agent, its project and when it last changed. A badge on the right
+/// names the state, except for a done agent the user has seen: its green
+/// icon says enough. Hover highlights it; the caller acts on the click.
 pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
     agent_row_filled(ui, theme, row, true)
 }
@@ -101,32 +103,42 @@ pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, fill_attenti
         state_color(theme, item.state),
     );
     let x = left + IconSize::STANDARD + Space::ICON_GAP;
-    let badge = paint_state_badge(&painter, theme, egui::pos2(rect.right() - Space::SM, rect.center().y), item.state);
-    let text_right = rect.right() - Space::SM - badge - Space::SM;
+    let quiet = item.state == AgentState::Done && !item.attention;
+    let badge = if quiet {
+        0.0
+    } else {
+        paint_state_badge(&painter, theme, egui::pos2(rect.right() - Space::SM, rect.center().y), item.state)
+            + Space::SM
+    };
+    let text_right = rect.right() - Space::SM - badge;
 
-    let name = painter.layout_no_wrap(item.name(), Type::ControlStrong.font(), theme.foreground);
+    // The handle sits after the headline, which gives up its room first.
     let handle = item
         .handle
         .as_deref()
-        .map(|handle| painter.layout_no_wrap(handle.to_string(), Type::Caption.font(), theme.text_secondary));
-    let mut detail = row.project().unwrap_or_default();
-    if item.updated_at > 0.0 {
-        let ago = relative_time(now(), item.updated_at);
-        detail = if detail.is_empty() { ago } else { format!("{detail} \u{b7} {ago}") };
-    }
-    let sub = painter.layout_no_wrap(detail, Type::Caption.font(), theme.text_secondary);
+        .map(|handle| painter.layout_no_wrap(handle.to_string(), Type::Caption.font(), theme.text_tertiary));
+    let handle_room = handle.as_ref().map_or(0.0, |handle| handle.size().x + Space::XS);
+    let headline = row.headline();
+    let detail = row.detail(now(), &headline);
+    let name = one_line(&painter, headline, Type::ControlStrong.font(), theme.foreground, text_right - x - handle_room);
+    let sub = one_line(&painter, detail, Type::Caption.font(), theme.text_secondary, text_right - x);
     let gap = Space::XXS;
     let top = rect.center().y - (name.size().y + gap + sub.size().y) / 2.0;
-    let clip = painter
-        .with_clip_rect(egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(text_right, rect.bottom())));
     let name_size = name.size();
-    clip.galley(egui::pos2(x, top), name, theme.foreground);
+    painter.galley(egui::pos2(x, top), name, theme.foreground);
     if let Some(handle) = handle {
         let at = egui::pos2(x + name_size.x + Space::XS, top + name_size.y - handle.size().y);
-        clip.galley(at, handle, theme.text_secondary);
+        painter.galley(at, handle, theme.text_tertiary);
     }
-    clip.galley(egui::pos2(x, top + name_size.y + gap), sub, theme.text_secondary);
+    painter.galley(egui::pos2(x, top + name_size.y + gap), sub, theme.text_secondary);
     response
+}
+
+/// `text` on one line no wider than `width`, cut with an ellipsis.
+fn one_line(painter: &Painter, text: String, font: egui::FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    painter.layout_job(job)
 }
 
 /// The empty state of an agent list: a robot, one line, and the one large

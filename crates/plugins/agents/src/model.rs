@@ -97,6 +97,8 @@ pub struct InboxItem {
     pub tab_id: String,
     /// The crew handle (`t3`), when the backend adds one.
     pub handle: Option<String>,
+    /// The task name the crew gave the agent, else its cleaned tab title.
+    pub task: Option<String>,
     pub agent: String,
     pub state: AgentState,
     /// Waiting for the user, or done and not seen yet.
@@ -118,6 +120,7 @@ impl InboxItem {
         Some(InboxItem {
             tab_id: text(row, "tab_id")?,
             handle: text(row, "handle"),
+            task: text(row, "name"),
             agent: text(row, "agent").unwrap_or_else(|| "agent".to_string()),
             state: AgentState::parse(row.get("state")?.as_str()?)?,
             attention: flag(row, "attention"),
@@ -308,6 +311,56 @@ impl AgentRow {
         }
     }
 
+    /// The row's first line: the agent's task, from its crew name, else
+    /// its tab title (without status glyphs like Claude's `✳`), else the
+    /// harness name. A name that only names the harness, the shell or the
+    /// folder says nothing more.
+    pub fn headline(&self) -> String {
+        [self.item.task.as_deref(), self.title.as_deref()]
+            .into_iter()
+            .flatten()
+            .find_map(|raw| self.task_in(raw))
+            .unwrap_or_else(|| self.item.name())
+    }
+
+    /// `raw` as a task, or `None` when it only names the harness, the shell,
+    /// a path or the project.
+    fn task_in(&self, raw: &str) -> Option<String> {
+        let name = self.item.name();
+        let raw = raw.trim();
+        let path = raw.starts_with('/') || raw.starts_with('~');
+        let title = raw.trim_start_matches(|character: char| !character.is_alphanumeric()).trim();
+        let generic = |word: &str| title.eq_ignore_ascii_case(word);
+        let says_nothing = title.is_empty()
+            || generic(&name)
+            || generic(&self.item.agent)
+            || generic(&format!("{name} Code"))
+            || generic("shell")
+            || self.project().is_some_and(|project| generic(&project))
+            || path;
+        (!says_nothing).then(|| title.to_string())
+    }
+
+    /// The row's second line: the harness (Claude, Codex, Pi, ...) when the
+    /// first line shows the task, its project, its tool while it works, and
+    /// when it last changed, joined by middle dots.
+    /// `headline` is the row's [`headline`](Self::headline), worked out once.
+    pub fn detail(&self, now: f64, headline: &str) -> String {
+        let name = self.item.name();
+        let mut parts = Vec::new();
+        if headline != name {
+            parts.push(name);
+        }
+        parts.extend(self.project());
+        if self.item.state == AgentState::Working {
+            parts.extend(self.item.tool.clone());
+        }
+        if self.item.updated_at > 0.0 {
+            parts.push(relative_time(now, self.item.updated_at));
+        }
+        parts.join(" \u{b7} ")
+    }
+
     /// The project the agent works in: the last folder of its tab, else of
     /// its working directory, else its workspace.
     pub fn project(&self) -> Option<String> {
@@ -370,6 +423,7 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
             item: InboxItem {
                 tab_id: tab.tab_id.clone(),
                 handle: None,
+                task: None,
                 agent: agent.agent.clone(),
                 state,
                 attention: state == AgentState::NeedsInput,

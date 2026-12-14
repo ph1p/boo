@@ -309,6 +309,38 @@ fn crew_row(state: AgentState, folder: Option<&str>, cwd: Option<&str>, workspac
 }
 
 #[test]
+fn the_headline_is_the_task_from_the_tab_title_else_the_agent() {
+    let row = |title: Option<&str>| {
+        let mut row = crew_row(AgentState::Done, Some("/Users/me/dev/boo"), None, None);
+        row.item.agent = "claude".into();
+        row.item.tool = None;
+        row.item.updated_at = 0.0;
+        row.title = title.map(str::to_string);
+        row
+    };
+    assert_eq!(row(Some("\u{2733} Fix the resume order")).headline(), "Fix the resume order");
+    assert_eq!(row(Some("\u{2733} Fix the resume order")).detail(0.0, "Fix the resume order"), "Claude \u{b7} boo");
+    for generic in [None, Some("Claude Code"), Some("\u{280b} claude"), Some("boo"), Some("~/dev/boo")] {
+        assert_eq!(row(generic).headline(), "Claude", "{generic:?}");
+    }
+    assert_eq!(row(None).detail(0.0, "Claude"), "boo", "the name is not repeated");
+}
+
+#[test]
+fn the_headline_prefers_the_crew_task_and_the_detail_names_the_harness() {
+    let mut row = crew_row(AgentState::Done, Some("/Users/me/dev/boo"), None, None);
+    row.item.agent = "codex".into();
+    row.item.tool = None;
+    row.item.updated_at = 0.0;
+    row.title = Some("codex".into());
+    row.item.task = Some("Ancient plugin resume".into());
+    assert_eq!(row.headline(), "Ancient plugin resume");
+    assert_eq!(row.detail(0.0, &row.headline()), "Codex \u{b7} boo");
+    row.item.task = Some("shell".into());
+    assert_eq!(row.headline(), "Codex", "a task that names nothing falls back");
+}
+
+#[test]
 fn state_badges_name_every_state() {
     let words: Vec<&str> = [AgentState::Working, AgentState::NeedsInput, AgentState::Done, AgentState::Error]
         .into_iter()
