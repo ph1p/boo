@@ -35,18 +35,24 @@ pub const FIRST_LAUNCH: &str = "app.first_launch";
 /// Starts the welcome unless it was shown before. The welcome marks itself
 /// shown once finished or skipped, so quitting midway shows it again. A
 /// returning user (see [`is_returning_user`]) gets it marked but not shown,
-/// as in Swift.
+/// as in Swift, unless Settings reset it ([`reset`] stores `false`).
 pub fn open_if_first_launch(host: &mut dyn Host, returning_user: bool) -> bool {
-    let shown = host.app_setting(SHOWN_KEY).and_then(|v| v.as_bool()).unwrap_or(false);
-    if shown {
+    let shown = host.app_setting(SHOWN_KEY).and_then(|v| v.as_bool());
+    if shown == Some(true) {
         return false;
     }
-    if returning_user {
+    if returning_user && shown.is_none() {
         host.set_app_setting(SHOWN_KEY, Value::Bool(true));
         return false;
     }
     host.run_command(FIRST_LAUNCH);
     true
+}
+
+/// Shows the welcome (splash, card and tour) again on the next launch,
+/// even to a returning user.
+pub fn reset(host: &mut dyn Host) {
+    host.set_app_setting(SHOWN_KEY, Value::Bool(false));
 }
 
 /// Whether Boo ran here before: its MCP launcher (Swift's test) or a saved
@@ -237,6 +243,15 @@ mod tests {
         host.set_app_setting(SHOWN_KEY, Value::Bool(true));
         assert!(!open_if_first_launch(&mut host, false));
         assert_eq!(host.calls_to("run_command").len(), 1);
+    }
+
+    #[test]
+    fn a_reset_welcome_shows_again_to_a_returning_user() {
+        let mut host = RecordingHost::new();
+        host.set_app_setting(SHOWN_KEY, Value::Bool(true));
+        reset(&mut host);
+        assert!(open_if_first_launch(&mut host, true));
+        assert_eq!(host.calls_to("run_command"), vec!["run_command app.first_launch"]);
     }
 
     #[test]

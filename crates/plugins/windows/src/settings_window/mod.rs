@@ -217,6 +217,26 @@ impl SettingsWindow {
                 }
             });
         });
+        form::group(ui, theme, "Welcome", |g| {
+            g.row("Welcome tour", "Walks through the window: workspaces, tabs, the sidebar and agents.", |ui| {
+                if ui.add(Button::secondary("Show Now").size(ButtonSize::Sm)).clicked() {
+                    host.run_command("app.welcome_tour");
+                }
+            });
+            // Reset stores `false`; finishing the welcome stores `true`.
+            let shown = host.app_setting(crate::welcome::SHOWN_KEY).and_then(|v| v.as_bool());
+            let reset = shown == Some(false);
+            let help = if reset {
+                "The welcome screen and tour show on the next launch."
+            } else {
+                "Shows the welcome screen and tour again on the next launch."
+            };
+            g.row("Reset welcome", help, |ui| {
+                if ui.add_enabled(!reset, Button::secondary("Reset").size(ButtonSize::Sm)).clicked() {
+                    crate::welcome::reset(host);
+                }
+            });
+        });
     }
 
     fn search_results(&mut self, ui: &mut egui::Ui, theme: &Theme, host: &mut dyn Host) {
