@@ -3,11 +3,15 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use boo_plugin::egui::{self, Color32, Painter, Pos2, Response, Sense, Ui};
+use boo_plugin::egui::{self, Color32, Painter, Pos2, Response, Sense, Stroke, Ui};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::Theme;
 
+use crate::marks;
 use crate::model::{AgentRow, AgentState, Tone};
+
+/// How far a helper sits right of the agent that started it.
+const TREE_INDENT: f32 = IconSize::STANDARD + Space::XS;
 
 /// Unix seconds now.
 pub fn now() -> f64 {
@@ -94,16 +98,26 @@ pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, fill_attenti
     if response.hovered() || (item.attention && fill_attention) {
         painter.rect_filled(rect, Radius::CONTROL, theme.highlight);
     }
-    let left = rect.left() + Space::SM;
-    paint_icon(
-        &painter,
-        egui::pos2(left + IconSize::STANDARD / 2.0, rect.center().y),
-        Icon::Bot,
-        IconSize::STANDARD,
-        state_color(theme, item.state),
-    );
-    let x = left + IconSize::STANDARD + Space::ICON_GAP;
     let quiet = item.state == AgentState::Done && !item.attention;
+    // A helper sits under the agent that started it, joined by a tree line
+    // from that agent's icon.
+    let left = rect.left() + Space::SM + row.depth as f32 * TREE_INDENT;
+    let icon_x = left + IconSize::STANDARD / 2.0;
+    let line = Stroke::new(1.0, theme.separator);
+    let reach = IconSize::STANDARD / 2.0 + Space::XXS;
+    if row.depth > 0 {
+        let x = icon_x - TREE_INDENT;
+        let bottom = if row.last { rect.center().y } else { rect.bottom() };
+        painter.vline(x, rect.top()..=bottom, line);
+        painter.hline(x..=icon_x - reach, rect.center().y, line);
+    }
+    if row.helpers {
+        painter.vline(icon_x, rect.center().y + reach..=rect.bottom(), line);
+    }
+    let center = egui::pos2(icon_x, rect.center().y);
+    let fallback = state_color(theme, item.state);
+    marks::paint(&painter, theme, center, IconSize::STANDARD, &item.agent, fallback, quiet);
+    let x = left + IconSize::STANDARD + Space::ICON_GAP;
     let badge = if quiet {
         0.0
     } else {

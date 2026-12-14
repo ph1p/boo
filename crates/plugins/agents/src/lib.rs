@@ -7,6 +7,7 @@
 //! thread; the window modules are thin egui views over both.
 
 pub mod fetch;
+mod marks;
 pub mod model;
 mod new_task;
 mod review;

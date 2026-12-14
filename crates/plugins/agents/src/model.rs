@@ -98,6 +98,8 @@ pub struct InboxItem {
     pub tab_id: String,
     /// The crew handle (`t3`), when the backend adds one.
     pub handle: Option<String>,
+    /// The handle of the agent that started this one, for a crew helper.
+    pub parent: Option<String>,
     /// The task name the crew gave the agent, else its cleaned tab title.
     pub task: Option<String>,
     pub agent: String,
@@ -121,6 +123,7 @@ impl InboxItem {
         Some(InboxItem {
             tab_id: text(row, "tab_id")?,
             handle: text(row, "handle"),
+            parent: text(row, "parent"),
             task: text(row, "name"),
             agent: text(row, "agent").unwrap_or_else(|| "agent".to_string()),
             state: AgentState::parse(row.get("state")?.as_str()?)?,
@@ -301,6 +304,12 @@ pub struct AgentRow {
     pub title: Option<String>,
     pub window: Option<usize>,
     pub owned: bool,
+    /// How many helpers deep: 0 for an agent nobody in the list started.
+    pub depth: usize,
+    /// The last helper of its parent, so its tree line ends here.
+    pub last: bool,
+    /// Its helpers follow it, so a tree line leaves its icon.
+    pub helpers: bool,
 }
 
 impl AgentRow {
@@ -344,7 +353,8 @@ impl AgentRow {
     }
 
     /// The row's second line: the harness (Claude, Codex, Pi, ...) when the
-    /// first line shows the task, its project, its tool while it works, and
+    /// first line shows the task, its workspace (unless the project has its
+    /// name), its project, its tool while it works, and
     /// when it last changed, joined by middle dots.
     /// `headline` is the row's [`headline`](Self::headline), worked out once.
     pub fn detail(&self, now: f64, headline: &str) -> String {
@@ -353,7 +363,11 @@ impl AgentRow {
         if headline != name {
             parts.push(name);
         }
-        parts.extend(self.project());
+        let project = self.project();
+        let workspace =
+            self.workspace.clone().filter(|w| project.as_deref().is_none_or(|p| !p.eq_ignore_ascii_case(w)));
+        parts.extend(workspace);
+        parts.extend(project);
         if self.item.state == AgentState::Working {
             parts.extend(self.item.tool.clone());
         }
@@ -412,6 +426,9 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
                 title: tab.map(|tab| tab.title.clone()).filter(|t| !t.is_empty()),
                 window: tab.map(|tab| tab.window),
                 owned: tab.and_then(|tab| tab.agent.as_ref()).is_some_and(|agent| agent.owned),
+                depth: 0,
+                last: false,
+                helpers: false,
             }
         })
         .collect();
@@ -425,6 +442,7 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
             item: InboxItem {
                 tab_id: tab.tab_id.clone(),
                 handle: None,
+                parent: None,
                 task: None,
                 agent: agent.agent.clone(),
                 state,
@@ -442,10 +460,68 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
             title: Some(tab.title.clone()).filter(|t| !t.is_empty()),
             window: Some(tab.window),
             owned: agent.owned,
+            depth: 0,
+            last: false,
+            helpers: false,
         });
     }
     rows.sort_by(|a, b| b.item.attention.cmp(&a.item.attention).then(b.item.updated_at.total_cmp(&a.item.updated_at)));
-    rows
+    nest(rows)
+}
+
+/// Puts each helper right under the agent that started it, in the order
+/// `rows` has them, and marks how deep it sits. An agent whose parent is
+/// not listed stays at the top level.
+fn nest(rows: Vec<AgentRow>) -> Vec<AgentRow> {
+    let handles: Vec<Option<&str>> = rows.iter().map(|row| row.item.handle.as_deref()).collect();
+    let parent_of = |row: &AgentRow| {
+        let parent = row.item.parent.as_deref()?;
+        handles.iter().position(|handle| *handle == Some(parent))
+    };
+    let parents: Vec<Option<usize>> = rows.iter().map(parent_of).collect();
+    // Each row's place: index, depth, last child, has helpers.
+    type Place = (usize, usize, bool, bool);
+    let mut order: Vec<Place> = Vec::with_capacity(rows.len());
+    let mut placed = vec![false; rows.len()];
+    // Depth-first from each root; `placed` stops a parent loop.
+    fn visit(
+        at: usize,
+        depth: usize,
+        last: bool,
+        parents: &[Option<usize>],
+        placed: &mut [bool],
+        order: &mut Vec<Place>,
+    ) {
+        if placed[at] {
+            return;
+        }
+        placed[at] = true;
+        let children: Vec<usize> = (0..parents.len()).filter(|&i| parents[i] == Some(at) && !placed[i]).collect();
+        order.push((at, depth, last, !children.is_empty()));
+        for (n, &child) in children.iter().enumerate() {
+            visit(child, depth + 1, n + 1 == children.len(), parents, placed, order);
+        }
+    }
+    for root in 0..rows.len() {
+        if parents[root].is_none() {
+            visit(root, 0, false, &parents, &mut placed, &mut order);
+        }
+    }
+    // Rows caught in a parent loop: at the top level.
+    for rest in 0..rows.len() {
+        visit(rest, 0, false, &parents, &mut placed, &mut order);
+    }
+    let mut rows: Vec<Option<AgentRow>> = rows.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|(at, depth, last, helpers)| {
+            let mut row = rows[at].take()?;
+            row.depth = depth;
+            row.last = last;
+            row.helpers = helpers;
+            Some(row)
+        })
+        .collect()
 }
 
 /// A workspace whose changes the review may show, with the tab its line

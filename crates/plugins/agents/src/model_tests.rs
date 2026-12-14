@@ -305,6 +305,9 @@ fn crew_row(state: AgentState, folder: Option<&str>, cwd: Option<&str>, workspac
         title: None,
         window: None,
         owned: false,
+        depth: 0,
+        last: false,
+        helpers: false,
     }
 }
 
@@ -375,4 +378,60 @@ fn runtime_starts_at_started_at_or_falls_back_to_updated_at() {
     let inbox = Inbox::parse(&inbox_reply()).unwrap();
     assert_eq!(inbox.item("B").unwrap().started_at, 30.0);
     assert_eq!(inbox.item("A").unwrap().started_at, 100.5, "an older backend sends no start");
+}
+
+#[test]
+fn helpers_follow_the_agent_that_started_them() {
+    let row = |handle: &str, parent: Option<&str>| {
+        let mut row = crew_row(AgentState::Working, None, None, None);
+        row.item.handle = Some(handle.into());
+        row.item.parent = parent.map(str::to_string);
+        row
+    };
+    // Sorted by recency: helpers came first, their parent last.
+    let rows = nest(vec![
+        row("t3", Some("t1")),
+        row("t4", None),
+        row("t5", Some("t3")),
+        row("t2", Some("t1")),
+        row("t1", None),
+        row("t9", Some("t8")),
+    ]);
+    let shape: Vec<(&str, usize, bool, bool)> =
+        rows.iter().map(|r| (r.item.handle.as_deref().unwrap(), r.depth, r.last, r.helpers)).collect();
+    assert_eq!(
+        shape,
+        [
+            ("t4", 0, false, false),
+            ("t1", 0, false, true),
+            ("t3", 1, false, true),
+            ("t5", 2, true, false),
+            ("t2", 1, true, false),
+            ("t9", 0, false, false),
+        ]
+    );
+}
+
+#[test]
+fn a_parent_loop_keeps_every_row() {
+    let row = |handle: &str, parent: &str| {
+        let mut row = crew_row(AgentState::Working, None, None, None);
+        row.item.handle = Some(handle.into());
+        row.item.parent = Some(parent.into());
+        row
+    };
+    let rows = nest(vec![row("t1", "t2"), row("t2", "t1")]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].depth, 0);
+    assert_eq!(rows[1].depth, 1);
+}
+
+#[test]
+fn the_detail_names_the_workspace_unless_the_project_has_its_name() {
+    let mut row = crew_row(AgentState::Done, Some("/Users/me/dev/boo"), None, Some("Website"));
+    row.item.agent = "claude".into();
+    row.item.updated_at = 0.0;
+    assert_eq!(row.detail(0.0, "Fix it"), "Claude \u{b7} Website \u{b7} boo");
+    row.workspace = Some("Boo".into());
+    assert_eq!(row.detail(0.0, "Fix it"), "Claude \u{b7} boo");
 }
