@@ -10,7 +10,7 @@ use boo_core::sync::lock;
 use boo_core::Id;
 #[cfg(unix)]
 use boo_term::DaemonClient;
-use boo_term::{default_shell, Session, SpawnOptions, TermEvent, TermSize};
+use boo_term::{default_shell, login_flag, Session, SpawnOptions, TermEvent, TermSize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -289,7 +289,7 @@ impl PtyFrontend {
     /// The program, its arguments and environment: on Unix the shell runs
     /// through `env -u … NAME=VALUE … shell`, so inherited Boo variables are
     /// gone before Boo's own are set (`env` execs the shell, so the pid stays
-    /// the shell's). A profile's `program` runs through `/bin/sh -c` instead
+    /// the shell's). On macOS the shell logs in, see [`login_flag`]. A profile's `program` runs through `/bin/sh -c` instead
     /// of the shell.
     fn program(
         &self,
@@ -307,7 +307,12 @@ impl PtyFrontend {
             args.extend(env.into_iter().map(|(name, value)| format!("{name}={value}")));
             match launch {
                 Some(program) => args.extend(["/bin/sh".to_string(), "-c".to_string(), program.to_string()]),
-                None => args.push(shell.unwrap_or_else(default_shell)),
+                None => {
+                    let shell = shell.unwrap_or_else(default_shell);
+                    let login = login_flag(&shell);
+                    args.push(shell);
+                    args.extend(login.map(str::to_string));
+                }
             }
             (Some("/usr/bin/env".to_string()), args, Vec::new())
         } else {

@@ -227,7 +227,10 @@ fn spawn(ctx: &egui::Context, core: &GuiCore, size: boo_term::TermSize, cwd: Opt
             args.push((*name).to_string());
         }
         args.extend(env.into_iter().map(|(name, value)| format!("{name}={value}")));
-        args.push(default_shell());
+        let shell = default_shell();
+        let login = boo_term::login_flag(&shell);
+        args.push(shell);
+        args.extend(login.map(str::to_string));
         (Some("/usr/bin/env".to_string()), args, Vec::new())
     } else {
         (None, Vec::new(), env)

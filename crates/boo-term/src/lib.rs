@@ -12,7 +12,7 @@ mod terminal;
 #[cfg(unix)]
 pub use backend::{connect_or_start, DaemonClient};
 pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
-pub use pty::{default_shell, ExitStatus, Pty, PtyEvent, SpawnOptions};
+pub use pty::{default_shell, login_flag, ExitStatus, Pty, PtyEvent, SpawnOptions};
 pub use session::{paste_bytes, OutputTap, Session, Tap, TapEvent};
 pub use terminal::{
     CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, Modes, PromptEdit, Rgb, SelectionKind,

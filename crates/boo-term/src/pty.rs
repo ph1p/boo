@@ -56,6 +56,16 @@ pub fn default_shell() -> String {
     std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.to_string())
 }
 
+/// The flag that starts `shell` as a login shell on macOS, as Terminal and
+/// Ghostty do: an app opened from the Finder gets launchd's bare `PATH`, and
+/// only a login shell runs `/etc/zprofile` (`path_helper`) and `~/.zprofile`
+/// (Homebrew). `None` elsewhere and for shells without a known `-l`.
+pub fn login_flag(shell: &str) -> Option<&'static str> {
+    const LOGIN_SHELLS: &[&str] = &["zsh", "bash", "sh", "fish", "ksh", "dash", "nu"];
+    let name = std::path::Path::new(shell).file_name()?.to_str()?;
+    (cfg!(target_os = "macos") && LOGIN_SHELLS.contains(&name)).then_some("-l")
+}
+
 fn pty_size(size: TermSize) -> PtySize {
     spawn::pty_size(size.cols, size.rows)
 }
@@ -137,5 +147,19 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         let _ = self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::login_flag;
+
+    #[test]
+    fn known_shells_log_in_on_macos_only() {
+        let flag = cfg!(target_os = "macos").then_some("-l");
+        assert_eq!(login_flag("/bin/zsh"), flag);
+        assert_eq!(login_flag("/opt/homebrew/bin/fish"), flag);
+        assert_eq!(login_flag("/usr/bin/elvish"), None);
+        assert_eq!(login_flag(""), None);
     }
 }
