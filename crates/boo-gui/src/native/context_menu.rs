@@ -69,7 +69,7 @@ impl ContextMenus {
     }
 
     /// Shows the menu requested this frame in the window it came from
-    /// (`window_of` gives a let height = unsafe { appkit.ns_view.cast::<objc2_app_kit::NSView>().as_ref() }.frame().size.height;port's OS window): natively at the click when
+    /// (`window_of` gives a viewport's OS window): natively at the click when
     /// `native` and the platform has one, else as that window's egui popup.
     /// Then draws the current window's popup. Call from the root pass, after
     /// every window was drawn; other windows draw their popup themselves
@@ -114,17 +114,26 @@ impl ContextMenus {
         match handle.as_raw() {
             #[cfg(target_os = "macos")]
             RawWindowHandle::AppKit(appkit) => {
-                // SAFETY: the view is the live content view of the menu's
-                // window, on the main thread. The popup runs its own loop and
-                // returns when the menu closes; its click arrives through the
-                // menu bar's event handler.
-                let view = appkit.ns_view.as_ptr();
+                // SAFETY: the handle's view is the live content view of the
+                // menu's window, on the main thread; retaining it keeps it
+                // alive until the deferred popup ran.
+                let Some(view) =
+                    (unsafe { objc2::rc::Retained::retain(appkit.ns_view.as_ptr().cast::<objc2_app_kit::NSView>()) })
+                else {
+                    return false;
+                };
                 // muda mirrors y against the view height (it assumes an
                 // unflipped view), but winit's view is flipped: pass the
                 // mirrored y so the two flips cancel.
-                let height = unsafe { view.cast::<objc2_app_kit::NSView>().as_ref() }
-                    .map_or(0.0, |view| view.frame().size.height);
-                unsafe { built.show_context_menu_for_nsview(view, position(height - y)) };
+                let at = position(view.frame().size.height - y);
+                let menu = built.clone();
+                // SAFETY: the view is retained and the block runs on the main
+                // thread. The popup runs its own loop and returns when the
+                // menu closes; its click arrives through the menu bar's
+                // event handler.
+                defer(move || unsafe {
+                    menu.show_context_menu_for_nsview(objc2::rc::Retained::as_ptr(&view).cast(), at);
+                });
             }
             #[cfg(windows)]
             RawWindowHandle::Win32(win32) => {
@@ -145,6 +154,45 @@ impl ContextMenus {
         _request: &menu::MenuRequest,
     ) -> bool {
         false
+    }
+}
+
+/// Runs `work` on the main run loop once the current winit event handler has
+/// returned.
+///
+/// A popup opened inside the handler runs a nested loop while the handler is
+/// still borrowed. Winit queues events that arrive meanwhile as run-loop
+/// blocks, and an OS drag over the window (a file from Finder) makes AppKit
+/// run those blocks inside that loop: winit then panics on the re-entered
+/// handler, and the panic aborts the app. Deferred, the popup's loop runs
+/// with the handler free. Default mode only, like winit's own queue, so the
+/// block never runs inside another modal loop.
+#[cfg(target_os = "macos")]
+fn defer(work: impl FnOnce() + 'static) {
+    use std::cell::Cell;
+    use std::ffi::c_void;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFRunLoopDefaultMode: *const c_void;
+        fn CFRunLoopGetMain() -> *mut c_void;
+        fn CFRunLoopPerformBlock(run_loop: *mut c_void, mode: *const c_void, block: &block2::Block<dyn Fn()>);
+        fn CFRunLoopWakeUp(run_loop: *mut c_void);
+    }
+
+    let work = Cell::new(Some(work));
+    let block = block2::RcBlock::new(move || {
+        if let Some(work) = work.take() {
+            work();
+        }
+    });
+    // SAFETY: the main run loop lives as long as the app; the mode is a
+    // CFString constant and the block is 'static. CoreFoundation copies the
+    // block and runs it on the main thread.
+    unsafe {
+        let main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopDefaultMode, &block);
+        CFRunLoopWakeUp(main);
     }
 }
 

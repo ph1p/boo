@@ -78,6 +78,8 @@ libc = "0.2"
 # macOS: the window material (an NSVisualEffectView behind the window), and
 # a window AppKit does not move on its own (`native::window::hold_still`). NSString for the dock badge.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The block that opens a context menu after the event handler returns.
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAccessibility", "NSAppearance", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSGraphics", "NSImage", "NSResponder", "NSScreen", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSGeometry", "NSString"] }
