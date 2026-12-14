@@ -139,6 +139,23 @@ fn emoji_candidates() -> Vec<PathBuf> {
     }
 }
 
+/// Nerd Font icons (U+E000–U+F8FF and the supplementary planes), bundled
+/// as Ghostty bundles them: statuslines and prompts use them, and few
+/// terminal fonts carry them.
+const NERD_SYMBOLS: &str = "boo-nerd-symbols";
+static NERD_SYMBOLS_TTF: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
+
+/// Adds the Nerd Font icons to the monospace chain, ahead of the system
+/// fallbacks: some of those (CJK faces) fill the private use area with
+/// other glyphs. Kept out of the proportional chain, where the Lucide UI
+/// icons use the same code points.
+fn install_nerd_symbols(fonts: &mut FontDefinitions) {
+    fonts.font_data.insert(NERD_SYMBOLS.to_owned(), FontData::from_static(NERD_SYMBOLS_TTF).into());
+    let chain = fonts.families.entry(FontFamily::Monospace).or_default();
+    let at = fallback_slot(chain, NERD_SYMBOLS);
+    chain.insert(at, NERD_SYMBOLS.to_owned());
+}
+
 /// Where `name` goes in a family chain: the colour emoji ahead of Noto Emoji,
 /// every other fallback behind egui's text fonts and ahead of the icon and
 /// emoji fonts. A symbol with a text glyph (✓, ⏺, ⚠) then draws as text; only
@@ -182,6 +199,8 @@ fn fallback_definitions() -> (FontDefinitions, Vec<&'static str>) {
     if crate::native::fonts::install_ui_font(&mut fonts).is_some() {
         added.push(crate::native::fonts::UI_FONT);
     }
+    install_nerd_symbols(&mut fonts);
+    added.push(NERD_SYMBOLS);
     for (name, candidates) in candidate_groups() {
         let Some(path) = first_existing(&candidates) else { continue };
         let Ok(bytes) = std::fs::read(path) else { continue };
@@ -758,6 +777,17 @@ mod tests {
         let before = current.families.clone();
         merge_fallbacks(&mut current, FontDefinitions::default());
         assert_eq!(current.families, before);
+    }
+
+    #[test]
+    fn nerd_symbols_lead_the_monospace_fallbacks_only() {
+        let mut fonts = FontDefinitions::default();
+        install_nerd_symbols(&mut fonts);
+        let mono = &fonts.families[&FontFamily::Monospace];
+        let at = |name: &str| mono.iter().position(|n| n == name).unwrap();
+        assert!(at(NERD_SYMBOLS) < at(NOTO_EMOJI), "{mono:?}");
+        assert!(!fonts.families[&FontFamily::Proportional].iter().any(|n| n == NERD_SYMBOLS));
+        assert_eq!(&NERD_SYMBOLS_TTF[..4], &[0, 1, 0, 0], "a TrueType file");
     }
 
     #[test]

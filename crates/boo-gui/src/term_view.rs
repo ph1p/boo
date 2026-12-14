@@ -499,6 +499,10 @@ fn row_shapes(
     for span in background_spans(cells, background) {
         shapes.push(Shape::rect_filled(grid.rect(row, span.col, span.width), 0.0, color(span.color)));
     }
+    for cell in cells.iter().filter(|c| !c.blank && crate::render::powerline::is_sprite(c.c)) {
+        let rect = grid.rect(row, cell.col, 1);
+        shapes.extend(crate::render::powerline::shapes(cell.c, rect, color(cell.fg), 1.0));
+    }
     for (col, text) in runs(cells).iter() {
         text.push(&mut shapes, grid.rect(row, *col, 1).left_top(), style.pixel);
     }

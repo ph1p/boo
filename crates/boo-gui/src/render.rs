@@ -5,6 +5,8 @@ use boo_term::{CellView, Flags, Rgb};
 
 use crate::palette::{cell_colors, Palette};
 
+pub mod powerline;
+
 /// A cell with its colors resolved and its attributes reduced to what is drawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StyledCell {
@@ -101,7 +103,7 @@ pub fn text_runs(cells: &[StyledCell]) -> Vec<TextRun> {
     let mut runs: Vec<TextRun> = Vec::new();
     let mut open = false;
     for cell in cells {
-        if cell.blank || (cell.c == ' ' && !open) {
+        if cell.blank || powerline::is_sprite(cell.c) || (cell.c == ' ' && !open) {
             open = false;
             continue;
         }
@@ -217,6 +219,13 @@ mod tests {
         let runs = text_runs(&cells);
         let texts: Vec<_> = runs.iter().map(|r| (r.col, r.text.as_str())).collect();
         assert_eq!(texts, vec![(0, "caf"), (3, "e\u{301}"), (4, "!")]);
+    }
+
+    #[test]
+    fn powerline_separators_leave_the_text_runs() {
+        let runs = text_runs(&row("ab\u{E0B0}cd"));
+        let texts: Vec<_> = runs.iter().map(|r| (r.col, r.text.as_str())).collect();
+        assert_eq!(texts, vec![(0, "ab"), (3, "cd")]);
     }
 
     #[test]
