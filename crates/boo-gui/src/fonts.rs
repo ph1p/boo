@@ -140,10 +140,13 @@ fn emoji_candidates() -> Vec<PathBuf> {
 }
 
 /// Where `name` goes in a family chain: the colour emoji ahead of Noto Emoji,
-/// every other fallback behind egui's fonts and ahead of the icon font.
+/// every other fallback behind egui's text fonts and ahead of the icon and
+/// emoji fonts. A symbol with a text glyph (✓, ⏺, ⚠) then draws as text; only
+/// what no text font has, like 😀, falls through to the colour emoji.
 fn fallback_slot(chain: &[String], name: &str) -> usize {
-    let before = if name == EMOJI_FONT { NOTO_EMOJI } else { boo_plugin::style::ICON_FONT };
-    chain.iter().position(|n| n == before).unwrap_or(chain.len())
+    let before: &[&str] =
+        if name == EMOJI_FONT { &[NOTO_EMOJI] } else { &[boo_plugin::style::ICON_FONT, EMOJI_FONT, NOTO_EMOJI] };
+    chain.iter().position(|n| before.contains(&n.as_str())).unwrap_or(chain.len())
 }
 
 /// Maps the system colour emoji font into both families, if there is one.
@@ -184,7 +187,9 @@ fn fallback_definitions() -> (FontDefinitions, Vec<&'static str>) {
         let Ok(bytes) = std::fs::read(path) else { continue };
         fonts.font_data.insert(name.to_owned(), FontData::from_owned(bytes).into());
         for family in [FontFamily::Monospace, FontFamily::Proportional] {
-            fonts.families.entry(family).or_default().push(name.to_owned());
+            let chain = fonts.families.entry(family).or_default();
+            let at = fallback_slot(chain, name);
+            chain.insert(at, name.to_owned());
         }
         added.push(name);
     }
@@ -753,5 +758,26 @@ mod tests {
         let before = current.families.clone();
         merge_fallbacks(&mut current, FontDefinitions::default());
         assert_eq!(current.families, before);
+    }
+
+    #[test]
+    fn text_fallbacks_go_ahead_of_the_colour_emoji() {
+        let mut current = FontDefinitions::default();
+        boo_plugin::style::install_fonts(&mut current);
+        let mut built = FontDefinitions::default();
+        for family in [FontFamily::Monospace, FontFamily::Proportional] {
+            let chain = built.families.get_mut(&family).unwrap();
+            for name in ["boo-symbols", EMOJI_FONT] {
+                let at = fallback_slot(chain, name);
+                chain.insert(at, name.to_owned());
+            }
+        }
+        merge_fallbacks(&mut current, built);
+        for family in [FontFamily::Monospace, FontFamily::Proportional] {
+            let chain = &current.families[&family];
+            let at = |name: &str| chain.iter().position(|n| n == name).unwrap();
+            assert!(at("boo-symbols") < at(EMOJI_FONT), "{family:?}: {chain:?}");
+            assert!(at(EMOJI_FONT) < at(NOTO_EMOJI), "{family:?}: {chain:?}");
+        }
     }
 }
