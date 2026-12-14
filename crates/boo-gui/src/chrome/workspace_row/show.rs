@@ -165,7 +165,7 @@ impl Row {
         };
         let tray_width = |frame: &Frame, g: usize| {
             let pill = tray_pick[g].map_or(0.0, |i| TRAY_GAP + frame.pill_width(i, false));
-            TRAY_PAD + head_width(g) + pill + TRAY_PAD
+            head_width(g) + pill
         };
         let more_label = |frame: &Frame, n: usize| {
             frame.painter.layout_no_wrap(format!("{n} more"), Type::Control.font(), tokens.text_muted)
@@ -362,13 +362,15 @@ impl Row {
                     if lifted {
                         frame.painter.multiply_opacity(0.0);
                     }
-                    // The tray holds its head and members in one island, washed
-                    // in its group colour so it reads apart from loose pills.
-                    let (fill, _) = tray_colors(&frame, g);
-                    frame.painter.rect_filled(shown, TRAY_RADIUS, fill);
+                    // No box: a thin bar in the group colour under the head
+                    // and its member ties them together.
+                    let bar = Rect::from_x_y_ranges(
+                        shown.left() + Radius::CONTROL..=shown.right() - Radius::CONTROL,
+                        mid + HEIGHT / 2.0 + 1.0..=mid + HEIGHT / 2.0 + 1.0 + TRAY_BAR,
+                    );
+                    frame.painter.rect_filled(bar, TRAY_BAR / 2.0, tray_bar(&frame, g));
                     occupied.push(shown);
-                    let head =
-                        Rect::from_min_size(pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
+                    let head = Rect::from_min_size(pos2(x + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook { name: &head_names[g], count: &counts[g], aggregate: aggregate[g] };
                     self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);
                     let mut px = head.right();

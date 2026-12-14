@@ -60,7 +60,7 @@ mod tests;
 
 pub use fit::{clear_order, strip_digit, strip_target};
 use fit::{fit, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
-use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_colors};
+use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_bar};
 
 /// Height of a pill, a group head, "N more", the jump button and "+".
 pub const HEIGHT: f32 = Size::CONTROL;
@@ -87,12 +87,14 @@ pub const RECENTS: usize = 4;
 /// The pinned separator.
 const SEPARATOR: f32 = 1.0;
 const SEPARATOR_HEIGHT: f32 = 16.0;
-/// A group's tray: its padding, its height and the gap between its pills.
-/// The pad is the same on every side, and the tray's radius is a pill's
-/// plus the pad, so the hover fill of a head or pill sits concentric in it.
-const TRAY_PAD: f32 = Space::XS;
-const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * TRAY_PAD;
-const TRAY_RADIUS: f32 = Radius::CONTROL + TRAY_PAD;
+/// A group's tray: no box, its head and shown member side by side over a
+/// thin bar in the group colour. Its height and radius are the drop
+/// target's and the drag hole's, a little taller than a pill.
+const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * Space::XS;
+const TRAY_RADIUS: f32 = Radius::CONTROL + Space::XS;
+/// The bar under a tray: its thickness and its ink.
+const TRAY_BAR: f32 = 2.0;
+const TRAY_BAR_INK: f32 = 0.55;
 const TRAY_GAP: f32 = Space::XXS;
 /// A group head's padding and its chevron.
 const HEAD_PAD_LEFT: f32 = Space::XS;
@@ -112,7 +114,6 @@ const KBD_PAD: f32 = Space::XS;
 const POP_WIDTH: f32 = 320.0;
 /// A group's dropdown: narrower, it lists only the group's members.
 const GROUP_POP_WIDTH: f32 = 260.0;
-const POP_LIST_MAX: f32 = 440.0;
 const POP_FOOTER: f32 = 32.0;
 const POP_SECTION: f32 = Size::CONTROL_SM;
 const POP_DROP: f32 = Space::XS;

@@ -57,7 +57,7 @@ pub(super) fn pill_width(name: f32, extra: f32) -> f32 {
     (PAD_LEFT + GLYPH + GLYPH_GAP + name + extra + PAD_RIGHT).ceil()
 }
 
-pub(super) fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
+fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
     let tokens = frame.cx.tokens;
     let boost = if tokens.material.island_alpha() < 1.0 { PILL_FILL_BOOST as f32 } else { 1.0 };
     let (base, fill, edge) = match group_tint(&frame.groups[g]) {
@@ -198,4 +198,10 @@ impl Frame<'_> {
             painter.galley(at, branch.clone(), tokens.text_muted);
         }
     }
+}
+
+/// The ink of the bar under group `g`'s tray: its colour, or a quiet grey
+/// for a group without one.
+pub(super) fn tray_bar(frame: &Frame, g: usize) -> Color32 {
+    group_tint(&frame.groups[g]).unwrap_or(frame.cx.tokens.text_faint).gamma_multiply(TRAY_BAR_INK)
 }

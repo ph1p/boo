@@ -87,7 +87,7 @@ impl Row {
         if t < 1.0 {
             ctx.request_repaint();
         }
-        let (area, picked) = Self::group_area(frame, members, g, head, t, true);
+        let (area, picked) = Self::group_area(frame, members, g, head, t, true, now - pop.opened < f64::from(POP_IN));
         if let Some((index, from)) = picked.lifted {
             self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
             return;
@@ -110,7 +110,7 @@ impl Row {
     fn group_fade(&self, frame: &Frame, members: &[Vec<usize>], now: f64) {
         if let Some((group, t)) = closing::<String>(&frame.ctx, "group", now) {
             if let Some((g, head)) = self.group_head(frame, &group) {
-                Self::group_area(frame, members, g, head, t, false);
+                Self::group_area(frame, members, g, head, t, false, false);
             }
         }
     }
@@ -125,7 +125,15 @@ impl Row {
     /// The group popover under `head`, `t` of the way in. `live` false
     /// draws it fading out, taking no clicks. Returns its rect and the
     /// member clicked.
-    fn group_area(frame: &Frame, members: &[Vec<usize>], g: usize, head: Rect, t: f32, live: bool) -> (Rect, Picked) {
+    fn group_area(
+        frame: &Frame,
+        members: &[Vec<usize>],
+        g: usize,
+        head: Rect,
+        t: f32,
+        live: bool,
+        reveal: bool,
+    ) -> (Rect, Picked) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
         let top = head.bottom() + Space::SM - POP_DROP * (1.0 - t);
@@ -148,13 +156,16 @@ impl Row {
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         // No title: the head it drops from already names the group.
                         ui.add_space(Space::SM);
-                        egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(list_max(ui, Space::SM)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             for &index in &members[g] {
                                 let selected = frame.active == Some(index);
-                                Self::overflow_row(ui, frame, width, index, selected, &mut picked);
+                                Self::overflow_row(ui, frame, width, index, selected, selected && reveal, &mut picked);
                             }
                             ui.add_space(Space::SM);
+                            if live {
+                                edge_scroll(ui);
+                            }
                         });
                     });
             });
@@ -184,7 +195,7 @@ impl Row {
             if let Some(((query, selected), t)) = closing::<(String, usize)>(ctx, "overflow", now) {
                 let mut ghost = Popover { query, selected, ..Popover::default() };
                 let sections = overflow_sections(workspaces, &frame.statuses, hidden, in_strip, groups, &ghost.query);
-                Self::overflow_area(frame, button, &sections, &mut ghost, t, false);
+                Self::overflow_area(frame, button, &sections, &mut ghost, t, false, false);
             }
         };
         let Some(mut pop) = self.popover.take() else {
@@ -219,7 +230,9 @@ impl Row {
         if t < 1.0 {
             ctx.request_repaint();
         }
-        let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true);
+        // The selection stays in view: on opening and on every arrow key.
+        let reveal = up || down || now - pop.opened < f64::from(POP_IN);
+        let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true, reveal);
         remember_open(ctx, "overflow", (pop.query.clone(), pop.selected));
         if let Some((index, from)) = picked.lifted {
             let zone = frame.group_of[index].map_or(Zone::Recent, Zone::Tray);
@@ -256,6 +269,7 @@ impl Row {
         pop: &mut Popover,
         t: f32,
         live: bool,
+        reveal: bool,
     ) -> (Rect, Picked) {
         let ctx = &frame.ctx;
         let cx = frame.cx;
@@ -285,7 +299,7 @@ impl Row {
                         }
                         filter_field(ui, pop, width, tokens);
 
-                        egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(list_max(ui, POP_FOOTER + Space::SM)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             if empty {
                                 let (rect, _) = ui.allocate_exact_size(vec2(width, 2.0 * HEIGHT), Sense::hover());
@@ -303,11 +317,22 @@ impl Row {
                                 section_title(ui, section, width, tokens);
                                 for &index in &section.rows {
                                     let selected = n == pop.selected;
-                                    Self::overflow_row(ui, frame, width, index, selected, &mut picked);
+                                    Self::overflow_row(
+                                        ui,
+                                        frame,
+                                        width,
+                                        index,
+                                        selected,
+                                        selected && reveal,
+                                        &mut picked,
+                                    );
                                     n += 1;
                                 }
                             }
                             ui.add_space(Space::SM);
+                            if live {
+                                edge_scroll(ui);
+                            }
                         });
 
                         picked.all = footer(ui, width, cx.model.mac, tokens);
@@ -322,11 +347,23 @@ impl Row {
     /// One row of the popover: glyph, name, branch, and the status word
     /// when it asks for the user, else the shortcut. Returns whether it was
     /// clicked.
-    fn overflow_row(ui: &mut egui::Ui, frame: &Frame, width: f32, index: usize, selected: bool, picked: &mut Picked) {
+    /// `reveal` scrolls the row into view.
+    fn overflow_row(
+        ui: &mut egui::Ui,
+        frame: &Frame,
+        width: f32,
+        index: usize,
+        selected: bool,
+        reveal: bool,
+        picked: &mut Picked,
+    ) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
         let ws = &frame.cx.model.workspaces[index];
         let (outer, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+        if reveal {
+            ui.scroll_to_rect(outer, None);
+        }
         let rect = outer.shrink2(vec2(Space::SM, 0.0));
         let id = egui::Id::unique(("boo.header.workspace_overflow.row", ws.id));
         // A pinned workspace stays put, as its pill does.
@@ -450,4 +487,37 @@ fn footer(ui: &mut egui::Ui, width: f32, mac: bool, tokens: &Tokens) -> bool {
     let at = pos2(rect.left() + Space::SM, cap_top(&galley, Type::Caption.size(), mid));
     ui.painter().galley(at, galley, ink);
     response.clicked()
+}
+
+/// A popover list's height: down to the window's bottom edge, less `below`
+/// (what the popover still draws under the list) and a margin. The list
+/// scrolls only when even that is too short.
+fn list_max(ui: &egui::Ui, below: f32) -> f32 {
+    let bottom = ui.ctx().content_rect().bottom() - Space::SM - below - Space::SM;
+    (bottom - ui.cursor().top()).max(3.0 * HEIGHT)
+}
+
+/// How near a popover list's top or bottom edge the pointer scrolls it, and
+/// how fast at the very edge, in points a second.
+const EDGE: f32 = 2.0 * Space::LG;
+const EDGE_SPEED: f32 = 480.0;
+
+/// Scrolls the popover list `ui` is drawing while the pointer rests near an
+/// edge with more rows beyond it, faster the nearer. A list that hides rows
+/// shows it this way, with no scroll bar to find. Call last in the scroll
+/// area, so `ui` holds every row.
+fn edge_scroll(ui: &mut egui::Ui) {
+    let view = ui.clip_rect();
+    let Some(pos) = ui.ctx().pointer_hover_pos().filter(|pos| view.contains(*pos)) else { return };
+    let content = ui.min_rect();
+    let near = |distance: f32| (1.0 - distance / EDGE).clamp(0.0, 1.0);
+    let up = if content.top() < view.top() { near(pos.y - view.top()) } else { 0.0 };
+    let down = if content.bottom() > view.bottom() { near(view.bottom() - pos.y) } else { 0.0 };
+    if up == down {
+        return;
+    }
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    // A positive delta moves the rows down: it scrolls up.
+    ui.scroll_with_delta(vec2(0.0, (up - down) * EDGE_SPEED * dt));
+    ui.ctx().request_repaint();
 }
