@@ -51,11 +51,13 @@ fn closing<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, name: &'static
     Some((record.state, t))
 }
 
-/// What a click in the overflow popover asked for.
+/// What a click or drag in a popover asked for.
 #[derive(Default)]
 struct Picked {
     chosen: Option<usize>,
     all: bool,
+    /// A row dragged out: its workspace and rect.
+    lifted: Option<(usize, Rect)>,
 }
 
 impl Row {
@@ -85,8 +87,12 @@ impl Row {
         if t < 1.0 {
             ctx.request_repaint();
         }
-        let (area, chosen) = Self::group_area(frame, members, g, head, t, true);
-        if let Some(index) = chosen {
+        let (area, picked) = Self::group_area(frame, members, g, head, t, true);
+        if let Some((index, from)) = picked.lifted {
+            self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
+            return;
+        }
+        if let Some(index) = picked.chosen {
             if frame.active != Some(index) {
                 actions.push(ChromeAction::Switch(index));
             }
@@ -119,19 +125,11 @@ impl Row {
     /// The group popover under `head`, `t` of the way in. `live` false
     /// draws it fading out, taking no clicks. Returns its rect and the
     /// member clicked.
-    fn group_area(
-        frame: &Frame,
-        members: &[Vec<usize>],
-        g: usize,
-        head: Rect,
-        t: f32,
-        live: bool,
-    ) -> (Rect, Option<usize>) {
+    fn group_area(frame: &Frame, members: &[Vec<usize>], g: usize, head: Rect, t: f32, live: bool) -> (Rect, Picked) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
-        let section = Section { title: frame.groups[g].name.clone(), rows: members[g].clone() };
         let top = head.bottom() + Space::SM - POP_DROP * (1.0 - t);
-        let mut chosen = None;
+        let mut picked = Picked::default();
         let area = egui::Area::new(egui::Id::unique("boo.header.workspace_group_pop"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos2(head.left() - Space::SM, top))
@@ -148,20 +146,22 @@ impl Row {
                         let width = GROUP_POP_WIDTH - 2.0;
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        section_title(ui, &section, width, tokens);
+                        // No title: the head it drops from already names the group.
+                        ui.add_space(Space::SM);
                         egui::ScrollArea::vertical().max_height(POP_LIST_MAX).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                            for &index in &section.rows {
+                            for &index in &members[g] {
                                 let selected = frame.active == Some(index);
-                                if Self::overflow_row(ui, frame, width, index, selected) {
-                                    chosen = Some(index);
-                                }
+                                Self::overflow_row(ui, frame, width, index, selected, &mut picked);
                             }
                             ui.add_space(Space::SM);
                         });
                     });
             });
-        (area.response.rect, chosen.filter(|_| live))
+        if !live {
+            picked = Picked::default();
+        }
+        (area.response.rect, picked)
     }
 
     /// The overflow popover under `button`, while open: a filter field, the
@@ -221,6 +221,11 @@ impl Row {
         }
         let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true);
         remember_open(ctx, "overflow", (pop.query.clone(), pop.selected));
+        if let Some((index, from)) = picked.lifted {
+            let zone = frame.group_of[index].map_or(Zone::Recent, Zone::Tray);
+            self.pop_drag = Some(PopDrag { index, zone, from });
+            return;
+        }
 
         if picked.all {
             actions.push(ChromeAction::Run(Action::QuickSwitcher));
@@ -298,9 +303,7 @@ impl Row {
                                 section_title(ui, section, width, tokens);
                                 for &index in &section.rows {
                                     let selected = n == pop.selected;
-                                    if Self::overflow_row(ui, frame, width, index, selected) {
-                                        picked.chosen = Some(index);
-                                    }
+                                    Self::overflow_row(ui, frame, width, index, selected, &mut picked);
                                     n += 1;
                                 }
                             }
@@ -319,14 +322,22 @@ impl Row {
     /// One row of the popover: glyph, name, branch, and the status word
     /// when it asks for the user, else the shortcut. Returns whether it was
     /// clicked.
-    fn overflow_row(ui: &mut egui::Ui, frame: &Frame, width: f32, index: usize, selected: bool) -> bool {
+    fn overflow_row(ui: &mut egui::Ui, frame: &Frame, width: f32, index: usize, selected: bool, picked: &mut Picked) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
         let ws = &frame.cx.model.workspaces[index];
         let (outer, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
         let rect = outer.shrink2(vec2(Space::SM, 0.0));
         let id = egui::Id::unique(("boo.header.workspace_overflow.row", ws.id));
-        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        // A pinned workspace stays put, as its pill does.
+        let sense = if ws.pinned { Sense::click() } else { Sense::click_and_drag() };
+        let response = ui.interact(rect, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            picked.chosen = Some(index);
+        }
+        if response.drag_started() {
+            picked.lifted = Some((index, rect));
+        }
         let painter = ui.painter();
         if selected {
             painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
@@ -366,7 +377,6 @@ impl Row {
                 painter.galley(at, galley, tokens.text_muted);
             }
         }
-        response.clicked()
     }
 }
 

@@ -144,7 +144,7 @@ impl Row {
             .map(|group| {
                 let edited = self.renaming.as_ref().filter(|r| r.is(&Target::Group(group.id.clone())));
                 let text = edited.map_or(group.name.as_str(), |r| r.text.as_str());
-                line(&frame.painter, &ctx, text, Type::ControlStrong, tokens.text_muted, NAME_MAX)
+                line(&frame.painter, &ctx, text, Type::Control, tokens.text_muted, NAME_MAX)
             })
             .collect();
         let edited_head = frame
@@ -154,14 +154,14 @@ impl Row {
         let head_room = |g: usize| name_room(head_names[g].size().x, edited_head == Some(g));
         let counts: Vec<Arc<Galley>> = members
             .iter()
-            .map(|m| frame.painter.layout_no_wrap(m.len().to_string(), Type::CaptionStrong.font(), tokens.text_muted))
+            .map(|m| frame.painter.layout_no_wrap(m.len().to_string(), Type::Caption.font(), tokens.text_faint))
             .collect();
         let aggregate: Vec<Status> =
             members.iter().map(|m| Status::most_urgent(m.iter().map(|&i| frame.statuses[i]))).collect();
         let head_width = |g: usize| {
             let glyph = if aggregate[g] == Status::Idle { 0.0 } else { GLYPH_GAP + GLYPH };
-            let badge = GLYPH_GAP + (counts[g].size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT);
-            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + badge + glyph + HEAD_PAD_RIGHT).ceil()
+            let count = GLYPH_GAP + counts[g].size().x;
+            (HEAD_PAD_LEFT + CHEVRON + GLYPH_GAP + head_room(g) + count + glyph + HEAD_PAD_RIGHT).ceil()
         };
         let tray_width = |frame: &Frame, g: usize| {
             let pill = tray_pick[g].map_or(0.0, |i| TRAY_GAP + frame.pill_width(i, false));
@@ -363,16 +363,9 @@ impl Row {
                         frame.painter.multiply_opacity(0.0);
                     }
                     // The tray holds its head and members in one island, washed
-                    // and edged in its group colour so it reads apart from loose
-                    // pills.
-                    let (fill, edge) = tray_colors(&frame, g);
+                    // in its group colour so it reads apart from loose pills.
+                    let (fill, _) = tray_colors(&frame, g);
                     frame.painter.rect_filled(shown, TRAY_RADIUS, fill);
-                    frame.painter.rect_stroke(
-                        shown,
-                        TRAY_RADIUS,
-                        Stroke::new(Size::HAIRLINE, edge),
-                        StrokeKind::Inside,
-                    );
                     occupied.push(shown);
                     let head =
                         Rect::from_min_size(pos2(x + TRAY_PAD + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
@@ -445,7 +438,7 @@ impl Row {
             None => self.popover = None,
         }
         self.group_popover(&frame, &members, now, actions);
-        match drag {
+        match drag.or_else(|| self.pop_drag(&frame)) {
             Some(drag) => self.drop(&frame, drag, actions),
             None => self.gap = self.incoming(&frame),
         }

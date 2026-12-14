@@ -6,6 +6,17 @@ impl Row {
     /// tray, and the dragged shape slides there; a wash marks a tray that
     /// it joins over the head, a ring a pill it stacks onto. On release,
     /// the move.
+    /// The drag of a workspace lifted out of a popover: on while the
+    /// button is down, released (and over) the frame it comes up.
+    pub(super) fn pop_drag(&mut self, frame: &Frame) -> Option<Drag> {
+        let pop = self.pop_drag.filter(|pop| pop.index < frame.cx.model.workspaces.len());
+        let released = frame.ctx.input(|i| !i.pointer.primary_down());
+        if pop.is_none() || released {
+            self.pop_drag = None;
+        }
+        Some(Drag { what: Dragged::Pill(pop?.index, pop?.zone), released })
+    }
+
     pub(super) fn drop(&mut self, frame: &Frame, drag: Drag, actions: &mut Vec<ChromeAction>) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
@@ -15,6 +26,10 @@ impl Row {
             self.ghost(frame, drag.what);
             self.gap.fill = self.lift(frame, drag.what);
         }
+        // Out of a popover the strip has no hole to fill: room opens only
+        // where a drop would insert it.
+        let from_pop = self.gap.fill.as_ref().is_some_and(|fill| fill.lifted.is_none());
+        let opens = if from_pop { self.gap.fill.take() } else { None };
         if !frame.clip.expand(Space::MD).contains(pointer) {
             // Far from the row: onto another window, or into one of its own.
             if let (true, Dragged::Pill(index, _)) = (drag.released, drag.what) {
@@ -84,7 +99,12 @@ impl Row {
                     painter.rect_stroke(pill.rect, Radius::CONTROL, ring, StrokeKind::Inside);
                 }
             }
-            Shown::Line(x) => self.gap.open_at(&self.laid, x),
+            Shown::Line(x) => {
+                if from_pop {
+                    self.gap.fill = opens;
+                }
+                self.gap.open_at(&self.laid, x);
+            }
         }
     }
 
@@ -94,7 +114,12 @@ impl Row {
         let press = ctx.input(|i| i.pointer.press_start_time()).unwrap_or_default();
         let (what, rest, gap, id) = match what {
             Dragged::Pill(from, zone) => {
-                let rest = self.pills.iter().find(|p| p.index == from)?.rect;
+                let Some(rest) = self.pills.iter().find(|p| p.index == from).map(|p| p.rect) else {
+                    // Out of a popover: no rest place in the strip to give up.
+                    let width = frame.pill_width(from, false);
+                    let key = egui::Id::unique(("pill", from)).with(press.to_bits()).value();
+                    return Some(Fill { what: Filler::Pill(from, false), left: 0.0, width, lifted: None, key });
+                };
                 let tray = matches!(zone, Zone::Tray(_));
                 let gap = if tray { TRAY_GAP } else { GAP };
                 (Filler::Pill(from, !tray), rest.x_range(), gap, egui::Id::unique(("pill", from)))
@@ -153,9 +178,15 @@ impl Row {
         let tokens = frame.cx.tokens;
         match what {
             Dragged::Pill(from, zone) => {
-                let Some(origin) = self.pills.iter().find(|p| p.index == from) else { return };
-                let ghost = follow(ctx, origin.rect);
-                let chip = !matches!(zone, Zone::Tray(_));
+                let strip = self.pills.iter().find(|p| p.index == from).map(|p| p.rect);
+                // Out of a popover: a pill as wide as its strip one, where the row was.
+                let row = || {
+                    let pop = self.pop_drag.filter(|pop| pop.index == from)?;
+                    Some(Rect::from_min_size(pop.from.min, vec2(frame.pill_width(from, false), HEIGHT)))
+                };
+                let Some(origin) = strip.or_else(row) else { return };
+                let ghost = follow(ctx, origin);
+                let chip = strip.is_some() && !matches!(zone, Zone::Tray(_));
                 // Far from the row, a release opens a window: the ghost shows one.
                 if let Some(pointer) = ctx.pointer_interact_pos() {
                     let name = &frame.cx.model.workspaces[from].name;
@@ -182,7 +213,7 @@ impl Row {
                 let Some(&(_, head)) = self.heads.iter().find(|(h, _)| *h == g) else { return };
                 let ghost = follow(ctx, head);
                 let group = &frame.groups[g];
-                let name = line(&frame.painter, ctx, &group.name, Type::ControlStrong, tokens.text, NAME_MAX);
+                let name = line(&frame.painter, ctx, &group.name, Type::Control, tokens.text, NAME_MAX);
                 crate::chrome::drag::paint_ghost(ctx, "workspace_group", ghost, Radius::CONTROL, |painter| {
                     painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
                     let mid = ghost.center().y;
@@ -190,7 +221,7 @@ impl Row {
                     let ink = group_tint(group).unwrap_or(tokens.text_muted);
                     agent_status::paint_chevron(painter, chevron, CHEVRON, 1.0, ink);
                     let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
-                    painter.galley(pos2(left, cap_top(&name, Type::ControlStrong.size(), mid)), name, tokens.text);
+                    painter.galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, tokens.text);
                 });
             }
         }

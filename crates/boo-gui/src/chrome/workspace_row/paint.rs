@@ -63,8 +63,8 @@ pub(super) fn tray_colors(frame: &Frame, g: usize) -> (Color32, Color32) {
     let (base, fill, edge) = match group_tint(&frame.groups[g]) {
         // A faint edge: the wash already sets the tray apart, and a strong
         // ring makes the strip read as a row of boxes.
-        Some(tint) => (tint, 0.14, 0.22),
-        None => (tokens.text_muted, 0.1, 0.12),
+        Some(tint) => (tint, 0.1, 0.22),
+        None => (tokens.text_muted, 0.06, 0.12),
     };
     (base.gamma_multiply(fill * boost), base.gamma_multiply(edge))
 }

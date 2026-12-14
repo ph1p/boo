@@ -94,11 +94,10 @@ const TRAY_PAD: f32 = Space::XS;
 const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * TRAY_PAD;
 const TRAY_RADIUS: f32 = Radius::CONTROL + TRAY_PAD;
 const TRAY_GAP: f32 = Space::XXS;
-/// A group head's padding, its chevron and its count badge.
+/// A group head's padding and its chevron.
 const HEAD_PAD_LEFT: f32 = Space::XS;
-const HEAD_PAD_RIGHT: f32 = Space::MD;
-const CHEVRON: f32 = 14.0;
-const COUNT_HEIGHT: f32 = key_hints::BADGE_HEIGHT;
+const HEAD_PAD_RIGHT: f32 = Space::SM;
+const CHEVRON: f32 = 12.0;
 /// "N more": padding, and its attention dot's size.
 const MORE_PAD_LEFT: f32 = Space::MD;
 const MORE_PAD_RIGHT: f32 = 6.0;
@@ -289,6 +288,8 @@ pub struct Row {
     /// it, so "N more" only takes what does not fit.
     fits: usize,
     group_pop: Option<GroupPop>,
+    /// A workspace dragged out of a popover, which closed when it lifted.
+    pop_drag: Option<PopDrag>,
     /// The room a drag, here or from another window, opens.
     gap: Gap,
 }
@@ -327,4 +328,13 @@ struct HeadLook<'a> {
 struct GroupPop {
     group: String,
     opened: f64,
+}
+
+/// A workspace dragged out of a popover row: its zone in the strip and
+/// the row it left, where its ghost starts.
+#[derive(Clone, Copy, Debug)]
+struct PopDrag {
+    index: usize,
+    zone: Zone,
+    from: Rect,
 }

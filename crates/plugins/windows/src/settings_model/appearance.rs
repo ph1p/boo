@@ -130,7 +130,7 @@ pub(super) const LAYOUT: &[Group] = &[
             .help("Show the workspace list as a switcher in the title bar, in the sidebar, or as a rail of tiles."),
             b("autoColorWorkspaces", "Color new workspaces by project", false),
             b("openWorkspaceEditorOnCreate", "Edit name and color of new workspaces", true),
-            b("workspaceGroupShowsLastOpened", "Show the last opened workspace beside its group", false)
+            b("workspaceGroupShowsLastOpened", "Show the last opened workspace beside its group", true)
                 .help("A group in the title bar opens as a dropdown. It always shows its active workspace; with this on it also shows the one opened last."),
         ],
     },

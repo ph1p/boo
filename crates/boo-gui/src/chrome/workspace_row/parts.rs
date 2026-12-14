@@ -160,26 +160,21 @@ impl Row {
         let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
         agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
         let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
-        let name = pos2(left, cap_top(look.name, Type::ControlStrong.size(), mid));
+        let name = pos2(left, cap_top(look.name, Type::Control.size(), mid));
         let room = name_room(look.name.size().x, renaming);
         if renaming {
             // The name is edited where it stands, in its type and ink.
             let galley = Rect::from_min_size(name, vec2(room, look.name.size().y));
             let field = Rect::from_center_size(galley.center(), vec2(room, HEIGHT));
-            let style = Look::inline(Type::ControlStrong.font(), ink, egui::Align::LEFT);
+            let style = Look::inline(Type::Control.font(), ink, egui::Align::LEFT);
             inline_rename::show(&mut self.renaming, ui, field, style, actions);
         } else {
             painter.galley(name, look.name.clone(), ink);
         }
-        let badge = Rect::from_min_size(
-            pos2(left + room + GLYPH_GAP, mid - COUNT_HEIGHT / 2.0),
-            vec2((look.count.size().x + 2.0 * KBD_PAD).max(COUNT_HEIGHT), COUNT_HEIGHT),
-        );
-        painter.rect_filled(badge, Radius::SM, tokens.hover_strong);
-        let at =
-            pos2(badge.center().x - look.count.size().x / 2.0, cap_top(look.count, Type::CaptionStrong.size(), mid));
-        painter.galley(at, look.count.clone(), tokens.text_muted);
-        let left = badge.right();
+        // The member count, quiet beside the name.
+        let at = pos2(left + room + GLYPH_GAP, cap_top(look.count, Type::Caption.size(), mid));
+        painter.galley(at, look.count.clone(), tokens.text_faint);
+        let left = at.x + look.count.size().x;
         if look.aggregate != Status::Idle {
             let center = pos2(left + GLYPH_GAP + GLYPH / 2.0, mid);
             agent_status::paint(ctx, painter, id.with("status"), center, look.aggregate, None, tokens);
