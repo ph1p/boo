@@ -1,6 +1,8 @@
 //! The find bar at the top right of the focused pane, while it shows a
 //! terminal. Enter finds older output, Shift+Enter newer; Esc closes.
 
+use boo_core::content::ContentType;
+use boo_core::pane::Tab;
 use boo_plugin::style::{Icon, IconSize, Size, Space, UiExt};
 use eframe::egui::{self, Key};
 
@@ -27,13 +29,31 @@ struct State {
 /// The browser viewer's find in page command, which Find runs instead of
 /// this bar while a browser tab has focus.
 pub const BROWSER_FIND: &str = "browser.find";
+/// The editor viewer's find command; the tab id follows.
+pub const EDITOR_FIND_PREFIX: &str = "editor.find:";
+/// The Markdown viewer's find command (in Edit mode); the tab id follows.
+pub const MARKDOWN_FIND_PREFIX: &str = "markdown.find:";
 
-/// Whether the focused tab is a browser tab: Find then searches the page.
-pub fn browser_focused(model: &crate::chrome::Model) -> bool {
+/// The focused tab, while it shows a viewer and not a terminal.
+pub fn focused_viewer(model: &crate::chrome::Model) -> Option<&Tab> {
     let ws = &model.ws;
     ws.pane(ws.active_pane_id())
         .and_then(|pane| pane.active_tab())
-        .is_some_and(|tab| tab.content_type() == boo_core::content::ContentType::Browser)
+        .filter(|tab| tab.content_type() != ContentType::Terminal)
+}
+
+/// The command Find runs instead of this bar while a viewer with its own find
+/// has focus: find in page in a browser, the find bar of an editor or of
+/// Markdown's Edit mode. The Edit menu owns Cmd+F, so the viewer never sees
+/// the key itself.
+pub fn viewer_find(model: &crate::chrome::Model) -> Option<String> {
+    let tab = focused_viewer(model)?;
+    match tab.content_type() {
+        ContentType::Browser => Some(BROWSER_FIND.to_string()),
+        ContentType::Editor => Some(format!("{EDITOR_FIND_PREFIX}{}", tab.id)),
+        ContentType::MarkdownPreview => Some(format!("{MARKDOWN_FIND_PREFIX}{}", tab.id)),
+        _ => None,
+    }
 }
 
 /// Opens on [`Action::Find`].
@@ -153,7 +173,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "viewer-editor")]
+    fn editor_find_is_the_viewers_command() {
+        assert_eq!(super::EDITOR_FIND_PREFIX, boo_plugin_viewer_editor::FIND_PREFIX);
+    }
+
+    #[test]
+    #[cfg(feature = "viewer-markdown")]
+    fn markdown_find_is_the_viewers_command() {
+        assert_eq!(super::MARKDOWN_FIND_PREFIX, boo_plugin_viewer_markdown::FIND_PREFIX);
+    }
+
+    #[test]
     fn a_terminal_tab_keeps_its_own_find() {
-        assert!(!super::browser_focused(&crate::chrome::snapshot::model()));
+        let model = crate::chrome::snapshot::model();
+        assert!(super::focused_viewer(&model).is_none());
+        assert_eq!(super::viewer_find(&model), None);
     }
 }

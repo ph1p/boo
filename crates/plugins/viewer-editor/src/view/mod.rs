@@ -345,7 +345,8 @@ impl EditorTab {
         }
     }
 
-    fn open_find(&mut self, replace: bool) {
+    /// Opens the find bar (with replace when asked) and puts the keyboard in it.
+    pub fn open_find(&mut self, replace: bool) {
         self.find.open = true;
         self.find.replace |= replace;
         self.find.focus_query = true;

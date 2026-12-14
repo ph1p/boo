@@ -19,6 +19,10 @@ pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link,
 const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
 /// Command prefix of a confirmed reload in Edit mode; the tab id follows.
 const RELOAD_PREFIX: &str = "markdown.reload:";
+/// Command prefix that opens the find bar of a tab in Edit mode; the tab id
+/// follows. The app sends it for Find (Cmd+F): the menu owns the key. The
+/// preview has no find, so it does nothing there.
+pub const FIND_PREFIX: &str = "markdown.find:";
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 2048;
 const SCROLL_SETTLE: Duration = Duration::from_millis(400);
@@ -99,6 +103,13 @@ impl ContentViewer for MarkdownViewer {
     }
 
     fn run_command(&mut self, id: &str, _cx: &mut PluginContext) -> bool {
+        if let Some(tab) = id.strip_prefix(FIND_PREFIX).and_then(|t| t.parse::<Id>().ok()) {
+            let source = self.tabs.get_mut(&tab).filter(|t| t.shows_source);
+            if let Some(editor) = source.and_then(|t| t.editor.as_mut()) {
+                editor.open_find(false);
+            }
+            return true;
+        }
         let Some(tab) = id.strip_prefix(RELOAD_PREFIX).and_then(|t| t.parse::<Id>().ok()) else {
             return false;
         };

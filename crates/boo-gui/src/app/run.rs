@@ -2,11 +2,13 @@ use super::*;
 
 impl BooApp {
     pub(super) fn run(&mut self, ctx: &egui::Context, action: Action, mods: Modifiers) {
-        // Find in a browser tab is find in page: the Edit menu owns Cmd+F, so
-        // the page's viewer never sees the key itself.
-        if action == Action::Find && crate::chrome::find_bar::browser_focused(&self.model) {
-            self.apply(ctx, ChromeAction::Command(crate::chrome::find_bar::BROWSER_FIND.to_string()));
-            return;
+        // Find in a browser, editor or Markdown tab is that viewer's own find:
+        // the Edit menu owns Cmd+F, so the viewer never sees the key itself.
+        if action == Action::Find {
+            if let Some(command) = crate::chrome::find_bar::viewer_find(&self.model) {
+                self.apply(ctx, ChromeAction::Command(command));
+                return;
+            }
         }
         // A part may claim the action (the find bar takes Find, the folder
         // picker Open Folder).

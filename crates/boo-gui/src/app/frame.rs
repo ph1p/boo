@@ -189,11 +189,12 @@ impl eframe::App for BooApp {
 
     /// Adds text macOS inserted without a key press (an emoji from the
     /// picker). Cmd+C and Cmd+X arrive as keys (`clipboard_shortcuts` is off,
-    /// so Ctrl+C reaches the shell). A focused text field needs them as Copy
+    /// so Ctrl+C reaches the shell). A focused text field, or a viewer tab
+    /// (the editor, a Markdown preview's selectable text), needs them as Copy
     /// and Cut events instead; it reads those itself, and no terminal copy runs.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::native::text_input::drain(raw_input);
-        if !ctx.text_edit_focused() {
+        if !ctx.text_edit_focused() && crate::chrome::find_bar::focused_viewer(&self.model).is_none() {
             return;
         }
         for event in &mut raw_input.events {

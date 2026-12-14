@@ -16,6 +16,12 @@ use boo_plugin::{ContentState, ContentType, ContentViewer, Id, PluginContext, Re
 pub use document::{find_all, line_column, load, Document, Loaded, MAX_EDIT_BYTES};
 pub use highlight::{highlight, language_for, Kind, Language, Span};
 pub use view::EditorTab;
+
+/// Command prefix that opens a tab's find bar; the tab id follows. The app
+/// sends it for Find (Cmd+F) while an editor tab has focus: the menu owns the
+/// key, so the editor never sees it.
+pub const FIND_PREFIX: &str = "editor.find:";
+
 /// Adds this crate's contributions to `registry`.
 pub fn register(registry: &mut Registry) {
     registry.add_viewer(EditorViewer::default());
@@ -78,6 +84,12 @@ impl ContentViewer for EditorViewer {
     }
 
     fn run_command(&mut self, id: &str, _cx: &mut PluginContext) -> bool {
+        if let Some(tab) = id.strip_prefix(FIND_PREFIX).and_then(|t| t.parse::<Id>().ok()) {
+            if let Some(editor) = self.tabs.get_mut(&tab) {
+                editor.open_find(false);
+            }
+            return true;
+        }
         let Some(tab) = id.strip_prefix(view::RELOAD_PREFIX).and_then(|t| t.parse::<Id>().ok()) else {
             return false;
         };
