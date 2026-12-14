@@ -65,9 +65,12 @@ impl Part for Header {
         // end, the row in what is left.
         let mut rect = rect;
         if cx.model.sidebar_visible {
-            if let Some(used) = plugins.draw_toolbar_switcher(ui, rect, cx.core, &cx.model.ws) {
+            if let Some((pill, used)) = plugins.draw_toolbar_switcher(ui, rect, cx.core, &cx.model.ws) {
                 occupied.push(used);
-                rect.max.x = (used.left() - Space::SM).max(rect.left());
+                // The row ends where the pill's grip pops out, not past
+                // the grip's wider hit area: the row's own end margin
+                // makes up the rest.
+                rect.max.x = (pill.left() - Space::GAP + Space::SM).max(rect.left());
                 if plugins.take_refresh() {
                     actions.push(ChromeAction::Refresh);
                 }
@@ -182,16 +185,25 @@ fn show_sidebar(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<Chrome
     end_button(ui, rect, cx, actions, ("boo.header.show_sidebar", icon, "Show Sidebar", Action::ToggleSidebar))
 }
 
-/// The jump button at the end of `rect`: opens the quick switcher.
+/// The jump field at the end of `rect`: a quiet search field with its
+/// hint and the quick switcher's shortcut, as the strip's jump button
+/// has. Opens the quick switcher. Returns the rect it took.
 fn jump(ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) -> Rect {
-    end_button(
-        ui,
-        rect,
-        cx,
-        actions,
-        ("boo.header.title_jump", Icon::Search, "Jump to Workspace", Action::QuickSwitcher),
-    )
+    let painter = ui.painter().clone();
+    let hint = workspace_row::search_hint(&painter, cx);
+    let key = workspace_row::search_key(&painter, cx);
+    let width = workspace_row::search_field_width(Some(&hint), key.as_deref()).max(JUMP_MIN);
+    let field = Rect::from_min_size(
+        pos2(rect.right() - Space::SM - width, rect.center().y - workspace_row::HEIGHT / 2.0),
+        vec2(width, workspace_row::HEIGHT),
+    );
+    workspace_row::search_field(ui, &painter, field, cx, Some(hint), key, actions);
+    field
 }
+
+/// The jump field's least width: room past its hint, so it reads as a
+/// field and not a button.
+const JUMP_MIN: f32 = 160.0;
 
 /// An icon button at the end of `rect` that runs `action`, with its
 /// tooltip and key hint. Returns the rect it took. The shared icon button

@@ -124,15 +124,15 @@ impl PluginHost {
     }
 
     /// The switcher in the window toolbar, right-aligned in `rect`, when
-    /// the layout puts it there. Returns the rect it took, its grip
-    /// included.
+    /// the layout puts it there. Returns the pill and the rect it took,
+    /// its grip included.
     pub fn draw_toolbar_switcher(
         &mut self,
         ui: &mut egui::Ui,
         rect: Rect,
         core: &GuiCore,
         ws: &Workspace,
-    ) -> Option<Rect> {
+    ) -> Option<(Rect, Rect)> {
         let (layout, empty) = self.drawn_layout(core, ws);
         if layout.switcher != SwitcherPlace::Toolbar {
             return None;
@@ -153,7 +153,9 @@ impl PluginHost {
         let width = cells.min(rect.width() / 2.0);
         let height = STRIP_HEIGHT.min(rect.height());
         let pill = Rect::from_min_size(
-            pos2(rect.right() - Space::SM - width, rect.center().y - height / 2.0),
+            // Flush with the header's end: the sidebar card below ends there
+            // too, so their right edges line up.
+            pos2(rect.right() - width, rect.center().y - height / 2.0),
             vec2(width, height),
         );
         // A pill of its own, apart from the toolbar's buttons.
@@ -163,6 +165,6 @@ impl PluginHost {
         // The grip that pops out beside the pill is the switcher's too: a
         // press on it must move the switcher, not the window.
         let grip = grip_rect(pill, false, ui.ctx().content_rect(), 0.0);
-        Some(pill.union(hit_area(grip, pill)))
+        Some((pill, pill.union(hit_area(grip, pill))))
     }
 }

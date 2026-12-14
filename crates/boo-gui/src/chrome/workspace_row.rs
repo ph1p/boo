@@ -1,7 +1,7 @@
 //! The title bar's workspace strip: pinned pills, then the top level in
 //! model order, where the most recent loose workspaces and a tray per group
-//! interleave as they do in the list, then "N more" for the rest. A jump
-//! button (search, ⌘P) and "+" sit at the right end.
+//! interleave as they do in the list, then "N more" for the rest. A quiet
+//! search field (icon and ⌘P) and "+" sit at the right end.
 //!
 //! A pill drags anywhere: a line marks where it lands, a wash on a tray
 //! that it joins (dropped on the head or between two members), a ring on a
@@ -38,7 +38,7 @@ use super::agent_status::{self, Status};
 use super::inline_rename::{self, Look, Rename, Target};
 use super::key_hints;
 use super::quick_switcher::Mru;
-use super::text::{cap_top, drawable};
+use super::text::{baseline_top, cap_top, drawable};
 use super::workspace_drop::{self as rules, Drop, Laid};
 use super::workspace_list::Entry;
 use super::workspace_menu::{self, group_menu, group_tint, rgb, Menu};
@@ -60,7 +60,8 @@ mod tests;
 
 pub use fit::{clear_order, strip_digit, strip_target};
 use fit::{fit, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
-use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_slash};
+use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_fill, tray_slash, tray_wash};
+pub use parts::{search_field, search_field_width, search_hint, search_key};
 
 /// Height of a pill, a group head, "N more", the jump button and "+".
 pub const HEIGHT: f32 = Size::CONTROL;
@@ -94,6 +95,8 @@ const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * Space::XS;
 const TRAY_RADIUS: f32 = Radius::CONTROL + Space::XS;
 /// The ink of the slash between a head and its shown member.
 const TRAY_SLASH_INK: f32 = 0.7;
+/// The ink of the wash behind the tray holding the active workspace.
+const TRAY_WASH_INK: f32 = 0.14;
 /// The room for that slash: a crumb, as in a path.
 const TRAY_GAP: f32 = Space::LG;
 /// A group head's padding and its chevron.

@@ -101,6 +101,11 @@ pub(super) fn paint_fill(frame: &Frame, gap: &Gap) {
 }
 
 impl Frame<'_> {
+    /// Whether group `g` holds the active workspace.
+    pub(super) fn holds_active(&self, g: usize) -> bool {
+        self.active.is_some_and(|a| self.group_of.get(a).copied().flatten() == Some(g))
+    }
+
     /// A pill's width: padding, glyph, name and, when `chip`, the active
     /// one's branch.
     pub(super) fn pill_width(&self, index: usize, chip: bool) -> f32 {
@@ -194,6 +199,37 @@ impl Frame<'_> {
             let at = pos2(name.right() + BRANCH_GAP, cap_top(branch, Type::MonoCaption.size(), mid));
             painter.galley(at, branch.clone(), tokens.text_muted);
         }
+    }
+}
+
+/// The wash behind the tray of group `g` while it holds the active
+/// workspace: a whisper of its colour, or the hover grey without one.
+pub(super) fn tray_wash(frame: &Frame, g: usize) -> Color32 {
+    group_tint(&frame.groups[g]).map_or(frame.cx.tokens.hover, |tint| tint.gamma_multiply(TRAY_WASH_INK))
+}
+
+/// Paints the hover (`amount` 0..1) or, `pressed`, the pressed fill of a
+/// part of group `g`'s tray. Over the wash of the tray holding the active
+/// workspace it is a deeper wash of the group colour, inset so it nests
+/// inside: a grey box there muddies the tint and doubles the edge.
+pub(super) fn tray_fill(frame: &Frame, painter: &egui::Painter, rect: Rect, g: usize, amount: f32, pressed: bool) {
+    let tokens = frame.cx.tokens;
+    match group_tint(&frame.groups[g]).filter(|_| frame.holds_active(g)) {
+        Some(tint) => {
+            let deeper = if pressed { 2.0 } else { amount };
+            if deeper > 0.0 {
+                let inset = rect.shrink2(vec2(Space::XXS, Space::XXS));
+                let fill = tint.gamma_multiply((TRAY_WASH_INK * deeper).min(1.0));
+                painter.rect_filled(inset, Radius::CONTROL - Space::XXS, fill);
+            }
+        }
+        None if pressed => {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
+        }
+        None if amount > 0.0 => {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(amount));
+        }
+        None => {}
     }
 }
 

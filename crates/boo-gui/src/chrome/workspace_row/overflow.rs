@@ -58,6 +58,8 @@ struct Picked {
     all: bool,
     /// A row dragged out: its workspace and rect.
     lifted: Option<(usize, Rect)>,
+    /// A row right-clicked: its menu opened, so the popover closes.
+    menu: bool,
 }
 
 impl Row {
@@ -90,6 +92,9 @@ impl Row {
         let (area, picked) = Self::group_area(frame, members, g, head, t, true, now - pop.opened < f64::from(POP_IN));
         if let Some((index, from)) = picked.lifted {
             self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
+            return;
+        }
+        if picked.menu {
             return;
         }
         if let Some(index) = picked.chosen {
@@ -244,6 +249,9 @@ impl Row {
             actions.push(ChromeAction::Run(Action::QuickSwitcher));
             return;
         }
+        if picked.menu {
+            return;
+        }
         if let Some(index) = picked.chosen.or(entered) {
             if frame.active != Some(index) {
                 actions.push(ChromeAction::Switch(index));
@@ -375,6 +383,10 @@ impl Row {
         if response.drag_started() {
             picked.lifted = Some((index, rect));
         }
+        // The same menu as the pill's; Rename… in it opens the edit dialog.
+        let group = frame.group_of.get(index).copied().flatten();
+        workspace_menu::workspace_menu(&response, &frame.cx.model.workspaces, index, group, &frame.groups);
+        picked.menu |= response.secondary_clicked();
         let painter = ui.painter();
         if selected {
             painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));

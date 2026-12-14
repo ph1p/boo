@@ -149,11 +149,7 @@ impl Row {
         let popped = self.group_pop.as_ref().is_some_and(|pop| pop.group == group.id);
         // The chevron turns down while the head drops its members down.
         let open = ctx.animate_bool_with_time(id.with("open"), popped, Motion::secs(ctx, Motion::CHEVRON));
-        if popped {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
-        } else if hover > 0.0 {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
-        }
+        tray_fill(frame, painter, rect, g, hover, popped);
         let mid = rect.center().y;
         let ink = if popped { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
         let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
@@ -170,8 +166,9 @@ impl Row {
         } else {
             painter.galley(name, look.name.clone(), ink);
         }
-        // The member count, quiet beside the name.
-        let at = pos2(left + room + GLYPH_GAP, cap_top(look.count, Type::Caption.size(), mid));
+        // The member count, quiet beside the name, on its baseline.
+        let top = baseline_top(look.count, Type::Caption.size(), Type::Control.size(), mid);
+        let at = pos2(left + room + GLYPH_GAP, top);
         painter.galley(at, look.count.clone(), tokens.text_faint);
         let left = at.x + look.count.size().x;
         if look.aggregate != Status::Idle {
@@ -261,30 +258,81 @@ impl Row {
         occupied: &mut Vec<Rect>,
         actions: &mut Vec<ChromeAction>,
     ) {
-        let ctx = &frame.ctx;
-        let tokens = frame.cx.tokens;
-        let painter = &frame.painter;
-        let id = egui::Id::unique("boo.header.workspace_jump");
-        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(ctx, Motion::HOVER));
-        if response.is_pointer_button_down_on() {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.hover_strong);
-        } else if hover > 0.0 {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
-        }
-        let mid = rect.center().y;
-        let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
-        // Inline, as the "+" beside it.
-        let icon_x = if key.is_some() { rect.left() + JUMP_PAD_LEFT + IconSize::INLINE / 2.0 } else { rect.center().x };
-        paint_icon(painter, pos2(icon_x, mid), Icon::Search, IconSize::INLINE, ink);
-        if let Some(key) = key {
-            paint_kbd(painter, icon_x + IconSize::INLINE / 2.0 + GLYPH_GAP, mid, key, tokens);
-        }
-        if response.clicked() {
-            actions.push(ChromeAction::Run(Action::QuickSwitcher));
-        }
-        key_hints::register_action(ctx, rect, Action::QuickSwitcher, frame.cx.model.mac, key_hints::Place::Bottom);
-        response.on_hover_text(crate::chrome::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher));
+        search_field(ui, &frame.painter, rect, frame.cx, None, key, actions);
         occupied.push(rect);
     }
+}
+
+/// How much of the well's fill and edge a search field keeps at rest: a
+/// hint of a field, not a box.
+const FIELD_WELL: f32 = 0.7;
+const FIELD_EDGE: f32 = 0.5;
+
+/// The width of a search field holding `hint` and `key`: icon, hint and
+/// shortcut chip in a row.
+pub fn search_field_width(hint: Option<&Galley>, key: Option<&Galley>) -> f32 {
+    (JUMP_PAD_LEFT
+        + IconSize::INLINE
+        + hint.map_or(0.0, |hint| GLYPH_GAP + hint.size().x + Space::MD)
+        + key.map_or(0.0, |key| GLYPH_GAP + kbd_width(key))
+        + JUMP_PAD_RIGHT)
+        .ceil()
+}
+
+/// The hint a search field shows after its icon.
+pub fn search_hint(painter: &egui::Painter, cx: &Cx) -> Arc<Galley> {
+    painter.layout_no_wrap("Search".into(), Type::Control.font(), cx.tokens.text_faint)
+}
+
+/// The quick switcher's shortcut, laid out for a search field's chip.
+pub fn search_key(painter: &egui::Painter, cx: &Cx) -> Option<Arc<Galley>> {
+    key_hints::action_label(Action::QuickSwitcher, cx.model.mac)
+        .map(|key| painter.layout_no_wrap(key, Type::Caption.font(), cx.tokens.text_muted))
+}
+
+/// A quiet search field in `rect` that opens the quick switcher: a faint
+/// well with a hairline edge, the search icon, then `hint` and, at the
+/// end, the `key` chip. Hover brings the well and the ink up.
+pub fn search_field(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    cx: &Cx,
+    hint: Option<Arc<Galley>>,
+    key: Option<Arc<Galley>>,
+    actions: &mut Vec<ChromeAction>,
+) {
+    let ctx = ui.ctx().clone();
+    let tokens = cx.tokens;
+    // Per window: the hover fade is keyed by its id.
+    let id = egui::Id::unique("boo.header.workspace_jump").with(ctx.viewport_id());
+    let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
+    let well = if response.is_pointer_button_down_on() {
+        tokens.hover_strong
+    } else {
+        tokens.theme.subtle_fill.gamma_multiply(FIELD_WELL).lerp_to_gamma(tokens.hover, hover)
+    };
+    painter.rect_filled(rect, Radius::CONTROL, well);
+    let edge = tokens.border.gamma_multiply(FIELD_EDGE + (1.0 - FIELD_EDGE) * hover);
+    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(Size::HAIRLINE, edge), StrokeKind::Inside);
+    let mid = rect.center().y;
+    let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
+    // Alone, the icon sits in the middle; with text, at the start.
+    let lone = hint.is_none() && key.is_none();
+    let icon_x = if lone { rect.center().x } else { rect.left() + JUMP_PAD_LEFT + IconSize::INLINE / 2.0 };
+    paint_icon(painter, pos2(icon_x, mid), Icon::Search, IconSize::INLINE, ink);
+    if let Some(hint) = hint {
+        let at = pos2(icon_x + IconSize::INLINE / 2.0 + GLYPH_GAP, cap_top(&hint, Type::Control.size(), mid));
+        painter.galley(at, hint, tokens.text_faint);
+    }
+    if let Some(key) = key {
+        let left = rect.right() - JUMP_PAD_RIGHT - kbd_width(&key);
+        paint_kbd(painter, left, mid, key, tokens);
+    }
+    if response.clicked() {
+        actions.push(ChromeAction::Run(Action::QuickSwitcher));
+    }
+    key_hints::register_action(&ctx, rect, Action::QuickSwitcher, cx.model.mac, key_hints::Place::Bottom);
+    response.on_hover_text(crate::chrome::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher));
 }

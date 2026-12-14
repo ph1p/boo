@@ -186,13 +186,8 @@ impl Row {
         // Measured before the fit knows which are hidden: any loose badge
         // reserves the dot, so the button never outgrows its slot.
         let more_dot = loose.iter().any(|&i| frame.statuses[i].badges());
-        let jump_key = key_hints::action_label(Action::QuickSwitcher, model.mac)
-            .map(|key| frame.painter.layout_no_wrap(key, Type::Caption.font(), tokens.text_muted));
-        let jump_width = (JUMP_PAD_LEFT
-            + IconSize::INLINE
-            + jump_key.as_ref().map_or(0.0, |key| GLYPH_GAP + kbd_width(key))
-            + JUMP_PAD_RIGHT)
-            .ceil();
+        let jump_key = parts::search_key(&frame.painter, frame.cx);
+        let jump_width = parts::search_field_width(None, jump_key.as_deref());
 
         let separator = !pinned.is_empty() && (!recents.is_empty() || !trays.is_empty());
         let fixed = pinned.iter().map(|&i| frame.pill_width(i, true) + GAP).sum::<f32>()
@@ -370,6 +365,18 @@ impl Row {
                         frame.painter.multiply_opacity(0.0);
                     }
                     occupied.push(shown);
+                    // The group holding the active workspace sits on a soft
+                    // wash in its colour, pill high: head, slash and member
+                    // read as one.
+                    let wash = ctx.animate_bool_with_time(
+                        egui::Id::unique(("boo.header.tray_wash", &frame.groups[g].id)),
+                        frame.holds_active(g),
+                        Motion::secs(&ctx, Motion::HOVER),
+                    );
+                    if wash > 0.0 {
+                        let band = Rect::from_x_y_ranges(shown.x_range(), mid - HEIGHT / 2.0..=mid + HEIGHT / 2.0);
+                        frame.painter.rect_filled(band, Radius::CONTROL, tray_wash(&frame, g).gamma_multiply(wash));
+                    }
                     let head = Rect::from_min_size(pos2(x + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook { name: &head_names[g], count: &counts[g], aggregate: aggregate[g] };
                     self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);

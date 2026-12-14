@@ -23,6 +23,13 @@ pub fn cap_top(galley: &Galley, size: f32, mid_y: f32) -> f32 {
     (mid_y + size * CAP_RATIO / 2.0 - baseline).round()
 }
 
+/// Where to draw `galley`, set in a `size` type, so it sits on the
+/// baseline of text in an `anchor` type cap-centred on `mid_y`: a
+/// smaller label beside a name, sharing its baseline.
+pub fn baseline_top(galley: &Galley, size: f32, anchor: f32, mid_y: f32) -> f32 {
+    cap_top(galley, size, mid_y + (anchor - size) * CAP_RATIO / 2.0)
+}
+
 /// `galley` cut to `room` points with a trailing ellipsis, when it is wider.
 pub fn fit(painter: &Painter, galley: Arc<Galley>, room: f32) -> Arc<Galley> {
     if galley.size().x <= room + 0.5 {
