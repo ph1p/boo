@@ -453,25 +453,6 @@ pub fn swatch(ui: &mut Ui, theme: &Theme, color: Option<Color32>, selected: bool
     response.on_hover_text(Type::Body.rich(label))
 }
 
-/// A row of [`swatch`]es; returns the index clicked this frame.
-pub fn swatches(
-    ui: &mut Ui,
-    theme: &Theme,
-    colors: &[(Option<Color32>, String)],
-    selected: Option<usize>,
-) -> Option<usize> {
-    let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = Space::XS;
-        for (i, (color, label)) in colors.iter().enumerate() {
-            if swatch(ui, theme, *color, selected == Some(i), label).clicked() {
-                picked = Some(i);
-            }
-        }
-    });
-    picked
-}
-
 #[cfg(test)]
 mod tests {
     use super::{decide, scrim, Input, Outcome};

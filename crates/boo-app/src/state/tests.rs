@@ -218,3 +218,30 @@ fn a_folder_reported_after_ssh_exits_is_local() {
     assert_eq!(tab_state.remote_working_directory, None);
     assert_eq!(tab_state.working_directory, "/work/next");
 }
+
+/// A workspace's new default profile reaches its tabs on a default
+/// profile; a tab with a profile picked by hand keeps it.
+#[test]
+fn a_workspace_default_profile_reaches_its_default_tabs() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    state.profiles = vec![
+        boo_core::profile::Profile { name: "work".into(), ..Default::default() },
+        boo_core::profile::Profile { name: "mine".into(), ..Default::default() },
+    ];
+    let mut workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let id = workspace.id;
+    let pane = workspace.pane_mut(workspace.active_pane_id()).unwrap();
+    pane.add_tab(&folder, None);
+    pane.set_profile(1, Some("mine".into()), Some("mine".into()), Some(boo_core::pane::ProfileSource::Manual));
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+
+    let settings =
+        boo_core::workspace::WorkspaceSettings { default_profile: Some("work".into()), ..Default::default() };
+    assert!(state.set_workspace_settings(id, settings.clone()));
+    assert!(!state.set_workspace_settings(id, settings), "unchanged settings change nothing");
+    let ws = &state.windows[0].workspaces[0];
+    let tabs = ws.panes().values().next().unwrap().tabs();
+    assert_eq!(tabs[0].state.profile.as_deref(), Some("work"));
+    assert_eq!(tabs[1].state.profile.as_deref(), Some("mine"));
+}

@@ -27,9 +27,20 @@ impl Rgb {
         Self { red, green, blue }
     }
 
+    /// From 8-bit channels.
+    pub fn from_rgb8([r, g, b]: [u8; 3]) -> Self {
+        Self::new(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0)
+    }
+
+    /// As 8-bit channels, each clamped to 0–1 first.
+    pub fn to_rgb8(self) -> [u8; 3] {
+        let to = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [to(self.red), to(self.green), to(self.blue)]
+    }
+
     /// A preset's color.
     pub fn of(color: WorkspaceColor) -> Option<Self> {
-        color.rgb().map(|(r, g, b)| Self::new(f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0))
+        color.rgb().map(|(r, g, b)| Self::from_rgb8([r, g, b]))
     }
 
     /// Parses "#RRGGBB" or "RRGGBB" (spaces and tabs around it are ignored).

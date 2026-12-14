@@ -327,6 +327,8 @@ impl GuiCore {
                     }
                 }
             }
+            let own = workspace.as_ref().map(|ws| &ws.settings);
+            let sidebar_left = state.settings.effective_settings(own).sidebar_position == SidebarPosition::Left;
             Snapshot {
                 workspace,
                 sessions,
@@ -334,7 +336,7 @@ impl GuiCore {
                 active: window.and_then(|w| w.active_workspace),
                 sidebar_visible: window.is_some_and(|w| w.sidebar_visible),
                 sidebar_width: state.settings.sidebar_width() as f32,
-                sidebar_left: state.settings.sidebar_position() == SidebarPosition::Left,
+                sidebar_left,
                 workspaces_slot: state.settings.workspaces_slot(),
                 default_folder: state.settings.default_folder(),
                 key: index == state.active_window,

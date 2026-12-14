@@ -5,7 +5,7 @@
 
 use boo_app::workspace_order as order;
 use boo_core::pane::WorkspaceColor;
-use boo_core::workspace::{groups, WorkspaceGroup};
+use boo_core::workspace::{groups, Rgb, WorkspaceGroup, WorkspaceSettings};
 use boo_core::Id;
 
 use crate::core::GuiCore;
@@ -59,10 +59,25 @@ pub enum WorkspaceOp {
         group: String,
         color: WorkspaceColor,
     },
+    /// A group's own colour, over its preset.
+    SetGroupCustomColor {
+        group: String,
+        color: Rgb,
+    },
     /// A workspace's preset color; drops a custom one.
     SetColor {
         workspace: Id,
         color: WorkspaceColor,
+    },
+    /// A workspace's own colour, over its preset.
+    SetCustomColor {
+        workspace: Id,
+        color: Rgb,
+    },
+    /// Replaces a workspace's settings overrides.
+    SetSettings {
+        workspace: Id,
+        settings: Box<WorkspaceSettings>,
     },
     /// Collapse or expand a group.
     ToggleGroup(String),
@@ -73,6 +88,9 @@ pub enum WorkspaceOp {
 /// Runs `op`; returns whether anything changed.
 pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
     core.handler().update(|state, _, _| {
+        if let WorkspaceOp::SetSettings { workspace, settings } = op {
+            return state.set_workspace_settings(workspace, *settings);
+        }
         let mut list = state.settings.workspace_groups();
         let before = list.clone();
         let Some(window) = state.window_mut() else { return false };
@@ -98,6 +116,7 @@ fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: Workspa
         WorkspaceOp::NewGroup { workspace, name } => groups::create(list, &name, &[member(workspace)]).is_some(),
         WorkspaceOp::RenameGroup { group, name } => groups::rename(list, &group, &name),
         WorkspaceOp::SetGroupColor { group, color } => groups::set_color(list, &group, color),
+        WorkspaceOp::SetGroupCustomColor { group, color } => groups::set_custom_color(list, &group, color),
         WorkspaceOp::ToggleGroup(group) => {
             let collapsed = list.iter().find(|g| g.id == group).is_some_and(|g| g.is_collapsed);
             groups::set_collapsed(list, &group, !collapsed)
@@ -110,5 +129,13 @@ fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: Workspa
             ws.custom_color = None;
             changed
         }
+        WorkspaceOp::SetCustomColor { workspace, color } => {
+            let Some(ws) = window.workspaces.iter_mut().find(|ws| ws.id == workspace) else { return false };
+            let changed = ws.custom_color != Some(color);
+            ws.custom_color = Some(color);
+            changed
+        }
+        // Run by `apply`, which has the whole state.
+        WorkspaceOp::SetSettings { .. } => false,
     }
 }

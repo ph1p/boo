@@ -11,12 +11,12 @@
 use std::collections::HashMap;
 
 use boo_core::pane::WorkspaceColor;
-use boo_core::workspace::{groups as group_list, WorkspaceGroup};
+use boo_core::workspace::{groups as group_list, Rgb, WorkspaceGroup};
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::Icon;
 use eframe::egui::{self, Color32};
 
-use super::edit_popover::EditTarget;
+use super::edit_popover::{EditTarget, Tint};
 use super::inline_rename::Target;
 use super::workspace_ops::WorkspaceOp;
 use super::ChromeAction;
@@ -29,8 +29,10 @@ pub fn rgb(color: [u8; 3]) -> Color32 {
 
 /// A workspace group's tint as egui draws it.
 pub fn group_tint(group: &WorkspaceGroup) -> Option<Color32> {
-    let to = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    group.resolved_color().map(|c| Color32::from_rgb(to(c.red), to(c.green), to(c.blue)))
+    group.resolved_color().map(|c| {
+        let [r, g, b] = c.to_rgb8();
+        Color32::from_rgb(r, g, b)
+    })
 }
 
 /// The group of each workspace, as an index into `groups`; pinned
@@ -76,29 +78,31 @@ pub fn take(ctx: &egui::Context) -> Option<Choice> {
     Menu::take(ctx, owner())
 }
 
-/// The preset a workspace colour is, if it is one; `None` for a custom one.
-pub fn preset_of(color: Option<[u8; 3]>) -> Option<WorkspaceColor> {
-    match color {
-        None => Some(WorkspaceColor::None),
-        Some([r, g, b]) => WorkspaceColor::ALL.into_iter().find(|preset| preset.rgb() == Some((r, g, b))),
-    }
-}
-
 fn op(op: WorkspaceOp) -> Choice {
     Choice::Do(ChromeAction::Workspace(op))
 }
 
-/// The editor for workspace `ws`'s name and colour.
+/// The editor for workspace `ws`: name, colour and settings (read from the
+/// core when it opens).
 pub fn edit_workspace(ws: &WorkspaceInfo) -> EditTarget {
-    EditTarget::Workspace { id: ws.id, name: ws.name.clone(), color: preset_of(ws.color) }
+    EditTarget::Workspace { id: ws.id, name: ws.name.clone(), tint: Tint::of(ws.color), settings: Box::default() }
 }
 
-/// The Color submenu: the presets, the current one checked.
-fn color_items(menu: &mut Menu, current: Option<WorkspaceColor>, pick: impl Fn(WorkspaceColor) -> Choice) {
+/// `group`'s colour: its custom one, else its preset.
+fn group_pick(group: &WorkspaceGroup) -> Tint {
+    Tint::of(group.resolved_color().map(Rgb::to_rgb8))
+}
+
+/// The Color submenu: the presets, the current one checked, then Custom…,
+/// which opens `edit` and is checked for a custom colour.
+fn color_items(menu: &mut Menu, current: Tint, pick: impl Fn(WorkspaceColor) -> Choice, edit: EditTarget) {
     menu.submenu("Color", |menu| {
         for color in WorkspaceColor::ALL {
-            menu.add(MenuItem::new("", color.label()).checked(current == Some(color)), pick(color));
+            menu.add(MenuItem::new("", color.label()).checked(current == Tint::Preset(color)), pick(color));
         }
+        menu.separator();
+        let custom = matches!(current, Tint::Custom(_));
+        menu.add(MenuItem::new("", "Custom…").checked(custom), Choice::Edit(edit));
     });
 }
 
@@ -112,9 +116,10 @@ pub fn workspace_items(
     groups: &[WorkspaceGroup],
 ) {
     let Some(ws) = workspaces.get(index) else { return };
-    menu.add(MenuItem::new("", "Rename…").icon(Icon::Pencil), Choice::Edit(edit_workspace(ws)));
+    menu.add(MenuItem::new("", "Edit Workspace…").icon(Icon::Pencil), Choice::Edit(edit_workspace(ws)));
     let id = ws.id;
-    color_items(menu, preset_of(ws.color), |color| op(WorkspaceOp::SetColor { workspace: id, color }));
+    let pick = |color| op(WorkspaceOp::SetColor { workspace: id, color });
+    color_items(menu, Tint::of(ws.color), pick, edit_workspace(ws));
     if !ws.folder.is_empty() {
         let duplicate = ChromeAction::OpenWorkspace(ws.folder.clone().into());
         menu.add(MenuItem::new("", "Duplicate").icon(Icon::Copy), Choice::Do(duplicate));
@@ -187,10 +192,12 @@ pub fn group_items(menu: &mut Menu, group: &WorkspaceGroup) {
     let id = group.id.clone();
     let toggle = if group.is_collapsed { "Expand" } else { "Collapse" };
     menu.action(toggle, op(WorkspaceOp::ToggleGroup(id.clone())));
-    let current = if group.custom_color_hex.is_some() { None } else { Some(group.color) };
+    let tint = group_pick(group);
+    let edit = EditTarget::WorkspaceGroup { id: id.clone(), name: group.name.clone(), tint };
     menu.add(MenuItem::new("", "Rename…").icon(Icon::Pencil), Choice::Rename(Target::Group(id.clone())));
+    menu.add(MenuItem::new("", "Edit Group…").icon(Icon::Palette), Choice::Edit(edit.clone()));
     let target = id.clone();
-    color_items(menu, current, move |color| op(WorkspaceOp::SetGroupColor { group: target.clone(), color }));
+    color_items(menu, tint, move |color| op(WorkspaceOp::SetGroupColor { group: target.clone(), color }), edit);
     menu.separator();
     menu.action("Ungroup", op(WorkspaceOp::Ungroup(id)));
 }
@@ -223,20 +230,5 @@ pub fn switcher_items(menu: &mut Menu, workspaces: &[WorkspaceInfo], active: Opt
         menu.separator();
         let group = group_of_each(workspaces, groups).get(index).copied().flatten();
         workspace_items(menu, workspaces, index, group, groups);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn presets_match_their_rgb_and_custom_colours_match_none() {
-        assert_eq!(preset_of(None), Some(WorkspaceColor::None));
-        for color in WorkspaceColor::PALETTE {
-            let (r, g, b) = color.rgb().unwrap();
-            assert_eq!(preset_of(Some([r, g, b])), Some(color));
-        }
-        assert_eq!(preset_of(Some([1, 2, 3])), None);
     }
 }

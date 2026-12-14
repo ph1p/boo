@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use boo_app::themes;
 use boo_core::profile::Profile;
 use boo_core::settings::CursorStyle;
+use boo_core::workspace::WorkspaceSettings;
 use eframe::egui::{self, FontFamily, FontId};
 
 use crate::core::GuiCore;
@@ -33,6 +34,28 @@ impl Look {
             cursor: profile.cursor_style.as_deref().and_then(CursorStyle::from_profile_value),
             font_family: profile.font_family.clone().filter(|name| !name.trim().is_empty()),
             font_size: profile.font_size.map(|size| size as f32),
+        }
+    }
+
+    /// The look workspace `settings` give its tabs. `light`: Boo follows a
+    /// light system appearance, which takes the light theme when one is set.
+    pub fn of_workspace(settings: &WorkspaceSettings, light: bool) -> Self {
+        let named = |name: &Option<String>| name.clone().filter(|name| !name.trim().is_empty());
+        Look {
+            theme: if light { named(&settings.light_theme_name) } else { named(&settings.theme_name) },
+            cursor: None,
+            font_family: named(&settings.font_name),
+            font_size: settings.font_size.map(|size| size as f32),
+        }
+    }
+
+    /// This look, with what it leaves unset taken from `under`.
+    pub fn over(self, under: &Look) -> Look {
+        Look {
+            theme: self.theme.or_else(|| under.theme.clone()),
+            cursor: self.cursor.or(under.cursor),
+            font_family: self.font_family.or_else(|| under.font_family.clone()),
+            font_size: self.font_size.or(under.font_size),
         }
     }
 
@@ -113,11 +136,19 @@ pub struct ProfileLooks {
     palettes: HashMap<String, Palette>,
     /// Measured fonts by family name, on-screen size and pixels per point.
     fonts: HashMap<(String, u32, u32), FontParts>,
+    /// The shown workspace's look, under every profile's.
+    workspace: Look,
 }
 
 impl ProfileLooks {
-    /// `base` changed by profile `name`'s look; `None` when the tab has no
-    /// profile or its profile changes nothing. `zoom` is how far the user
+    /// Sets the look of the workspace drawn next: its tabs' profiles lie
+    /// over it.
+    pub fn set_workspace(&mut self, look: Look) {
+        self.workspace = look;
+    }
+
+    /// `base` changed by profile `name`'s look over the workspace's; `None`
+    /// when neither changes anything. `zoom` is how far the user
     /// zoomed the font from its default size: it is added to a profile's
     /// font size, so Bigger and Smaller still work in a profiled tab.
     pub fn style(
@@ -128,7 +159,7 @@ impl ProfileLooks {
         base: &TermStyle,
         zoom: f32,
     ) -> Option<TermStyle> {
-        let look = self.look(ctx, core, name?)?;
+        let look = self.look(ctx, core, name)?;
         let mut style = base.clone();
         if let Some(theme) = &look.theme {
             if !self.palettes.contains_key(theme) {
@@ -158,7 +189,8 @@ impl ProfileLooks {
     }
 
     /// The cell and padding profile `name` gives a tab: its font's cell (else
-    /// `base`'s) and its padding (else `padding`, the layout's).
+    /// the font of `workspace`, else `base`'s) and its padding (else
+    /// `padding`, the layout's).
     pub fn fit(
         &mut self,
         ctx: &egui::Context,
@@ -168,19 +200,26 @@ impl ProfileLooks {
         zoom: f32,
         padding: f32,
     ) -> (CellMetrics, f32) {
-        let Some(name) = name else { return (base.cell, padding) };
+        // No profile and a plain workspace: nothing to resolve.
+        if name.is_none() && self.workspace.is_plain() {
+            return (base.cell, padding);
+        }
         self.refresh(ctx, core);
-        let Some(profile) = self.profiles.iter().find(|p| p.name == name) else { return (base.cell, padding) };
-        let pad = padding_of(profile).unwrap_or(padding);
-        let look = Look::of(profile);
+        let profile = name.and_then(|name| self.profiles.iter().find(|p| p.name == name));
+        let pad = profile.and_then(padding_of).unwrap_or(padding);
+        let look = profile.map(Look::of).unwrap_or_default().over(&self.workspace);
         let cell = self.font_parts(ctx, &look, base, zoom).map_or(base.cell, |parts| parts.cell);
         (cell, pad)
     }
 
-    /// The non-plain look of profile `name`.
-    fn look(&mut self, ctx: &egui::Context, core: &GuiCore, name: &str) -> Option<Look> {
+    /// The non-plain look of profile `name` over the workspace's.
+    fn look(&mut self, ctx: &egui::Context, core: &GuiCore, name: Option<&str>) -> Option<Look> {
+        if name.is_none() && self.workspace.is_plain() {
+            return None;
+        }
         self.refresh(ctx, core);
-        let look = Look::of(self.profiles.iter().find(|p| p.name == name)?);
+        let profile = name.and_then(|name| self.profiles.iter().find(|p| p.name == name));
+        let look = profile.map(Look::of).unwrap_or_default().over(&self.workspace);
         (!look.is_plain()).then_some(look)
     }
 
@@ -306,5 +345,24 @@ mod tests {
             ..Profile::default()
         };
         assert!(Look::of(&profile).is_plain());
+    }
+
+    #[test]
+    fn a_workspace_look_lies_under_the_profile() {
+        let settings = WorkspaceSettings {
+            theme_name: Some("Boo Dark".into()),
+            light_theme_name: Some("Boo Light".into()),
+            font_name: Some(" ".into()),
+            font_size: Some(16.0),
+            ..WorkspaceSettings::default()
+        };
+        let workspace = Look::of_workspace(&settings, false);
+        assert_eq!(workspace.theme.as_deref(), Some("Boo Dark"));
+        assert_eq!(Look::of_workspace(&settings, true).theme.as_deref(), Some("Boo Light"));
+        assert_eq!(workspace.font_family, None, "a blank font is no font");
+        let profile = Look::of(&Profile { name: "p".into(), font_size: Some(12.0), ..Profile::default() });
+        let merged = profile.over(&workspace);
+        assert_eq!(merged.font_size, Some(12.0), "the profile wins");
+        assert_eq!(merged.theme.as_deref(), Some("Boo Dark"), "the workspace fills the rest");
     }
 }

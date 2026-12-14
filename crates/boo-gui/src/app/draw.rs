@@ -168,6 +168,9 @@ impl BooApp {
         let ppp = ctx.pixels_per_point();
         // A profile's font size follows the user's zoom from the default.
         let zoom = self.font.size - self.font_base;
+        // The workspace's own theme and font, under each tab's profile.
+        let light = ctx.system_theme() == Some(egui::Theme::Light) && self.core.read_settings(|s| s.auto_theme());
+        self.looks.set_workspace(crate::profile_look::Look::of_workspace(&self.model.ws.settings, light));
         let mut areas = Vec::new();
         let mut floating_areas = Vec::new();
         let mut float_edits: Vec<FloatEdit> = Vec::new();

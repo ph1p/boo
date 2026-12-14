@@ -32,11 +32,10 @@ pub struct WorkspaceInfo {
 
 impl WorkspaceInfo {
     pub fn of(ws: &Workspace) -> Self {
-        let channel = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         Self {
             id: ws.id,
             name: ws.display_name(),
-            color: ws.resolved_color().map(|c| [channel(c.red), channel(c.green), channel(c.blue)]),
+            color: ws.resolved_color().map(|c| c.to_rgb8()),
             pinned: ws.is_pinned,
             branch: branch::git_branch(&ws.folder_path),
             panes: ws.panes().len(),

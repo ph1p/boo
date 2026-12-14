@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 mod reports;
+mod workspace_settings;
 
 /// One window: its workspaces (sidebar order) and which one shows.
 #[derive(Clone, Debug, Default)]

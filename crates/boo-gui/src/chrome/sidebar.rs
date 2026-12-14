@@ -468,10 +468,22 @@ impl Sidebar {
                 if target != moving.from {
                     let side = if cx.model.sidebar_left { SidebarPosition::Left } else { SidebarPosition::Right };
                     let (side, column) = target.settings(side);
+                    // A workspace with its own side keeps the move to itself.
+                    let own = cx.model.ws.settings.sidebar_position.is_some();
                     cx.core.write_settings(|s| {
-                        s.set_sidebar_position(side);
+                        if !own {
+                            s.set_sidebar_position(side);
+                        }
                         s.set_sidebar_dock_column(column);
                     });
+                    if own {
+                        let mut settings = cx.model.ws.settings.clone();
+                        settings.sidebar_position = Some(side.raw());
+                        let workspace = cx.model.ws.id;
+                        let op =
+                            super::workspace_ops::WorkspaceOp::SetSettings { workspace, settings: Box::new(settings) };
+                        actions.push(ChromeAction::Workspace(op));
+                    }
                     actions.push(ChromeAction::Refresh);
                 }
                 // The slot stays at the preview until the glide is over.

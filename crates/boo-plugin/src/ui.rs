@@ -39,6 +39,7 @@ use crate::theme::Theme;
 
 mod cards;
 mod dialog;
+pub mod form;
 mod grip;
 mod header;
 mod native_window;
@@ -46,8 +47,8 @@ mod split_stack;
 mod viewer;
 pub use cards::{card, empty_state, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{
-    decide, enter_pressed, label as field_label, scrim, swatch, swatches, text_area, text_field, Dialog,
-    Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
+    decide, enter_pressed, label as field_label, scrim, swatch, text_area, text_field, Dialog, Input as DialogInput,
+    Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
 pub use grip::{move_grip, resize_grip, MOVE_ACTIVE, MOVE_REST};
 pub use header::{
