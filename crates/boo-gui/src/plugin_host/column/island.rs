@@ -132,7 +132,10 @@ impl PluginHost {
         );
         painter.hline(rect.x_range(), head.bottom() - 0.5, Stroke::new(1.0, self.theme.separator));
         let row_left = (title.right() + Space::SM).min(close.left());
-        let row = Rect::from_x_y_ranges(row_left..=close.left() - Space::XXS, head.y_range());
+        // Without a close button the row runs to the list's own inset, so a
+        // "+" at its end lines up with the rows' hover below.
+        let end = if closer.is_some() { close.left() - Space::XXS } else { close.left() };
+        let row = Rect::from_x_y_ranges(row_left.min(end)..=end, head.y_range());
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
         IslandHead { response, closed: closer.is_some_and(|c| c.clicked()), row, body }
     }
