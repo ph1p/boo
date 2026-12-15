@@ -28,10 +28,5 @@ mkdir -p dist
 cp "$binary" "dist/$name"
 chmod 755 "dist/$name"
 cd dist
-# The sums format the updater reads: "<hash>  <name>".
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$name" > "$name.sha256"
-else
-  shasum -a 256 "$name" > "$name.sha256"
-fi
+write_sha256 "$name"
 echo "dist/$name"

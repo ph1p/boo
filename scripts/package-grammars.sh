@@ -31,14 +31,6 @@ for package in $packages; do
   cargo build --release -p boo-grammar-dylib --features "$package"
   name="boo-grammar-$package-$version-$target.$ext"
   cp "target/release/$built" "dist/$name"
-  (
-    cd dist
-    # The sums format Boo reads: "<hash>  <name>".
-    if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum "$name" > "$name.sha256"
-    else
-      shasum -a 256 "$name" > "$name.sha256"
-    fi
-  )
+  write_sha256 "dist/$name"
   echo "dist/$name"
 done

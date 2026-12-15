@@ -73,14 +73,7 @@ need() {
 }
 
 sum() {
-  (
-    cd dist
-    if command -v sha256sum >/dev/null 2>&1; then
-      sha256sum "$1" > "$1.sha256"
-    else
-      shasum -a 256 "$1" > "$1.sha256"
-    fi
-  )
+  write_sha256 "dist/$1"
   echo "dist/$1"
 }
 

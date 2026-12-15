@@ -94,9 +94,5 @@ case "$target" in
 esac
 rm -rf "$name"
 # A sums file beside the archive, so the updater can check what it downloads.
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$archive" > "$archive.sha256"
-else
-  shasum -a 256 "$archive" > "$archive.sha256"
-fi
+write_sha256 "$archive"
 echo "dist/$archive"

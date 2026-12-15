@@ -87,3 +87,27 @@ pub fn register(registry: &mut Registry) {
     #[cfg(feature = "update")]
     boo_plugin_updater::register(registry);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The agents doc lists the plugin ids by hand: it must name every plugin
+    /// a user can turn off, and say which ones start off.
+    #[test]
+    fn agents_doc_names_every_plugin() {
+        let mut registry = Registry::default();
+        register(&mut registry);
+        let doc = boo_app::agents_doc::render().replace('\n', " ");
+        let manifests = registry.manifests();
+        for m in &manifests {
+            assert!(doc.contains(&format!("`{}`", m.id)), "agents doc misses plugin `{}`", m.id);
+        }
+        let start = doc.find("start off.").expect("agents doc says which plugins start off");
+        let sentence = &doc[doc[..start].rfind('.').map_or(0, |i| i + 1)..start];
+        for m in &manifests {
+            let named = sentence.contains(&format!("`{}`", m.id));
+            assert_eq!(named, !m.default_enabled, "agents doc on whether `{}` starts off", m.id);
+        }
+    }
+}

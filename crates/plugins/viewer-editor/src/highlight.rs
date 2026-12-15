@@ -279,9 +279,8 @@ pub(crate) fn build(grammar: &boo_grammars::Grammar) -> Option<HighlightConfigur
 }
 
 /// The compiled queries of the grammar `name`, built on first use. A grammar
-/// that is missing now is looked up again once [`grammars::generation`]
-/// moves, so a download takes effect without a restart.
-/// The compiled queries of the grammar `name`, built on first use.
+/// installed later is found on the next call, so a download takes effect
+/// without a restart.
 fn config(name: &str) -> Option<&'static HighlightConfiguration> {
     grammars::grammar(name)?.config()
 }

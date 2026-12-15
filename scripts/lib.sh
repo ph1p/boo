@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by package.sh and package-linux.sh; source it, do not run it.
+# Shared by the package scripts; source it, do not run it.
 # The functions use relative paths: call them from the repository root.
 # Runs on bash 3.2.
 
@@ -24,4 +24,19 @@ release_dir() {
 # crate_version: BOO_VERSION, else the version in Cargo.toml.
 crate_version() {
   echo "${BOO_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}"
+}
+
+# write_sha256 <file>: writes <file>.sha256 beside it, in the sums format the
+# updater reads ("<hash>  <name>", the name without its folder).
+write_sha256() {
+  (
+    cd "$(dirname "$1")" || exit 1
+    local name
+    name="$(basename "$1")"
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum "$name" > "$name.sha256"
+    else
+      shasum -a 256 "$name" > "$name.sha256"
+    fi
+  )
 }

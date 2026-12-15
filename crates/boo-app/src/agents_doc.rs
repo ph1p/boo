@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 
 /// Bump when [`render`]'s text changes, so installed copies update.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 const MARKER_PREFIX: &str = "<!-- boo-agents-doc v";
 
 /// Writes `AGENTS.md` in `config_dir` (`~/.boo`) if it is missing or an
@@ -170,9 +170,10 @@ case "$line" in *'"exit_code":0'*) ;; *) printf '\a' ;; esac
 
 Plugins are built into Boo. There is no folder for user plugins. Turn a
 plugin off by adding its id to the `disabledPluginIDs` array in
-`settings.json`. Ids: `agents`, `bookmarks`, `debug`, `docker`,
-`file-tree-local`, `file-tree-remote`, `git-panel`, `hosts`, `kube`,
-`notes`, `1password`, `snippets`, `system-info`, `tasks`, `updater`.
+`settings.json`. Ids: `agents`, `bookmarks`, `browser`, `command-history`,
+`debug`, `docker`, `file-tree-local`, `file-tree-remote`, `git-panel`,
+`hosts`, `kube`, `notes`, `1password`, `recording`, `remote-control`,
+`snippets`, `system-info`, `tasks`, `updater`, `welcome`.
 `kube`, `1password` and `debug` start off.
 
 ## The `boo` command
