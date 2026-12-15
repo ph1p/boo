@@ -16,6 +16,12 @@ OUT=$ROOT/documentation/public/landing/img
 WAIT=${WAIT:-9}
 P3=AAAAAAAA-0000-0000-0000-000000000003 # bottom-right pane: panels open beside it
 
+# Keep a copy of everything this run prints, the demo's log included on failure.
+LOG=$ROOT/target/landing-shots.log
+mkdir -p "$ROOT/target"
+exec > >(tee "$LOG") 2>&1
+echo "shoot.sh $(date)"
+
 command -v cwebp >/dev/null || { echo "cwebp missing: brew install webp"; exit 1; }
 
 # A short path: the demo's sockets live under it, and socket paths are capped.
@@ -31,9 +37,10 @@ stop_demo() {
 
 cleanup() {
   stop_demo
-  # The demo's boo-server outlives the GUI; it holds files under .boo.
-  pids=$(lsof -t +D "$D/.boo" 2>/dev/null)
-  [ -n "$pids" ] && kill $pids 2>/dev/null
+  # The demo's boo-server and its shells outlive the GUI. Only they carry
+  # this run's temp path on their command line.
+  pkill -f "$RUN/" 2>/dev/null
+  sleep 1
   rm -rf "$RUN"
 }
 trap cleanup EXIT
@@ -82,8 +89,14 @@ panel() {
 
 # shot <name>: capture the demo's main window, without its shadow.
 shot() {
-  wid=$(osascript -l JavaScript "$HERE/winid.js" "$PID" | awk '$3=="layer=0"{print $1; exit}')
-  [ -n "$wid" ] || { echo "no demo window (see $RUN/gui.log)"; cat "$RUN/gui.log"; exit 1; }
+  # A cold debug build can take longer than WAIT to show its window.
+  wid=
+  tries=0
+  while [ -z "$wid" ] && [ "$tries" -lt 30 ]; do
+    wid=$(osascript -l JavaScript "$HERE/winid.js" "$PID" | awk '$3=="layer=0"{print $1; exit}')
+    [ -n "$wid" ] || { sleep 1; tries=$((tries + 1)); }
+  done
+  [ -n "$wid" ] || { echo "no demo window after ${WAIT}s + 30s"; cat "$RUN/gui.log"; exit 1; }
   screencapture -x -o -l"$wid" "$RUN/$1.png" || exit 1
   sips -z 1075 1720 "$RUN/$1.png" --out "$RUN/w-$1.png" >/dev/null
   cwebp -quiet -q 86 "$RUN/w-$1.png" -o "$OUT/$1.webp"
