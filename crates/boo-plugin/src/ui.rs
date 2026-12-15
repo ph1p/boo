@@ -54,7 +54,9 @@ pub use grip::{move_grip, resize_grip, MOVE_ACTIVE, MOVE_REST};
 pub use header::{
     action, offer_row, toolbar, Header, HeaderActions, HeaderResponse, ACTION_GAP, HEADER_HEIGHT, HEADER_MAX_ACTIONS,
 };
-pub use native_window::{backdrop as native_backdrop, collapsible, footer, in_rect, island, FOOTER_HEIGHT};
+pub use native_window::{
+    backdrop as native_backdrop, collapsible, collapsible_folded, footer, in_rect, island, FOOTER_HEIGHT,
+};
 pub use split_stack::{dragged, fractions_of, heights, normalized, Split, SplitStack, HANDLE_GAP};
 pub use viewer::{
     bar, bar_caption, bar_divider, bar_end, file_actions, paint_page, viewer_failed, viewer_loading, zoom_control,

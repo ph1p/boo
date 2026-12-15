@@ -84,8 +84,30 @@ pub fn collapsible(
     title: &str,
     count: Option<usize>,
 ) -> bool {
+    collapsible_from(ui, theme, id, title, count, true)
+}
+
+/// A [`collapsible`] that starts folded.
+pub fn collapsible_folded(
+    ui: &mut Ui,
+    theme: &Theme,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    count: Option<usize>,
+) -> bool {
+    collapsible_from(ui, theme, id, title, count, false)
+}
+
+fn collapsible_from(
+    ui: &mut Ui,
+    theme: &Theme,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    count: Option<usize>,
+    starts_open: bool,
+) -> bool {
     let key = ui.make_persistent_id(("boo.collapsible", id));
-    let mut open = ui.ctx().data_mut(|d| *d.get_persisted_mut_or(key, true));
+    let mut open = ui.ctx().data_mut(|d| *d.get_persisted_mut_or(key, starts_open));
     ui.add_space(Space::XXS);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), Size::TREE_ROW), Sense::click());
     let painter = ui.painter().clone();

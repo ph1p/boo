@@ -66,12 +66,48 @@ pub fn feedback(ui: &mut Ui, theme: &Theme, result: &Option<Result<String, Strin
     }
 }
 
-/// One agent in a list, on two lines: its task (or name) with its handle,
-/// then its state and its last message. A done agent the user has seen
-/// shows no state word: its green icon says enough. Hover highlights it;
-/// the caller acts on the click.
-pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
-    agent_row_filled(ui, theme, row, false, true)
+/// The fills behind one list of agent rows, painted once the rows are in.
+/// Touching fills join into one block, rounded only at its outer corners,
+/// so a run of highlighted rows reads as one block, without notches where
+/// two rows meet.
+pub struct RowFills {
+    /// Reserved before the rows, so the fills paint under them.
+    slot: egui::layers::ShapeIdx,
+    blocks: Vec<(egui::Rect, Color32)>,
+}
+
+impl RowFills {
+    pub fn new(ui: &Ui) -> Self {
+        RowFills { slot: ui.painter().add(egui::Shape::Noop), blocks: Vec::new() }
+    }
+
+    /// Fills `rect` with `color`. Add the rows top to bottom.
+    pub fn add(&mut self, rect: egui::Rect, color: Color32) {
+        self.blocks.push((rect, color));
+    }
+
+    pub fn paint(self, ui: &Ui) {
+        let radius = Radius::CONTROL.round() as u8;
+        let blocks = &self.blocks;
+        let shapes = (0..blocks.len())
+            .map(|i| {
+                let (rect, color) = blocks[i];
+                // Square where another fill (of any color) continues.
+                let above = i > 0 && touches(blocks[i - 1].0, rect);
+                let below = blocks.get(i + 1).is_some_and(|next| touches(rect, next.0));
+                let top = if above { 0 } else { radius };
+                let bottom = if below { 0 } else { radius };
+                let corners = egui::CornerRadius { nw: top, ne: top, sw: bottom, se: bottom };
+                egui::Shape::rect_filled(rect, corners, color)
+            })
+            .collect();
+        ui.painter().set(self.slot, egui::Shape::Vec(shapes));
+    }
+}
+
+/// Whether `below` starts where `above` ends.
+fn touches(above: egui::Rect, below: egui::Rect) -> bool {
+    (below.top() - above.bottom()).abs() < 0.5
 }
 
 /// The fill behind an agent row: the active fill for the focused agent,
@@ -84,20 +120,18 @@ pub fn row_fill(theme: &Theme, focused: bool, attention: bool, hovered: bool) ->
     }
 }
 
-/// [`agent_row`] for the agent in the `focused` tab, which gets the active
-/// fill. The row paints its fill ([`row_fill`]) only when
-/// `fill`: a caller that adds controls under the row fills the whole block
-/// itself.
-pub fn agent_row_filled(ui: &mut Ui, theme: &Theme, row: &AgentRow, focused: bool, fill: bool) -> Response {
+/// One agent in a list, on two lines: its task (or name) with its handle,
+/// then its state and its last message. A done agent the user has seen
+/// shows no state word: its green icon says enough. The row paints no fill:
+/// the caller adds [`row_fill`] to the list's [`RowFills`] and acts on the
+/// click.
+pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), Size::ROW_TWO_LINE), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let item = &row.item;
     let painter = ui.painter_at(rect);
-    if let Some(color) = row_fill(theme, focused, item.attention, response.hovered()).filter(|_| fill) {
-        painter.rect_filled(rect, Radius::CONTROL, color);
-    }
     let quiet = item.state == AgentState::Done && !item.attention;
     // A helper sits under the agent that started it, joined by a tree line
     // from that agent's icon.

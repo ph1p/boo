@@ -1,7 +1,8 @@
 //! The Agents sidebar tab, the one agents panel under the robot icon: every
 //! agent in every window with its state and project (or an empty state that
 //! starts one), then two sections that fold: the linked worktrees of the
-//! terminal's project and the config files agents read there. New agents start from the header's New Task button.
+//! terminal's project and the config files agents read there (folded at
+//! first). New agents start from the header's New Task button.
 //!
 //! The crew comes from the shared state the other windows use. Config and
 //! worktrees come from a background [`scan`](crate::scan::scan), keyed by
@@ -12,13 +13,13 @@ use std::time::Duration;
 
 use boo_plugin::egui::{self, Ui};
 use boo_plugin::poll::{waker, Poller};
-use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
 use crate::model::{by_workspace, crew_summary, AgentRow, AgentState};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
-use crate::widgets::{agent_row_filled, empty_state, row_fill};
+use crate::widgets::{agent_row, empty_state, row_fill, RowFills};
 use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
@@ -105,12 +106,14 @@ impl Sidebar {
                     }
                     workspace_heading(ui, theme, name.unwrap_or("Other"));
                     ui::rows(ui, |ui| {
+                        let mut fills = RowFills::new(ui);
                         for row in group {
                             let workspace = workspaces.get(&row.item.tab_id).map(String::as_str);
-                            if let Some(picked) = crew_row(ui, cx, row, workspace, focused.as_deref()) {
+                            if let Some(picked) = crew_row(ui, cx, &mut fills, row, workspace, focused.as_deref()) {
                                 intent = Some(picked);
                             }
                         }
+                        fills.paint(ui);
                     });
                 }
             }
@@ -146,7 +149,7 @@ impl Sidebar {
                     }
                     if shows(Part::Config) {
                         let open = only.is_some()
-                            || ui::collapsible(ui, theme, "agents.config", "Config", Some(scan.config.len()));
+                            || ui::collapsible_folded(ui, theme, "agents.config", "Config", Some(scan.config.len()));
                         if open && scan.config.is_empty() {
                             ui::empty(ui, theme, "No agent config in this project");
                         }
@@ -203,21 +206,20 @@ fn workspace_heading(ui: &mut Ui, theme: &boo_plugin::Theme, name: &str) {
 }
 
 /// One agent: task and handle, then its state and last message; a click
-/// jumps to it.
-/// `focused` is the id of the focused tab.
+/// jumps to it. Its fill, with the answer buttons of a blocked agent, goes
+/// to `fills`. `focused` is the id of the focused tab.
 fn crew_row(
     ui: &mut Ui,
     cx: &PluginContext,
+    fills: &mut RowFills,
     row: &AgentRow,
     workspace: Option<&str>,
     focused: Option<&str>,
 ) -> Option<Intent> {
     let item = &row.item;
     let asks = item.state == AgentState::NeedsInput;
-    // A blocked agent fills the row and its answer buttons as one block.
-    let fill = ui.painter().add(egui::Shape::Noop);
     let focused = focused == Some(item.tab_id.as_str());
-    let response = agent_row_filled(ui, cx.theme, row, focused, !asks).on_hover_text(item.summary(false));
+    let response = agent_row(ui, cx.theme, row).on_hover_text(item.summary(false));
     let mut intent = response.clicked().then(|| Intent::Jump(item.tab_id.clone()));
     response.context_menu(|ui| {
         if ui.button("Jump to Tab").clicked() {
@@ -235,15 +237,15 @@ fn crew_row(
             }
         }
     });
+    // A blocked agent fills the row and its answer buttons as one block.
     if asks {
         if let Some(answer) = answer_buttons(ui) {
             intent = Some(Intent::Answer(item.tab_id.clone(), answer, item.updated_at));
         }
-        if let Some(color) = row_fill(cx.theme, focused, item.attention, response.hovered()) {
-            let block =
-                egui::Rect::from_min_max(response.rect.min, egui::pos2(response.rect.right(), ui.cursor().top()));
-            ui.painter().set(fill, egui::Shape::rect_filled(block, Radius::CONTROL, color));
-        }
+    }
+    if let Some(color) = row_fill(cx.theme, focused, item.attention, response.hovered()) {
+        let bottom = if asks { ui.cursor().top() } else { response.rect.bottom() };
+        fills.add(egui::Rect::from_min_max(response.rect.min, egui::pos2(response.rect.right(), bottom)), color);
     }
     intent
 }

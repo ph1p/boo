@@ -20,7 +20,7 @@ use crate::model::{
     visible_turns, AgentRow,
 };
 use crate::state::{Need, Shared};
-use crate::widgets::{agent_row, badge, dim, now, state_color, tone_color};
+use crate::widgets::{agent_row, badge, dim, now, row_fill, state_color, tone_color, RowFills};
 use crate::TIMELINE_WINDOW;
 
 type Loaded = Arc<Result<AgentTimeline, String>>;
@@ -66,9 +66,13 @@ impl TimelineWindow {
             if rows.is_empty() {
                 ui::empty(ui, theme, "No agents are running.");
             }
+            let mut fills = RowFills::new(ui);
             for row in rows {
                 let selected = self.selected.as_ref() == Some(&row.item.tab_id);
                 let response = ui.scope(|ui| agent_row(ui, theme, row)).inner;
+                if let Some(color) = row_fill(theme, false, row.item.attention, response.hovered()) {
+                    fills.add(response.rect, color);
+                }
                 if selected {
                     let stroke = Stroke::new(1.5, theme.accent);
                     ui.painter().rect_stroke(response.rect, Radius::CONTROL, stroke, egui::StrokeKind::Inside);
@@ -78,6 +82,7 @@ impl TimelineWindow {
                     self.expanded.clear();
                 }
             }
+            fills.paint(ui);
         });
     }
 
