@@ -582,3 +582,47 @@ fn agent_inbox_rows_carry_crew_fields() {
     assert_eq!(row(child)["name"], json!("docs"));
     assert_eq!(row(child)["queued"], json!(1));
 }
+
+#[test]
+fn a_quiet_turn_end_waits_for_its_reply() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.event("working", child);
+    // Claude Code: OSC 7501 done without text, then the hook with the reply.
+    w.event("done", child);
+    assert!(w.host.typed.is_empty());
+    w.apply(child, Event::new("stop").reply("Spec written."));
+    let typed = w.typed_text();
+    assert_eq!(typed.len(), 1);
+    assert!(typed[0].contains("Spec written."));
+    // Nothing more once the grace passes.
+    w.host.clock.set(w.host.clock.get() + AgentCrew::QUIET_DONE_GRACE + 1.0);
+    w.agents.sweep(&mut w.host);
+    assert_eq!(w.host.typed.len(), 1);
+}
+
+#[test]
+fn a_quiet_turn_end_reports_after_the_grace_unless_work_resumed() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let child = w.tab();
+    let other = w.tab();
+    w.event("stop", parent);
+    w.link(child, parent, "docs");
+    w.link(other, parent, "tests");
+    for tab in [child, other] {
+        w.event("working", tab);
+        w.event("done", tab);
+    }
+    w.event("working", other);
+    w.agents.sweep(&mut w.host);
+    assert!(w.host.typed.is_empty(), "within the grace");
+    w.host.clock.set(w.host.clock.get() + AgentCrew::QUIET_DONE_GRACE + 1.0);
+    w.agents.sweep(&mut w.host);
+    let typed = w.typed_text();
+    assert_eq!(typed.len(), 1, "only the agent still done: {typed:?}");
+    assert!(typed[0].contains("Finished its turn.") && typed[0].contains("docs"));
+}

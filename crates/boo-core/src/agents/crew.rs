@@ -74,6 +74,10 @@ pub struct AgentCrew {
     /// Messages for a tab that could not take them yet.
     outbox: BTreeMap<Id, Vec<Message>>,
     last_states: BTreeMap<Id, State>,
+    /// Helpers whose turn ended without text → when. Claude Code reports a
+    /// turn end twice: OSC 7501 without text, then the hook with the reply.
+    /// The report waits for the reply, up to `QUIET_DONE_GRACE`.
+    quiet_done: BTreeMap<Id, f64>,
     /// When each agent-to-agent message was sent, per pair of tabs.
     sent_at: BTreeMap<String, Vec<f64>>,
     /// Helpers that have not reported to the inbox yet → checks in a row
@@ -96,6 +100,9 @@ impl AgentCrew {
     pub const SHORT_NAME_LIMIT: usize = 40;
     /// Lines of a helper's terminal sent with an unreported exit.
     pub const SCREEN_TAIL_LINES: usize = 10;
+    /// Seconds a turn end without text waits for its reply before the
+    /// parent hears "Finished its turn.".
+    pub const QUIET_DONE_GRACE: f64 = 5.0;
 
     pub fn new() -> Self {
         Self::default()
@@ -388,8 +395,19 @@ impl AgentCrew {
         for item in &items {
             let tab = item.tab_id;
             let previous = self.last_states.get(&tab).copied();
+            let text = item.reply.as_deref().or(item.message.as_deref());
             if previous == Some(item.state) {
+                // The reply to a quiet turn end arrived.
+                if let (Some(text), true) = (text, item.state == State::Done && self.quiet_done.contains_key(&tab)) {
+                    self.quiet_done.remove(&tab);
+                    if let Some(link) = self.links.get(&tab).cloned() {
+                        self.report(&link, tab, "done", text, inbox, host);
+                    }
+                }
                 continue;
+            }
+            if item.state != State::Done {
+                self.quiet_done.remove(&tab);
             }
             if matches!(item.state, State::Done | State::Error)
                 && self.outbox.get(&tab).is_some_and(|messages| !messages.is_empty())
@@ -399,11 +417,16 @@ impl AgentCrew {
             let Some(link) = self.links.get(&tab).cloned() else { continue };
             match item.state {
                 // First seen idle: the session just started (`start` event), no turn to report.
-                State::Done if previous.is_none() && item.reply.is_none() && item.message.is_none() => {}
-                State::Done => {
-                    let text = item.reply.as_deref().or(item.message.as_deref()).unwrap_or("Finished its turn.");
-                    self.report(&link, tab, "done", text, inbox, host);
-                }
+                State::Done if previous.is_none() && text.is_none() => {}
+                State::Done => match text {
+                    Some(text) => {
+                        self.quiet_done.remove(&tab);
+                        self.report(&link, tab, "done", text, inbox, host);
+                    }
+                    None => {
+                        self.quiet_done.insert(tab, host.now());
+                    }
+                },
                 State::NeedsInput => {
                     let ask = item.message.as_deref().unwrap_or("Waiting for input.");
                     let text = format!("{ask}\nAnswer with send_message to {}, or ask the user.", self.handle(tab));
@@ -425,6 +448,25 @@ impl AgentCrew {
         if ready {
             // After this inbox update: a delivery marks the receiver working.
             self.flush_all(inbox, host);
+        }
+    }
+
+    /// Reports the quiet turn ends whose reply did not come within
+    /// `QUIET_DONE_GRACE`; a turn that started again drops its own.
+    pub(super) fn report_quiet(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
+        let now = host.now();
+        let due: Vec<Id> = self
+            .quiet_done
+            .iter()
+            .filter(|(_, since)| now - **since >= Self::QUIET_DONE_GRACE)
+            .map(|(tab, _)| *tab)
+            .collect();
+        for tab in due {
+            self.quiet_done.remove(&tab);
+            let done = inbox.items.get(&tab).is_some_and(|item| item.state == State::Done);
+            if let (true, Some(link)) = (done, self.links.get(&tab).cloned()) {
+                self.report(&link, tab, "done", "Finished its turn.", inbox, host);
+            }
         }
     }
 
@@ -455,6 +497,7 @@ impl AgentCrew {
                 self.report(&link, tab, "exited", "The agent exited.", inbox, host);
             }
         }
+        self.quiet_done.remove(&tab);
         // Messages for the exited agent would reach the next agent started in its tab.
         if self.outbox.remove(&tab).is_some() {
             self.changed();
@@ -504,6 +547,7 @@ impl AgentCrew {
         self.sent_at.retain(|pair, _| !pair.contains(&key));
         self.handles.remove(&tab);
         self.last_states.remove(&tab);
+        self.quiet_done.remove(&tab);
         self.unstarted.remove(&tab);
         self.changed();
     }

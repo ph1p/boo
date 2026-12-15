@@ -213,6 +213,7 @@ impl Agents {
     pub fn sweep(&mut self, host: &mut dyn AgentHost) {
         self.inbox.sweep(host);
         self.sync(host);
+        self.crew.report_quiet(&mut self.inbox, host);
         // Messages held back by a draft go once it is sent or cleared.
         self.crew.flush_all(&mut self.inbox, host);
         self.sync(host);
