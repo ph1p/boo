@@ -1048,4 +1048,27 @@ mod tests {
         client.shutdown().unwrap();
         handle.join().unwrap();
     }
+
+    /// A resize reaches a program in the daemon: it gets SIGWINCH and sees the new size.
+    #[cfg(unix)]
+    #[test]
+    fn daemon_terminal_resizes() {
+        use boo_server::server::{Config, Server};
+        let dir = std::env::temp_dir().join(format!("btr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s");
+        let server = Server::bind(Config::new(&socket)).unwrap();
+        let handle = thread::spawn(move || server.run().unwrap());
+        let client = crate::DaemonClient::connect(&socket).unwrap();
+
+        let script = "trap 'echo winch $(stty size)' WINCH; echo ready; while :; do sleep 0.05; done";
+        let session = Session::spawn_in_daemon(&client, "t1", sh(script), 100, || {}).unwrap();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("ready")));
+        session.resize(TermSize::new(50, 12)).unwrap();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("winch 12 50")), "screen: {:?}", session.read_text());
+        session.terminate();
+        client.shutdown().unwrap();
+        handle.join().unwrap();
+    }
 }
