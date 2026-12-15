@@ -150,7 +150,10 @@ impl Plugin for AgentsPlugin {
                 None => cx.host.toast_kind("No tab to show", boo_plugin::ToastKind::Warning),
             },
             JUMP_NEXT => {
-                if let Err(error) = self.shared.borrow_mut().jump(cx.host, None) {
+                // Bound first: in an `if let` the borrow would last through
+                // the body, and a host call there may re-enter the plugin.
+                let jumped = self.shared.borrow_mut().jump(cx.host, None);
+                if let Err(error) = jumped {
                     cx.host.notify("Agents", &error);
                 }
             }

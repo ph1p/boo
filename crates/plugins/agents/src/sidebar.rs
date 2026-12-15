@@ -169,14 +169,17 @@ impl Sidebar {
     fn run(&mut self, intent: Intent, cx: &mut PluginContext) {
         match intent {
             Intent::Jump(tab) => {
-                if let Err(error) = self.shared.borrow_mut().jump(cx.host, Some(&tab)) {
+                // Bound first: the borrow must end before the host call below.
+                let jumped = self.shared.borrow_mut().jump(cx.host, Some(&tab));
+                if let Err(error) = jumped {
                     cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
                 }
             }
             Intent::Timeline(tab) => show_timeline(&self.shared, cx, &tab),
             Intent::Review(workspace) => show_review(&self.shared, cx, &workspace),
             Intent::Answer(tab, approve, updated_at) => {
-                if let Err(error) = self.shared.borrow_mut().answer(cx.host, &tab, approve, updated_at) {
+                let answered = self.shared.borrow_mut().answer(cx.host, &tab, approve, updated_at);
+                if let Err(error) = answered {
                     cx.host.toast_kind(&error, boo_plugin::ToastKind::Error);
                 }
             }

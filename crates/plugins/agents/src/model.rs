@@ -427,13 +427,16 @@ pub fn crew_summary(rows: &[AgentRow]) -> String {
 }
 
 /// Every agent: inbox rows joined with their tab, plus agents only the
-/// layout reports. Waiting agents first, then the most recently updated.
+/// layout reports. In layout order, so a row stays put when its agent starts
+/// or stops working; rows the layout lacks go last.
 pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
+    let order: std::collections::HashMap<&str, usize> =
+        tabs.iter().enumerate().map(|(index, tab)| (tab.tab_id.as_str(), index)).collect();
     let mut rows: Vec<AgentRow> = inbox
         .items
         .iter()
         .map(|item| {
-            let tab = tabs.iter().find(|tab| tab.tab_id == item.tab_id);
+            let tab = order.get(item.tab_id.as_str()).map(|&index| &tabs[index]);
             AgentRow {
                 item: item.clone(),
                 workspace: tab.map(|tab| tab.workspace.clone()).filter(|w| !w.is_empty()),
@@ -480,9 +483,6 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
             helpers: false,
         });
     }
-    // Layout order, so a row stays put when its agent starts or stops working.
-    let order: std::collections::HashMap<&str, usize> =
-        tabs.iter().enumerate().map(|(index, tab)| (tab.tab_id.as_str(), index)).collect();
     rows.sort_by_key(|row| order.get(row.item.tab_id.as_str()).copied().unwrap_or(usize::MAX));
     nest(rows)
 }

@@ -311,7 +311,9 @@ impl Window for TimelineWindow {
             shared.rows()
         };
         if self.selected.as_ref().is_none_or(|tab| !rows.iter().any(|row| &row.item.tab_id == tab)) {
-            self.selected = rows.first().map(|row| row.item.tab_id.clone());
+            // Rows keep layout order, so pick a waiting agent first.
+            let first = rows.iter().find(|row| row.item.attention).or(rows.first());
+            self.selected = first.map(|row| row.item.tab_id.clone());
         }
         let row = rows.iter().find(|row| Some(&row.item.tab_id) == self.selected.as_ref()).cloned();
         match row.as_ref().and_then(|row| row.item.session_id.clone()) {
