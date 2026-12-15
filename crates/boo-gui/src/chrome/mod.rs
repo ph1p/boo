@@ -59,6 +59,7 @@ mod tab_bar_snapshots;
 pub mod tab_menu;
 pub mod tab_ops;
 pub mod text;
+pub mod tmux_session;
 pub mod tokens;
 pub mod workspace_dock;
 pub mod workspace_drop;
@@ -176,6 +177,13 @@ pub enum ChromeAction {
     CancelTabMove,
     /// Reorder workspaces, or change a workspace group.
     Workspace(workspace_ops::WorkspaceOp),
+    /// Show the workspace with this id.
+    ShowWorkspace(Id),
+    /// Act on the tmux session that tab `gateway` attached.
+    Tmux {
+        gateway: Id,
+        op: boo_app::tmux::SessionOp,
+    },
 }
 
 impl ChromeAction {
@@ -327,6 +335,7 @@ impl Chrome {
         parts.push(Box::new(dialogs::ConfirmRemoteInstall));
         parts.push(Box::new(dialogs::FolderPickerPart::default()));
         parts.push(Box::new(dialogs::SaveRecipePrompt::default()));
+        parts.push(Box::<tmux_session::TmuxDialogs>::default());
         parts.push(Box::new(edit_popover::EditPopover::default()));
         parts.push(Box::<key_hints::KeyHints>::default());
         // Last, so the welcome draws over everything else.

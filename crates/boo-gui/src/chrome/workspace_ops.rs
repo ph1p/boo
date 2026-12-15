@@ -93,6 +93,15 @@ pub enum WorkspaceOp {
 
 /// Runs `op`; returns whether anything changed.
 pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
+    if session_group(&op).is_some() {
+        // A tmux session's group is the session's, not the settings': it
+        // only folds.
+        if let WorkspaceOp::ToggleGroup(group) = &op {
+            super::tmux_session::toggle(group);
+            return true;
+        }
+        return false;
+    }
     core.handler().update(|state, _, _| {
         match op {
             WorkspaceOp::SetSettings { workspace, settings } => {
@@ -112,6 +121,22 @@ pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
         }
         changed
     })
+}
+
+/// The tmux session group `op` acts on, if any.
+fn session_group(op: &WorkspaceOp) -> Option<&str> {
+    let group = match op {
+        WorkspaceOp::JoinGroup { group, .. }
+        | WorkspaceOp::MoveGroup { group, .. }
+        | WorkspaceOp::RenameGroup { group, .. }
+        | WorkspaceOp::SetGroupColor { group, .. }
+        | WorkspaceOp::SetGroupCustomColor { group, .. }
+        | WorkspaceOp::ToggleGroup(group)
+        | WorkspaceOp::Ungroup(group) => group.as_str(),
+        WorkspaceOp::Assign { group: Some(group), .. } => group.as_str(),
+        _ => return None,
+    };
+    super::tmux_session::is_session(group).then_some(group)
 }
 
 fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: WorkspaceOp) -> bool {

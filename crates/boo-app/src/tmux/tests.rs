@@ -1,4 +1,4 @@
-use super::client::{limit_for_test, quote_for_test};
+use super::client::{label_for_test, quote_for_test, to_open_for_test};
 use super::{Client, HostAction};
 use boo_core::tmux::WindowInfo;
 use boo_core::Id;
@@ -13,8 +13,13 @@ fn client() -> (Arc<Mutex<Client>>, Arc<Mutex<String>>) {
     (client, written)
 }
 
+/// What the client reports, without the menu refreshes.
 fn feed(client: &Arc<Mutex<Client>>, lines: &[&str]) -> Vec<HostAction> {
-    lines.iter().flat_map(|line| Client::line(client, line.as_bytes())).collect()
+    lines
+        .iter()
+        .flat_map(|line| Client::line(client, line.as_bytes()))
+        .filter(|action| !matches!(action, HostAction::Refresh))
+        .collect()
 }
 
 /// The reply to the oldest command still waiting.
@@ -43,12 +48,13 @@ fn attach_asks_the_version_then_lists_windows() {
     let sent = take(&written);
     assert!(sent.contains("refresh-client -B 'boo-cwd:%*:#{pane_current_path}'"), "{sent}");
     assert!(sent.contains("refresh-client -B 'boo-cmd:%*:#{pane_current_command}'"), "{sent}");
-    assert!(sent.ends_with("list-windows -F '#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}'\n"), "{sent}");
+    assert!(sent.ends_with("list-sessions -F '#{session_name}'\nlist-windows -F '#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}'\n"), "{sent}");
 
-    // Two subscriptions, then the window list.
+    // Two subscriptions, the session list, then the window list.
     reply(&client, 3, &[]);
     reply(&client, 4, &[]);
-    let actions = reply(&client, 5, &["@1 1 b25d,80x24,0,0,0 %0 0 editor"]);
+    reply(&client, 5, &["main"]);
+    let actions = reply(&client, 6, &["@1 1 b25d,80x24,0,0,0 %0 0 editor"]);
     let [HostAction::OpenWindow { window, name, panes, focus, zoomed, .. }] = actions.as_slice() else {
         panic!("one window opens");
     };
@@ -67,9 +73,9 @@ fn an_error_reply_still_answers_its_command() {
     let (client, written) = client();
     feed(&client, &["%session-changed $1 main"]);
     take(&written);
-    // An old tmux without `#{version}`: no subscriptions, only the list.
+    // An old tmux without `#{version}`: no subscriptions, only the lists.
     feed(&client, &["%begin 1700000000 2 1", "unknown format", "%error 1700000000 2 1"]);
-    assert_eq!(take(&written), "list-windows -F '#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}'\n");
+    assert_eq!(take(&written), "list-sessions -F '#{session_name}'\nlist-windows -F '#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}'\n");
 }
 
 #[test]
@@ -87,7 +93,8 @@ fn layout_changes_split_and_close_panes() {
     let (client, written) = client();
     feed(&client, &["%session-changed $1 main"]);
     feed(&client, &["%begin 1 2 1", "%error 1 2 1"]);
-    reply(&client, 3, &["@1 1 b25d,80x24,0,0,0 %0 0 shell"]);
+    reply(&client, 3, &["main"]);
+    reply(&client, 4, &["@1 1 b25d,80x24,0,0,0 %0 0 shell"]);
     take(&written);
 
     let actions = feed(
@@ -130,16 +137,64 @@ fn window(id: &str, active: bool) -> WindowInfo {
 }
 
 #[test]
-fn the_window_limit_keeps_the_active_window() {
-    let ids = |windows: Vec<WindowInfo>| windows.into_iter().map(|window| window.id).collect::<Vec<_>>();
-    let all = || vec![window("@1", false), window("@2", false), window("@3", false), window("@4", true)];
-    assert_eq!(ids(limit_for_test(all(), 0)), ["@1", "@2", "@3", "@4"]);
-    assert_eq!(ids(limit_for_test(all(), 2)), ["@1", "@4"]);
-    assert_eq!(ids(limit_for_test(all(), 1)), ["@4"]);
-    let mut first = all();
-    first[3].active = false;
-    first[0].active = true;
-    assert_eq!(ids(limit_for_test(first, 2)), ["@1", "@2"]);
+fn to_open_picks_the_chosen_windows() {
+    let ids = |windows: Vec<WindowInfo>| windows.into_iter().map(|window| window.id).collect::<Vec<_>>().join(" ");
+    let all = || vec![window("@1", false), window("@2", false), window("@3", true)];
+    let (open, rest) = to_open_for_test(all(), None);
+    assert_eq!((ids(open), ids(rest)), ("@1 @2 @3".into(), String::new()));
+    let (open, rest) = to_open_for_test(all(), Some(&[]));
+    assert_eq!((ids(open), ids(rest)), ("@3".into(), "@1 @2".into()));
+    let (open, rest) = to_open_for_test(all(), Some(&["@2".to_string()]));
+    assert_eq!((ids(open), ids(rest)), ("@2".into(), "@1 @3".into()));
+}
+
+#[test]
+fn sessions_get_readable_labels() {
+    assert_eq!(label_for_test(""), "tmux");
+    assert_eq!(label_for_test("0"), "session 0");
+    assert_eq!(label_for_test("work"), "work");
+}
+
+#[test]
+fn more_windows_than_the_limit_wait_for_a_choice() {
+    let (client, written) = client();
+    client.lock().unwrap().options.window_limit = 2;
+    feed(&client, &["%session-changed $1 main"]);
+    feed(&client, &["%begin 1 2 1", "%error 1 2 1"]);
+    reply(&client, 3, &["main", "other"]);
+    let windows =
+        ["@1 0 b25d,80x24,0,0,0 %0 0 one", "@2 1 b25d,80x24,0,0,1 %1 0 two", "@3 0 b25d,80x24,0,0,2 %2 0 three"];
+    assert!(reply(&client, 4, &windows).is_empty());
+    take(&written);
+    let view = client.lock().unwrap().view();
+    assert_eq!(view.label, "main");
+    assert_eq!(view.sessions, ["other"]);
+    let choices = view.choosing.expect("the chooser shows");
+    assert_eq!(
+        choices.iter().map(|choice| (choice.id.as_str(), choice.active)).collect::<Vec<_>>(),
+        [("@1", false), ("@2", true), ("@3", false)]
+    );
+
+    let actions = {
+        let mut client = client.lock().unwrap();
+        client.choose(Some(Vec::new()));
+        client.take_actions()
+    };
+    let opened: Vec<&str> = actions
+        .iter()
+        .filter_map(|action| match action {
+            HostAction::OpenWindow { window, .. } => Some(window.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["@2"]);
+    let view = client.lock().unwrap().view();
+    assert!(view.choosing.is_none());
+    assert_eq!(view.unopened, [("@1".to_string(), "one".to_string()), ("@3".to_string(), "three".to_string())]);
+
+    client.lock().unwrap().open_unopened("@3");
+    assert_eq!(take(&written).lines().last(), Some("display -p -t @3 '#{window_id} #{window_active} #{window_layout} #{pane_id} #{window_zoomed_flag} #{window_name}'"));
+    assert_eq!(client.lock().unwrap().view().unopened.len(), 1);
 }
 
 /// A real `tmux -CC` in a real terminal: its window opens with a live pane

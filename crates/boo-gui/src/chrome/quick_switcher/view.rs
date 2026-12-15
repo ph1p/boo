@@ -69,7 +69,9 @@ impl QuickSwitcher {
         let order = self.mru.order(&ids);
         let placed = if self.mode == Some(Mode::Search) {
             let statuses = Status::each(workspaces, &cx.model.agents);
-            let groups = cx.core.read_settings(|settings| settings.workspace_groups());
+            let groups = crate::chrome::tmux_session::with_sessions(
+                cx.core.read_settings(|settings| settings.workspace_groups()),
+            );
             let group_of = workspace_menu::group_of_each(workspaces, &groups);
             let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
             workspace_sections(&order, &statuses, cx.model.active, &group_of, &names)

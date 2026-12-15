@@ -38,6 +38,7 @@ impl Row {
 
         let (groups, show_last) =
             cx.core.read_settings(|settings| (settings.workspace_groups(), settings.group_shows_last_opened()));
+        let groups = crate::chrome::tmux_session::with_sessions(groups);
         let group_of = workspace_menu::group_of_each(workspaces, &groups);
         let members: Vec<Vec<usize>> =
             (0..groups.len()).map(|g| (0..count).filter(|&i| group_of[i] == Some(g)).collect()).collect();

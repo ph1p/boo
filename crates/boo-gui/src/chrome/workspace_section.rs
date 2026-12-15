@@ -112,7 +112,8 @@ impl WorkspaceSection {
     /// took, separator included.
     pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, cx: &Cx, actions: &mut Vec<ChromeAction>) {
         let model = cx.model;
-        let groups = cx.core.read_settings(|settings| settings.workspace_groups());
+        let groups =
+            crate::chrome::tmux_session::with_sessions(cx.core.read_settings(|settings| settings.workspace_groups()));
         let group_of = group_of_each(&model.workspaces, &groups);
         let badges = attention_counts(&model.workspaces, &model.agents);
         let entries: Vec<Entry> = model

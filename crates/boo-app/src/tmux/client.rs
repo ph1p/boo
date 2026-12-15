@@ -1,7 +1,7 @@
 //! One tmux control-mode client: the protocol, the panes it shows and the
 //! commands it sends.
 
-use super::{lock, HostAction, NewPane, Options};
+use super::{lock, HostAction, NewPane, Options, SessionView, WindowChoice};
 use crate::pty::{Waker, SCROLLBACK};
 use boo_core::tmux::{self, CellSize, Line, NameSequenceFilter, WindowInfo, WINDOW_FORMAT};
 use boo_core::{Id, PaneDirection, SplitTree};
@@ -72,6 +72,9 @@ struct WindowLink {
     panes: Vec<String>,
     active: Option<String>,
     zoomed: bool,
+    name: String,
+    /// The workspace showing it, once the model added one.
+    workspace: Option<Id>,
 }
 
 pub struct Client {
@@ -81,8 +84,16 @@ pub struct Client {
     write: Writer,
     notify: Notifier,
     waker: Option<Waker>,
-    options: Options,
+    pub(super) options: Options,
+    /// The attached session's id (`$N`) and name.
     session: String,
+    name: String,
+    /// The server's sessions, by name.
+    sessions: Vec<String>,
+    /// Windows left closed on attach, in tmux order, as (id, name).
+    unopened: Vec<(String, String)>,
+    /// The session's windows while the user picks which to open.
+    choosing: Option<Vec<WindowInfo>>,
     version: f64,
     started: bool,
     ended: bool,
@@ -115,6 +126,10 @@ impl Client {
                 waker,
                 options: super::options(),
                 session: String::new(),
+                name: String::new(),
+                sessions: Vec::new(),
+                unopened: Vec::new(),
+                choosing: None,
                 version: 0.0,
                 started: false,
                 ended: false,
@@ -148,6 +163,8 @@ impl Client {
         self.block = None;
         self.panes.clear();
         self.windows.clear();
+        self.unopened.clear();
+        self.choosing = None;
         if std::mem::replace(&mut self.reported_end, true) {
             return Vec::new();
         }
@@ -176,12 +193,30 @@ impl Client {
                 self.block = Some(Block { number, owner, lines: Vec::new() });
             }
             Line::Output { pane, data } => self.output(&pane, &data),
-            Line::SessionChanged { id, .. } => self.session_changed(id),
+            Line::SessionChanged { id, name } => self.session_changed(id, name),
+            Line::SessionRenamed { id, name } => {
+                if id == self.session {
+                    self.name = name;
+                    self.actions.push(HostAction::Refresh);
+                }
+            }
+            Line::SessionsChanged if self.started => self.list_sessions(),
             Line::LayoutChange { window, layout, zoomed } => self.layout_changed(&window, &layout, zoomed),
             Line::WindowAdd { window } => self.window_added(window),
-            Line::WindowClose { window } => self.window_closed(&window),
+            Line::WindowClose { window } => {
+                if let Some(at) = self.unopened.iter().position(|(id, _)| *id == window) {
+                    self.unopened.remove(at);
+                    self.actions.push(HostAction::Refresh);
+                }
+                self.window_closed(&window);
+            }
             Line::WindowRenamed { window, name } => {
-                if self.windows.contains_key(&window) {
+                if let Some(entry) = self.unopened.iter_mut().find(|(id, _)| *id == window) {
+                    entry.1 = name.clone();
+                    self.actions.push(HostAction::Refresh);
+                }
+                if let Some(link) = self.windows.get_mut(&window) {
+                    link.name = name.clone();
                     self.actions.push(HostAction::Rename { window, name });
                 }
             }
@@ -247,14 +282,18 @@ impl Client {
 
     // MARK: session
 
-    fn session_changed(&mut self, id: String) {
+    fn session_changed(&mut self, id: String, name: String) {
         let switched = self.started && id != self.session;
         self.session = id;
+        self.name = name;
+        self.actions.push(HostAction::Refresh);
         if switched {
             for window in std::mem::take(&mut self.windows).into_keys() {
                 self.actions.push(HostAction::CloseWindow { window });
             }
             self.panes.clear();
+            self.unopened.clear();
+            self.choosing = None;
             self.list_windows();
             return;
         }
@@ -279,18 +318,120 @@ impl Client {
                 self.send_quiet(format!("refresh-client -f pause-after={}", self.options.pause_after_seconds));
             }
         }
+        self.list_sessions();
         self.list_windows();
     }
 
+    fn list_sessions(&mut self) {
+        let reply: ReplyFn = Box::new(|client, reply| {
+            let Ok(lines) = reply else { return };
+            client.sessions = lines.into_iter().filter(|line| !line.is_empty()).collect();
+            client.actions.push(HostAction::Refresh);
+        });
+        self.push(&["list-sessions -F '#{session_name}'".into()], vec![(Some(reply), true)]);
+    }
+
+    /// Opens the session's windows; with more than the window limit, the
+    /// user picks them first ([`Self::choose`]).
     fn list_windows(&mut self) {
         self.send(format!("list-windows -F '{WINDOW_FORMAT}'"), |client, reply| {
             let Ok(lines) = reply else { return };
             let windows: Vec<WindowInfo> = lines.iter().filter_map(|line| tmux::window_info(line)).collect();
-            for window in limit(windows, client.options.window_limit) {
-                let focus = window.active;
-                client.open_window(&window, focus);
+            let limit = client.options.window_limit;
+            if limit > 0 && windows.len() > limit {
+                client.choosing = Some(windows);
+                client.actions.push(HostAction::Refresh);
+                return;
+            }
+            client.open_attached(windows, None);
+        });
+    }
+
+    /// Opens `chosen` of `windows` (None: all), the active one when none
+    /// is; the rest wait in the session menu.
+    fn open_attached(&mut self, windows: Vec<WindowInfo>, chosen: Option<&[String]>) {
+        let (open, rest) = to_open(windows, chosen);
+        self.unopened = rest.into_iter().map(|window| (window.id, window.name)).collect();
+        for window in open {
+            let focus = window.active;
+            self.open_window(&window, focus);
+        }
+        self.actions.push(HostAction::Refresh);
+    }
+
+    /// The user picked the windows to open on attach; None opens them all.
+    pub fn choose(&mut self, chosen: Option<Vec<String>>) {
+        if let Some(windows) = self.choosing.take() {
+            self.open_attached(windows, chosen.as_deref());
+        }
+    }
+
+    /// Opens a window left closed on attach, in front.
+    pub fn open_unopened(&mut self, window: &str) {
+        let Some(at) = self.unopened.iter().position(|(id, _)| id == window) else { return };
+        self.unopened.remove(at);
+        self.actions.push(HostAction::Refresh);
+        self.send(format!("display -p -t {window} '{WINDOW_FORMAT}'"), |client, reply| {
+            let Ok(lines) = reply else { return };
+            if let Some(info) = lines.first().and_then(|line| tmux::window_info(line)) {
+                client.open_window(&info, true);
             }
         });
+    }
+
+    /// Moves this client to session `name`; tmux answers `%session-changed`.
+    pub fn switch_session(&mut self, name: &str) {
+        if name != self.name {
+            self.send_shown(format!("switch-client -t {}", quote(name)));
+        }
+    }
+
+    /// Ends the session and every program in it; control mode then exits.
+    pub fn kill_session(&mut self) {
+        self.send_shown("kill-session");
+    }
+
+    /// The model shows `window` as `workspace`.
+    pub fn shown_as(&mut self, window: &str, workspace: Id) {
+        if let Some(link) = self.windows.get_mut(window) {
+            link.workspace = Some(workspace);
+            self.actions.push(HostAction::Refresh);
+        }
+    }
+
+    /// What the session menu and the window chooser show.
+    pub fn view(&self) -> SessionView {
+        let mut windows: Vec<(&String, &WindowLink)> = self.windows.iter().collect();
+        windows.sort_by_key(|(id, _)| order(id));
+        SessionView {
+            gateway: self.gateway,
+            label: label(&self.name),
+            windows: windows.into_iter().filter_map(|(_, link)| Some((link.workspace?, link.name.clone()))).collect(),
+            unopened: self.unopened.clone(),
+            sessions: self.sessions.iter().filter(|name| **name != self.name).cloned().collect(),
+            choosing: self.choosing.as_ref().map(|windows| {
+                windows
+                    .iter()
+                    .map(|window| WindowChoice {
+                        id: window.id.clone(),
+                        name: window.name.clone(),
+                        active: window.active,
+                    })
+                    .collect()
+            }),
+        }
+    }
+
+    /// Takes what the model should do; for calls from outside [`Self::line`].
+    pub fn take_actions(&mut self) -> Vec<HostAction> {
+        std::mem::take(&mut self.actions)
+    }
+
+    /// Wakes the app to apply what [`Self::take_actions`] returned.
+    pub fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker();
+        }
     }
 
     // MARK: windows
@@ -310,7 +451,13 @@ impl Client {
         let active = self.panes.get(&info.active_pane).map(|link| link.pane);
         self.windows.insert(
             info.id.clone(),
-            WindowLink { panes: pane_ids, active: Some(info.active_pane.clone()), zoomed: info.zoomed },
+            WindowLink {
+                panes: pane_ids,
+                active: Some(info.active_pane.clone()),
+                zoomed: info.zoomed,
+                name: info.name.clone(),
+                workspace: None,
+            },
         );
         self.actions.push(HostAction::OpenWindow {
             window: info.id.clone(),
@@ -632,20 +779,28 @@ impl Client {
 /// Shown in a pane whose output tmux paused.
 const PAUSED: &str = "\r\n\x1b[7m tmux paused this pane: press a key to resume \x1b[0m\r\n";
 
-/// The windows to open on attach: all up to `limit` (0 is no limit),
-/// always with the active one.
-fn limit(windows: Vec<WindowInfo>, limit: usize) -> Vec<WindowInfo> {
-    if limit == 0 || windows.len() <= limit {
-        return windows;
+/// The windows to open on attach and the rest: `chosen` (None: all), the
+/// active one when nothing is chosen.
+fn to_open(windows: Vec<WindowInfo>, chosen: Option<&[String]>) -> (Vec<WindowInfo>, Vec<WindowInfo>) {
+    let Some(chosen) = chosen else { return (windows, Vec::new()) };
+    windows.into_iter().partition(|window| if chosen.is_empty() { window.active } else { chosen.contains(&window.id) })
+}
+
+/// A window id's place in tmux order: `@2` before `@10`.
+fn order(id: &str) -> (u64, String) {
+    (id.trim_start_matches('@').parse().unwrap_or(u64::MAX), id.to_string())
+}
+
+/// The session as the menu names it: tmux numbers unnamed sessions, and a
+/// bare "0" says nothing on its own.
+fn label(name: &str) -> String {
+    if name.is_empty() {
+        "tmux".into()
+    } else if name.chars().all(|c| c.is_ascii_digit()) {
+        format!("session {name}")
+    } else {
+        name.to_string()
     }
-    let active = windows.iter().position(|window| window.active).unwrap_or(0);
-    let keep = limit - usize::from(active >= limit);
-    windows
-        .into_iter()
-        .enumerate()
-        .filter(|(index, _)| *index == active || *index < keep)
-        .map(|(_, window)| window)
-        .collect()
 }
 
 /// A tmux argument in single quotes.
@@ -688,6 +843,14 @@ pub(super) fn quote_for_test(text: &str) -> String {
 }
 
 #[cfg(test)]
-pub(super) fn limit_for_test(windows: Vec<WindowInfo>, max: usize) -> Vec<WindowInfo> {
-    limit(windows, max)
+pub(super) fn to_open_for_test(
+    windows: Vec<WindowInfo>,
+    chosen: Option<&[String]>,
+) -> (Vec<WindowInfo>, Vec<WindowInfo>) {
+    to_open(windows, chosen)
+}
+
+#[cfg(test)]
+pub(super) fn label_for_test(name: &str) -> String {
+    label(name)
 }

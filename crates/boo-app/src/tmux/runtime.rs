@@ -116,6 +116,7 @@ impl TmuxRuntime {
                 frontend.copy_to_clipboard(text);
                 false
             }
+            HostAction::Refresh => false,
             HostAction::Ended => {
                 let mine: Vec<Id> =
                     self.links.iter().filter(|(_, link)| link.client.ptr_eq(client)).map(|(id, _)| *id).collect();
@@ -187,6 +188,9 @@ impl TmuxRuntime {
         };
         if focus {
             self.shown.insert(key(client), window.clone());
+        }
+        if let Some(client) = client.upgrade() {
+            lock(&client).shown_as(&window, id);
         }
         self.links.insert(id, Link { client: client.clone(), window, active, name: Some(name), zoomed });
         adopt_sessions(frontend, panes);

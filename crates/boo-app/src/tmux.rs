@@ -7,7 +7,9 @@
 //! workspace and each tmux pane as a pane with one terminal tab, whose
 //! session is virtual (its input goes to `send-keys`, its output comes from
 //! `%output`). The app's tick ([`TmuxRuntime`]) puts tmux's changes into the
-//! model and sends the user's back.
+//! model and sends the user's back. Each session shows as a group of
+//! its workspaces, with a menu ([`sessions`], [`session_op`]); a session
+//! with more windows than the window limit asks which to open first.
 
 mod client;
 mod runtime;
@@ -108,6 +110,51 @@ pub enum HostAction {
     },
     /// Control mode ended: its workspaces go.
     Ended,
+    /// The session menu or the window chooser changed: nothing to apply,
+    /// but the app draws again.
+    Refresh,
+}
+
+/// One window in the window chooser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowChoice {
+    pub id: String,
+    pub name: String,
+    pub active: bool,
+}
+
+/// What the session menu and the window chooser show of one client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionView {
+    /// The tab whose terminal runs `tmux -CC`; names the client.
+    pub gateway: Id,
+    /// The session name, "session 0" for an unnamed one.
+    pub label: String,
+    /// The workspaces showing its windows, in tmux order, with their names.
+    pub windows: Vec<(Id, String)>,
+    /// Windows left closed on attach, as (id, name).
+    pub unopened: Vec<(String, String)>,
+    /// The server's other sessions.
+    pub sessions: Vec<String>,
+    /// Set while the user picks which windows to open on attach.
+    pub choosing: Option<Vec<WindowChoice>>,
+}
+
+/// What the user asks of a session from its menu or the chooser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionOp {
+    /// Open these windows of the chooser; None opens all, an empty list
+    /// only the active one.
+    Choose(Option<Vec<String>>),
+    /// Open a window left closed on attach.
+    OpenWindow(String),
+    NewWindow,
+    SwitchSession(String),
+    Detach,
+    /// Ask before killing the session ([`kill_asked`]).
+    AskKill,
+    CancelKill,
+    Kill,
 }
 
 /// The clients and what they asked for since the last tick.
@@ -116,6 +163,8 @@ struct Hub {
     clients: Mutex<HashMap<Id, Arc<Mutex<Client>>>>,
     actions: Mutex<Vec<(Weak<Mutex<Client>>, HostAction)>>,
     options: Mutex<Options>,
+    /// The gateway of the session whose kill waits for an answer.
+    kill: Mutex<Option<Id>>,
 }
 
 fn hub() -> &'static Hub {
@@ -149,6 +198,54 @@ fn take_actions() -> Vec<(Weak<Mutex<Client>>, HostAction)> {
 
 fn clients() -> Vec<Arc<Mutex<Client>>> {
     lock(&hub().clients).values().cloned().collect()
+}
+
+/// Every attached session, for the workspace bar and the window chooser.
+pub fn sessions() -> Vec<SessionView> {
+    let mut views: Vec<SessionView> = clients().iter().map(|client| lock(client).view()).collect();
+    views.sort_by_key(|view| view.gateway.to_string());
+    views
+}
+
+/// Runs `op` on the session of `gateway`.
+pub fn session_op(gateway: Id, op: SessionOp) {
+    match op {
+        SessionOp::AskKill => {
+            *lock(&hub().kill) = Some(gateway);
+            return;
+        }
+        SessionOp::CancelKill => {
+            *lock(&hub().kill) = None;
+            return;
+        }
+        SessionOp::Kill => *lock(&hub().kill) = None,
+        _ => {}
+    }
+    let Some(client) = lock(&hub().clients).get(&gateway).cloned() else { return };
+    let mut locked = lock(&client);
+    match op {
+        SessionOp::Choose(chosen) => locked.choose(chosen),
+        SessionOp::OpenWindow(window) => locked.open_unopened(&window),
+        SessionOp::NewWindow => locked.new_window(),
+        SessionOp::SwitchSession(name) => locked.switch_session(&name),
+        SessionOp::Detach => locked.detach(),
+        SessionOp::Kill => locked.kill_session(),
+        SessionOp::AskKill | SessionOp::CancelKill => {}
+    }
+    let actions = locked.take_actions();
+    drop(locked);
+    push_actions(&client, actions);
+    lock(&client).wake();
+}
+
+/// The session whose kill waits for the user's answer, by gateway.
+pub fn kill_asked() -> Option<Id> {
+    let gateway = (*lock(&hub().kill))?;
+    if lock(&hub().clients).contains_key(&gateway) {
+        Some(gateway)
+    } else {
+        None
+    }
 }
 
 /// Whether a tmux client runs in the terminal of `tab`.

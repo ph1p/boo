@@ -197,6 +197,15 @@ impl BooApp {
                     self.refresh();
                 }
             }
+            ChromeAction::ShowWorkspace(id) => {
+                if let Some(index) = self.model.workspaces.iter().position(|ws| ws.id == id) {
+                    self.control("switch_workspace", json!({ "index": index }));
+                }
+            }
+            ChromeAction::Tmux { gateway, op } => {
+                boo_app::tmux::session_op(gateway, op);
+                ctx.request_repaint();
+            }
         }
     }
 }

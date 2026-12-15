@@ -195,6 +195,9 @@ pub fn workspace_menu(
 
 /// A group header's menu, as Swift's: collapse, rename, colour, ungroup.
 pub fn group_items(menu: &mut Menu, group: &WorkspaceGroup) {
+    if super::tmux_session::items(menu, group) {
+        return;
+    }
     let id = group.id.clone();
     let toggle = if group.is_collapsed { "Expand" } else { "Collapse" };
     menu.action(toggle, op(WorkspaceOp::ToggleGroup(id.clone())));
