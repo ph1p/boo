@@ -1,6 +1,7 @@
 use super::*;
 use crate::chrome::agent_status::Status;
 use crate::chrome::tokens::Tokens;
+use crate::workspaces::AgentRow;
 
 /// Where and how one tab draws. `rect` is the tab's slot; the pill inside
 /// it is [`pill_rect`].
@@ -323,12 +324,7 @@ fn paint_face_eased(painter: &egui::Painter, pill: egui::Rect, face: &Face, look
     let look = Look { active: look.on >= 0.5, focused: look.lit >= 0.5 };
     let icon_center = pos2(pill.left() + Space::MD + IconSize::INLINE / 2.0, mid);
     match face.state {
-        Some(State::Working) => {
-            paint_spinner(painter, icon_center, tokens.agent_state(State::Working), tokens.border);
-        }
-        Some(state) => {
-            painter.circle_filled(icon_center, Size::DOT / 2.0, tokens.agent_state(state));
-        }
+        Some(state) => paint_state_mark(painter, icon_center, Size::DOT, state, tokens),
         None => match face.favicon {
             Some(texture) => {
                 let rect = egui::Rect::from_center_size(icon_center, egui::Vec2::splat(IconSize::INLINE));
@@ -395,7 +391,7 @@ pub(super) fn trailing(active: bool) -> f32 {
 
 /// A crew dot's diameter: a step under the status dot, so a row of them
 /// fits a badge.
-const CREW_DOT: f32 = 6.0;
+const CREW_DOT: f32 = Size::DOT - Space::XXS;
 /// The gap between crew dots.
 const CREW_DOT_GAP: f32 = 3.0;
 /// The most helpers a badge shows as dots; the rest count as `+N`.
@@ -431,35 +427,27 @@ fn crew_overflow(helpers: usize) -> Option<String> {
 /// The crew badge: a dot per helper, up to [`CREW_DOTS`], then `+N`.
 fn crew_badge_size(painter: &egui::Painter, helpers: usize) -> Vec2 {
     let dots = helpers.min(CREW_DOTS) as f32;
-    let mut width = 2.0 * BADGE_PAD + dots * CREW_DOT + (dots - 1.0) * CREW_DOT_GAP;
-    if let Some(more) = crew_overflow(helpers) {
-        width += CREW_DOT_GAP + badge_width(painter, &more) - 2.0 * BADGE_PAD;
-    }
-    vec2(width.ceil(), BADGE_HEIGHT)
+    let more = crew_overflow(helpers)
+        .map_or(0.0, |more| CREW_DOT_GAP + painter.layout_no_wrap(more, badge_font(), Color32::WHITE).size().x);
+    vec2((2.0 * BADGE_PAD + dots * (CREW_DOT + CREW_DOT_GAP) - CREW_DOT_GAP + more).ceil(), BADGE_HEIGHT)
 }
 
-/// A crew member's agent status; `None` when its tab runs no agent.
-fn crew_status(pane: &Pane, index: usize, cx: &Cx) -> Option<Status> {
+/// The agent row of the tab at `index`, if it runs an agent.
+fn crew_row<'a>(pane: &Pane, index: usize, cx: &'a Cx) -> Option<&'a AgentRow> {
     let tab = pane.tabs()[index].id;
-    cx.model.agents.iter().find(|row| row.tab == tab).map(|row| Status::from_state(row.state))
+    cx.model.agents.iter().find(|row| row.tab == tab)
 }
 
-/// Paints one helper's dot: a spinner while it works, its status colour
-/// once it stops, a hollow ring when it runs no agent.
-fn paint_crew_dot(painter: &egui::Painter, center: Pos2, status: Option<Status>, tokens: &Tokens) {
-    let radius = CREW_DOT / 2.0;
-    match status {
-        Some(Status::Running) => {
-            let color = Status::Running.color(tokens);
-            let arc = Stroke::new(1.5, color);
-            crate::chrome::agent_status::paint_spinner(painter, center, radius - 0.75, arc, color.gamma_multiply(0.25));
-        }
-        Some(status) => {
-            painter.circle_filled(center, radius, status.color(tokens));
-        }
-        None => {
-            painter.circle_stroke(center, radius - 0.5, Stroke::new(1.0, tokens.text_muted));
-        }
+/// Paints an agent's state mark, `diameter` wide: a spinner while it works,
+/// a dot in its state's colour once it stops. The tab icon and the crew
+/// badge both draw it, so one agent looks the same in both.
+fn paint_state_mark(painter: &egui::Painter, center: Pos2, diameter: f32, state: State, tokens: &Tokens) {
+    let color = tokens.agent_state(state);
+    if state == State::Working {
+        let radius = diameter / 2.0 + Size::HAIRLINE;
+        crate::chrome::agent_status::paint_spinner(painter, center, radius, Stroke::new(1.5, color), tokens.border);
+    } else {
+        painter.circle_filled(center, diameter / 2.0, color);
     }
 }
 
@@ -477,7 +465,6 @@ fn crew_badge(
 ) {
     let tokens = cx.tokens;
     let tab = pane.tabs()[index].id;
-    let statuses: Vec<Option<Status>> = helpers.iter().map(|&helper| crew_status(pane, helper, cx)).collect();
     // The badge paints small, but takes clicks over a small control's height.
     let hit = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), Size::CONTROL_SM.max(rect.height())));
     let response = ui
@@ -485,24 +472,33 @@ fn crew_badge(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_ui(|ui| {
             ui.label(egui::RichText::new("Crew").strong());
-            for (&helper, status) in helpers.iter().zip(&statuses) {
-                let word = status.map_or("No agent", Status::word);
+            for &helper in helpers {
+                let word = crew_row(pane, helper, cx).map_or("No agent", |row| Status::from_state(row.state).word());
                 ui.label(format!("{}: {word}", crew_label(pane, helper, cx)));
             }
         });
-    let fill = if response.hovered() { tokens.hover_strong } else { tokens.text_muted.gamma_multiply(0.15) };
+    let (fill, ink) = if response.hovered() {
+        (tokens.hover_strong, tokens.text)
+    } else {
+        (tokens.text_muted.gamma_multiply(0.15), tokens.text_muted)
+    };
     let painter = ui.painter();
     painter.rect_filled(rect, Radius::SM, fill);
     let mid = rect.center().y;
-    let mut x = rect.left() + BADGE_PAD + CREW_DOT / 2.0;
-    for status in statuses.iter().take(CREW_DOTS) {
-        paint_crew_dot(painter, pos2(x, mid), *status, tokens);
+    let mut x = rect.left() + BADGE_PAD;
+    for &helper in helpers.iter().take(CREW_DOTS) {
+        let center = pos2(x + CREW_DOT / 2.0, mid);
+        match crew_row(pane, helper, cx) {
+            Some(row) => paint_state_mark(painter, center, CREW_DOT, row.state, tokens),
+            None => {
+                painter.circle_stroke(center, CREW_DOT / 2.0 - 0.5, Stroke::new(1.0, tokens.text_muted));
+            }
+        }
         x += CREW_DOT + CREW_DOT_GAP;
     }
     if let Some(more) = crew_overflow(helpers.len()) {
-        let color = if response.hovered() { tokens.text } else { tokens.text_muted };
-        let galley = painter.layout_no_wrap(more, badge_font(), color);
-        painter.galley(pos2(x - CREW_DOT / 2.0, mid - galley.size().y / 2.0), galley, color);
+        let galley = painter.layout_no_wrap(more, badge_font(), ink);
+        painter.galley(pos2(x, mid - galley.size().y / 2.0), galley, ink);
     }
     let owner = egui::Id::unique(("boo.crew_menu", tab));
     if response.clicked() {
@@ -510,8 +506,8 @@ fn crew_badge(
         let mut menu = ActionMenu::new();
         for member in std::iter::once(index).chain(helpers.iter().copied()) {
             let mut item = MenuItem::new("", crew_label(pane, member, cx)).checked(active == Some(member));
-            if let Some(status) = crew_status(pane, member, cx) {
-                item = item.shortcut(status.word());
+            if let Some(row) = crew_row(pane, member, cx) {
+                item = item.shortcut(Status::from_state(row.state).word());
             }
             menu.add(item, ChromeAction::SelectTab { pane: pane.id, index: member });
         }
@@ -524,20 +520,11 @@ fn crew_badge(
 
 /// A crew member's menu label: `t3 · name` for an agent, else its title.
 fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
-    let tab = &pane.tabs()[index];
-    let title = actions::tab_label(tab);
-    match cx.model.agents.iter().find(|row| row.tab == tab.id) {
+    let title = actions::tab_label(&pane.tabs()[index]);
+    match crew_row(pane, index, cx) {
         Some(row) => format!("{} · {}", row.handle, if row.name.is_empty() { &title } else { &row.name }),
         None => title,
     }
-}
-
-/// A working agent: the strip's running ring, sized for a tab's icon box,
-/// so an agent spins at one pace and holds still under Reduce Motion
-/// everywhere.
-fn paint_spinner(painter: &egui::Painter, center: Pos2, color: Color32, track: Color32) {
-    let radius = Size::DOT / 2.0 + Size::HAIRLINE;
-    crate::chrome::agent_status::paint_spinner(painter, center, radius, Stroke::new(1.5, color), track);
 }
 
 /// The active tab's title font: body size, medium weight. Tabs size to it,
