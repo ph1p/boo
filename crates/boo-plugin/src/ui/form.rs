@@ -314,7 +314,11 @@ impl Group<'_> {
         let label_width = (width - control_width(width) - RESET_COLUMN - Space::MD).max(140.0).min(width);
         // The label's real first-line height, so text and control share a centre.
         let line = ui.painter().layout_no_wrap(row.label.to_string(), BODY.font(), theme.text).size().y;
-        let band = Size::CONTROL.max(line);
+        // A control taller than one line (a multiline field) gets a band its
+        // height, measured last frame, so it does not spill into its neighbours.
+        let tall_id = ui.scope_id().with(("boo.form.row", row.label));
+        let tall = ui.data(|d| d.get_temp::<f32>(tall_id)).unwrap_or(0.0);
+        let band = Size::CONTROL.max(line).max(tall);
         let subtitled = !row.help.is_empty() || row.problem.is_some();
         let top = ui.cursor().top();
         let left = ui.cursor().left();
@@ -361,8 +365,8 @@ impl Group<'_> {
         let slot =
             Rect::from_min_max(egui::pos2(x, center - band / 2.0), egui::pos2(left + width, center + band / 2.0));
         let mut reset = false;
-        let out = ui
-            .scope_builder(UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)), |ui| {
+        let control =
+            ui.scope_builder(UiBuilder::new().max_rect(slot).layout(Layout::right_to_left(Align::Center)), |ui| {
                 let out = control(ui);
                 if row.modified {
                     ui.add_space(Space::SM);
@@ -372,8 +376,14 @@ impl Group<'_> {
                     reset = response.clicked();
                 }
                 out
-            })
-            .inner;
+            });
+        let height = control.response.rect.height();
+        let measured = if height > Size::CONTROL.max(line) { height } else { 0.0 };
+        if (measured - tall).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(tall_id, measured));
+            ui.ctx().request_repaint();
+        }
+        let out = control.inner;
         let bottom = label.response.rect.bottom().max(if subtitled { center + band / 2.0 } else { top + band });
         ui.advance_cursor_after_rect(Rect::from_min_max(egui::pos2(left, top), egui::pos2(left + width, bottom)));
         self.reset = reset;
