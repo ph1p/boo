@@ -77,7 +77,7 @@ ESC ] 7501 ; state=working:app=myagent:progress=40 ESC \
 | `id`       | Optional record ID, up to 128 characters. Separate levels with dots       |
 | `kind`     | `permission`, `question` or `auth`. Only with `blocked`                  |
 | `progress` | Optional, with `working` or `blocked`                                    |
-| `app`      | The program's name, up to 32 characters                                  |
+| `app`      | The program's name, up to 32 characters. An agent alias counts as the agent: `claude-code` is `claude` |
 | `title`    | Base64 text, up to 192 bytes decoded                                     |
 | `msg`      | Base64 text                                                              |
 
@@ -151,6 +151,7 @@ Each agent has a short handle such as `t3`. Commands that take an agent accept a
 
 | Command                                  | What it does                                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `boo help [command]`                     | List the commands, or show one of them                                                           |
 | `boo agents`                             | Agents in every window, with their handles                                                       |
 | `boo run [options] <prompt>`             | Start a helper agent in a tab next to this one, in this folder. It reports back to this tab      |
 | `boo send <to> <text>`                   | Message an agent. Delivered when it finishes its current turn                                   |
@@ -185,7 +186,9 @@ Helpers that an agent starts join its crew and close when the parent's tab close
 <boo from="t3 tests" state="done">All 214 tests pass.</boo>
 ```
 
-Messages from `boo send` arrive the same way. Boo stops a message loop: two agents may send each other at most 8 messages in 10 minutes.
+Messages from `boo send` arrive the same way. Boo types a message only while the receiver waits at its prompt with nothing typed. Until then the message waits. Boo stops a message loop: two agents may send each other at most 8 messages in 10 minutes.
+
+A helper that you close with `boo close` sends no report. A folder trust dialog counts as a question: answer it in the agent's tab.
 
 ## MCP Server
 
@@ -195,7 +198,7 @@ Messages from `boo send` arrive the same way. Boo stops a message loop: two agen
 claude mcp add -s user boo -- boo-mcp
 ```
 
-It offers the tools `get_layout`, `split_pane`, `open_panel`, `read_pane`, `send_text`, `focus_pane`, `close_pane`, `list_agents`, `new_agent_task`, `send_message`, `read_messages`, `wait_for_events`, `agent_respond`, `close_agent`, `open_review` and `run_recipe`. `agent_respond` only approves or denies a permission prompt; `send_message` sends text. Outside a Boo terminal it lists no tools. See [IPC Socket](/ipc-socket#mcp-server) for details.
+It offers the tools `get_layout`, `split_pane`, `open_panel`, `read_pane`, `send_text`, `focus_pane`, `close_pane`, `list_agents`, `new_agent_task`, `send_message`, `read_messages`, `wait_for_events`, `agent_respond`, `close_agent`, `open_review` and `run_recipe`. `agent_respond` only approves or denies a permission prompt; `send_message` sends text. `list_agents` returns only the fields that have a value, and the first 300 characters of each agent's last reply; `read_pane` shows the rest. Outside a Boo terminal it lists no tools. See [IPC Socket](/ipc-socket#mcp-server) for details.
 
 :::note
 Boo cannot drive its browser for agents yet. `boo browser` is left out of `boo help`, and `boo-mcp` lists its `browser_*` tools only while Settings › Browser › **Browser tools over MCP** is on. Boo refuses all of them.

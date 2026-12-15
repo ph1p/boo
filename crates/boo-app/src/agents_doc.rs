@@ -11,7 +11,7 @@ use std::io;
 use std::path::Path;
 
 /// Bump when [`render`]'s text changes, so installed copies update.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const MARKER_PREFIX: &str = "<!-- boo-agents-doc v";
 
 /// Writes `AGENTS.md` in `config_dir` (`~/.boo`) if it is missing or an
@@ -177,9 +177,8 @@ plugin off by adding its id to the `disabledPluginIDs` array in
 
 ## The `boo` command
 
-Inside a Boo terminal, `boo help` lists the commands: agents, tasks,
-messages, the built-in browser and recipes. Run it to see what is
-available in this version.
+Inside a Boo terminal, `boo help` lists the commands: agents, messages,
+layouts and recipes. `boo help <command>` shows one of them.
 "##;
 
 #[cfg(test)]
