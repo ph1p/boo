@@ -21,6 +21,11 @@ impl<S: SettingsStore> AppSettings<S> {
         // A workspace group in the title bar shows its last opened member
         // beside its name even while none of its members is active.
         group_shows_last_opened / set_group_shows_last_opened = "workspaceGroupShowsLastOpened", true;
+        // The git branch on the active workspace pill and the header title.
+        workspace_show_branch / set_workspace_show_branch = "workspaceShowBranch", true;
+        // A workspace folder outside a repository shows the branch of its
+        // focused terminal's folder instead.
+        workspace_branch_follows_terminal / set_workspace_branch_follows_terminal = "workspaceBranchFollowsTerminal", true;
         open_group_editor_on_create / set_open_group_editor_on_create = "openGroupEditorOnCreate", true;
         new_tabs_join_active_group / set_new_tabs_join_active_group = "newTabsJoinActiveGroup", true;
     }

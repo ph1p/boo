@@ -214,6 +214,7 @@ fn agents_needing_attention_lead() {
         panes: 1,
         tabs: Vec::new(),
         folder: String::new(),
+        branch_folder: String::new(),
     };
     let agents = [agent("calm", "t1", State::Working, false), agent("stuck", "t2", State::NeedsInput, true)];
     let rows = agent_items(&agents, &[ws], |_| Color32::WHITE);

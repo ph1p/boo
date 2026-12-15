@@ -132,6 +132,7 @@ fn ws(name: &str, branch: Option<&str>) -> WorkspaceInfo {
         panes: 1,
         tabs: Vec::new(),
         folder: String::new(),
+        branch_folder: String::new(),
     }
 }
 

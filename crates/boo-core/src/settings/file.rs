@@ -70,6 +70,8 @@ impl<S: SettingsStore> AppSettings<S> {
             ("autoColorWorkspaces", b(self.auto_color_workspaces())),
             ("openWorkspaceEditorOnCreate", b(self.open_workspace_editor_on_create())),
             ("workspaceGroupShowsLastOpened", b(self.group_shows_last_opened())),
+            ("workspaceShowBranch", b(self.workspace_show_branch())),
+            ("workspaceBranchFollowsTerminal", b(self.workspace_branch_follows_terminal())),
             ("openGroupEditorOnCreate", b(self.open_group_editor_on_create())),
             ("newTabsJoinActiveGroup", b(self.new_tabs_join_active_group())),
             ("paneControlsVisibility", Value::from(self.pane_controls_visibility().raw())),

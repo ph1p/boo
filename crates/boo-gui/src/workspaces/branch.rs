@@ -35,6 +35,8 @@ pub fn git_branch(folder: &str) -> Option<String> {
         return branch.clone();
     }
     let branch = boo_core::git_head::branch_at(Path::new(folder));
+    // Terminals wander through many folders: drop the stale ones as new ones come.
+    cache.retain(|_, (at, _)| now.duration_since(*at) < TTL);
     cache.insert(folder.to_string(), (now, branch.clone()));
     branch
 }

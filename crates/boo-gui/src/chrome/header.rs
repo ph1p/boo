@@ -298,6 +298,7 @@ mod snapshots {
             panes: 1,
             tabs: vec![Id::new()],
             folder: "/tmp".into(),
+            branch_folder: "/tmp".into(),
         }
     }
 
@@ -486,6 +487,7 @@ mod branch_snapshots {
                     panes: 1,
                     tabs: vec![Id::new()],
                     folder: "/tmp".into(),
+                    branch_folder: "/tmp".into(),
                 }];
                 model.active = Some(0);
                 let name = format!("header-branch-{case}-{suffix}");

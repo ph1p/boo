@@ -83,6 +83,8 @@ pub const SYNCED_KEYS: &[&str] = &[
     "autoColorWorkspaces",
     "openWorkspaceEditorOnCreate",
     "workspaceGroupShowsLastOpened",
+    "workspaceShowBranch",
+    "workspaceBranchFollowsTerminal",
     "openGroupEditorOnCreate",
     "newTabsJoinActiveGroup",
     "paneControlsVisibility",

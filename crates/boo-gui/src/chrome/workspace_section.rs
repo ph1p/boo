@@ -836,6 +836,7 @@ mod snapshots {
             panes: 1,
             tabs: vec![Id::new()],
             folder: "/tmp".into(),
+            branch_folder: "/tmp".into(),
         }
     }
 

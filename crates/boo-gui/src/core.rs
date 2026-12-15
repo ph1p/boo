@@ -329,10 +329,16 @@ impl GuiCore {
             }
             let own = workspace.as_ref().map(|ws| &ws.settings);
             let sidebar_left = state.settings.effective_settings(own).sidebar_position == SidebarPosition::Left;
+            let branch_source = crate::workspaces::BranchSource {
+                show: state.settings.workspace_show_branch(),
+                follow_terminal: state.settings.workspace_branch_follows_terminal(),
+            };
             Snapshot {
                 workspace,
                 sessions,
-                workspaces: window.map(|w| w.workspaces.iter().map(WorkspaceInfo::of).collect()).unwrap_or_default(),
+                workspaces: window
+                    .map(|w| w.workspaces.iter().map(|ws| WorkspaceInfo::of(ws, branch_source)).collect())
+                    .unwrap_or_default(),
                 active: window.and_then(|w| w.active_workspace),
                 sidebar_visible: window.is_some_and(|w| w.sidebar_visible),
                 sidebar_width: state.settings.sidebar_width() as f32,
