@@ -136,9 +136,6 @@ pub const SYNCED_KEYS: &[&str] = &[
     "continueInterruptedAgents",
 ];
 
-/// Built-in plugins that start disabled, each once, so a user who enables
-/// one keeps it enabled.
-pub const DEFAULT_OFF_PLUGIN_IDS: [&str; 2] = ["kube", "1password"];
 pub const AGENTS_PLUGIN_ID: &str = "agents";
 /// The retired built-in agents list panel; saved layouts move to the Agents
 /// plugin panel ([`AGENTS_PLUGIN_ID`]).
@@ -190,7 +187,6 @@ impl<S: SettingsStore> AppSettings<S> {
         settings.migrate_plugin_settings();
         settings.retire_sidebar_panel(RETIRED_AGENTS_PANEL_ID, AGENTS_PLUGIN_ID);
         settings.migrate_status_bar_layout();
-        settings.apply_default_off_plugins();
         settings
     }
 

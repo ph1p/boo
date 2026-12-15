@@ -470,9 +470,10 @@ fn migrate_plugin_settings_runs_once() {
 #[test]
 fn default_off_plugins_apply_once() {
     let mut s = AppSettings::open(MemoryStore::new(), None, "/Users/me");
+    s.apply_default_off_plugins(&["kube", "1password"]);
     assert_eq!(s.disabled_plugin_ids(), ["kube", "1password"]);
     s.set_plugin_enabled("kube", true);
-    s.apply_default_off_plugins();
+    s.apply_default_off_plugins(&["kube", "1password"]);
     assert_eq!(s.disabled_plugin_ids(), ["1password"]);
     assert_eq!(s.string_array(keys::DEFAULT_OFF_PLUGINS_APPLIED), Some(strings(&["kube", "1password"])));
 }
@@ -747,6 +748,7 @@ fn settings_over_a_json_file_store() {
     let dir = TempDir::new();
     let store = JsonFileStore::open(dir.file("defaults.json")).expect("opens");
     let mut s = AppSettings::open(store, Some(dir.file("settings.json")), "/Users/me");
+    s.apply_default_off_plugins(&["kube", "1password"]);
     s.set_editor_autosave(EditorAutosave::AfterDelay);
     let reopened = AppSettings::new(JsonFileStore::open(dir.file("defaults.json")).expect("opens"), None, "/x");
     assert_eq!(reopened.editor_autosave(), EditorAutosave::AfterDelay);

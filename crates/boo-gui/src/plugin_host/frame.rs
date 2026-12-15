@@ -221,6 +221,11 @@ impl PluginHost {
         with_frame!(self, core, ctx, |registry, frame| registry.open_window(id, &mut frame));
     }
 
+    /// Opens window `id` at `page` ([`boo_plugin::Window::open_page`]).
+    pub fn open_window_at(&mut self, id: &str, page: &str, core: &GuiCore, ctx: &egui::Context) {
+        with_frame!(self, core, ctx, |registry, frame| registry.open_window_at(id, page, &mut frame));
+    }
+
     /// Whether any window is open: keys go to it, not the terminal.
     pub fn has_open_window(&self) -> bool {
         !self.registry.open_windows().is_empty()

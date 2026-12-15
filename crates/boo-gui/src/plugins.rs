@@ -4,19 +4,37 @@
 //! Adding a plugin: create the crate, add it as an optional dependency and a
 //! feature in `Cargo.toml`, then one line below.
 
-use boo_plugin::Registry;
+use std::sync::OnceLock;
 
-/// A registry with every plugin compiled in.
-pub fn registry() -> Registry {
+use boo_plugin::{Hooks, NativeWindowEvent, Registry};
+
+/// The hooks of the app's registry: they outlive it, the exit hooks run
+/// after the window closed.
+static HOOKS: OnceLock<Hooks> = OnceLock::new();
+
+/// A registry with every plugin compiled in. The plugins whose manifest
+/// says off by default are turned off in `core`'s settings, once each.
+pub fn registry(core: &crate::core::GuiCore) -> Registry {
     let mut registry = Registry::default();
     register(&mut registry);
+    let _ = HOOKS.set(registry.take_hooks());
+    let off: Vec<&str> = registry.manifests().iter().filter(|m| !m.default_enabled).map(|m| m.id).collect();
+    core.write_settings(|settings| settings.apply_default_off_plugins(&off));
     registry
+}
+
+/// Tells the plugins about a native window (see [`NativeWindowEvent`]).
+pub fn native_window(event: NativeWindowEvent) {
+    if let Some(hooks) = HOOKS.get() {
+        hooks.native_window(&event);
+    }
 }
 
 /// Lets the plugins clean up before the app quits.
 pub fn shutdown() {
-    #[cfg(feature = "remote-explorer")]
-    boo_plugin_remote_explorer::close_connections();
+    if let Some(hooks) = HOOKS.get() {
+        hooks.exit();
+    }
 }
 
 /// Registers every plugin compiled in. Order: viewers registered first win

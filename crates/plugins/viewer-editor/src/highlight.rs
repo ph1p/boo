@@ -2,9 +2,10 @@
 //! capture names folded into a few colour roles. No egui.
 
 use std::ops::Range;
-use std::sync::OnceLock;
 
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
+
+use crate::grammars;
 
 /// The colour role of a highlighted span.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,41 +48,12 @@ pub struct Span {
     pub kind: Kind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Lang {
-    Rust,
-    JavaScript,
-    TypeScript,
-    Tsx,
-    Python,
-    Json,
-    Toml,
-    Markdown,
-    MarkdownInline,
-    Bash,
-    Go,
-    Css,
-    Html,
-    Yaml,
-    C,
-    Cpp,
-    Java,
-    Ruby,
-    Lua,
-    Php,
-    Swift,
-    Kotlin,
-    Sql,
-    Dockerfile,
-}
-
-const LANG_COUNT: usize = 24;
-
 /// A language the editor can highlight.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Language {
     pub name: &'static str,
-    lang: Lang,
+    /// The tree-sitter grammar, by its `boo_grammars` name.
+    pub grammar: &'static str,
     extensions: &'static [&'static str],
     /// Whole file names (no extension) that belong to it.
     files: &'static [&'static str],
@@ -90,73 +62,67 @@ pub struct Language {
 }
 
 static LANGUAGES: &[Language] = &[
-    Language { name: "Rust", lang: Lang::Rust, extensions: &["rs"], files: &[], comment: "//" },
+    Language { name: "Rust", grammar: "rust", extensions: &["rs"], files: &[], comment: "//" },
     Language {
         name: "JavaScript",
-        lang: Lang::JavaScript,
+        grammar: "javascript",
         extensions: &["js", "mjs", "cjs", "jsx"],
         files: &[],
         comment: "//",
     },
     Language {
         name: "TypeScript",
-        lang: Lang::TypeScript,
+        grammar: "typescript",
         extensions: &["ts", "mts", "cts"],
         files: &[],
         comment: "//",
     },
-    Language { name: "TSX", lang: Lang::Tsx, extensions: &["tsx"], files: &[], comment: "//" },
-    Language { name: "Python", lang: Lang::Python, extensions: &["py", "pyi", "pyw"], files: &[], comment: "#" },
+    Language { name: "TSX", grammar: "tsx", extensions: &["tsx"], files: &[], comment: "//" },
+    Language { name: "Python", grammar: "python", extensions: &["py", "pyi", "pyw"], files: &[], comment: "#" },
     Language {
         name: "JSON",
-        lang: Lang::Json,
+        grammar: "json",
         extensions: &["json", "jsonc", "webmanifest"],
         files: &[],
         comment: "//",
     },
-    Language { name: "TOML", lang: Lang::Toml, extensions: &["toml"], files: &["Cargo.lock"], comment: "#" },
-    Language {
-        name: "Markdown",
-        lang: Lang::Markdown,
-        extensions: &["md", "markdown", "mdx"],
-        files: &[],
-        comment: "",
-    },
+    Language { name: "TOML", grammar: "toml", extensions: &["toml"], files: &["Cargo.lock"], comment: "#" },
+    Language { name: "Markdown", grammar: "markdown", extensions: &["md", "markdown", "mdx"], files: &[], comment: "" },
     Language {
         name: "Shell",
-        lang: Lang::Bash,
+        grammar: "bash",
         extensions: &["sh", "bash", "zsh"],
         files: &[".bashrc", ".zshrc", ".bash_profile", ".zprofile", ".profile"],
         comment: "#",
     },
-    Language { name: "Go", lang: Lang::Go, extensions: &["go"], files: &[], comment: "//" },
-    Language { name: "CSS", lang: Lang::Css, extensions: &["css"], files: &[], comment: "" },
-    Language { name: "HTML", lang: Lang::Html, extensions: &["html", "htm"], files: &[], comment: "" },
-    Language { name: "YAML", lang: Lang::Yaml, extensions: &["yml", "yaml"], files: &[], comment: "#" },
-    Language { name: "C", lang: Lang::C, extensions: &["c", "h"], files: &[], comment: "//" },
+    Language { name: "Go", grammar: "go", extensions: &["go"], files: &[], comment: "//" },
+    Language { name: "CSS", grammar: "css", extensions: &["css"], files: &[], comment: "" },
+    Language { name: "HTML", grammar: "html", extensions: &["html", "htm"], files: &[], comment: "" },
+    Language { name: "YAML", grammar: "yaml", extensions: &["yml", "yaml"], files: &[], comment: "#" },
+    Language { name: "C", grammar: "c", extensions: &["c", "h"], files: &[], comment: "//" },
     Language {
         name: "C++",
-        lang: Lang::Cpp,
+        grammar: "cpp",
         extensions: &["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl"],
         files: &[],
         comment: "//",
     },
-    Language { name: "Java", lang: Lang::Java, extensions: &["java"], files: &[], comment: "//" },
+    Language { name: "Java", grammar: "java", extensions: &["java"], files: &[], comment: "//" },
     Language {
         name: "Ruby",
-        lang: Lang::Ruby,
+        grammar: "ruby",
         extensions: &["rb", "rake", "gemspec", "ru"],
         files: &["Gemfile", "Rakefile", "Podfile", "Brewfile"],
         comment: "#",
     },
-    Language { name: "Lua", lang: Lang::Lua, extensions: &["lua"], files: &[], comment: "--" },
-    Language { name: "PHP", lang: Lang::Php, extensions: &["php", "phtml"], files: &[], comment: "//" },
-    Language { name: "Swift", lang: Lang::Swift, extensions: &["swift"], files: &[], comment: "//" },
-    Language { name: "Kotlin", lang: Lang::Kotlin, extensions: &["kt", "kts"], files: &[], comment: "//" },
-    Language { name: "SQL", lang: Lang::Sql, extensions: &["sql"], files: &[], comment: "--" },
+    Language { name: "Lua", grammar: "lua", extensions: &["lua"], files: &[], comment: "--" },
+    Language { name: "PHP", grammar: "php", extensions: &["php", "phtml"], files: &[], comment: "//" },
+    Language { name: "Swift", grammar: "swift", extensions: &["swift"], files: &[], comment: "//" },
+    Language { name: "Kotlin", grammar: "kotlin", extensions: &["kt", "kts"], files: &[], comment: "//" },
+    Language { name: "SQL", grammar: "sql", extensions: &["sql"], files: &[], comment: "--" },
     Language {
         name: "Dockerfile",
-        lang: Lang::Dockerfile,
+        grammar: "dockerfile",
         extensions: &["dockerfile", "containerfile"],
         files: &["Dockerfile", "Containerfile"],
         comment: "#",
@@ -304,185 +270,41 @@ fn kind_of(name: &str) -> Kind {
     }
 }
 
-fn build(lang: Lang) -> Option<HighlightConfiguration> {
-    use tree_sitter_md as md;
-    let language: tree_sitter::Language;
-    let name: &str;
-    let highlights: String;
-    let mut injections = "";
-    match lang {
-        Lang::Rust => {
-            language = tree_sitter_rust::LANGUAGE.into();
-            name = "rust";
-            highlights = tree_sitter_rust::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::JavaScript => {
-            language = tree_sitter_javascript::LANGUAGE.into();
-            name = "javascript";
-            highlights =
-                format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY);
-        }
-        Lang::TypeScript | Lang::Tsx => {
-            // The TypeScript query only adds to the JavaScript one.
-            language = if lang == Lang::Tsx {
-                tree_sitter_typescript::LANGUAGE_TSX.into()
-            } else {
-                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
-            };
-            name = if lang == Lang::Tsx { "tsx" } else { "typescript" };
-            highlights =
-                format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY);
-        }
-        Lang::Python => {
-            language = tree_sitter_python::LANGUAGE.into();
-            name = "python";
-            highlights = tree_sitter_python::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Json => {
-            language = tree_sitter_json::LANGUAGE.into();
-            name = "json";
-            highlights = tree_sitter_json::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Toml => {
-            language = tree_sitter_toml_ng::LANGUAGE.into();
-            name = "toml";
-            highlights = tree_sitter_toml_ng::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Markdown => {
-            language = md::LANGUAGE.into();
-            name = "markdown";
-            highlights = md::HIGHLIGHT_QUERY_BLOCK.into();
-            injections = md::INJECTION_QUERY_BLOCK;
-        }
-        Lang::MarkdownInline => {
-            language = md::INLINE_LANGUAGE.into();
-            name = "markdown_inline";
-            highlights = md::HIGHLIGHT_QUERY_INLINE.into();
-            injections = md::INJECTION_QUERY_INLINE;
-        }
-        Lang::Bash => {
-            language = tree_sitter_bash::LANGUAGE.into();
-            name = "bash";
-            highlights = tree_sitter_bash::HIGHLIGHT_QUERY.into();
-        }
-        Lang::Go => {
-            language = tree_sitter_go::LANGUAGE.into();
-            name = "go";
-            highlights = tree_sitter_go::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Css => {
-            language = tree_sitter_css::LANGUAGE.into();
-            name = "css";
-            highlights = tree_sitter_css::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Html => {
-            language = tree_sitter_html::LANGUAGE.into();
-            name = "html";
-            highlights = tree_sitter_html::HIGHLIGHTS_QUERY.into();
-            injections = tree_sitter_html::INJECTIONS_QUERY;
-        }
-        Lang::Yaml => {
-            language = tree_sitter_yaml::LANGUAGE.into();
-            name = "yaml";
-            highlights = tree_sitter_yaml::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::C => {
-            language = tree_sitter_c::LANGUAGE.into();
-            name = "c";
-            highlights = tree_sitter_c::HIGHLIGHT_QUERY.into();
-        }
-        Lang::Cpp => {
-            // The C++ query only adds to the C one.
-            language = tree_sitter_cpp::LANGUAGE.into();
-            name = "cpp";
-            highlights = format!("{}\n{}", tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY);
-        }
-        Lang::Java => {
-            language = tree_sitter_java::LANGUAGE.into();
-            name = "java";
-            highlights = tree_sitter_java::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Ruby => {
-            language = tree_sitter_ruby::LANGUAGE.into();
-            name = "ruby";
-            highlights = tree_sitter_ruby::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Lua => {
-            language = tree_sitter_lua::LANGUAGE.into();
-            name = "lua";
-            highlights = tree_sitter_lua::HIGHLIGHTS_QUERY.into();
-            injections = tree_sitter_lua::INJECTIONS_QUERY;
-        }
-        Lang::Php => {
-            language = tree_sitter_php::LANGUAGE_PHP.into();
-            name = "php";
-            highlights = tree_sitter_php::HIGHLIGHTS_QUERY.into();
-            injections = tree_sitter_php::INJECTIONS_QUERY;
-        }
-        Lang::Swift => {
-            language = tree_sitter_swift::LANGUAGE.into();
-            name = "swift";
-            highlights = tree_sitter_swift::HIGHLIGHTS_QUERY.into();
-            injections = tree_sitter_swift::INJECTIONS_QUERY;
-        }
-        Lang::Kotlin => {
-            language = tree_sitter_kotlin_sg::LANGUAGE.into();
-            name = "kotlin";
-            highlights = tree_sitter_kotlin_sg::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Sql => {
-            language = tree_sitter_sequel::LANGUAGE.into();
-            name = "sql";
-            highlights = tree_sitter_sequel::HIGHLIGHTS_QUERY.into();
-        }
-        Lang::Dockerfile => {
-            language = tree_sitter_containerfile::LANGUAGE.into();
-            name = "dockerfile";
-            highlights = tree_sitter_containerfile::HIGHLIGHTS_QUERY.into();
-            injections = tree_sitter_containerfile::INJECTIONS_QUERY;
-        }
-    }
-    let mut config = HighlightConfiguration::new(language, name, &highlights, injections, "").ok()?;
+pub(crate) fn build(grammar: &boo_grammars::Grammar) -> Option<HighlightConfiguration> {
+    let mut config =
+        HighlightConfiguration::new(grammar.language.into(), grammar.name, &grammar.highlights, grammar.injections, "")
+            .ok()?;
     config.configure(NAMES);
     Some(config)
 }
 
-/// The compiled queries of `lang`, built on first use.
-fn config(lang: Lang) -> Option<&'static HighlightConfiguration> {
-    static CONFIGS: [OnceLock<Option<HighlightConfiguration>>; LANG_COUNT] = [const { OnceLock::new() }; LANG_COUNT];
-    CONFIGS[lang as usize].get_or_init(|| build(lang)).as_ref()
+/// The compiled queries of the grammar `name`, built on first use. A grammar
+/// that is missing now is looked up again once [`grammars::generation`]
+/// moves, so a download takes effect without a restart.
+/// The compiled queries of the grammar `name`, built on first use.
+fn config(name: &str) -> Option<&'static HighlightConfiguration> {
+    grammars::grammar(name)?.config()
 }
 
-/// The language an injection (a fenced code block, a `<script>`) names.
+/// The grammar an injection (a fenced code block, a `<script>`) names.
 fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
-    let lang = match name.to_ascii_lowercase().as_str() {
-        "rust" | "rs" => Lang::Rust,
-        "javascript" | "js" | "jsx" => Lang::JavaScript,
-        "typescript" | "ts" => Lang::TypeScript,
-        "tsx" => Lang::Tsx,
-        "python" | "py" => Lang::Python,
-        "json" => Lang::Json,
-        "toml" => Lang::Toml,
-        "markdown_inline" => Lang::MarkdownInline,
-        "markdown" | "md" => Lang::Markdown,
-        "bash" | "sh" | "shell" | "zsh" => Lang::Bash,
-        "go" => Lang::Go,
-        "css" => Lang::Css,
-        "html" => Lang::Html,
-        "yaml" | "yml" => Lang::Yaml,
-        "c" | "h" => Lang::C,
-        "cpp" | "c++" | "cc" | "hpp" => Lang::Cpp,
-        "java" => Lang::Java,
-        "ruby" | "rb" => Lang::Ruby,
-        "lua" => Lang::Lua,
-        "php" => Lang::Php,
-        "swift" => Lang::Swift,
-        "kotlin" | "kt" | "kts" => Lang::Kotlin,
-        "sql" => Lang::Sql,
-        "dockerfile" | "docker" | "containerfile" => Lang::Dockerfile,
-        _ => return None,
+    let lower = name.to_ascii_lowercase();
+    let grammar = match lower.as_str() {
+        "rs" => "rust",
+        "js" | "jsx" => "javascript",
+        "ts" => "typescript",
+        "py" => "python",
+        "md" => "markdown",
+        "sh" | "shell" | "zsh" => "bash",
+        "yml" => "yaml",
+        "h" => "c",
+        "c++" | "cc" | "hpp" => "cpp",
+        "rb" => "ruby",
+        "kt" | "kts" => "kotlin",
+        "docker" | "containerfile" => "dockerfile",
+        other => other,
     };
-    config(lang)
+    config(grammar)
 }
 
 /// Highlights `text`: ordered, non-overlapping byte ranges; plain stretches
@@ -490,7 +312,7 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
 /// outside strings and comments get [`Kind::Bracket`] by nesting depth,
 /// except in Markdown, where they are prose.
 pub fn highlight(language: &Language, text: &str) -> Vec<Span> {
-    let Some(config) = config(language.lang) else { return Vec::new() };
+    let Some(config) = config(language.grammar) else { return Vec::new() };
     let mut highlighter = Highlighter::new();
     // A closure, not `injected` itself: the fn item would tie the callback to
     // `text`'s lifetime.
@@ -519,7 +341,7 @@ pub fn highlight(language: &Language, text: &str) -> Vec<Span> {
             Err(_) => break,
         }
     }
-    if matches!(language.lang, Lang::Markdown | Lang::MarkdownInline) {
+    if matches!(language.grammar, "markdown" | "markdown_inline") {
         spans
     } else {
         with_brackets(text, spans)
@@ -650,6 +472,21 @@ mod tests {
         for (path, text) in samples {
             let found = kinds(path, text);
             assert!(!found.is_empty(), "{path} produced no spans");
+        }
+    }
+
+    /// Run with `BOO_TEST_GRAMMAR_LIB=<a boo-grammar-dylib build>`.
+    #[test]
+    #[ignore = "needs BOO_TEST_GRAMMAR_LIB"]
+    fn a_grammar_library_loads_and_highlights() {
+        let path = std::env::var("BOO_TEST_GRAMMAR_LIB").expect("BOO_TEST_GRAMMAR_LIB");
+        let grammars = boo_grammars::load(std::path::Path::new(&path)).expect("loads");
+        assert!(!grammars.is_empty());
+        for grammar in &grammars {
+            let config = build(grammar).unwrap_or_else(|| panic!("{} has broken queries", grammar.name));
+            let mut highlighter = Highlighter::new();
+            let events = highlighter.highlight(&config, b"SELECT 1 -- c", None, None, |_| None).expect("runs");
+            assert!(events.count() > 1, "{}", grammar.name);
         }
     }
 

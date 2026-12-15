@@ -274,6 +274,7 @@ dependencies = [
  "boo-server",
  "boo-term",
  "boo-update",
+ "flate2",
  "libc",
  "serde_json",
 ]
@@ -297,6 +298,43 @@ dependencies = [
  "serde_json",
  "sha2",
  "uuid",
+]
+
+[[package]]
+name = "boo-grammar-dylib"
+version = "0.1.0"
+dependencies = [
+ "boo-grammars",
+]
+
+[[package]]
+name = "boo-grammars"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-containerfile",
+ "tree-sitter-cpp",
+ "tree-sitter-css",
+ "tree-sitter-go",
+ "tree-sitter-html",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-kotlin-sg",
+ "tree-sitter-language",
+ "tree-sitter-lua",
+ "tree-sitter-md",
+ "tree-sitter-php",
+ "tree-sitter-python",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-sequel",
+ "tree-sitter-swift",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
 ]
 
 [[package]]
@@ -381,6 +419,9 @@ dependencies = [
  "boo-core",
  "boo-ipc",
  "egui",
+ "flate2",
+ "miniz_oxide 0.9.1",
+ "raw-window-handle",
  "serde_json",
 ]
 
@@ -526,33 +567,14 @@ dependencies = [
 name = "boo-plugin-viewer-editor"
 version = "0.1.0"
 dependencies = [
+ "boo-core",
+ "boo-grammars",
  "boo-plugin",
+ "boo-update",
  "regex",
  "ropey",
  "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-c",
- "tree-sitter-containerfile",
- "tree-sitter-cpp",
- "tree-sitter-css",
- "tree-sitter-go",
  "tree-sitter-highlight",
- "tree-sitter-html",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-kotlin-sg",
- "tree-sitter-lua",
- "tree-sitter-md",
- "tree-sitter-php",
- "tree-sitter-python",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-sequel",
- "tree-sitter-swift",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
 ]
 
 [[package]]

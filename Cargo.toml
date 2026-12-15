@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/boo-ipc", "crates/boo-core", "crates/boo-cli", "crates/boo-mcp", "crates/boo-app", "crates/boo-term", "crates/boo-server", "crates/boo-gui", "crates/boo-plugin", "crates/boo-update", "crates/plugins/*"]
+members = ["crates/boo-ipc", "crates/boo-core", "crates/boo-cli", "crates/boo-mcp", "crates/boo-app", "crates/boo-term", "crates/boo-server", "crates/boo-gui", "crates/boo-plugin", "crates/boo-update", "crates/boo-grammars", "crates/boo-grammar-dylib", "crates/plugins/*"]
 
 [workspace.package]
 edition = "2021"

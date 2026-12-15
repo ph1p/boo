@@ -1,9 +1,6 @@
 //! Plugin enablement, plugin settings, sidebar state and their migrations.
 
-use super::{
-    coerce_bool, json, keys, AppSettings, SettingsStore, AGENTS_PLUGIN_ID, DEFAULT_OFF_PLUGIN_IDS, EXPLORER, GIT_PANEL,
-    SIDEBAR,
-};
+use super::{coerce_bool, json, keys, AppSettings, SettingsStore, AGENTS_PLUGIN_ID, EXPLORER, GIT_PANEL, SIDEBAR};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -378,14 +375,12 @@ impl<S: SettingsStore> AppSettings<S> {
         let _ = self.save_to_file();
     }
 
-    /// Disables each of `DEFAULT_OFF_PLUGIN_IDS` once.
-    pub fn apply_default_off_plugins(&mut self) {
+    /// Disables each of `ids` (the plugins whose manifest says off by
+    /// default) once, so a user who enables one keeps it enabled.
+    pub fn apply_default_off_plugins(&mut self, ids: &[&str]) {
         let applied = self.strings(keys::DEFAULT_OFF_PLUGINS_APPLIED);
-        let pending: Vec<String> = DEFAULT_OFF_PLUGIN_IDS
-            .iter()
-            .filter(|id| !applied.iter().any(|a| a == *id))
-            .map(|s| s.to_string())
-            .collect();
+        let pending: Vec<String> =
+            ids.iter().filter(|id| !applied.iter().any(|a| a == *id)).map(|s| s.to_string()).collect();
         if pending.is_empty() {
             return;
         }

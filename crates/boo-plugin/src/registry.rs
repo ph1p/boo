@@ -7,6 +7,7 @@ use boo_core::content::ContentType;
 use crate::content::ContentViewer;
 use crate::context::{PluginContext, TerminalContext};
 use crate::event::PluginEvent;
+use crate::hooks::{Hooks, NativeWindowEvent};
 use crate::host::Host;
 use crate::plugin::{Command, Manifest, Plugin, StatusItem};
 use crate::theme::Theme;
@@ -32,6 +33,7 @@ pub struct Registry {
     materials: HashMap<&'static str, (f32, f32)>,
     /// Island windows `opened` was called on since they last closed.
     islands: HashSet<&'static str>,
+    hooks: Hooks,
 }
 
 /// The per-frame state every dispatch needs.
@@ -258,6 +260,29 @@ impl Registry {
             }
         }
         false
+    }
+
+    /// [`Registry::open_window`] at `page`, a part of the window it names
+    /// itself ([`Window::open_page`]).
+    pub fn open_window_at(&mut self, id: &str, page: &str, frame: &mut Frame) -> bool {
+        let Some(window) = self.windows.iter_mut().find(|w| w.id() == id) else { return false };
+        window.open_page(page);
+        self.open_window(id, frame)
+    }
+
+    /// Calls `hook` on changes to the host's native windows.
+    pub fn on_native_window(&mut self, hook: fn(&NativeWindowEvent)) {
+        self.hooks.native_window.push(hook);
+    }
+
+    /// Calls `hook` once, before the app quits.
+    pub fn on_exit(&mut self, hook: fn()) {
+        self.hooks.exit.push(hook);
+    }
+
+    /// Hands the hooks the plugins registered to the host, to keep and call.
+    pub fn take_hooks(&mut self) -> Hooks {
+        std::mem::take(&mut self.hooks)
     }
 
     /// Shows window `id` on top; `false` when none has that id. An island

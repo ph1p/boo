@@ -21,3 +21,6 @@ libc = "0.2"
 # Downloads boo-server for a remote host that lacks it.
 boo-update = { path = "../boo-update", default-features = false, features = ["net"] }
 
+
+[build-dependencies]
+flate2 = "1"

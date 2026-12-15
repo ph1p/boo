@@ -8,7 +8,6 @@
 
 use super::{run_ssh, Host, Status};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 /// Where Boo installs `boo-server` on a host, for messages.
@@ -111,24 +110,17 @@ pub(super) fn install(host: &Host, scratch: &Path) -> Result<(), String> {
 
 /// Downloads the release's `boo-server` for `target` into `scratch` and checks
 /// it against the release's SHA-256 file.
+/// Downloads the release's `boo-server` for `target` into `scratch` and checks
+/// it against the release's SHA-256 file.
 fn download(version: &str, target: &str, scratch: &Path) -> Result<PathBuf, String> {
-    use boo_update::checksum::find_in_sums;
-    use boo_update::fetch::{download, get_text};
+    use boo_update::fetch::{download_checked, published_sha256};
 
     let asset = asset_name(version, target);
     let url = format!("{}/v{version}/{asset}", boo_update::DOWNLOADS);
-    let sums = get_text(&format!("{url}.sha256"))
+    let expected = published_sha256(&url, &asset)
         .map_err(|error| format!("no boo-server {version} download for {target} ({error})"))?;
-    let expected = find_in_sums(&sums, &asset).ok_or_else(|| format!("{asset}.sha256 holds no checksum"))?;
     std::fs::create_dir_all(scratch).map_err(|error| format!("cannot create {}: {error}", scratch.display()))?;
     let path = scratch.join(format!(".{asset}.part"));
-    let got = download(&url, &path, &AtomicU64::new(0));
-    let got = got.inspect_err(|_| {
-        let _ = std::fs::remove_file(&path);
-    })?;
-    if got != expected {
-        let _ = std::fs::remove_file(&path);
-        return Err(format!("{asset} does not match its checksum"));
-    }
+    download_checked(&url, &path, &expected)?;
     Ok(path)
 }

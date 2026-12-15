@@ -173,7 +173,7 @@ plugin off by adding its id to the `disabledPluginIDs` array in
 `settings.json`. Ids: `agents`, `bookmarks`, `debug`, `docker`,
 `file-tree-local`, `file-tree-remote`, `git-panel`, `hosts`, `kube`,
 `notes`, `1password`, `snippets`, `system-info`, `tasks`, `updater`.
-`kube` and `1password` start off.
+`kube`, `1password` and `debug` start off.
 
 ## The `boo` command
 

@@ -18,6 +18,7 @@ use boo_plugin::{ui as kit, Confirm, Id, PluginContext, Theme};
 
 use crate::commands::Move;
 use crate::document::{self, Document, Loaded};
+use crate::grammars::{self, State as GrammarState};
 use crate::highlight::{self, Kind, Language, Span};
 use crate::search::{self, Query};
 use crate::selection::Sel;
@@ -149,6 +150,9 @@ struct Highlights {
     /// The text version the spans belong to.
     version: Option<u64>,
     pending: Option<(u64, Task<Vec<Span>>)>,
+    /// The grammar generation the spans were made with: a newly installed
+    /// grammar highlights the text again.
+    generation: u64,
 }
 
 /// What a batch of key events asks of the tab beyond editing.
@@ -376,6 +380,11 @@ impl EditorTab {
                 hl.pending = None;
             }
         }
+        let generation = grammars::generation();
+        if hl.generation != generation && hl.pending.is_none() {
+            hl.generation = generation;
+            hl.version = None;
+        }
         let version = doc.version();
         if hl.version == Some(version) || hl.pending.is_some() {
             return;
@@ -529,6 +538,9 @@ impl EditorTab {
                     });
                 }
             });
+        }
+        if let Some(language) = self.language {
+            grammar_offer(ui, theme, language);
         }
         let conflict = self.doc.as_ref().is_some_and(|d| d.conflict);
         if conflict {
@@ -940,6 +952,42 @@ impl EditorTab {
             });
         });
     }
+}
+
+/// The bar that offers a grammar this build leaves out, as a code editor
+/// offers an extension: Install downloads it, Not now hides it this session.
+fn grammar_offer(ui: &mut Ui, theme: &Theme, language: &'static Language) {
+    let Some((package, state)) = grammars::offer(language.grammar) else { return };
+    kit::bar(ui, theme, Edge::Top, |ui| {
+        ui.add_space(Space::XS);
+        let (icon, color) = match state {
+            GrammarState::Failed(_) => (Icon::TriangleAlert, theme.yellow),
+            _ => (Icon::Download, theme.text_secondary),
+        };
+        ui.label(egui::RichText::new(icon.char().to_string()).font(Icon::font(IconSize::INLINE)).color(color));
+        ui.add_space(Space::XS);
+        let label = package.label;
+        let text = match &state {
+            GrammarState::Installing => format!("Installing {label} syntax highlighting…"),
+            GrammarState::Failed(error) => format!("Could not install {label} syntax highlighting: {error}"),
+            _ => format!("{label} syntax highlighting is not installed."),
+        };
+        ui.add(egui::Label::new(Type::Caption.rich(text).color(theme.text)).truncate());
+        kit::bar_end(ui, |ui| {
+            if state == GrammarState::Installing {
+                ui.add(egui::Spinner::new().size(IconSize::INLINE));
+                return;
+            }
+            if ui.add(Button::plain("Not now").size(ButtonSize::Sm)).clicked() {
+                grammars::decline(package);
+            }
+            let install = if matches!(state, GrammarState::Failed(_)) { "Retry" } else { "Install" };
+            let install = format!("{install} ({:.0} MB)", package.size_mb.max(1.0));
+            if ui.add(Button::primary(install).size(ButtonSize::Sm)).clicked() {
+                grammars::install(package, Some(waker(ui.ctx())));
+            }
+        });
+    });
 }
 
 #[cfg(test)]

@@ -36,14 +36,8 @@ static PENDING: Mutex<Option<Section>> = Mutex::new(None);
 
 /// Opens the settings window at `section`.
 pub fn open_at(host: &mut dyn Host, section: Section) {
-    show_next(section);
-    host.open_window(ID);
-}
-
-/// Makes the next opening (or the open window) show `section`, for callers
-/// that open the window themselves.
-pub fn show_next(section: Section) {
     *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(section);
+    host.open_window(ID);
 }
 
 fn take_pending() -> Option<Section> {
@@ -345,6 +339,13 @@ impl Window for SettingsWindow {
         Some(NativeWindow::new(SIZE, MIN_SIZE))
     }
 
+    fn open_page(&mut self, page: &str) {
+        if let Some(section) = Section::from_page(page) {
+            self.section = Some(section);
+            self.query.clear();
+        }
+    }
+
     fn opened(&mut self, cx: &mut PluginContext) {
         if let Some(section) = take_pending() {
             self.section = Some(section);
@@ -408,6 +409,18 @@ mod tests {
         assert_eq!(host.calls_to("open_window"), vec!["open_window settings"]);
         window.opened(&mut PluginContext::new("windows", &terminal, &theme, &mut host));
         assert_eq!(window.section(), Section::Theme);
+    }
+
+    #[test]
+    fn open_page_picks_the_section() {
+        let mut host = RecordingHost::new();
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut window = SettingsWindow::default();
+        window.open_page("status-bar");
+        window.opened(&mut PluginContext::new("windows", &terminal, &theme, &mut host));
+        assert_eq!(window.section(), Section::StatusBar);
+        assert!(Section::ALL.into_iter().all(|section| Section::from_page(&section.page()) == Some(section)));
     }
 
     /// One frame of the window as the native viewport draws it.

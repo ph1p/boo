@@ -234,6 +234,11 @@ jobs:
             scripts/package-server.sh target/release/boo-server "$(rustc -vV | sed -n 's/^host: //p')"
           fi
 
+      # The large tree-sitter grammars, one library each, which Boo downloads
+      # the first time the editor opens such a file.
+      - name: Grammar assets
+        run: scripts/package-grammars.sh
+
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -96,11 +96,7 @@ pub(super) fn bar_action(action: BarAction, layout: &Layout, cx: &Cx, ctx: &egui
             layout.toggle(&id);
             cx.core.write_settings(|s| s.set_status_bar_layout(&layout));
         }
-        BarAction::Customize => {
-            #[cfg(feature = "windows")]
-            boo_plugin_windows::settings_window::show_next(boo_plugin_windows::settings_model::Section::StatusBar);
-            plugins.open_window("settings", cx.core, ctx);
-        }
+        BarAction::Customize => plugins.open_window_at("settings", "status-bar", cx.core, ctx),
     }
 }
 

@@ -4,6 +4,7 @@
 
 mod commands;
 mod document;
+mod grammars;
 mod highlight;
 mod search;
 mod selection;

@@ -57,7 +57,7 @@ pub use icon::{paint_icon, paint_icon_rotated, Icon, IconSize, UiExt};
 pub use select::{chevron_box, paint_chevron_box, Select};
 pub use slider::Slider;
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use boo_core::settings::InterfaceSize;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, RichText, TextFormat};
@@ -559,8 +559,24 @@ const EGUI_ICON_FONTS: &[&str] = &["egui-icons", "emoji-icon-font", "NotoEmoji-R
 pub const ICON_FONT: &str = "lucide";
 /// The egui family of [`Icon`]s.
 pub const ICON_FAMILY: &str = "icons";
-/// Lucide's icon font (ISC licence, `assets/LICENSE-lucide.txt`).
-pub static LUCIDE_TTF: &[u8] = include_bytes!("../assets/lucide.ttf");
+/// Lucide's icon font (ISC licence, `assets/LICENSE-lucide.txt`), packed by
+/// `build.rs` and inflated on first use.
+static LUCIDE: LazyLock<Arc<FontData>> =
+    LazyLock::new(|| Arc::new(FontData::from_owned(unpack(include_bytes!(concat!(env!("OUT_DIR"), "/lucide.ttf.z"))))));
+
+/// Nerd Font icons (MIT licence, `assets/LICENSE-SymbolsNerdFont.txt`), for
+/// the host's monospace chain. Packed like [`LUCIDE`].
+pub static NERD_SYMBOLS_FONT: LazyLock<Arc<FontData>> = LazyLock::new(|| {
+    Arc::new(FontData::from_owned(unpack(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/SymbolsNerdFontMono-Regular.ttf.z"
+    )))))
+});
+
+/// Inflates a zlib stream `build.rs` packed: a bundled font.
+fn unpack(packed: &[u8]) -> Vec<u8> {
+    miniz_oxide::inflate::decompress_to_vec_zlib(packed).expect("a build.rs packed this stream")
+}
 
 /// Registers what the style names need: the icon font and family (also as
 /// the last fallback of the proportional family, so an icon inside a label
@@ -568,7 +584,7 @@ pub static LUCIDE_TTF: &[u8] = include_bytes!("../assets/lucide.ttf");
 /// face registered under [`Weight::face_name`] when the host added one, then
 /// follows the proportional family. Call it after the UI font is in place.
 pub fn install_fonts(fonts: &mut FontDefinitions) {
-    fonts.font_data.insert(ICON_FONT.to_owned(), Arc::new(FontData::from_static(LUCIDE_TTF)));
+    fonts.font_data.insert(ICON_FONT.to_owned(), LUCIDE.clone());
     fonts.families.insert(FontFamily::Name(ICON_FAMILY.into()), vec![ICON_FONT.to_owned()]);
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     // Ahead of egui's bundled icon fonts: they draw other glyphs at some of

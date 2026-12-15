@@ -115,7 +115,7 @@ impl Tasks<'_> {
     fn task_profile(&self, message: &Message) -> Option<String> {
         let asked = message.str("profile").unwrap_or_default().trim();
         let name = if asked.is_empty() {
-            self.state.settings.plugin_string("agents", "taskProfile", "")
+            self.state.settings.plugin_string(boo_core::settings::AGENTS_PLUGIN_ID, "taskProfile", "")
         } else {
             asked.to_string()
         };

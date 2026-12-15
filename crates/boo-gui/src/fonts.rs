@@ -146,14 +146,13 @@ fn emoji_candidates() -> Vec<PathBuf> {
 /// as Ghostty bundles them: statuslines and prompts use them, and few
 /// terminal fonts carry them.
 const NERD_SYMBOLS: &str = "boo-nerd-symbols";
-static NERD_SYMBOLS_TTF: &[u8] = include_bytes!("../assets/fonts/SymbolsNerdFontMono-Regular.ttf");
 
 /// Adds the Nerd Font icons to the monospace chain, ahead of the system
 /// fallbacks: some of those (CJK faces) fill the private use area with
 /// other glyphs. Kept out of the proportional chain, where the Lucide UI
 /// icons use the same code points.
 fn install_nerd_symbols(fonts: &mut FontDefinitions) {
-    fonts.font_data.insert(NERD_SYMBOLS.to_owned(), FontData::from_static(NERD_SYMBOLS_TTF).into());
+    fonts.font_data.insert(NERD_SYMBOLS.to_owned(), boo_plugin::style::NERD_SYMBOLS_FONT.clone());
     let chain = fonts.families.entry(FontFamily::Monospace).or_default();
     let at = fallback_slot(chain, NERD_SYMBOLS);
     chain.insert(at, NERD_SYMBOLS.to_owned());
@@ -790,7 +789,7 @@ mod tests {
         let at = |name: &str| mono.iter().position(|n| n == name).unwrap();
         assert!(at(NERD_SYMBOLS) < at(NOTO_EMOJI), "{mono:?}");
         assert!(!fonts.families[&FontFamily::Proportional].iter().any(|n| n == NERD_SYMBOLS));
-        assert_eq!(&NERD_SYMBOLS_TTF[..4], &[0, 1, 0, 0], "a TrueType file");
+        assert_eq!(&(*boo_plugin::style::NERD_SYMBOLS_FONT.font).as_ref()[..4], &[0, 1, 0, 0], "a TrueType file");
     }
 
     #[test]

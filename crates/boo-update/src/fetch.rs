@@ -84,3 +84,20 @@ pub fn download(url: &str, dest: &Path, progress: &AtomicU64) -> Result<Sha256He
     file.flush().map_err(|e| format!("{}: {e}", dest.display()))?;
     Ok(hasher.finish())
 }
+
+/// The SHA-256 that the release's `<url>.sha256` file lists for `asset`.
+pub fn published_sha256(url: &str, asset: &str) -> Result<Sha256Hex, String> {
+    find_in_sums(&get_text(&format!("{url}.sha256"))?, asset).ok_or_else(|| format!("{asset}.sha256 holds no checksum"))
+}
+
+/// Downloads `url` to `dest` and checks it against `expected`. `dest` is
+/// removed when either fails.
+pub fn download_checked(url: &str, dest: &Path, expected: &Sha256Hex) -> Result<(), String> {
+    let result = match download(url, dest, &AtomicU64::new(0)) {
+        Ok(got) if got == *expected => return Ok(()),
+        Ok(_) => Err(format!("{} does not match its checksum", url.rsplit('/').next().unwrap_or(url))),
+        Err(error) => Err(error),
+    };
+    let _ = std::fs::remove_file(dest);
+    result
+}

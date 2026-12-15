@@ -1,0 +1,85 @@
+[package]
+name = "boo-grammars"
+description = "Tree-sitter grammars for Boo's editor: built in by feature, or loaded from a downloaded library"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# One feature per grammar package (see PACKAGES in lib.rs). The editor builds
+# the small ones in; boo-grammar-dylib builds each large one into a library
+# that Boo downloads when a file first needs it.
+[features]
+default = []
+# Loads grammar libraries at run time (libloading).
+dynamic = ["dep:libloading"]
+# The packages the app builds in; the rest are `downloadable` (see
+# `Package::downloadable`).
+common = [
+  "rust",
+  "javascript",
+  "typescript",
+  "python",
+  "json",
+  "toml",
+  "markdown",
+  "bash",
+  "go",
+  "css",
+  "html",
+  "yaml",
+  "c",
+  "java",
+  "lua",
+  "dockerfile",
+]
+downloadable = ["cpp", "ruby", "php", "swift", "kotlin", "sql"]
+rust = ["dep:tree-sitter-rust"]
+javascript = ["dep:tree-sitter-javascript"]
+# The TypeScript query only adds to the JavaScript one.
+typescript = ["dep:tree-sitter-typescript", "dep:tree-sitter-javascript"]
+python = ["dep:tree-sitter-python"]
+json = ["dep:tree-sitter-json"]
+toml = ["dep:tree-sitter-toml-ng"]
+markdown = ["dep:tree-sitter-md"]
+bash = ["dep:tree-sitter-bash"]
+go = ["dep:tree-sitter-go"]
+css = ["dep:tree-sitter-css"]
+html = ["dep:tree-sitter-html"]
+yaml = ["dep:tree-sitter-yaml"]
+c = ["dep:tree-sitter-c"]
+# The C++ query only adds to the C one.
+cpp = ["dep:tree-sitter-cpp", "dep:tree-sitter-c"]
+java = ["dep:tree-sitter-java"]
+ruby = ["dep:tree-sitter-ruby"]
+lua = ["dep:tree-sitter-lua"]
+php = ["dep:tree-sitter-php"]
+swift = ["dep:tree-sitter-swift"]
+kotlin = ["dep:tree-sitter-kotlin-sg"]
+sql = ["dep:tree-sitter-sequel"]
+dockerfile = ["dep:tree-sitter-containerfile"]
+
+[dependencies]
+tree-sitter-language = "0.1"
+libloading = { version = "0.8", optional = true }
+tree-sitter-rust = { version = "0.24", optional = true }
+tree-sitter-javascript = { version = "0.25", optional = true }
+tree-sitter-typescript = { version = "0.23", optional = true }
+tree-sitter-python = { version = "0.25", optional = true }
+tree-sitter-json = { version = "0.24", optional = true }
+tree-sitter-toml-ng = { version = "0.7", optional = true }
+tree-sitter-md = { version = "0.5", optional = true }
+tree-sitter-bash = { version = "0.25", optional = true }
+tree-sitter-go = { version = "0.25", optional = true }
+tree-sitter-css = { version = "0.25", optional = true }
+tree-sitter-html = { version = "0.23", optional = true }
+tree-sitter-yaml = { version = "0.7", optional = true }
+tree-sitter-c = { version = "0.24", optional = true }
+tree-sitter-cpp = { version = "0.23", optional = true }
+tree-sitter-java = { version = "0.23", optional = true }
+tree-sitter-ruby = { version = "0.23", optional = true }
+tree-sitter-lua = { version = "0.5", optional = true }
+tree-sitter-php = { version = "0.25", optional = true }
+tree-sitter-swift = { version = "0.7", optional = true }
+tree-sitter-sequel = { version = "0.3", optional = true }
+tree-sitter-containerfile = { version = "0.9", optional = true }
+tree-sitter-kotlin-sg = { version = "0.4", optional = true }

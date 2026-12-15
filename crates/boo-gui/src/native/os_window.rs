@@ -192,8 +192,7 @@ impl ViewportWindows {
     }
 
     fn bind(&mut self, id: ViewportId, window: OsWindow) {
-        #[cfg(feature = "viewer-browser")]
-        boo_plugin_viewer_browser::set_viewport_window(id, &window);
+        crate::plugins::native_window(boo_plugin::NativeWindowEvent::Viewport(id, &window));
         self.windows.insert(id, window);
     }
 
@@ -204,8 +203,7 @@ impl ViewportWindows {
 
     /// Drops `viewport`'s window; call before the viewport closes.
     pub fn forget(&mut self, viewport: ViewportId) {
-        #[cfg(feature = "viewer-browser")]
-        boo_plugin_viewer_browser::forget_viewport_window(viewport);
+        crate::plugins::native_window(boo_plugin::NativeWindowEvent::ViewportClosed(viewport));
         self.windows.remove(&viewport);
     }
 }

@@ -97,6 +97,10 @@ pub trait Window {
         "macwindow"
     }
 
+    /// Makes the window show `page`, a part of it it names itself (a
+    /// settings section, say): called before it opens, or while it is open.
+    fn open_page(&mut self, _page: &str) {}
+
     /// Called when the window is opened, before its first `show`.
     fn opened(&mut self, _cx: &mut PluginContext) {}
 

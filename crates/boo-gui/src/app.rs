@@ -166,12 +166,13 @@ impl BooApp {
         core.set_repaint(move || ctx.request_repaint());
         // The settings font fields list every family; scan them early.
         crate::fonts::warm_system_families();
+        let plugins = PluginHost::new(crate::plugins::registry(&core));
         let mut app = BooApp {
             core,
             model: Model::new(actions::new_workspace(&start_folder()), start_folder()),
             chrome,
             tokens: Tokens::default(),
-            plugins: PluginHost::new(crate::plugins::registry()),
+            plugins,
             notifier: crate::notifications::Notifier::default(),
             input: InputRouter::default(),
             mode: None,

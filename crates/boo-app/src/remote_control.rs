@@ -43,7 +43,8 @@ pub const IDLE_STOP: Duration = Duration::from_secs(30 * 60);
 const POLL: Duration = Duration::from_millis(100);
 
 const INDEX: &[u8] = include_bytes!("../assets/remote-control/index.html");
-const WASM: &[u8] = include_bytes!("../assets/remote-control/ghostty-vt.wasm");
+/// Gzipped by `build.rs`, served with `Content-Encoding: gzip`.
+const WASM_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ghostty-vt.wasm.gz"));
 const MANIFEST: &[u8] = include_bytes!("../assets/remote-control/manifest.webmanifest");
 const ICON_192: &[u8] = include_bytes!("../assets/remote-control/icon-192.png");
 const ICON_512: &[u8] = include_bytes!("../assets/remote-control/icon-512.png");
@@ -54,30 +55,33 @@ const TOUCH_ICON: &[u8] = include_bytes!("../assets/remote-control/apple-touch-i
 pub struct Response {
     pub status: &'static str,
     pub content_type: &'static str,
+    /// The `Content-Encoding` of `body`, when it is stored compressed.
+    pub encoding: Option<&'static str>,
     pub body: Vec<u8>,
 }
 
 impl Response {
     fn bytes(status: &'static str, content_type: &'static str, body: &[u8]) -> Self {
-        Response { status, content_type, body: body.to_vec() }
+        Response { status, content_type, encoding: None, body: body.to_vec() }
     }
 
     fn json(status: &'static str, value: &Value) -> Self {
-        Response { status, content_type: "application/json", body: value.to_string().into_bytes() }
+        Response { status, content_type: "application/json", encoding: None, body: value.to_string().into_bytes() }
     }
 
     fn error(status: &'static str) -> Self {
-        Response { status, content_type: "text/plain", body: status.as_bytes().to_vec() }
+        Response { status, content_type: "text/plain", encoding: None, body: status.as_bytes().to_vec() }
     }
 
     /// The full HTTP message.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\n{}Content-Length: {}\r\nCache-Control: no-store\r\n\
              X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\
              Connection: close\r\n\r\n",
             self.status,
             self.content_type,
+            self.encoding.map(|encoding| format!("Content-Encoding: {encoding}\r\n")).unwrap_or_default(),
             self.body.len()
         )
         .into_bytes();
@@ -130,7 +134,9 @@ pub fn respond(head: &str, body: &[u8], token: &str, dispatch: Option<&Dispatch>
     let path = target.split('?').next().unwrap_or(target);
     match (method, path) {
         ("GET", "/" | "/index.html") => Response::bytes("200 OK", "text/html; charset=utf-8", INDEX),
-        ("GET", "/ghostty-vt.wasm") => Response::bytes("200 OK", "application/wasm", WASM),
+        ("GET", "/ghostty-vt.wasm") => {
+            Response { encoding: Some("gzip"), ..Response::bytes("200 OK", "application/wasm", WASM_GZ) }
+        }
         ("GET", "/manifest.webmanifest") => Response::bytes("200 OK", "application/manifest+json", MANIFEST),
         ("GET", "/icon-192.png") => Response::bytes("200 OK", "image/png", ICON_192),
         ("GET", "/icon-512.png") => Response::bytes("200 OK", "image/png", ICON_512),
@@ -485,7 +491,10 @@ mod tests {
             assert!(ALLOWED_COMMANDS.contains(&cmd), "page calls {cmd}");
         }
         assert!(!page.contains("/api/stream") && !page.contains("resize_pane"));
-        assert_eq!(respond("GET /ghostty-vt.wasm HTTP/1.1", b"", "t", None, &none).content_type, "application/wasm");
+        let wasm = respond("GET /ghostty-vt.wasm HTTP/1.1", b"", "t", None, &none);
+        assert_eq!((wasm.content_type, wasm.encoding), ("application/wasm", Some("gzip")));
+        assert!(String::from_utf8_lossy(&wasm.encode()).contains("\r\nContent-Encoding: gzip\r\n"));
+        assert_eq!(&wasm.body[..2], &[0x1f, 0x8b], "a gzip stream");
         assert!(page.contains("/ghostty-vt.wasm") && page.contains("get_view"));
     }
 

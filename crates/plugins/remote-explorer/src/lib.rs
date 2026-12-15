@@ -41,10 +41,11 @@ const TOAST_SECONDS: u64 = 4;
 
 pub fn register(registry: &mut Registry) {
     registry.add_plugin(RemoteExplorer::default());
+    registry.on_exit(close_connections);
 }
 
-/// Closes the SSH connections the explorer opened. Call it when the app quits.
-pub fn close_connections() {
+/// Closes the SSH connections the explorer opened, when the app quits.
+fn close_connections() {
     #[cfg(unix)]
     master::close_all();
 }

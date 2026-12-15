@@ -6,30 +6,18 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+boo-core = { path = "../../boo-core" }
 boo-plugin = { path = "../../boo-plugin" }
 regex.workspace = true
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 tree-sitter = "0.27"
 tree-sitter-highlight = "0.27"
-tree-sitter-rust = "0.24"
-tree-sitter-javascript = "0.25"
-tree-sitter-typescript = "0.23"
-tree-sitter-python = "0.25"
-tree-sitter-json = "0.24"
-tree-sitter-toml-ng = "0.7"
-tree-sitter-md = "0.5"
-tree-sitter-bash = "0.25"
-tree-sitter-go = "0.25"
-tree-sitter-css = "0.25"
-tree-sitter-html = "0.23"
-tree-sitter-yaml = "0.7"
-tree-sitter-c = "0.24"
-tree-sitter-cpp = "0.23"
-tree-sitter-java = "0.23"
-tree-sitter-ruby = "0.23"
-tree-sitter-lua = "0.5"
-tree-sitter-php = "0.25"
-tree-sitter-swift = "0.7"
-tree-sitter-sequel = "0.3"
-tree-sitter-containerfile = "0.9"
-tree-sitter-kotlin-sg = "0.4"
+# The common grammars are built in. C++, Ruby, PHP, Swift, Kotlin and SQL
+# (about 31 MB) download on first use, see src/grammars.rs.
+boo-grammars = { path = "../../boo-grammars", features = ["dynamic", "common"] }
+boo-update = { path = "../../boo-update", default-features = false, features = ["net"] }
+
+[dev-dependencies]
+# The tests check every grammar's queries, downloadable ones too. Dev
+# features stay out of the app build (resolver 2).
+boo-grammars = { path = "../../boo-grammars", features = ["downloadable"] }

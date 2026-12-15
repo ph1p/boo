@@ -325,6 +325,17 @@ impl Section {
         }
     }
 
+    /// The page name of the section: its title in kebab case, `status-bar`.
+    pub fn page(self) -> String {
+        self.title().to_lowercase().replace(' ', "-")
+    }
+
+    /// The section named `page` (see [`Section::page`]), for
+    /// [`boo_plugin::Window::open_page`].
+    pub fn from_page(page: &str) -> Option<Section> {
+        Self::ALL.into_iter().find(|section| section.page() == page)
+    }
+
     /// The sidebar icon (the Swift settings sidebar's SF symbol, in Lucide).
     pub fn icon(self) -> Icon {
         match self {

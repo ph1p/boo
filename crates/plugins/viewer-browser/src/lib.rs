@@ -12,7 +12,8 @@ use boo_plugin::egui::{self, Key, Ui};
 use boo_plugin::poll::{waker, Task};
 use boo_plugin::style::{paint_icon, Button, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::{
-    ui as kit, Command, ContentState, ContentType, ContentViewer, Id, Manifest, Plugin, PluginContext, Registry, Theme,
+    ui as kit, Command, ContentState, ContentType, ContentViewer, Id, Manifest, NativeWindowEvent, Plugin,
+    PluginContext, Registry, Theme,
 };
 
 pub use url::{file_path, file_url, html_title, resolve_input, search_url};
@@ -30,26 +31,20 @@ pub const FIND: &str = "browser.find";
 pub fn register(registry: &mut Registry) {
     registry.add_viewer(BrowserViewer::default());
     registry.add_plugin(BrowserCommands);
+    registry.on_native_window(native_window);
 }
 
-/// Remembers the main window, which embedded pages are children of. Call it
-/// each frame with the root viewport's window; a no-op on Linux.
-pub fn set_parent_window(window: &impl raw_window_handle::HasWindowHandle) {
-    embed::set_parent(window);
-}
-
-/// Remembers another viewport's window (a second main window, a detached
-/// pane) as the parent of the pages drawn in it. `window`'s handle must
-/// stay valid until [`forget_viewport_window`]; a page whose tab moves to
-/// another window moves with it.
-pub fn set_viewport_window(viewport: boo_plugin::egui::ViewportId, window: &impl raw_window_handle::HasWindowHandle) {
-    embed::set_parent_for(viewport, window);
-}
-
-/// Forgets `viewport`'s window before it closes; its pages hide until
-/// their tab is drawn in another window.
-pub fn forget_viewport_window(viewport: boo_plugin::egui::ViewportId) {
-    embed::forget_parent(viewport);
+/// Embedded pages are child views of the window their tab is drawn in: the
+/// main window (sent each frame; a no-op on Linux), or another viewport's
+/// (a second main window, a detached pane), whose handle stays valid until
+/// it closes. A page whose tab moves to another window moves with it; the
+/// pages of a closed viewport hide until their tab is drawn elsewhere.
+fn native_window(event: &NativeWindowEvent) {
+    match *event {
+        NativeWindowEvent::Main(window) => embed::set_parent(&window),
+        NativeWindowEvent::Viewport(viewport, window) => embed::set_parent_for(viewport, &window),
+        NativeWindowEvent::ViewportClosed(viewport) => embed::forget_parent(viewport),
+    }
 }
 
 /// Whether `viewport` has a window registered for pages.
