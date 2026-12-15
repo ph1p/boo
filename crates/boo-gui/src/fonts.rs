@@ -5,7 +5,18 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
+use eframe::egui::{self, FontData, FontDefinitions, FontFamily, FontTweak};
+use eframe::epaint::text::{HintingTarget, SmoothHinting};
+
+/// The tweak every terminal face gets: light hinting snaps only vertically,
+/// so stems keep their designed width. Full hinting fits them horizontally
+/// too and thins them, unlike the unhinted CoreText rendering of macOS.
+fn mono_tweak() -> FontTweak {
+    FontTweak {
+        hinting_target: HintingTarget::Smooth(SmoothHinting { light: true, ..Default::default() }),
+        ..Default::default()
+    }
+}
 
 /// Font files to try, one group per script; the first file of a group that
 /// exists is used.
@@ -107,6 +118,7 @@ fn install_bold_mono(fonts: &mut FontDefinitions) -> bool {
     let Ok(bytes) = std::fs::read(&path) else { return false };
     let mut data = FontData::from_owned(bytes);
     data.index = index;
+    let data = data.tweak(mono_tweak());
     fonts.font_data.insert(MONO_BOLD_FAMILY.to_owned(), data.into());
     let mut chain = vec![MONO_BOLD_FAMILY.to_owned()];
     chain.extend(fonts.families.get(&FontFamily::Monospace).into_iter().flatten().cloned());
@@ -437,6 +449,7 @@ pub fn register_named(fonts: &mut FontDefinitions, name: &str, face: &FontFace) 
     let mut add = |data_name: String, (bytes, index): &(Vec<u8>, u32), family: String| {
         let mut data = FontData::from_owned(bytes.clone());
         data.index = *index;
+        let data = data.tweak(mono_tweak());
         fonts.font_data.insert(data_name.clone(), data.into());
         let mut chain = vec![data_name];
         chain.extend(tail.iter().cloned());

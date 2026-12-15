@@ -18,6 +18,7 @@ use boo_app::themes::{self, ChromeColors, ChromeContrast, Color, PillState, Term
 use boo_core::settings::{AppSettings, SettingsStore};
 use boo_plugin::style::{Motion, Radius, Scale, Space};
 use boo_plugin::Theme;
+use egui::epaint::FontColorTransferFunction;
 use egui::style::{KineticScrollStyle, ScrollStyle};
 use egui::{Color32, Shadow, Stroke, Style, TextStyle, Visuals};
 use serde_json::Value;
@@ -87,6 +88,17 @@ fn widget(fill: Color, stroke: Stroke, text: Color) -> egui::style::WidgetVisual
     }
 }
 
+/// The coverage gamma of grayscale text: `alpha = coverage^gamma`. Lower
+/// is heavier. egui's rasterizer has no stem darkening, so this is what
+/// brings text near the weight of macOS (CoreText) rendering.
+pub fn text_gamma(is_dark: bool) -> f32 {
+    if is_dark {
+        0.42
+    } else {
+        0.8
+    }
+}
+
 /// egui's colors from the chrome colors.
 pub fn visuals(c: &ChromeColors) -> Visuals {
     let base = if c.is_dark { Visuals::dark() } else { Visuals::light() };
@@ -135,8 +147,13 @@ pub fn visuals(c: &ChromeColors) -> Visuals {
         // Binning renders each glyph at four fractional offsets, which blurs
         // stems. Whole-pixel glyph origins keep the monospace grid crisp; the
         // UI font turns binning back on (`native::fonts::ui_tweak`). Hinting
-        // stays on, and the per-theme color transfer function of `base` is kept.
-        text_options: egui::epaint::TextOptions { subpixel_binning: false, ..base.text_options },
+        // stays on. The coverage gamma is below egui's defaults (about 0.5
+        // dark, 1.0 light) to come close to the weight of CoreText text.
+        text_options: egui::epaint::TextOptions {
+            subpixel_binning: false,
+            color_transfer_function: FontColorTransferFunction::Gamma(text_gamma(c.is_dark)),
+            ..base.text_options
+        },
         ..base
     };
     visuals.selection.bg_fill = color32(c.accent.with_alpha(if c.is_dark { 0.38 } else { 0.28 }));
