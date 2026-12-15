@@ -126,9 +126,10 @@ fn agent_rows_join_inbox_and_layout() {
     let rows = agent_rows(&inbox, &tabs);
     let ids: Vec<&str> = rows.iter().map(|row| row.item.tab_id.as_str()).collect();
     assert_eq!(ids, ["A", "B", "S"], "layout order, whatever the state");
-    assert_eq!(rows[0].label(), "boo \u{2014} Claude needs your input");
-    assert!(rows[2].owned);
-    assert_eq!(rows[1].workspace.as_deref(), Some("task"));
+    let row = |id: &str| rows.iter().find(|row| row.item.tab_id == id).unwrap();
+    assert_eq!(row("A").label(), "boo \u{2014} Claude needs your input");
+    assert!(row("S").owned);
+    assert_eq!(row("B").workspace.as_deref(), Some("task"));
 }
 
 #[test]
