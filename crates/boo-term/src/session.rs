@@ -1,7 +1,7 @@
 //! A PTY wired to a [`Terminal`]: a thread feeds output in and writes query replies back.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -53,6 +53,9 @@ struct Shared {
     /// `Some` while Boo types a launch command: input typed meanwhile
     /// ([`Session::write_input`]) waits here and goes out after it.
     held: Mutex<Option<Vec<Input>>>,
+    /// About how many characters the user typed on the line since its
+    /// last Return ([`draft_after`]).
+    drafted: AtomicUsize,
 }
 
 /// Input kept while held.
@@ -352,6 +355,12 @@ impl Session {
         self.input(Input::Typed(bytes.to_vec()))
     }
 
+    /// Whether the user typed on the line and did not send it yet: text
+    /// typed for them now would join it. A guess from their keys.
+    pub fn has_draft(&self) -> bool {
+        self.shared.drafted.load(Ordering::Relaxed) > 0
+    }
+
     /// Pastes what the user pasted ([`Session::paste`]), or keeps it while
     /// input is held.
     pub fn paste_input(&self, text: &str) -> io::Result<()> {
@@ -361,6 +370,12 @@ impl Session {
     fn input(&self, input: Input) -> io::Result<()> {
         // Written under the lock, so a release cannot flush after it.
         let mut held = self.held();
+        let count = self.shared.drafted.load(Ordering::Relaxed);
+        let count = match &input {
+            Input::Typed(bytes) => draft_after(count, bytes),
+            Input::Pasted(text) => count + text.chars().filter(|c| !c.is_control()).count(),
+        };
+        self.shared.drafted.store(count, Ordering::Relaxed);
         match held.as_mut() {
             Some(kept) => {
                 kept.push(input);
@@ -523,6 +538,39 @@ impl Session {
     }
 }
 
+/// `count` characters on the line, after the user typed `bytes`. Return,
+/// Ctrl+C and Ctrl+U end the line; Backspace and Delete take one character.
+/// Keys that delete an unknown amount (Ctrl+W, Alt+Backspace) change
+/// nothing, so a draft is never taken for an empty line.
+fn draft_after(mut count: usize, bytes: &[u8]) -> usize {
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' | b'\n' | 0x03 | 0x15 => count = 0,
+            0x08 | 0x7f => count = count.saturating_sub(1),
+            // A key sequence (arrows, F-keys) or Alt+key: skip it whole.
+            0x1b => {
+                i += 1;
+                if matches!(bytes.get(i), Some(b'[' | b'O')) {
+                    let start = i + 1;
+                    i = start;
+                    while bytes.get(i).is_some_and(|b| !(0x40..=0x7e).contains(b)) {
+                        i += 1;
+                    }
+                    if bytes.get(start..=i) == Some(b"3~") {
+                        count = count.saturating_sub(1);
+                    }
+                }
+            }
+            // Counts characters, not the continuation bytes of UTF-8.
+            b if b >= 0x20 && b & 0xc0 != 0x80 => count += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    count
+}
+
 const PASTE_START: &str = "\x1b[200~";
 const PASTE_END: &str = "\x1b[201~";
 
@@ -541,13 +589,29 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod paste_tests {
-    use super::paste_bytes;
+    use super::{draft_after, paste_bytes};
 
     #[test]
     fn paste_brackets_and_turns_newlines_into_returns() {
         assert_eq!(paste_bytes("a\nb", true), b"\x1b[200~a\rb\x1b[201~".to_vec());
         assert_eq!(paste_bytes("a\r\nb\x1b[201~", true), b"\x1b[200~a\rb\x1b[201~".to_vec());
         assert_eq!(paste_bytes("a\n\x1bb", false), b"a\rb".to_vec());
+    }
+
+    #[test]
+    fn a_draft_is_counted_from_the_keys() {
+        assert_eq!(draft_after(0, "héllo".as_bytes()), 5);
+        assert_eq!(draft_after(5, b"\x7f\x7f"), 3);
+        assert_eq!(draft_after(1, b"\x7f\x7f"), 0);
+        assert_eq!(draft_after(3, b"\r"), 0);
+        assert_eq!(draft_after(3, b"\x03"), 0);
+        assert_eq!(draft_after(3, b"\x15"), 0);
+        // Arrows and Alt+Return move or add a line, they send nothing.
+        assert_eq!(draft_after(3, b"\x1b[D\x1bOA\x1b\r"), 3);
+        assert_eq!(draft_after(3, b"\x1b[3~"), 2);
+        assert_eq!(draft_after(3, b"\x1b[1;5D"), 3);
+        // Ctrl+W deletes an unknown amount: still a draft.
+        assert_eq!(draft_after(3, b"\x17"), 3);
     }
 }
 

@@ -25,6 +25,8 @@ pub(crate) struct FakeHost {
     pub responses: Vec<(Id, Response)>,
     pub signals: Vec<(Id, String)>,
     pub closed: Vec<Id>,
+    /// Tabs whose input line holds a draft.
+    pub drafts: BTreeSet<Id>,
     /// Unix seconds; each `now()` moves it a millisecond on, so events keep their order.
     pub clock: Cell<f64>,
 }
@@ -47,6 +49,7 @@ impl Default for FakeHost {
             responses: Vec::new(),
             signals: Vec::new(),
             closed: Vec::new(),
+            drafts: BTreeSet::new(),
             clock: Cell::new(1_000_000.0),
         }
     }
@@ -115,6 +118,10 @@ impl Terminals for FakeHost {
 
     fn is_remote(&self, _tab: Id) -> bool {
         self.remote
+    }
+
+    fn has_draft(&self, tab: Id) -> bool {
+        self.drafts.contains(&tab)
     }
 }
 

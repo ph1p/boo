@@ -124,6 +124,11 @@ pub trait Frontend: Send {
         false
     }
 
+    /// Whether the user typed on the input line of `tab` and did not send it.
+    fn has_draft(&self, _tab: Id) -> bool {
+        false
+    }
+
     /// Types `text` into the terminal of `tab`; `submit` presses return after it.
     fn send_text(&mut self, tab: Id, text: &str, submit: bool) -> bool;
 

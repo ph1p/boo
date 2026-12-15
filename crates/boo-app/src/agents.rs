@@ -524,6 +524,10 @@ impl Terminals for Host<'_> {
     fn is_remote(&self, tab: Id) -> bool {
         self.frontend.is_remote(tab)
     }
+
+    fn has_draft(&self, tab: Id) -> bool {
+        self.frontend.has_draft(tab)
+    }
 }
 
 impl Processes for Host<'_> {

@@ -21,6 +21,10 @@ impl Frontend for GuiFrontend {
         self.inner.is_opening(tab)
     }
 
+    fn has_draft(&self, tab: Id) -> bool {
+        self.inner.has_draft(tab)
+    }
+
     fn set_close_retention(&mut self, retention: std::time::Duration) {
         self.inner.set_close_retention(retention);
     }

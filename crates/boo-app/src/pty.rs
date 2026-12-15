@@ -518,6 +518,10 @@ impl Frontend for PtyFrontend {
         self.pending.contains_key(&tab)
     }
 
+    fn has_draft(&self, tab: Id) -> bool {
+        self.terminals.get(&tab).is_some_and(|terminal| terminal.session.has_draft())
+    }
+
     fn send_text(&mut self, tab: Id, text: &str, submit: bool) -> bool {
         #[cfg(unix)]
         if let Some(pending) = self.pending.get_mut(&tab) {

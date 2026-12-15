@@ -303,6 +303,8 @@ impl AgentCrew {
         }
         let agent = item.agent.clone();
         match inbox.presence(tab, host) {
+            // The message would join what the user is writing, and go with it.
+            Presence::Foreground if host.has_draft(tab) => return false,
             Presence::Foreground => {}
             // Suspended or running a program: typing would go to the wrong process.
             Presence::Background => return false,
@@ -416,10 +418,15 @@ impl AgentCrew {
         self.last_states = items.iter().map(|item| (item.tab_id, item.state)).collect();
         if ready {
             // After this inbox update: a delivery marks the receiver working.
-            let tabs: Vec<Id> = self.outbox.keys().copied().collect();
-            for tab in tabs {
-                self.flush(tab, inbox, host);
-            }
+            self.flush_all(inbox, host);
+        }
+    }
+
+    /// Delivers every waiting message whose receiver can take it now.
+    pub(super) fn flush_all(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
+        let tabs: Vec<Id> = self.outbox.keys().copied().collect();
+        for tab in tabs {
+            self.flush(tab, inbox, host);
         }
     }
 

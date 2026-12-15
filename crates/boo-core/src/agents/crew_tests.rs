@@ -121,6 +121,20 @@ fn delivers_right_away_to_an_idle_agent() {
 }
 
 #[test]
+fn a_draft_holds_a_message_until_it_is_sent_or_cleared() {
+    let mut w = World::new();
+    let target = w.tab();
+    w.event("stop", target);
+    w.host.drafts.insert(target);
+    assert_eq!(w.send(target, None, "next"), Delivery::Queued);
+    w.agents.sweep(&mut w.host);
+    assert!(w.host.typed.is_empty());
+    w.host.drafts.remove(&target);
+    w.agents.sweep(&mut w.host);
+    assert_eq!(w.host.typed.len(), 1);
+}
+
+#[test]
 fn child_reports_done_with_its_reply_to_parent() {
     let mut w = World::new();
     let parent = w.tab();

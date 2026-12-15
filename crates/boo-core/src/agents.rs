@@ -89,6 +89,12 @@ pub trait Terminals {
     /// Whether the tab's own shell holds its foreground; None when unknown
     /// (its terminal has not started).
     fn at_shell(&self, tab: Id) -> Option<bool>;
+    /// Whether the user typed on the tab's input line and did not send it:
+    /// text typed now would join their draft.
+    fn has_draft(&self, tab: Id) -> bool {
+        let _ = tab;
+        false
+    }
     /// Whether the tab runs on another machine: its pids name nothing here,
     /// so presence is judged by [`at_shell`](Self::at_shell) alone.
     fn is_remote(&self, tab: Id) -> bool {
@@ -206,6 +212,9 @@ impl Agents {
     /// `wants_liveness_watch`): drops agents whose tab or process is gone.
     pub fn sweep(&mut self, host: &mut dyn AgentHost) {
         self.inbox.sweep(host);
+        self.sync(host);
+        // Messages held back by a draft go once it is sent or cleared.
+        self.crew.flush_all(&mut self.inbox, host);
         self.sync(host);
     }
 
