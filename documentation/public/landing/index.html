@@ -144,6 +144,8 @@ nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
   display: inline-flex; gap: 10px; align-items: center; font: 600 13px/1 var(--sans); color: var(--muted);
   padding: 7px 12px; border: 1px solid var(--line); border-radius: 99px; background: var(--card);
 }
+.eyebrow { text-decoration: none; }
+.eyebrow:hover { border-color: var(--line2); }
 .eyebrow b { font-weight: 700; color: var(--text); }
 h1 {
   font: 800 clamp(40px, 6.4vw, 76px)/1.02 var(--sans); letter-spacing: -.045em;
@@ -166,6 +168,14 @@ h1 em { font-style: normal; color: var(--dim); }
 .agents-strip .wrap { display: flex; align-items: center; justify-content: center; gap: 12px 34px; flex-wrap: wrap; padding: 22px 24px; }
 .agents-strip span { font: 600 14px/1 var(--sans); color: var(--muted); }
 .agents-strip b { font-weight: 700; color: var(--text); }
+
+/* quick start */
+.quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; counter-reset: q; margin: 0; padding: 0; }
+.quick li { list-style: none; position: relative; padding: 22px 24px 22px 64px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.quick li::before { counter-increment: q; content: counter(q); position: absolute; left: 22px; top: 22px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 13px/1 var(--mono); background: var(--accent); color: var(--on-accent); }
+.quick b { display: block; font-size: 16.5px; letter-spacing: -.01em; margin-bottom: 4px; }
+.quick span { color: var(--muted); font-size: 14.5px; }
+.quick-wrap { padding-top: 56px; }
 
 /* sections */
 section { padding: 112px 0; }
@@ -299,6 +309,7 @@ footer .sp { margin-left: auto; }
   .split.rev > :first-child { order: 0; }
   .steps { position: static; }
   .grid.three, .os { grid-template-columns: 1fr 1fr; }
+  .quick { grid-template-columns: 1fr; }
 }
 @media (max-width: 680px) {
   .links { display: none; }
@@ -347,7 +358,7 @@ footer .sp { margin-left: auto; }
 
 <header class="hero" id="top">
   <div class="wrap">
-    <span class="eyebrow"><b>New</b> One Rust codebase for macOS, Linux and Windows</span>
+    <a class="eyebrow" href="#agents"><b>New</b> Crews: agents start helpers and get their reports back <span aria-hidden="true">→</span></a>
     <h1>The terminal that keeps an eye on your <em>coding agents</em></h1>
     <p class="lede">Run Claude Code, Codex and the rest side by side. Boo sees which agent works, which one waits for you and which one is done, and lets you answer, approve and review them without hunting through tabs.</p>
     <div class="cta">
@@ -365,6 +376,14 @@ footer .sp { margin-left: auto; }
   </div>
 </div>
 
+<div class="wrap quick-wrap">
+  <ol class="quick" aria-label="How it works">
+    <li><b>Open a folder</b><span><kbd data-mac="⌘⇧O" data-pc="Ctrl+Shift+O">⌘⇧O</kbd> makes it a workspace. Its terminals start there.</span></li>
+    <li><b>Start your agents</b><span>Run <code>claude</code>, <code>codex</code> or another agent in a pane. Boo sets up hooks for the ones it knows.</span></li>
+    <li><b>Answer and review</b><span>Boo tells you which agent waits. Approve it, reply, or review its changes.</span></li>
+  </ol>
+</div>
+
 <section id="agents">
   <div class="wrap">
     <div class="head">
@@ -376,7 +395,7 @@ footer .sp { margin-left: auto; }
       <ol class="steps" role="tablist" aria-label="Agent workflow">
         <li><button class="step" role="tab" aria-selected="true" aria-controls="p-see" id="t-see"><span class="n">01</span><b>See every agent</b><small>Working, waiting or done, in the tab, the sidebar and the status bar.</small></button></li>
         <li><button class="step" role="tab" aria-selected="false" aria-controls="p-answer" id="t-answer"><span class="n">02</span><b>Answer from anywhere</b><small>Approve, deny or jump to the next agent that waits.</small></button></li>
-        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-crew" id="t-crew"><span class="n">03</span><b>Hand out work</b><small>Agents start helpers next to them and get their answers back.</small></button></li>
+        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-crew" id="t-crew"><span class="n">03</span><b>Run a crew</b><small>An agent starts helpers next to it and gets their reports back.</small></button></li>
         <li><button class="step" role="tab" aria-selected="false" aria-controls="p-review" id="t-review"><span class="n">04</span><b>Review the changes</b><small>A diff of the folder, with comments that go back to the agent.</small></button></li>
       </ol>
       <div class="stage">
@@ -405,9 +424,10 @@ footer .sp { margin-left: auto; }
 <span class="p">❯ </span>boo wait t3
 <span class="t">&lt;boo from="t3 tests" state="done"&gt;</span>Added 6 property tests, all pass.<span class="t">&lt;/boo&gt;</span></pre></div>
           <ul style="margin-top:24px">
-            <li><strong>Helpers in a tab beside you</strong>, in the same folder, grouped with the agent that started them. You can watch and talk to each one.</li>
-            <li><strong>They report back</strong> on their own: Boo types the answer into the caller's prompt when the helper finishes, asks or exits.</li>
-            <li><code>boo send</code>, <code>boo read</code>, <code>boo wait</code> and <code>boo close</code> for the rest. Git stays with you: Boo creates no branches.</li>
+            <li><strong>Helpers in a tab beside you</strong>, in the same folder. They form the lead's crew and close with its tab. You can watch and talk to each one.</li>
+            <li><strong>They report back</strong> on their own: Boo types the answer into the lead's prompt when a helper finishes, asks or exits. Helpers message each other with <code>boo send</code>.</li>
+            <li><strong>The crew badge</strong> on the lead's tab shows one dot per helper in its state color. Click it to jump to a helper.</li>
+            <li>Git stays with you: Boo creates no branches or worktrees.</li>
           </ul>
         </div>
         <div class="panel" role="tabpanel" id="p-review" aria-labelledby="t-review" hidden>
@@ -436,7 +456,7 @@ footer .sp { margin-left: auto; }
       </ul>
     </div>
     <div class="term"><div class="bar"><i></i><i></i><i></i><span>terminal</span></div><pre><span class="c"># give Claude Code the Boo MCP server</span>
-<span class="p">❯ </span>claude mcp add boo -- boo-mcp
+<span class="p">❯ </span>claude mcp add -s user boo -- boo-mcp
 
 <span class="c"># what the agent can then do, as tool calls</span>
 <span class="k">split_pane</span>       <span class="c">start "pnpm dev" in a pane beside it</span>
@@ -575,6 +595,7 @@ footer .sp { margin-left: auto; }
     <div class="head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <details><summary>Which agents does Boo work with?</summary><p>Boo detects Claude Code, Codex, opencode, Copilot, Pi and Hermes in its terminals without setup. Any other tool can report its state with <code>boo status working|blocked|done|error</code> or the OSC 7501 escape sequence.</p></details>
     <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only.</p></details>
+    <details><summary>What is a crew?</summary><p>The helpers an agent starts with <code>boo run</code> or the MCP server. Each runs in its own tab in the same folder, reports back to the lead on its own, and closes when the lead's tab closes. The lead's tab shows a badge with each helper's state. See <a href="/boo/agents#crews-and-messages">Crews and messages</a>.</p></details>
     <details><summary>Does Boo create branches or worktrees for agents?</summary><p>No. Helpers start in the same folder as the agent that asked for them. Branches, commits and merges stay with you; Review Changes… shows you what changed.</p></details>
     <details><summary>Do my terminals survive a restart?</summary><p>On macOS and Linux, yes: with <em>Keep terminals running in the background</em> on (the default), shells and agents run in <code>boo-server</code> and Boo reconnects to them with their scrollback. Windows starts fresh shells.</p></details>
     <details><summary>Can I write my own plugin?</summary><p>Yes, in Rust: a plugin is a crate that implements the <code>Plugin</code> trait and draws with egui. Boo compiles plugins in, so you add the crate and build. For lighter jobs, hooks and the <code>boo</code> socket cover a lot. See <a href="/boo/plugin-development">Plugin Development</a>.</p></details>
@@ -684,6 +705,7 @@ footer .sp { margin-left: auto; }
     ['Terminal', [
       ['Copy / paste', 'Cmd+C / Cmd+V', 'Ctrl+Shift+C / Ctrl+Shift+V'],
       ['Find', 'Cmd+F', 'Ctrl+Shift+F'],
+      ['Command history (at a shell prompt)', 'Ctrl+R', 'Ctrl+R'],
       ['Previous / next prompt', 'Cmd+Shift+↑ / Cmd+Shift+↓', 'Ctrl+Shift+Alt+↑ / Ctrl+Shift+Alt+↓'],
       ['Copy last output', 'Cmd+Opt+C', 'Ctrl+Shift+Alt+C'],
       ['Quick select', 'Cmd+Shift+Space', 'Ctrl+Shift+Space'],
