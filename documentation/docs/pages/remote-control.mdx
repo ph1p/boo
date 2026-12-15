@@ -54,13 +54,13 @@ Each request passes two checks before it reaches your panes and agents:
 ```yuhwa
 direction: right
 
-phone "Phone browser" [shape: circle, #8b5cf6, sub: "token after #"]
-group boo "Boo" [#3b82f6] {
+phone "Phone browser" [shape: circle, purple, sub: "token after #"]
+group boo "Boo" [blue] {
   server "Remote Control server" [sub: "port 8899"]
-  check "Token valid, command allowed?" [diamond, #f59e0b]
+  check "Token valid, command allowed?" [diamond, amber]
   app "Panes and agents"
 }
-reject "401 or 403 error" [#f43f5e]
+reject "401 or 403 error" [red]
 
 phone -> server: "POST /api/cmd, Bearer token"
 server -> check

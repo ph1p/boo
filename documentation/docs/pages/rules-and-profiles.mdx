@@ -164,17 +164,17 @@ An output line passes these checks before a rule types into the terminal:
 ```yuhwa
 direction: down
 
-.check [diamond, #f59e0b]
+.check [diamond, amber]
 
-line "Output line" [pill, #3b82f6]
+line "Output line" [pill, blue]
 match "Matches, cooldown over?" .check
 guard "Over 10 runs in 10 s?" .check
-paused "Rule paused" [pill, #f43f5e]
-actions "Run the actions" [#10b981]
+paused "Rule paused" [pill, red]
+actions "Run the actions" [green]
 prompt "Password prompt?" .check
 approved "Approved before?" .check
-type "Type the text" [pill, #10b981]
-ask "Ask: Allow" [pill, #8b5cf6]
+type "Type the text" [pill, green]
+ask "Ask: Allow" [pill, purple]
 
 line -> match
 match -> guard: yes

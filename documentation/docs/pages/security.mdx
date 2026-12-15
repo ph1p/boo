@@ -31,10 +31,10 @@ Two ways lead into your terminals from outside the window:
 ```yuhwa
 direction: right
 
-.you [#8b5cf6]
-.app [#3b82f6]
-.warn [#f59e0b]
-.bad [#f43f5e]
+.you [purple]
+.app [blue]
+.warn [amber]
+.bad [red]
 
 mine "your programs" .you [pill, sub: "boo, boo-mcp, scripts"]
 others "other users" .bad [pill]
@@ -44,7 +44,7 @@ remote "Remote Control" .warn [sub: "token, 8 commands"]
 boo "Boo" .app
 
 mine -> socket
-others -> socket: refused [#f43f5e, style: dashed]
+others -> socket: refused [red, style: dashed]
 phone -> remote: HTTP
 socket -> boo
 remote -> boo

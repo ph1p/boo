@@ -133,11 +133,11 @@ A failed check or CI run sends you back to the fix and the checks:
 ```yuhwa
 direction: right
 
-change "Change + tests" [#8b5cf6]
-checks "make format\nmake lint\nmake test" [#10b981]
-commit "Commit, open a PR" [#3b82f6, sub: "type(scope): subject"]
-ci "CI" [#10b981, sub: "Linux, macOS, Windows"]
-fix "Fix the cause" [#f43f5e]
+change "Change + tests" [purple]
+checks "make format\nmake lint\nmake test" [green]
+commit "Commit, open a PR" [blue, sub: "type(scope): subject"]
+ci "CI" [green, sub: "Linux, macOS, Windows"]
+fix "Fix the cause" [red]
 
 change -> checks
 checks -> commit: clean

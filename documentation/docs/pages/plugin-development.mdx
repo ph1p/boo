@@ -253,7 +253,7 @@ Each frame, Boo calls the plugins in this order. A fetch result shows on the fra
 
 ```yuhwa
 sequence frame "One frame" {
-  participant boo "Boo" [#3b82f6], plugin "Your plugin" [#10b981], worker "Background thread" [#64748b]
+  participant boo "Boo" [blue], plugin "Your plugin" [green], worker "Background thread" [slate]
   note boo: diffs the focused terminal into events
   boo -> plugin: activate / deactivate, if toggled
   boo -> plugin: on_event

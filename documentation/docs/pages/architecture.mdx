@@ -41,8 +41,8 @@ direction: down
 merge: in
 subtitle: Each arrow points at a dependency.
 
-.app [#3b82f6]
-.lib [#64748b]
+.app [blue]
+.lib [slate]
 
 gui "boo-gui" .app [sub: "the window"]
 plugins "plugin crates" .app [style: dashed]
@@ -106,10 +106,10 @@ The window and the socket meet in one handler:
 ```yuhwa
 direction: down
 
-.you [#8b5cf6]
-.app [#3b82f6]
-.lib [#64748b]
-.out [#10b981]
+.you [purple]
+.app [blue]
+.lib [slate]
+.out [green]
 
 input "boo-gui window" .you [pill]
 socket "socket, boo, boo-mcp" .you [pill, rank: input]

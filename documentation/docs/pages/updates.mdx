@@ -32,14 +32,14 @@ The install flow, with its two failure branches:
 ```yuhwa
 direction: right
 
-confirm "You confirm" [pill, #8b5cf6]
-download "Download archive" [#3b82f6]
-sum "Checksum matches?" [diamond, #f59e0b]
-swap "Swap programs" [#3b82f6, sub: "Boo.app on macOS"]
-ok "Swap worked?" [diamond, #f59e0b]
-relaunch "Relaunch" [pill, #10b981]
-refuse "Refuse install" [#f43f5e]
-rollback "Put old programs back" [#f43f5e]
+confirm "You confirm" [pill, purple]
+download "Download archive" [blue]
+sum "Checksum matches?" [diamond, amber]
+swap "Swap programs" [blue, sub: "Boo.app on macOS"]
+ok "Swap worked?" [diamond, amber]
+relaunch "Relaunch" [pill, green]
+refuse "Refuse install" [red]
+rollback "Put old programs back" [red]
 
 confirm -> download -> sum
 sum -> swap: yes

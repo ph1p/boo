@@ -11,12 +11,12 @@ A window shows one workspace at a time. Each workspace keeps its own tree of spl
 ```yuhwa
 direction: down
 
-.split [pill, #64748b]
-.pane [#3b82f6]
+.split [pill, slate]
+.pane [blue]
 
-group window "Window" [#3b82f6] {
-  app "Workspace ~/code/app" [#3b82f6, sub: "shown"]
-  api "Workspace ~/code/api" [#64748b, style: dashed]
+group window "Window" [blue] {
+  app "Workspace ~/code/app" [blue, sub: "shown"]
+  api "Workspace ~/code/api" [slate, style: dashed]
   root "Split right" .split
   p1 "Pane" .pane [sub: "tabs: zsh, editor"]
   down "Split down" .split

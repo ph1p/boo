@@ -49,14 +49,14 @@ All sources feed the one inbox, and every view reads from it:
 ```yuhwa
 direction: right
 
-.src [#64748b]
-.out [pill, #3b82f6]
+.src [slate]
+.out [pill, blue]
 
 started "Boo starts it" .src [sub: "task, boo run, MCP"]
 osc "OSC 7501" .src [sub: "program prints it"]
 status "boo status" .src [sub: "or agent_event"]
 hook "Agent hook" .src [sub: "agent you started"]
-inbox "Agent inbox" [#10b981, sub: "one row per agent"]
+inbox "Agent inbox" [green, sub: "one row per agent"]
 sidebar "Agents sidebar" .out
 bar "Status bar" .out
 notify "Notifications" .out
@@ -215,9 +215,9 @@ direction: right
 
 .agent [pill]
 
-you "You" [shape: circle, #8b5cf6]
-lead "Lead agent" .agent [#3b82f6, sub: "your tab"]
-group crew "Crew" [#10b981] {
+you "You" [shape: circle, purple]
+lead "Lead agent" .agent [blue, sub: "your tab"]
+group crew "Crew" [green] {
   designer "t4 designer" .agent
   developer "t5 developer" .agent
   reviewer "t6 reviewer" .agent
@@ -265,11 +265,11 @@ subtitle: A new turn spins again.
 
 .state [pill]
 
-working "Working\nspinner" .state [#64748b]
-done "Done\ngreen dot" .state [#10b981]
-input "Needs input\norange dot" .state [#f59e0b]
-error "Error\nred dot" .state [#f43f5e]
-none "No agent\nhollow ring" .state [#94a3b8, style: dashed]
+working "Working\nspinner" .state [slate]
+done "Done\ngreen dot" .state [green]
+input "Needs input\norange dot" .state [amber]
+error "Error\nred dot" .state [red]
+none "No agent\nhollow ring" .state [slate-400, style: dashed]
 
 working -> done: turn ends
 working -> input: asks
