@@ -95,6 +95,25 @@ Remote
     )
 }
 
+/// The usage lines of one command (`boo help wait`), or None if it has none.
+pub fn command_usage(name: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    let mut inside = false;
+    let text = usage();
+    for line in text.lines() {
+        let entry = line.strip_prefix("  ").filter(|rest| !rest.starts_with(' '));
+        if let Some(entry) = entry {
+            inside = entry == name || entry.starts_with(&format!("{name} "));
+        } else if !line.starts_with("    ") {
+            inside = false;
+        }
+        if inside {
+            lines.push(line);
+        }
+    }
+    (!lines.is_empty()).then(|| format!("usage: boo <command> [args]\n\n{}", lines.join("\n")))
+}
+
 /// `boo browser` without a valid action. Kept out of `usage`: Boo cannot
 /// drive its browser for agents yet, and every Boo refuses these commands.
 pub const BROWSER_USAGE: &str = r#"usage: boo browser <action> [args]
@@ -400,7 +419,14 @@ pub fn run(
             }
             "remote" => remote::run(&rest, &mut |message| request(message, false), sleep)?,
             "recipe" => recipes::run(&rest, env),
-            "help" | "-h" | "--help" => Output::new(usage(), 0),
+            "help" | "-h" | "--help" => match rest.first().map(String::as_str) {
+                None => Output::new(usage(), 0),
+                Some("browser") => Output::new(BROWSER_USAGE.to_string(), 0),
+                Some(name) => match command_usage(name) {
+                    Some(text) => Output::new(text, 0),
+                    None => Output::new(format!("unknown command {name}\n\n{}", usage()), 2),
+                },
+            },
             _ => Output::new(format!("unknown command {command}\n\n{}", usage()), 2),
         })
     })();

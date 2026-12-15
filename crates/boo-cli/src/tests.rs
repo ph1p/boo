@@ -821,3 +821,22 @@ fn remote_status_lists_hosts_and_checks_its_arguments() {
     assert_eq!(run(&["remote", "install"]).0.status, 2);
     assert_eq!(run(&["remote", "uninstall", "-oProxyCommand=x"]).0.status, 2);
 }
+
+/// `boo help wait` prints only wait's lines, so an agent reads a few lines
+/// instead of the whole usage.
+#[test]
+fn help_for_one_command() {
+    let wait = run(&["help", "wait"]).0;
+    assert_eq!(wait.status, 0);
+    assert!(wait.text.contains("wait <agent> [--timeout S]"));
+    assert!(wait.text.contains("0 waits forever"), "continuation lines belong to it");
+    assert!(!wait.text.contains("read <agent>"));
+
+    let run_help = run(&["help", "run"]).0.text;
+    assert!(run_help.contains("--agent") && run_help.contains("--profile"));
+    assert!(!run_help.contains("send <to>"));
+
+    assert_eq!(run(&["help", "recipe"]).0.text.matches("\n  recipe ").count(), 3);
+    assert!(run(&["help", "browser"]).0.text.starts_with("usage: boo browser"));
+    assert_eq!(run(&["help", "frobnicate"]).0.status, 2);
+}

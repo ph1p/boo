@@ -202,7 +202,7 @@ impl Server {
                 let reply = self.boo(cmd("close_pane"), Some(pane), send)?;
                 Ok(pending(&reply).unwrap_or_else(|| "closed".into()))
             }
-            "list_agents" => Ok(pretty(&Value::Object(self.boo(cmd("agent_inbox"), None, send)?))),
+            "list_agents" => Ok(slim_agents(&self.boo(cmd("agent_inbox"), None, send)?).to_string()),
             "new_agent_task" => {
                 let cwd = args.str("cwd").filter(|cwd| !cwd.is_empty()).unwrap_or(&self.cwd);
                 let mut message = cmd("new_agent_task");
@@ -333,6 +333,45 @@ impl Server {
         }
         Ok(pane)
     }
+}
+
+/// `list_agents` without what costs an agent tokens and tells it nothing:
+/// session ids, start times, empty fields, and replies past `REPLY_PREVIEW`
+/// characters (read_pane shows the rest).
+fn slim_agents(reply: &Message) -> Value {
+    const KEEP: &[&str] =
+        &["handle", "name", "state", "agent", "cwd", "parent", "children", "queued", "message", "tab_id", "updated_at"];
+    const REPLY_PREVIEW: usize = 300;
+    let rows: Vec<Value> = reply
+        .objects("items")
+        .unwrap_or_default()
+        .iter()
+        .map(|row| {
+            let mut slim = Message::new();
+            for key in KEEP {
+                match row.get(*key) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Array(list)) if list.is_empty() => {}
+                    Some(Value::Number(n)) if *key == "queued" && n.as_i64() == Some(0) => {}
+                    Some(value) => {
+                        slim.insert((*key).into(), value.clone());
+                    }
+                }
+            }
+            if row.bool("attention") == Some(true) {
+                slim.insert("attention".into(), true.into());
+            }
+            if let Some(text) = row.str("reply") {
+                let preview = match text.char_indices().nth(REPLY_PREVIEW) {
+                    Some((end, _)) => format!("{}… (read_pane shows the rest)", &text[..end]),
+                    None => text.to_string(),
+                };
+                slim.insert("reply".into(), preview.into());
+            }
+            Value::Object(slim)
+        })
+        .collect();
+    json!({ "attention": reply.get("attention").cloned().unwrap_or(json!(0)), "items": rows })
 }
 
 fn required_tab(args: &Message) -> Result<&str, Failure> {

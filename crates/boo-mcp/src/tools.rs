@@ -301,7 +301,7 @@ fn core_tools() -> Vec<Value> {
         }),
         json!({
             "name": "list_agents",
-            "description": "Coding agents running in any Boo window: handle (t3), name, state (working, needs input, done), the agent that started it (parent), the ones it started (children) and how many messages wait for it (queued).",
+            "description": "Coding agents running in any Boo window: handle (t3), name, state (working, needs input, done), the agent that started it (parent), the ones it started (children) and how many messages wait for it (queued), plus the start of its last reply (read_pane shows all of it).",
             "inputSchema": object(json!({}), &[]),
             "annotations": {"readOnlyHint": true}
         }),

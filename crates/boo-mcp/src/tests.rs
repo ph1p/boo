@@ -466,3 +466,33 @@ fn open_panel_opens_beside_own_pane_unfocused() {
     assert_eq!(message.str("direction"), Some("right"));
     assert_eq!(message.bool("focus"), Some(false));
 }
+
+/// list_agents drops fields an agent never uses and cuts long replies.
+#[test]
+fn list_agents_is_slim() {
+    let long = "x".repeat(1000);
+    let mut h = Harness::new(move |_| {
+        Ok(json!({"ok": true, "attention": 1, "items": [
+            {"handle": "t2", "name": "docs", "state": "done", "agent": "claude", "tab_id": "A",
+             "session_id": "s", "started_at": 1.0, "updated_at": 2.0, "fresh": false, "tool": "Bash",
+             "attention": false, "children": [], "queued": 0, "message": null, "parent": "t1", "reply": long},
+            {"handle": "t3", "state": "needs input", "attention": true, "reply": "short"}
+        ]})
+        .as_object()
+        .unwrap()
+        .clone())
+    });
+    let text = text(&h.call("list_agents", json!({})));
+    let out: Value = serde_json::from_str(&text).unwrap();
+    let first = out["items"][0].as_object().unwrap();
+    let keys: Vec<&str> = first.keys().map(String::as_str).collect();
+    for gone in ["session_id", "started_at", "fresh", "tool", "attention", "children", "queued", "message", "ok"] {
+        assert!(!keys.contains(&gone), "{gone} in {keys:?}");
+    }
+    assert_eq!(first["parent"], json!("t1"));
+    assert_eq!(first["updated_at"], json!(2.0));
+    assert!(first["reply"].as_str().unwrap().len() < 400);
+    assert_eq!(out["items"][1]["attention"], json!(true));
+    assert_eq!(out["items"][1]["reply"], json!("short"));
+    assert_eq!(out["attention"], json!(1));
+}
