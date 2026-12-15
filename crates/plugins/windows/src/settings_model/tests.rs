@@ -129,10 +129,10 @@ fn resolves_stored_values_like_app_settings() {
 #[test]
 fn reads_and_writes_through_the_host() {
     let mut host = RecordingHost::new();
-    let f = field("editorMinimap");
+    let f = field("editorWordWrap");
     assert_eq!(f.read(&host), json!(false));
     f.write(&mut host, json!(true));
-    assert_eq!(host.app_settings.get("editorMinimap"), Some(&json!(true)));
+    assert_eq!(host.app_settings.get("editorWordWrap"), Some(&json!(true)));
     assert_eq!(f.read(&host), json!(true));
 
     let branch = all_fields().find(|f| f.key == "showBranch").unwrap();
@@ -143,8 +143,8 @@ fn reads_and_writes_through_the_host() {
 
 #[test]
 fn search_matches_labels_and_keys() {
-    assert!(matches(field("editorMinimap"), "mini"));
-    assert!(matches(field("editorMinimap"), "editorminimap"));
-    assert!(matches(field("editorMinimap"), ""));
-    assert!(!matches(field("editorMinimap"), "tmux"));
+    assert!(matches(field("editorWordWrap"), "wrap"));
+    assert!(matches(field("editorWordWrap"), "editorwordwrap"));
+    assert!(matches(field("editorWordWrap"), ""));
+    assert!(!matches(field("editorWordWrap"), "tmux"));
 }

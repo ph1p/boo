@@ -84,12 +84,8 @@ impl<S: SettingsStore> AppSettings<S> {
         editor_insert_spaces / set_editor_insert_spaces = "editorInsertSpaces", true;
         editor_word_wrap / set_editor_word_wrap = "editorWordWrap", false;
         editor_line_numbers / set_editor_line_numbers = "editorLineNumbers", true;
-        editor_minimap / set_editor_minimap = "editorMinimap", false;
-        editor_format_on_save / set_editor_format_on_save = "editorFormatOnSave", false;
         editor_detect_indentation / set_editor_detect_indentation = "editorDetectIndentation", true;
         editor_bracket_pair_colors / set_editor_bracket_pair_colors = "editorBracketPairColors", true;
-        editor_sticky_scroll / set_editor_sticky_scroll = "editorStickyScroll", false;
-        editor_font_ligatures / set_editor_font_ligatures = "editorFontLigatures", false;
         editor_cursor_blinking / set_editor_cursor_blinking = "editorCursorBlinking", true;
         editor_reload_on_external_change / set_editor_reload_on_external_change =
             "editorReloadOnExternalChange", true;

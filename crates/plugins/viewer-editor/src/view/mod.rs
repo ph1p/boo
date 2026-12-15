@@ -24,25 +24,33 @@ use crate::selection::Sel;
 
 mod find;
 mod input;
+mod prefs;
 mod render;
 
 use input::*;
+use prefs::*;
 pub use render::syntax_color;
 use render::*;
 
-/// Above this size the editor shows plain text.
+/// Above this size the editor shows plain text and does not wrap.
 const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
 /// Up to this size a highlight runs on the UI thread, in the frame of the edit.
 const SYNC_HIGHLIGHT_BYTES: usize = 128 * 1024;
 /// Command prefix of a confirmed reload; the tab id follows.
 pub const RELOAD_PREFIX: &str = "editor.reload:";
 const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
-/// The width of the find field.
-const FIND_FIELD_WIDTH: f32 = 220.0;
-/// How wide a tab stop is, in columns.
+/// The narrowest the find field gets.
+const FIND_FIELD_WIDTH: f32 = 240.0;
+/// How wide a tab stop is, in columns, unless the settings say otherwise.
 const TAB_WIDTH: usize = 4;
 /// Longer lines are drawn cut off here, to keep layout cheap.
 const LINE_CLIP: usize = 4000;
+/// How long the cursor stays on, and then off, while it blinks.
+const BLINK: Duration = Duration::from_millis(530);
+/// How long after the last edit an `afterDelay` autosave runs.
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
+/// The width of the match marks on the scrollbar.
+const TICK_WIDTH: f32 = 6.0;
 
 /// How the next frame scrolls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,16 +70,35 @@ struct Find {
     query: Query,
     replacement: String,
     matches: Vec<Range<usize>>,
+    /// What is wrong with a regex query.
+    error: Option<String>,
     /// The text version and query the matches were found for.
     computed: Option<(u64, Query)>,
     focus_query: bool,
+    /// Where Up and Down in the field are in the recent queries, and what
+    /// was typed before the walk started.
+    history: Option<usize>,
+    draft: String,
 }
 
 impl Find {
     fn refresh(&mut self, doc: &Document) {
+        if let Some(scope) = self.query.scope.as_mut() {
+            let len = doc.len_chars();
+            *scope = scope.start.min(len)..scope.end.min(len);
+        }
         let key = (doc.version(), self.query.clone());
         if self.computed.as_ref() != Some(&key) {
-            self.matches = search::find(doc, &self.query);
+            match search::find(doc, &self.query) {
+                Ok(matches) => {
+                    self.matches = matches;
+                    self.error = None;
+                }
+                Err(error) => {
+                    self.matches.clear();
+                    self.error = Some(error);
+                }
+            }
             self.computed = Some(key);
         }
     }
@@ -81,8 +108,40 @@ impl Find {
         let range = doc.primary().range();
         self.matches.binary_search_by_key(&range.start, |m| m.start).ok().filter(|i| self.matches[*i] == range)
     }
-}
 
+    /// Keeps the scope around the same text after replacing `removed` chars
+    /// inside it with `inserted` ones.
+    fn shift_scope(&mut self, removed: usize, inserted: usize) {
+        if let Some(scope) = self.query.scope.as_mut() {
+            scope.end = (scope.end + inserted).saturating_sub(removed).max(scope.start);
+        }
+    }
+
+    /// Puts the next older (`up`) or newer recent query in the field.
+    /// Returns whether the text changed.
+    fn walk_history(&mut self, up: bool) -> bool {
+        let recent = search::history();
+        let next = match (self.history, up) {
+            (None, false) => return false,
+            (None, true) => {
+                self.draft = self.query.text.clone();
+                // The newest entry is often what the field already holds.
+                recent.iter().position(|q| *q != self.query.text)
+            }
+            (Some(i), true) => Some((i + 1).min(recent.len().saturating_sub(1))),
+            (Some(0), false) => {
+                self.history = None;
+                self.query.text = std::mem::take(&mut self.draft);
+                return true;
+            }
+            (Some(i), false) => Some(i - 1),
+        };
+        let Some(i) = next.filter(|i| *i < recent.len()) else { return false };
+        self.history = Some(i);
+        self.query.text = recent[i].clone();
+        true
+    }
+}
 /// Highlight results for one text version.
 #[derive(Default)]
 struct Highlights {
@@ -128,6 +187,18 @@ pub struct EditorTab {
     embedded: bool,
     /// Command prefix of a confirmed reload, routed to the viewer that owns the tab.
     reload_prefix: &'static str,
+    /// The settings, as of this frame.
+    prefs: Prefs,
+    /// Where each line's rows start when lines wrap.
+    rows: RowMap,
+    /// The last typing or click, which restarts the cursor blink.
+    last_input: Instant,
+    /// When the buffer last changed and has not been saved since.
+    edited: Option<Instant>,
+    /// The text version `edited` was last checked against.
+    seen_version: u64,
+    /// Whether the text had the keyboard last frame.
+    had_focus: bool,
 }
 
 impl EditorTab {
@@ -157,6 +228,12 @@ impl EditorTab {
             widest: (u64::MAX, 0),
             embedded: false,
             reload_prefix: RELOAD_PREFIX,
+            prefs: Prefs::default(),
+            rows: RowMap::default(),
+            last_input: Instant::now(),
+            edited: None,
+            seen_version: 0,
+            had_focus: false,
         }
     }
 
@@ -199,13 +276,53 @@ impl EditorTab {
     }
 
     pub fn save(&mut self) -> Result<(), String> {
+        self.save_keeping(&[])
+    }
+
+    /// Tidies the text as the settings ask, sparing the lines in `keep`,
+    /// and writes it.
+    fn save_keeping(&mut self, keep: &[usize]) -> Result<(), String> {
         if self.path.is_none() {
             return Err("This editor tab has no file to save to.".into());
         }
         let Some(doc) = self.doc.as_mut() else { return Ok(()) };
+        // Two trailing spaces are a line break in markdown.
+        let markdown = self.language.is_some_and(|l| l.name == "Markdown");
+        doc.tidy(self.prefs.trim_trailing && !markdown, self.prefs.final_newline, keep, Instant::now());
         let result = doc.save();
         self.error = result.as_ref().err().cloned();
+        if result.is_ok() {
+            self.edited = None;
+        }
         result
+    }
+
+    /// Saves as the autosave setting asks: quietly, never over a conflict,
+    /// and leaving the whitespace on the cursor lines alone.
+    fn autosave(&mut self, ctx: &egui::Context, lost_focus: bool) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        if doc.version() != self.seen_version {
+            self.seen_version = doc.version();
+            self.edited = doc.dirty().then(Instant::now);
+        }
+        if self.path.is_none() || !doc.dirty() || doc.conflict || doc.blocked.is_some() {
+            return;
+        }
+        let due = match self.prefs.autosave {
+            Autosave::Off => false,
+            Autosave::OnFocusChange => lost_focus,
+            Autosave::AfterDelay => {
+                let since = self.edited.map_or(AUTOSAVE_DELAY, |at| at.elapsed());
+                if since < AUTOSAVE_DELAY {
+                    ctx.request_repaint_after(AUTOSAVE_DELAY - since);
+                }
+                since >= AUTOSAVE_DELAY
+            }
+        };
+        if due {
+            let keep: Vec<usize> = doc.sels().iter().map(|s| doc.line_of(s.head)).collect();
+            let _ = self.save_keeping(&keep);
+        }
     }
 
     /// Starts and collects the background load and the disk watch.
@@ -219,7 +336,7 @@ impl EditorTab {
             self.loading = None;
             match self.doc.as_mut() {
                 Some(doc) => {
-                    doc.disk_changed(loaded);
+                    doc.disk_changed(loaded, self.prefs.reload_external);
                 }
                 None => {
                     let mut doc = Document::new(path.clone(), loaded);
@@ -278,6 +395,10 @@ impl EditorTab {
     }
 
     pub fn show(&mut self, ui: &mut Ui, tab: Id, cx: &mut PluginContext) {
+        self.prefs = Prefs::read(cx);
+        if let Some(doc) = self.doc.as_mut() {
+            doc.indent = self.prefs.indent(doc);
+        }
         self.poll(ui.ctx());
         self.refresh_highlights(ui.ctx());
         let theme = cx.theme.clone();
@@ -313,7 +434,12 @@ impl EditorTab {
         }
         // The status bar keeps its place at the bottom; the editor fills the rest.
         let full = ui.available_rect_before_wrap();
-        let (main, status) = full.split_top_bottom_at_y(full.bottom() - kit::BAR_HEIGHT);
+        let (main, status) = if self.prefs.status_strip {
+            let (main, status) = full.split_top_bottom_at_y(full.bottom() - kit::BAR_HEIGHT);
+            (main, Some(status))
+        } else {
+            (full, None)
+        };
         let font = boo_plugin::style::UserFont::editor(ui.ctx(), TextStyle::Monospace.resolve(ui.style()));
         let requests = ui
             .scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
@@ -329,13 +455,19 @@ impl EditorTab {
                 Err(error) => cx.host.toast_kind(&error, boo_plugin::ToastKind::Error),
             }
         }
+        let focused = ui.memory(|m| m.has_focus(text_id));
+        let lost_focus = std::mem::replace(&mut self.had_focus, focused) && !focused;
+        self.autosave(ui.ctx(), lost_focus);
         if requests.find || requests.replace {
             self.open_find(requests.replace);
         }
         if requests.escape && self.find.open {
             self.find.open = false;
+            search::remember(&self.find.query.text);
         }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(status), |ui| self.status_line(ui, &theme));
+        if let Some(status) = status {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(status), |ui| self.status_line(ui, &theme));
+        }
         ui.advance_cursor_after_rect(full);
     }
 
@@ -346,20 +478,32 @@ impl EditorTab {
         }
     }
 
-    /// Opens the find bar (with replace when asked) and puts the keyboard in it.
+    /// Opens the find bar (with replace when asked) and puts the keyboard in
+    /// it, seeded with the selection or the word at the cursor. A selection
+    /// over several lines becomes the scope instead.
     pub fn open_find(&mut self, replace: bool) {
-        self.find.open = true;
+        let reopen = std::mem::replace(&mut self.find.open, true);
         self.find.replace |= replace;
         self.find.focus_query = true;
-        // Seed the query with a one-line selection.
-        if let Some(doc) = self.doc.as_ref() {
-            let sel = doc.primary();
-            if !sel.is_empty() && sel.range().len() < 200 {
-                let text = doc.slice(sel.range());
-                if !text.contains('\n') {
-                    self.find.query.text = text;
-                }
+        self.find.history = None;
+        let Some(doc) = self.doc.as_ref() else { return };
+        let sel = doc.primary();
+        if sel.is_empty() && !reopen {
+            let word = doc.word_at(sel.head);
+            if !word.is_empty() {
+                self.find.query.text = doc.slice(word);
             }
+            return;
+        }
+        if sel.is_empty() {
+            return;
+        }
+        let text = doc.slice(sel.range());
+        if text.contains('\n') {
+            self.find.query.scope = Some(sel.range());
+        } else if sel.range().len() < 200 {
+            self.find.query.text = text;
+            self.find.query.scope = None;
         }
     }
 
@@ -422,8 +566,9 @@ impl EditorTab {
 
     fn editor(&mut self, ui: &mut Ui, theme: &Theme, text_id: egui::Id, font: FontId) -> Requests {
         let Some(doc) = self.doc.as_mut() else { return Requests::default() };
+        let prefs = &self.prefs;
         let (row_height, char_width) = ui.fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, 'M')));
-        let colors = Colors::new(theme);
+        let colors = Colors::new(theme).bracket_pairs(prefs.bracket_colors);
         let mut requests = Requests::default();
 
         if let Some(range) = self.select.take() {
@@ -455,220 +600,327 @@ impl EditorTab {
             if before != (doc.version(), doc.sels().to_vec()) {
                 self.reveal = Reveal::Cursor;
                 self.error = None;
+                self.last_input = Instant::now();
             }
         }
 
-        if self.widest.0 != doc.version() {
+        let lines = doc.line_count();
+        let gutter_width = if prefs.line_numbers {
+            let digits = lines.to_string().len().max(3);
+            (digits as f32 + 2.0) * char_width
+        } else {
+            char_width
+        };
+        // Wrapping lines fill the view's width; without wrap the view scrolls
+        // sideways to the longest line.
+        let wrap = prefs.word_wrap && doc.rope().len_bytes() <= MAX_HIGHLIGHT_BYTES;
+        let wrap_cols = if wrap {
+            let scrollbar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin;
+            Some((((ui.available_width() - gutter_width - scrollbar) / char_width).floor() as usize).max(20))
+        } else {
+            None
+        };
+        let shape = Shape { tab: prefs.tab_size, wrap: wrap_cols };
+        self.rows.update(doc, shape);
+        let rows = &self.rows;
+        if !wrap && self.widest.0 != doc.version() {
             let widest = doc.rope().lines().map(|l| l.len_chars()).max().unwrap_or(0).min(LINE_CLIP);
             self.widest = (doc.version(), widest);
         }
-        let lines = doc.line_count();
-        let digits = lines.to_string().len().max(3);
-        let gutter_width = (digits as f32 + 2.0) * char_width;
-        let content_width = gutter_width + (self.widest.1 + 4) as f32 * char_width;
-        let spans = &self.highlights.spans;
-        let matches: &[Range<usize>] = if self.find.open { &self.find.matches } else { &[] };
+        let content_width = if wrap { 0.0 } else { gutter_width + (self.widest.1 + 4) as f32 * char_width };
+        let spans: &[Span] = if self.language.is_some() { &self.highlights.spans } else { &[] };
+        let find_open = self.find.open;
+        let matches: &[Range<usize>] = if find_open { &self.find.matches } else { &[] };
+        let scope = self.find.query.scope.clone().filter(|_| find_open);
         let reveal = std::mem::take(&mut self.reveal);
         let drag = &mut self.drag;
-        let language_on = self.language.is_some();
+        let last_input = &mut self.last_input;
         let bracket = doc.matching_bracket();
+        let total_rows = rows.total(lines);
 
-        let output =
-            egui::ScrollArea::both().id_salt(text_id).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
-                let size = Vec2::new(
-                    content_width.max(viewport.width()),
-                    (lines as f32 + 1.0) * row_height + (viewport.height() - row_height).max(0.0) * 0.5,
-                );
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                let response = ui.interact(rect, text_id, Sense::click_and_drag());
-                let response = response.on_hover_cursor(CursorIcon::Text);
-                let origin = rect.min;
-                let text_x = origin.x + gutter_width;
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 0.0, theme.background);
+        let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
+        let output = scroll.id_salt(text_id).auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+            let size = Vec2::new(
+                content_width.max(viewport.width()),
+                (total_rows as f32 + 1.0) * row_height + (viewport.height() - row_height).max(0.0) * 0.5,
+            );
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let response = ui.interact(rect, text_id, Sense::click_and_drag());
+            let response = response.on_hover_cursor(CursorIcon::Text);
+            let origin = rect.min;
+            let text_x = origin.x + gutter_width;
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 0.0, theme.background);
 
-                let first = ((viewport.min.y / row_height).floor().max(0.0) as usize).min(lines - 1);
-                let last = (((viewport.max.y / row_height).ceil() as usize) + 1).min(lines);
-                let layouts: Vec<LineLayout> = (first..last)
-                    .map(|line| {
-                        layout_line(ui, doc, if language_on { spans } else { &[] }, line, &font, row_height, &colors)
-                    })
-                    .collect();
-                let line_y = |line: usize| origin.y + line as f32 * row_height;
+            let row_at = |y: f32| (y / row_height).floor().max(0.0) as usize;
+            let first = rows.line_at(row_at(viewport.min.y), lines);
+            let last = (rows.line_at(row_at(viewport.max.y), lines) + 2).min(lines);
+            let layout =
+                |doc: &Document, line: usize| layout_line(ui, doc, spans, line, &font, row_height, &colors, shape);
+            let layouts: Vec<LineLayout> = (first..last).map(|line| layout(doc, line)).collect();
+            let line_top = |line: usize| origin.y + rows.start(line) as f32 * row_height;
 
-                // Mouse.
-                let pointer = ui.input(|i| i.pointer.interact_pos());
-                let pos_at = |doc: &Document, p: Pos2| -> usize {
-                    let line = (((p.y - origin.y) / row_height).floor().max(0.0) as usize).min(lines - 1);
-                    let layout = if (first..last).contains(&line) {
-                        None
-                    } else {
-                        Some(layout_line(ui, doc, &[], line, &font, row_height, &colors))
-                    };
-                    let layout = layout.as_ref().unwrap_or(&layouts[line - first]);
-                    doc.line_start(line) + layout.char_at(p.x - text_x)
+            // Mouse.
+            let pointer = ui.input(|i| i.pointer.interact_pos());
+            let pos_at = |doc: &Document, p: Pos2| -> usize {
+                let line = rows.line_at(row_at(p.y - origin.y), lines);
+                let other;
+                let layout = if (first..last).contains(&line) {
+                    &layouts[line - first]
+                } else {
+                    other = layout_line(ui, doc, &[], line, &font, row_height, &colors, shape);
+                    &other
                 };
-                let mods = ui.input(|i| i.modifiers);
-                if response.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
-                    if let Some(p) = pointer {
-                        response.request_focus();
-                        let at = pos_at(doc, p);
-                        if mods.command {
-                            doc.add_cursor(at);
-                            *drag = Some(at);
-                        } else if mods.shift {
-                            let anchor = doc.primary().anchor;
-                            doc.set_selection(Sel::new(anchor, at));
-                            *drag = Some(anchor);
-                        } else {
-                            doc.set_selection(Sel::cursor(at));
-                            *drag = Some(at);
-                        }
-                    }
-                }
+                doc.line_start(line) + layout.char_at(Vec2::new(p.x - text_x, p.y - line_top(line)))
+            };
+            let mods = ui.input(|i| i.modifiers);
+            if response.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
                 if let Some(p) = pointer {
-                    if response.triple_clicked() {
-                        doc.select_line_at(pos_at(doc, p));
-                        *drag = None;
-                    } else if response.double_clicked() {
-                        doc.select_word_at(pos_at(doc, p));
-                        *drag = None;
+                    response.request_focus();
+                    *last_input = Instant::now();
+                    let at = pos_at(doc, p);
+                    if mods.command {
+                        doc.add_cursor(at);
+                        *drag = Some(at);
+                    } else if mods.shift {
+                        let anchor = doc.primary().anchor;
+                        doc.set_selection(Sel::new(anchor, at));
+                        *drag = Some(anchor);
+                    } else {
+                        doc.set_selection(Sel::cursor(at));
+                        *drag = Some(at);
                     }
                 }
-                if response.dragged() {
-                    if let (Some(anchor), Some(p)) = (*drag, pointer) {
-                        // Past the top or bottom edge the view scrolls along,
-                        // faster the further out the pointer is.
-                        let shown = viewport.translate(origin.to_vec2());
-                        let beyond = if p.y < shown.top() {
-                            shown.top() - p.y
-                        } else if p.y > shown.bottom() {
-                            shown.bottom() - p.y
-                        } else {
-                            0.0
-                        };
-                        if beyond != 0.0 {
-                            ui.scroll_with_delta(Vec2::new(0.0, beyond.clamp(-row_height * 3.0, row_height * 3.0)));
-                            ui.ctx().request_repaint();
-                        }
-                        let mut sels = doc.sels().to_vec();
-                        let index = doc.primary_index();
-                        sels[index] = Sel::new(anchor, pos_at(doc, p));
-                        doc.set_sels(sels, index);
-                    }
-                }
-                if !ui.input(|i| i.pointer.primary_down()) {
+            }
+            if let Some(p) = pointer {
+                if response.triple_clicked() {
+                    doc.select_line_at(pos_at(doc, p));
+                    *drag = None;
+                } else if response.double_clicked() {
+                    doc.select_word_at(pos_at(doc, p));
                     *drag = None;
                 }
+            }
+            if response.dragged() {
+                if let (Some(anchor), Some(p)) = (*drag, pointer) {
+                    // Past the top or bottom edge the view scrolls along,
+                    // faster the further out the pointer is.
+                    let shown = viewport.translate(origin.to_vec2());
+                    let beyond = if p.y < shown.top() {
+                        shown.top() - p.y
+                    } else if p.y > shown.bottom() {
+                        shown.bottom() - p.y
+                    } else {
+                        0.0
+                    };
+                    if beyond != 0.0 {
+                        ui.scroll_with_delta(Vec2::new(0.0, beyond.clamp(-row_height * 3.0, row_height * 3.0)));
+                        ui.ctx().request_repaint();
+                    }
+                    let mut sels = doc.sels().to_vec();
+                    let index = doc.primary_index();
+                    sels[index] = Sel::new(anchor, pos_at(doc, p));
+                    doc.set_sels(sels, index);
+                    *last_input = Instant::now();
+                }
+            }
+            if !ui.input(|i| i.pointer.primary_down()) {
+                *drag = None;
+            }
 
-                // Current line.
-                let primary = doc.primary();
-                let cursor_line = doc.line_of(primary.head);
-                if primary.is_empty() && (first..last).contains(&cursor_line) {
-                    let band = Rect::from_min_size(
-                        Pos2::new(origin.x, line_y(cursor_line)),
-                        Vec2::new(rect.width(), row_height),
-                    );
-                    painter.rect_filled(band, 0.0, colors.current_line);
-                }
+            let range_painter = |range: Range<usize>, fill: Color32| {
+                paint_range(&painter, doc, &layouts, first, range, text_x, line_top, row_height, char_width, fill);
+            };
 
-                let visible = doc.line_start(first)..doc.line_end(last - 1) + 1;
-                // Find matches.
-                let from = matches.partition_point(|m| m.end <= visible.start);
-                let to = matches.partition_point(|m| m.start < visible.end);
-                let current = doc.primary().range();
-                for m in &matches[from..to.max(from)] {
-                    let fill = if *m == current { colors.match_current } else { colors.match_other };
-                    paint_range(
-                        &painter,
-                        doc,
-                        &layouts,
-                        first,
-                        m.clone(),
-                        text_x,
-                        line_y,
-                        row_height,
-                        char_width,
-                        fill,
-                    );
+            // Current line, over all its rows.
+            let primary = doc.primary();
+            let cursor_line = doc.line_of(primary.head);
+            if primary.is_empty() && (first..last).contains(&cursor_line) {
+                let band = Rect::from_min_size(
+                    Pos2::new(origin.x, line_top(cursor_line)),
+                    Vec2::new(rect.width(), rows.rows(cursor_line) as f32 * row_height),
+                );
+                painter.rect_filled(band, 0.0, colors.current_line);
+            }
+
+            let visible = doc.line_start(first)..doc.line_end(last - 1) + 1;
+            // The find scope, then the matches.
+            if let Some(scope) = scope.clone().filter(|s| s.start < visible.end && s.end > visible.start) {
+                range_painter(scope, colors.scope);
+            }
+            let from = matches.partition_point(|m| m.end <= visible.start);
+            let to = matches.partition_point(|m| m.start < visible.end);
+            let current = primary.range();
+            for m in &matches[from..to.max(from)] {
+                range_painter(m.clone(), if *m == current { colors.match_current } else { colors.match_other });
+            }
+            // Selections.
+            for sel in doc.sels().iter().filter(|s| !s.is_empty() && s.start() < visible.end && s.end() > visible.start)
+            {
+                range_painter(sel.range(), colors.selection);
+            }
+            // The ruler.
+            if prefs.ruler > 0 && wrap_cols.is_none_or(|w| prefs.ruler < w) {
+                let x = text_x + prefs.ruler as f32 * char_width;
+                let shown = viewport.translate(origin.to_vec2());
+                painter.vline(x, shown.y_range(), Stroke::new(1.0, colors.ruler));
+            }
+            // Text.
+            for (i, layout) in layouts.iter().enumerate() {
+                painter.galley(Pos2::new(text_x, line_top(first + i)), layout.galley.clone(), colors.plain);
+            }
+            // Blanks.
+            for (i, layout) in layouts.iter().enumerate() {
+                let line = first + i;
+                let start = doc.line_start(line);
+                let text = doc.slice(start..doc.line_end(line));
+                let selected = |c: usize| doc.sels().iter().any(|s| s.range().contains(&(start + c)));
+                for c in shown_blanks(&text, prefs.whitespace, selected) {
+                    let (a, b) = (layout.pos(c), layout.pos(c + 1));
+                    let top = Pos2::new(text_x, line_top(line)) + a.to_vec2();
+                    let mid_y = top.y + row_height * 0.5;
+                    if text[text.char_indices().nth(c).map_or(0, |(b, _)| b)..].starts_with('\t') {
+                        let width = if b.y == a.y { b.x - a.x } else { char_width };
+                        let (x0, x1) = (top.x + char_width * 0.2, top.x + width - char_width * 0.2);
+                        let stroke = Stroke::new(1.0, colors.whitespace);
+                        painter.line_segment([Pos2::new(x0, mid_y), Pos2::new(x1, mid_y)], stroke);
+                        let head = char_width * 0.25;
+                        painter.line_segment([Pos2::new(x1 - head, mid_y - head), Pos2::new(x1, mid_y)], stroke);
+                        painter.line_segment([Pos2::new(x1 - head, mid_y + head), Pos2::new(x1, mid_y)], stroke);
+                    } else {
+                        painter.circle_filled(Pos2::new(top.x + char_width * 0.5, mid_y), 1.0, colors.whitespace);
+                    }
                 }
-                // Selections.
-                for sel in
-                    doc.sels().iter().filter(|s| !s.is_empty() && s.start() < visible.end && s.end() > visible.start)
-                {
-                    paint_range(
-                        &painter,
-                        doc,
-                        &layouts,
-                        first,
-                        sel.range(),
-                        text_x,
-                        line_y,
-                        row_height,
-                        char_width,
-                        colors.selection,
-                    );
+            }
+            // Bracket pair.
+            if let Some((a, b)) = bracket {
+                for at in [a, b] {
+                    let line = doc.line_of(at);
+                    if (first..last).contains(&line) {
+                        let p = layouts[line - first].pos(doc.column_of(at));
+                        let r = Rect::from_min_size(
+                            Pos2::new(text_x + p.x, line_top(line) + p.y),
+                            Vec2::new(char_width, row_height),
+                        );
+                        painter.rect_filled(r, 2.0, colors.bracket.gamma_multiply(0.18));
+                        painter.rect_stroke(r, 2.0, Stroke::new(1.0, colors.bracket), egui::StrokeKind::Inside);
+                    }
                 }
-                // Text.
-                for (i, layout) in layouts.iter().enumerate() {
-                    painter.galley(Pos2::new(text_x, line_y(first + i)), layout.galley.clone(), colors.plain);
+            }
+            // Cursors: they blink while the text has the keyboard, and stay
+            // on for a moment after each keystroke.
+            let has_focus = response.has_focus();
+            let since = last_input.elapsed();
+            let on = !has_focus || !prefs.blink || (since.as_millis() / BLINK.as_millis()).is_multiple_of(2);
+            if has_focus && prefs.blink {
+                let left = BLINK.as_millis() - since.as_millis() % BLINK.as_millis();
+                ui.ctx().request_repaint_after(Duration::from_millis(left as u64));
+            }
+            let cursor_color = if has_focus { theme.cursor } else { theme.cursor.gamma_multiply(0.5) };
+            for sel in doc.sels().iter().filter(|_| on) {
+                let line = doc.line_of(sel.head);
+                if !(first..last).contains(&line) {
+                    continue;
                 }
-                // Bracket pair.
-                if let Some((a, b)) = bracket {
-                    for at in [a, b] {
-                        let line = doc.line_of(at);
-                        if (first..last).contains(&line) {
-                            let layout = &layouts[line - first];
-                            let x = text_x + layout.x(doc.column_of(at));
-                            let r = Rect::from_min_size(Pos2::new(x, line_y(line)), Vec2::new(char_width, row_height));
-                            painter.rect_stroke(r, 2.0, Stroke::new(1.0, colors.bracket), egui::StrokeKind::Inside);
+                let p = layouts[line - first].pos(doc.column_of(sel.head));
+                let cell = Rect::from_min_size(
+                    Pos2::new(text_x + p.x, line_top(line) + p.y),
+                    Vec2::new(char_width, row_height),
+                );
+                match prefs.cursor {
+                    CursorStyle::Line => {
+                        let top = cell.left_top() + Vec2::new(0.0, 1.0);
+                        painter.line_segment(
+                            [top, Pos2::new(top.x, top.y + row_height - 2.0)],
+                            Stroke::new(1.5, cursor_color),
+                        );
+                    }
+                    CursorStyle::Underline => {
+                        let y = cell.bottom() - 1.0;
+                        painter.line_segment(
+                            [Pos2::new(cell.left(), y), Pos2::new(cell.right(), y)],
+                            Stroke::new(2.0, cursor_color),
+                        );
+                    }
+                    CursorStyle::Block if !has_focus => {
+                        painter.rect_stroke(cell, 0.0, Stroke::new(1.0, cursor_color), egui::StrokeKind::Inside);
+                    }
+                    CursorStyle::Block => {
+                        painter.rect_filled(cell, 0.0, cursor_color);
+                        if let Some(ch) = doc.char_at(sel.head).filter(|c| !c.is_whitespace()) {
+                            painter.text(cell.left_top(), egui::Align2::LEFT_TOP, ch, font.clone(), theme.background);
                         }
                     }
                 }
-                // Cursors.
-                for sel in doc.sels() {
-                    let line = doc.line_of(sel.head);
-                    if (first..last).contains(&line) {
-                        let x = text_x + layouts[line - first].x(doc.column_of(sel.head));
-                        let top = Pos2::new(x, line_y(line) + 1.0);
-                        painter.line_segment(
-                            [top, Pos2::new(x, top.y + row_height - 2.0)],
-                            Stroke::new(1.5, theme.cursor),
-                        );
-                    }
-                }
+            }
 
-                // Gutter: pinned to the left edge of the view.
-                let gutter_left = origin.x + viewport.min.x;
-                let gutter = Rect::from_min_size(
-                    Pos2::new(gutter_left, viewport.min.y + origin.y),
-                    Vec2::new(gutter_width, viewport.height()),
-                );
-                painter.rect_filled(gutter, 0.0, theme.background);
+            // Gutter: pinned to the left edge of the view.
+            let gutter_left = origin.x + viewport.min.x;
+            let gutter = Rect::from_min_size(
+                Pos2::new(gutter_left, viewport.min.y + origin.y),
+                Vec2::new(gutter_width, viewport.height()),
+            );
+            painter.rect_filled(gutter, 0.0, theme.background);
+            if prefs.line_numbers {
                 for line in first..last {
                     let color = if line == cursor_line { colors.gutter_current } else { colors.gutter };
                     painter.text(
-                        Pos2::new(gutter_left + gutter_width - char_width * 1.5, line_y(line)),
+                        Pos2::new(gutter_left + gutter_width - char_width * 1.5, line_top(line)),
                         egui::Align2::RIGHT_TOP,
                         line + 1,
                         font.clone(),
                         color,
                     );
                 }
+            }
 
-                if reveal != Reveal::None {
-                    let (line, column) = (doc.line_of(primary.head), doc.column_of(primary.head));
-                    let x = text_x + column as f32 * char_width;
-                    let target = Rect::from_min_max(
-                        Pos2::new(x - gutter_width - char_width, line_y(line) - row_height),
-                        Pos2::new(x + char_width * 3.0, line_y(line) + row_height * 2.0),
+            if reveal != Reveal::None {
+                let line = doc.line_of(primary.head);
+                let other;
+                let head_layout = if (first..last).contains(&line) {
+                    &layouts[line - first]
+                } else {
+                    other = layout(doc, line);
+                    &other
+                };
+                let p = head_layout.pos(doc.column_of(primary.head));
+                let (x, y) = (text_x + p.x, line_top(line) + p.y);
+                let target = Rect::from_min_max(
+                    Pos2::new(x - gutter_width - char_width, y - row_height),
+                    Pos2::new(x + char_width * 3.0, y + row_height * 2.0),
+                );
+                ui.scroll_to_rect(target, (reveal == Reveal::Center).then_some(Align::Center));
+            }
+            response
+        });
+
+        // Match marks on the scrollbar, and the cursor's.
+        if !matches.is_empty() && total_rows > 0 {
+            let track = output.inner_rect;
+            let painter = ui.painter_at(track);
+            let x = track.right() - TICK_WIDTH;
+            let y_of = |pos: usize| {
+                let row = rows.start(doc.line_of(pos));
+                track.top() + row as f32 / total_rows as f32 * (track.height() - 2.0)
+            };
+            let mut last_y = f32::NEG_INFINITY;
+            for m in matches {
+                let y = y_of(m.start).floor();
+                if y > last_y {
+                    painter.rect_filled(
+                        Rect::from_min_size(Pos2::new(x, y), Vec2::new(TICK_WIDTH, 2.0)),
+                        0.0,
+                        theme.yellow.gamma_multiply(0.8),
                     );
-                    ui.scroll_to_rect(target, (reveal == Reveal::Center).then_some(Align::Center));
+                    last_y = y;
                 }
-                response
-            });
-        if output.inner.has_focus() {
-            ui.ctx().request_repaint();
+            }
+            let y = y_of(doc.primary().head);
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(TICK_WIDTH, 2.0)),
+                0.0,
+                theme.foreground,
+            );
         }
         self.cursor = doc.cursor_line_column();
         requests

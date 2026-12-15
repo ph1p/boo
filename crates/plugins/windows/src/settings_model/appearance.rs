@@ -82,7 +82,6 @@ pub(super) const FONTS: &[Group] = &[
         fields: &[
             font("editorFontName", "Editor font family", "SF Mono", "SF Mono"),
             size("editorFontSize", "Editor font size", 13.0, 9.0, 24.0).unit("pt").slider(),
-            b("editorFontLigatures", "Editor ligatures", false),
         ],
     },
     Group {

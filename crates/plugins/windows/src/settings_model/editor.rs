@@ -14,7 +14,6 @@ pub(super) const EDITOR: &[Group] = &[
         title: "Display",
         fields: &[
             b("editorLineNumbers", "Line numbers", true),
-            b("editorMinimap", "Minimap", false),
             str_choice(
                 "editorRenderWhitespace",
                 "Show whitespace",
@@ -28,7 +27,6 @@ pub(super) const EDITOR: &[Group] = &[
                 ],
             ),
             b("editorBracketPairColors", "Colored bracket pairs", true),
-            b("editorStickyScroll", "Sticky scroll", false),
             b("editorShowStatusStrip", "Status bar", true),
             Field::app(
                 "editorRulerColumn",
@@ -60,7 +58,6 @@ pub(super) const EDITOR: &[Group] = &[
                 "off",
                 &[("off", "Off"), ("afterDelay", "After a delay"), ("onFocusChange", "On focus change")],
             ),
-            b("editorFormatOnSave", "Format on save", false),
             b("editorTrimTrailingWhitespace", "Trim trailing whitespace", false),
             b("editorInsertFinalNewline", "Insert final newline", false),
             b("editorReloadOnExternalChange", "Reload when changed on disk", true),

@@ -141,12 +141,14 @@ pub struct Document {
     saved_depth: Option<usize>,
     /// What one indent level is: a tab or spaces.
     pub indent: String,
+    /// The indent unit the text itself uses, when it shows one.
+    pub detected_indent: Option<String>,
 }
 
 impl Document {
     pub fn new(path: PathBuf, loaded: Loaded) -> Self {
         let rope = Rope::from_str(&loaded.text);
-        let indent = detect_indent(&rope, &path);
+        let detected_indent = detect_indent(&rope, &path);
         Self {
             path,
             rope,
@@ -159,7 +161,8 @@ impl Document {
             undo: Vec::new(),
             redo: Vec::new(),
             saved_depth: Some(0),
-            indent,
+            indent: detected_indent.clone().unwrap_or_else(|| "    ".into()),
+            detected_indent,
         }
     }
 
@@ -385,10 +388,50 @@ impl Document {
         Ok(())
     }
 
-    /// The file on disk changed to `loaded`: take it unless there are edits.
-    /// Returns whether the buffer was replaced.
-    pub fn disk_changed(&mut self, loaded: Loaded) -> bool {
-        if self.dirty() {
+    /// Tidies the text before a save, as one undo step: trims trailing
+    /// blanks (`trim`), except on the lines in `keep`, and ends the text
+    /// with a newline (`final_newline`). Returns whether anything changed.
+    pub fn tidy(&mut self, trim: bool, final_newline: bool, keep: &[usize], now: Instant) -> bool {
+        let mut edits = Vec::new();
+        if trim {
+            for line in 0..self.line_count() {
+                if keep.contains(&line) {
+                    continue;
+                }
+                let (start, end) = (self.line_start(line), self.line_end(line));
+                let blanks = self.slice(start..end).chars().rev().take_while(|c| matches!(c, ' ' | '\t')).count();
+                if blanks > 0 {
+                    edits.push(Edit::new(end - blanks..end, ""));
+                }
+            }
+        }
+        // Selections keep their place before the added newline, so a cursor
+        // at the end of the text stays on its line.
+        let trims = edits.len();
+        let len = self.len_chars();
+        if final_newline && len > 0 && self.rope.char(len - 1) != '\n' {
+            edits.push(Edit::new(len..len, "\n"));
+        }
+        if edits.is_empty() {
+            return false;
+        }
+        let sels = self
+            .sels
+            .iter()
+            .map(|s| Sel {
+                anchor: map_pos(s.anchor, &edits[..trims]),
+                head: map_pos(s.head, &edits[..trims]),
+                goal: None,
+            })
+            .collect();
+        self.edit(&edits, sels, EditKind::Other, now);
+        true
+    }
+
+    /// The file on disk changed to `loaded`: take it unless there are edits,
+    /// or `reload` is off. Returns whether the buffer was replaced.
+    pub fn disk_changed(&mut self, loaded: Loaded, reload: bool) -> bool {
+        if self.dirty() || !reload {
             self.conflict = true;
             self.modified = loaded.modified;
             return false;
@@ -413,7 +456,9 @@ impl Document {
 
 /// What one indent level is in this file: a tab when most indented lines
 /// start with one, else 2 or 4 spaces by the smallest indent seen.
-fn detect_indent(rope: &Rope, path: &Path) -> String {
+/// The indent unit of `rope`: a tab or two or four spaces; `None` when no
+/// line is indented.
+fn detect_indent(rope: &Rope, path: &Path) -> Option<String> {
     let (mut tabs, mut spaces, mut smallest) = (0usize, 0usize, usize::MAX);
     for line in rope.lines().take(400) {
         let mut chars = line.chars();
@@ -431,13 +476,16 @@ fn detect_indent(rope: &Rope, path: &Path) -> String {
     }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let tabby = path.extension().is_some_and(|e| e == "go") || name == "Makefile";
-    if tabs > spaces || (tabby && spaces == 0) {
-        "\t".into()
+    let unit = if tabs > spaces || (tabby && spaces == 0) {
+        "\t"
+    } else if spaces == 0 {
+        return None;
     } else if smallest == 2 {
-        "  ".into()
+        "  "
     } else {
-        "    ".into()
-    }
+        "    "
+    };
+    Some(unit.into())
 }
 
 /// One-based line and column of byte `offset` in `text` (columns count chars).
@@ -539,16 +587,36 @@ mod tests {
     fn disk_changes_reload_only_clean_buffers() {
         let loaded = |t: &str| Loaded { text: t.into(), blocked: None, modified: None };
         let mut doc = doc("a");
-        assert!(doc.disk_changed(loaded("b")));
+        assert!(doc.disk_changed(loaded("b"), true));
         assert_eq!(doc.text(), "b");
         doc.edit(&[Edit::new(1..1, "!")], vec![Sel::cursor(2)], EditKind::Typing, Instant::now());
-        assert!(!doc.disk_changed(loaded("c")));
+        assert!(!doc.disk_changed(loaded("c"), true));
         assert!(doc.conflict);
         assert_eq!(doc.text(), "b!");
         doc.revert(loaded("c"));
         assert_eq!(doc.text(), "c");
         assert!(!doc.conflict && !doc.dirty());
         assert_eq!(doc.path, PathBuf::from("/nonexistent/test.txt"));
+        // With reloading off, even a clean buffer only flags the change.
+        let mut clean = doc;
+        assert!(!clean.disk_changed(loaded("d"), false));
+        assert!(clean.conflict);
+        assert_eq!(clean.text(), "c");
+    }
+
+    #[test]
+    fn tidy_trims_and_ends_with_a_newline_in_one_undo_step() {
+        let mut d = doc("a  \nb\t\n  c  ");
+        d.set_selection(Sel::cursor(d.len_chars()));
+        assert!(d.tidy(true, true, &[1], Instant::now()));
+        assert_eq!(d.text(), "a\nb\t\n  c\n");
+        assert_eq!(d.primary().head, d.len_chars() - 1);
+        assert!(d.tidy(true, true, &[], Instant::now()));
+        assert_eq!(d.text(), "a\nb\n  c\n");
+        d.undo();
+        d.undo();
+        assert_eq!(d.text(), "a  \nb\t\n  c  ");
+        assert!(!doc("").tidy(false, true, &[], Instant::now()));
     }
 
     #[test]
@@ -669,6 +737,8 @@ mod tests {
         assert_eq!(doc("a\n    b\n").indent, "    ");
         assert_eq!(doc("a\n\tb\n\tc\n").indent, "\t");
         assert_eq!(doc("plain").indent, "    ");
+        assert_eq!(doc("plain").detected_indent, None);
+        assert_eq!(doc("a\n\tb\n").detected_indent.as_deref(), Some("\t"));
     }
 
     #[test]

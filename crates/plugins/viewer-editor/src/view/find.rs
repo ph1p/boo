@@ -1,5 +1,8 @@
 use super::*;
 
+/// The width the match count keeps, so the buttons after it hold still.
+const COUNT_WIDTH: f32 = 84.0;
+
 impl EditorTab {
     /// Selects match `index` and scrolls to it.
     pub(super) fn go_to_match(&mut self, index: usize) {
@@ -14,7 +17,13 @@ impl EditorTab {
         let Some(doc) = self.doc.as_ref() else { return };
         self.find.refresh(doc);
         let sel = doc.primary();
-        let from = if forward && !from_start { sel.end() } else { sel.start() };
+        // Inside a scope, a fresh query starts at the scope, not at the
+        // selection that is the scope.
+        let from = match &self.find.query.scope {
+            Some(scope) if from_start => scope.start,
+            _ if forward && !from_start => sel.end(),
+            _ => sel.start(),
+        };
         if let Some(i) = search::next_match(&self.find.matches, from, forward) {
             self.go_to_match(i);
         }
@@ -25,7 +34,10 @@ impl EditorTab {
         self.find.refresh(doc);
         let range = doc.primary().range();
         if self.find.matches.contains(&range) {
-            doc.replace_matches(&[range], &self.find.replacement, Instant::now());
+            let with =
+                search::replacements(doc, &self.find.query, std::slice::from_ref(&range), &self.find.replacement);
+            self.find.shift_scope(range.len(), with[0].chars().count());
+            doc.replace_matches(&[range], &with, Instant::now());
         }
         self.step(true, false);
     }
@@ -34,8 +46,22 @@ impl EditorTab {
         let Some(doc) = self.doc.as_mut() else { return };
         self.find.refresh(doc);
         let matches = std::mem::take(&mut self.find.matches);
-        doc.replace_matches(&matches, &self.find.replacement, Instant::now());
+        let with = search::replacements(doc, &self.find.query, &matches, &self.find.replacement);
+        let removed: usize = matches.iter().map(Range::len).sum();
+        let inserted: usize = with.iter().map(|w| w.chars().count()).sum();
+        self.find.shift_scope(removed, inserted);
+        doc.replace_matches(&matches, &with, Instant::now());
         self.find.computed = None;
+    }
+
+    /// Turns find-in-selection on (scoped to the primary selection, when it
+    /// is not empty) or off.
+    fn toggle_in_selection(&mut self) {
+        let scope = self.doc.as_ref().map(|d| d.primary().range()).filter(|r| !r.is_empty());
+        self.find.query.scope = match self.find.query.scope {
+            Some(_) => None,
+            None => scope,
+        };
     }
 
     pub(super) fn find_bar(&mut self, ui: &mut Ui, theme: &Theme, text_id: egui::Id) {
@@ -43,95 +69,166 @@ impl EditorTab {
         let mut close = false;
         let mut replace_one = false;
         let mut replace_all = false;
+        let mut in_selection = false;
         if let Some(doc) = self.doc.as_ref() {
             self.find.refresh(doc);
         }
         let current = self.doc.as_ref().and_then(|d| self.find.current(d));
-        ui.horizontal(|ui| {
+        let count = self.find.matches.len();
+        let typed = !self.find.query.text.is_empty();
+        let field_width = (ui.available_width() * 0.4).clamp(FIND_FIELD_WIDTH, FIND_FIELD_WIDTH * 1.8);
+        let field_id = ui.make_persistent_id("boo-editor-find");
+
+        kit::bar(ui, theme, Edge::Top, |ui| {
+            let expand = if self.find.replace { Icon::ChevronDown } else { Icon::ChevronRight };
+            if ui.add(Button::icon_only(expand).size(ButtonSize::Sm).tooltip("Toggle replace")).clicked() {
+                self.find.replace ^= true;
+            }
+            // Up and Down walk the recent queries; read them before the
+            // field takes the keys.
+            if ui.memory(|m| m.has_focus(field_id)) {
+                let up = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+                let down = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+                if (up || down) && self.find.walk_history(up) {
+                    step = Some((true, true));
+                }
+            }
+            let miss = typed && count == 0;
             let response = ui.add(
-                egui::TextEdit::singleline(&mut self.find.query.text).hint_text("Find").desired_width(FIND_FIELD_WIDTH),
+                egui::TextEdit::singleline(&mut self.find.query.text)
+                    .id(field_id)
+                    .hint_text(Type::Control.rich("Find"))
+                    .font(Type::Control.font())
+                    .text_color_opt(miss.then_some(theme.red))
+                    .desired_width(field_width),
             );
             boo_plugin::style::focus_ring(ui, &response);
             if self.find.focus_query {
                 response.request_focus();
+                // Select the seeded text, so typing replaces it.
+                let mut state = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
+                let all =
+                    egui::text::CCursorRange::two(CCursor::new(0), CCursor::new(self.find.query.text.chars().count()));
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), field_id);
                 self.find.focus_query = false;
             }
             if response.changed() {
+                self.find.history = None;
                 step = Some((true, true));
             }
-            if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                step = Some((!ui.input(|i| i.modifiers.shift), false));
+            let (enter, shift, escape) =
+                ui.input(|i| (i.key_pressed(Key::Enter), i.modifiers.shift, i.key_pressed(Key::Escape)));
+            if response.lost_focus() && enter {
+                step = Some((!shift, false));
+                search::remember(&self.find.query.text);
                 response.request_focus();
             }
-            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            if escape && (response.has_focus() || response.lost_focus()) {
                 close = true;
             }
-            // Selected labels take `selection.stroke`, the field focus colour.
-            ui.visuals_mut().selection.stroke.color = ui.visuals().text_color();
-            let case = ui.selectable_label(self.find.query.case_sensitive, "Aa").on_hover_text("Match case");
-            let word = ui.selectable_label(self.find.query.whole_word, "W").on_hover_text("Whole word");
-            if case.clicked() {
-                self.find.query.case_sensitive ^= true;
-                step = Some((true, true));
+
+            let query = &mut self.find.query;
+            let toggles = [
+                (Icon::CaseSensitive, query.case_sensitive, "Match case"),
+                (Icon::WholeWord, query.whole_word, "Match whole word"),
+                (Icon::Regex, query.regex, "Use regular expression"),
+                (Icon::TextSelect, query.scope.is_some(), "Find in selection"),
+            ];
+            for (i, (icon, on, tip)) in toggles.into_iter().enumerate() {
+                if ui.add(Button::icon_only(icon).size(ButtonSize::Sm).selected(on).tooltip(tip)).clicked() {
+                    match i {
+                        0 => query.case_sensitive ^= true,
+                        1 => query.whole_word ^= true,
+                        2 => query.regex ^= true,
+                        _ => in_selection = true,
+                    }
+                    step = Some((true, true));
+                }
             }
-            if word.clicked() {
-                self.find.query.whole_word ^= true;
-                step = Some((true, true));
-            }
-            let count = self.find.matches.len();
-            let label = match current {
-                Some(i) if count > 0 => format!("{} of {count}", i + 1),
-                _ if self.find.query.text.is_empty() => String::new(),
-                _ => format!("{count} found"),
+
+            ui.add_space(Space::XS);
+            let (label, color) = match (&self.find.error, current) {
+                (Some(error), _) => (error.clone(), theme.red),
+                (None, Some(i)) => (format!("{} of {count}", i + 1), theme.text_secondary),
+                (None, None) if count > 0 => (format!("{count} results"), theme.text_secondary),
+                (None, None) => ("No results".into(), if typed { theme.red } else { theme.text_tertiary }),
             };
-            ui.label(Type::Body.rich(label).color(if count == 0 && !self.find.query.text.is_empty() {
-                theme.red
-            } else {
-                theme.text_secondary
-            }));
-            if kit::tool_button(ui, Icon::ArrowUp, "Previous (Shift+Return)").clicked() {
+            let label = if count >= search::MAX_MATCHES { format!("{label}+") } else { label };
+            ui.allocate_ui_with_layout(
+                Vec2::new(COUNT_WIDTH, ui.available_height()),
+                egui::Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.add(egui::Label::new(Type::Caption.rich(label).color(color)).truncate())
+                        .on_hover_text(self.find.error.clone().unwrap_or_default());
+                },
+            );
+            let some = count > 0;
+            let nav = |ui: &mut Ui, icon, tip| {
+                ui.add(Button::icon_only(icon).size(ButtonSize::Sm).enabled(some).tooltip(tip)).clicked()
+            };
+            if nav(ui, Icon::ArrowUp, "Previous match (Shift+Return)") {
                 step = Some((false, false));
+                search::remember(&self.find.query.text);
             }
-            if kit::tool_button(ui, Icon::ArrowDown, "Next (Return)").clicked() {
+            if nav(ui, Icon::ArrowDown, "Next match (Return)") {
                 step = Some((true, false));
+                search::remember(&self.find.query.text);
             }
-            if kit::tool_button(ui, Icon::X, "Close (Escape)").clicked() {
-                close = true;
-            }
+            kit::bar_end(ui, |ui| {
+                if ui.add(Button::icon_only(Icon::X).size(ButtonSize::Sm).tooltip("Close (Escape)")).clicked() {
+                    close = true;
+                }
+            });
         });
         if self.find.replace {
-            ui.horizontal(|ui| {
+            kit::bar(ui, theme, Edge::Top, |ui| {
+                // Line the field up under the find field.
+                ui.add_space(boo_plugin::style::Size::CONTROL_SM + ui.spacing().item_spacing.x);
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.find.replacement)
-                        .hint_text("Replace")
-                        .desired_width(FIND_FIELD_WIDTH),
+                        .hint_text(Type::Control.rich(if self.find.query.regex {
+                            "Replace ($1 for a group)"
+                        } else {
+                            "Replace"
+                        }))
+                        .font(Type::Control.font())
+                        .desired_width(field_width),
                 );
                 boo_plugin::style::focus_ring(ui, &response);
                 if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     replace_one = true;
                     response.request_focus();
                 }
-                if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.input(|i| i.key_pressed(Key::Escape)) && (response.has_focus() || response.lost_focus()) {
                     close = true;
                 }
-                if ui.add(Button::secondary("Replace").size(ButtonSize::Sm)).clicked() {
+                let some = count > 0;
+                let button = |icon, tip| Button::icon_only(icon).size(ButtonSize::Sm).enabled(some).tooltip(tip);
+                if ui.add(button(Icon::Replace, "Replace (Return)")).clicked() {
                     replace_one = true;
                 }
-                if ui.add(Button::secondary("All").size(ButtonSize::Sm)).clicked() {
+                if ui.add(button(Icon::ReplaceAll, "Replace all")).clicked() {
                     replace_all = true;
                 }
             });
+        }
+        if in_selection {
+            self.toggle_in_selection();
         }
         if let Some((forward, from_start)) = step {
             self.step(forward, from_start);
         }
         if replace_one {
+            search::remember(&self.find.query.text);
             self.replace_current();
         }
         if replace_all {
+            search::remember(&self.find.query.text);
             self.replace_all();
         }
         if close {
+            search::remember(&self.find.query.text);
             self.find.open = false;
             ui.memory_mut(|m| m.request_focus(text_id));
         }

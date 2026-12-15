@@ -17,8 +17,14 @@ pub enum Kind {
     Constant,
     Keyword,
     Function,
+    /// Macros, preprocessor directives and their names.
+    Macro,
     Type,
+    /// Built-in types and functions, and `self` / `this`.
+    Builtin,
     Property,
+    Parameter,
+    Label,
     Attribute,
     Tag,
     Operator,
@@ -26,7 +32,13 @@ pub enum Kind {
     Heading,
     Link,
     Raw,
+    /// A bracket outside strings and comments, by nesting depth modulo
+    /// [`BRACKET_DEPTHS`].
+    Bracket(u8),
 }
+
+/// How many bracket colours repeat with nesting depth.
+pub const BRACKET_DEPTHS: u8 = 3;
 
 /// A highlighted byte range of the text it was computed for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +63,19 @@ enum Lang {
     Css,
     Html,
     Yaml,
+    C,
+    Cpp,
+    Java,
+    Ruby,
+    Lua,
+    Php,
+    Swift,
+    Kotlin,
+    Sql,
+    Dockerfile,
 }
 
-const LANG_COUNT: usize = 14;
+const LANG_COUNT: usize = 24;
 
 /// A language the editor can highlight.
 #[derive(Debug, PartialEq, Eq)]
@@ -111,6 +133,34 @@ static LANGUAGES: &[Language] = &[
     Language { name: "CSS", lang: Lang::Css, extensions: &["css"], files: &[], comment: "" },
     Language { name: "HTML", lang: Lang::Html, extensions: &["html", "htm"], files: &[], comment: "" },
     Language { name: "YAML", lang: Lang::Yaml, extensions: &["yml", "yaml"], files: &[], comment: "#" },
+    Language { name: "C", lang: Lang::C, extensions: &["c", "h"], files: &[], comment: "//" },
+    Language {
+        name: "C++",
+        lang: Lang::Cpp,
+        extensions: &["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl"],
+        files: &[],
+        comment: "//",
+    },
+    Language { name: "Java", lang: Lang::Java, extensions: &["java"], files: &[], comment: "//" },
+    Language {
+        name: "Ruby",
+        lang: Lang::Ruby,
+        extensions: &["rb", "rake", "gemspec", "ru"],
+        files: &["Gemfile", "Rakefile", "Podfile", "Brewfile"],
+        comment: "#",
+    },
+    Language { name: "Lua", lang: Lang::Lua, extensions: &["lua"], files: &[], comment: "--" },
+    Language { name: "PHP", lang: Lang::Php, extensions: &["php", "phtml"], files: &[], comment: "//" },
+    Language { name: "Swift", lang: Lang::Swift, extensions: &["swift"], files: &[], comment: "//" },
+    Language { name: "Kotlin", lang: Lang::Kotlin, extensions: &["kt", "kts"], files: &[], comment: "//" },
+    Language { name: "SQL", lang: Lang::Sql, extensions: &["sql"], files: &[], comment: "--" },
+    Language {
+        name: "Dockerfile",
+        lang: Lang::Dockerfile,
+        extensions: &["dockerfile", "containerfile"],
+        files: &["Dockerfile", "Containerfile"],
+        comment: "#",
+    },
 ];
 
 /// The language of the file at `path`, by extension or file name.
@@ -133,27 +183,43 @@ pub fn language_named(name: &str) -> Option<&'static Language> {
         "python" | "python3" => "py",
         "shell" | "console" | "shellsession" | "fish" => "sh",
         "golang" => "go",
+        "cplusplus" => "cpp",
+        "ruby" => "rb",
+        "kotlin" => "kt",
+        "docker" => "dockerfile",
+        "postgres" | "postgresql" | "mysql" | "sqlite" | "plsql" => "sql",
         other => other,
     };
     LANGUAGES.iter().find(|l| l.name.eq_ignore_ascii_case(&name) || l.extensions.contains(&extension))
 }
 
-/// Capture names the grammars'' queries are matched against. A capture such as
+/// Capture names the grammars' queries are matched against. A capture such as
 /// `keyword.control` takes the longest name here that is a dotted prefix of it.
 const NAMES: &[&str] = &[
     "attribute",
     "boolean",
+    "character",
+    "character.special",
     "comment",
+    "conditional",
     "constant",
     "constant.builtin",
+    "constant.macro",
     "constructor",
+    "delimiter",
     "embedded",
     "escape",
+    "exception",
+    "field",
+    "float",
     "function",
     "function.builtin",
     "function.macro",
     "function.method",
+    "function.method.builtin",
+    "include",
     "keyword",
+    "keyword.directive",
     "label",
     "markup.bold",
     "markup.heading",
@@ -163,18 +229,26 @@ const NAMES: &[&str] = &[
     "markup.list",
     "markup.quote",
     "markup.raw",
+    "method",
     "module",
+    "module.builtin",
+    "namespace",
     "number",
     "operator",
+    "parameter",
+    "preproc",
     "property",
     "punctuation",
     "punctuation.bracket",
     "punctuation.delimiter",
     "punctuation.special",
+    "repeat",
+    "storageclass",
     "string",
     "string.escape",
-    "string.regexp",
     "string.special",
+    "string.special.symbol",
+    "symbol",
     "tag",
     "text.emphasis",
     "text.literal",
@@ -184,8 +258,10 @@ const NAMES: &[&str] = &[
     "text.uri",
     "type",
     "type.builtin",
+    "type.qualifier",
     "variable",
     "variable.builtin",
+    "variable.member",
     "variable.parameter",
 ];
 
@@ -193,14 +269,22 @@ const NAMES: &[&str] = &[
 fn kind_of(name: &str) -> Kind {
     match name {
         "comment" => Kind::Comment,
-        "string.escape" | "escape" => Kind::Escape,
-        "string" | "string.regexp" | "string.special" => Kind::String,
-        "number" => Kind::Number,
-        "boolean" | "constant" | "constant.builtin" | "variable.builtin" => Kind::Constant,
-        "keyword" | "label" => Kind::Keyword,
-        "function" | "function.builtin" | "function.macro" | "function.method" | "constructor" => Kind::Function,
-        "type" | "type.builtin" | "module" => Kind::Type,
-        "property" | "variable.parameter" => Kind::Property,
+        "string.escape" | "escape" | "character.special" => Kind::Escape,
+        "string" | "string.special" | "character" => Kind::String,
+        "number" | "float" => Kind::Number,
+        "boolean" | "constant" | "constant.builtin" | "string.special.symbol" | "symbol" => Kind::Constant,
+        "keyword" | "conditional" | "repeat" | "include" | "exception" | "storageclass" | "type.qualifier" => {
+            Kind::Keyword
+        }
+        "function.macro" | "constant.macro" | "keyword.directive" | "preproc" => Kind::Macro,
+        "function.builtin" | "function.method.builtin" | "variable.builtin" | "type.builtin" | "module.builtin" => {
+            Kind::Builtin
+        }
+        "function" | "function.method" | "method" | "constructor" => Kind::Function,
+        "type" | "module" | "namespace" => Kind::Type,
+        "property" | "field" | "variable.member" => Kind::Property,
+        "variable.parameter" | "parameter" => Kind::Parameter,
+        "label" => Kind::Label,
         "attribute" => Kind::Attribute,
         "tag" => Kind::Tag,
         "operator" => Kind::Operator,
@@ -208,6 +292,7 @@ fn kind_of(name: &str) -> Kind {
         | "punctuation.bracket"
         | "punctuation.delimiter"
         | "punctuation.special"
+        | "delimiter"
         | "markup.list"
         | "markup.quote" => Kind::Punctuation,
         "markup.heading" | "text.title" | "markup.bold" | "text.strong" | "markup.italic" | "text.emphasis" => {
@@ -224,20 +309,18 @@ fn build(lang: Lang) -> Option<HighlightConfiguration> {
     let language: tree_sitter::Language;
     let name: &str;
     let highlights: String;
-    let injections: &str;
+    let mut injections = "";
     match lang {
         Lang::Rust => {
             language = tree_sitter_rust::LANGUAGE.into();
             name = "rust";
             highlights = tree_sitter_rust::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::JavaScript => {
             language = tree_sitter_javascript::LANGUAGE.into();
             name = "javascript";
             highlights =
                 format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_javascript::JSX_HIGHLIGHT_QUERY);
-            injections = "";
         }
         Lang::TypeScript | Lang::Tsx => {
             // The TypeScript query only adds to the JavaScript one.
@@ -249,25 +332,21 @@ fn build(lang: Lang) -> Option<HighlightConfiguration> {
             name = if lang == Lang::Tsx { "tsx" } else { "typescript" };
             highlights =
                 format!("{}\n{}", tree_sitter_javascript::HIGHLIGHT_QUERY, tree_sitter_typescript::HIGHLIGHTS_QUERY);
-            injections = "";
         }
         Lang::Python => {
             language = tree_sitter_python::LANGUAGE.into();
             name = "python";
             highlights = tree_sitter_python::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::Json => {
             language = tree_sitter_json::LANGUAGE.into();
             name = "json";
             highlights = tree_sitter_json::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::Toml => {
             language = tree_sitter_toml_ng::LANGUAGE.into();
             name = "toml";
             highlights = tree_sitter_toml_ng::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::Markdown => {
             language = md::LANGUAGE.into();
@@ -285,19 +364,16 @@ fn build(lang: Lang) -> Option<HighlightConfiguration> {
             language = tree_sitter_bash::LANGUAGE.into();
             name = "bash";
             highlights = tree_sitter_bash::HIGHLIGHT_QUERY.into();
-            injections = "";
         }
         Lang::Go => {
             language = tree_sitter_go::LANGUAGE.into();
             name = "go";
             highlights = tree_sitter_go::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::Css => {
             language = tree_sitter_css::LANGUAGE.into();
             name = "css";
             highlights = tree_sitter_css::HIGHLIGHTS_QUERY.into();
-            injections = "";
         }
         Lang::Html => {
             language = tree_sitter_html::LANGUAGE.into();
@@ -309,7 +385,61 @@ fn build(lang: Lang) -> Option<HighlightConfiguration> {
             language = tree_sitter_yaml::LANGUAGE.into();
             name = "yaml";
             highlights = tree_sitter_yaml::HIGHLIGHTS_QUERY.into();
-            injections = "";
+        }
+        Lang::C => {
+            language = tree_sitter_c::LANGUAGE.into();
+            name = "c";
+            highlights = tree_sitter_c::HIGHLIGHT_QUERY.into();
+        }
+        Lang::Cpp => {
+            // The C++ query only adds to the C one.
+            language = tree_sitter_cpp::LANGUAGE.into();
+            name = "cpp";
+            highlights = format!("{}\n{}", tree_sitter_c::HIGHLIGHT_QUERY, tree_sitter_cpp::HIGHLIGHT_QUERY);
+        }
+        Lang::Java => {
+            language = tree_sitter_java::LANGUAGE.into();
+            name = "java";
+            highlights = tree_sitter_java::HIGHLIGHTS_QUERY.into();
+        }
+        Lang::Ruby => {
+            language = tree_sitter_ruby::LANGUAGE.into();
+            name = "ruby";
+            highlights = tree_sitter_ruby::HIGHLIGHTS_QUERY.into();
+        }
+        Lang::Lua => {
+            language = tree_sitter_lua::LANGUAGE.into();
+            name = "lua";
+            highlights = tree_sitter_lua::HIGHLIGHTS_QUERY.into();
+            injections = tree_sitter_lua::INJECTIONS_QUERY;
+        }
+        Lang::Php => {
+            language = tree_sitter_php::LANGUAGE_PHP.into();
+            name = "php";
+            highlights = tree_sitter_php::HIGHLIGHTS_QUERY.into();
+            injections = tree_sitter_php::INJECTIONS_QUERY;
+        }
+        Lang::Swift => {
+            language = tree_sitter_swift::LANGUAGE.into();
+            name = "swift";
+            highlights = tree_sitter_swift::HIGHLIGHTS_QUERY.into();
+            injections = tree_sitter_swift::INJECTIONS_QUERY;
+        }
+        Lang::Kotlin => {
+            language = tree_sitter_kotlin_sg::LANGUAGE.into();
+            name = "kotlin";
+            highlights = tree_sitter_kotlin_sg::HIGHLIGHTS_QUERY.into();
+        }
+        Lang::Sql => {
+            language = tree_sitter_sequel::LANGUAGE.into();
+            name = "sql";
+            highlights = tree_sitter_sequel::HIGHLIGHTS_QUERY.into();
+        }
+        Lang::Dockerfile => {
+            language = tree_sitter_containerfile::LANGUAGE.into();
+            name = "dockerfile";
+            highlights = tree_sitter_containerfile::HIGHLIGHTS_QUERY.into();
+            injections = tree_sitter_containerfile::INJECTIONS_QUERY;
         }
     }
     let mut config = HighlightConfiguration::new(language, name, &highlights, injections, "").ok()?;
@@ -340,13 +470,25 @@ fn injected(name: &str) -> Option<&'static HighlightConfiguration> {
         "css" => Lang::Css,
         "html" => Lang::Html,
         "yaml" | "yml" => Lang::Yaml,
+        "c" | "h" => Lang::C,
+        "cpp" | "c++" | "cc" | "hpp" => Lang::Cpp,
+        "java" => Lang::Java,
+        "ruby" | "rb" => Lang::Ruby,
+        "lua" => Lang::Lua,
+        "php" => Lang::Php,
+        "swift" => Lang::Swift,
+        "kotlin" | "kt" | "kts" => Lang::Kotlin,
+        "sql" => Lang::Sql,
+        "dockerfile" | "docker" | "containerfile" => Lang::Dockerfile,
         _ => return None,
     };
     config(lang)
 }
 
 /// Highlights `text`: ordered, non-overlapping byte ranges; plain stretches
-/// have no span. A grammar that fails to load gives no spans.
+/// have no span. A grammar that fails to load gives no spans. Brackets
+/// outside strings and comments get [`Kind::Bracket`] by nesting depth,
+/// except in Markdown, where they are prose.
 pub fn highlight(language: &Language, text: &str) -> Vec<Span> {
     let Some(config) = config(language.lang) else { return Vec::new() };
     let mut highlighter = Highlighter::new();
@@ -377,7 +519,70 @@ pub fn highlight(language: &Language, text: &str) -> Vec<Span> {
             Err(_) => break,
         }
     }
-    spans
+    if matches!(language.lang, Lang::Markdown | Lang::MarkdownInline) {
+        spans
+    } else {
+        with_brackets(text, spans)
+    }
+}
+
+/// Whether a bracket inside a span of `kind` is code, not text.
+fn bracket_in(kind: Option<Kind>) -> bool {
+    matches!(kind, None | Some(Kind::Punctuation | Kind::Operator | Kind::Plain))
+}
+
+/// `spans` with every code bracket of `text` split out as its own
+/// [`Kind::Bracket`] span, coloured by nesting depth.
+fn with_brackets(text: &str, spans: Vec<Span>) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
+    let mut depth: u32 = 0;
+    let mut next = 0; // the first span that may still contain a later byte
+                      // The part of the current span not yet copied to `out`.
+    let mut rest: Option<Span> = None;
+    for (at, byte) in text.bytes().enumerate() {
+        let open = matches!(byte, b'(' | b'[' | b'{');
+        if !open && !matches!(byte, b')' | b']' | b'}') {
+            continue;
+        }
+        // Flush the spans that end before this byte.
+        while next < spans.len() && spans[next].range.end <= at {
+            out.extend(rest.take().or_else(|| Some(spans[next].clone())));
+            next += 1;
+        }
+        let inside = spans.get(next).filter(|s| s.range.start <= at);
+        if !bracket_in(inside.map(|s| s.kind)) {
+            continue;
+        }
+        let level = if open {
+            depth += 1;
+            depth - 1
+        } else {
+            depth = depth.saturating_sub(1);
+            depth
+        };
+        let bracket = Span { range: at..at + 1, kind: Kind::Bracket((level % u32::from(BRACKET_DEPTHS)) as u8) };
+        if inside.is_some() {
+            let current = rest.take().unwrap_or_else(|| spans[next].clone());
+            if current.range.start < at {
+                out.push(Span { range: current.range.start..at, kind: current.kind });
+            }
+            out.push(bracket);
+            if at + 1 < current.range.end {
+                rest = Some(Span { range: at + 1..current.range.end, kind: current.kind });
+            } else {
+                // The bracket ends the span: an empty remainder.
+                rest = Some(Span { range: at + 1..at + 1, kind: current.kind });
+            }
+        } else {
+            out.push(bracket);
+        }
+    }
+    while next < spans.len() {
+        out.extend(rest.take().or_else(|| Some(spans[next].clone())));
+        next += 1;
+    }
+    out.retain(|s| !s.range.is_empty());
+    out
 }
 
 /// The spans that overlap `range`.
@@ -409,6 +614,10 @@ mod tests {
         assert_eq!(language_for("Cargo.lock").map(|l| l.name), Some("TOML"));
         assert!(language_for("notes.txt").is_none());
         assert!(language_for("Makefile").is_none());
+        assert_eq!(language_for("/x/Dockerfile").map(|l| l.name), Some("Dockerfile"));
+        assert_eq!(language_for("a.hpp").map(|l| l.name), Some("C++"));
+        assert_eq!(language_for("Gemfile").map(|l| l.name), Some("Ruby"));
+        assert_eq!(language_named("cpp").map(|l| l.name), Some("C++"));
     }
 
     #[test]
@@ -427,6 +636,16 @@ mod tests {
             ("a.css", "a { color: red; } /* c */"),
             ("a.html", "<div class=\"a\">hi</div>"),
             ("a.yaml", "a: b\nc: [1, 2]\n# c\n"),
+            ("a.c", "#include <stdio.h>\nint main(void) { return 0; } // c"),
+            ("a.cpp", "class A { public: int f() const { return 1; } };"),
+            ("A.java", "class A { void f() { String s = \"x\"; } }"),
+            ("a.rb", "def f(x)\n  puts \"hi\" # c\nend\n"),
+            ("a.lua", "local function f(x) return \"a\" end -- c"),
+            ("a.php", "<?php function f($x) { return \"a\"; } // c"),
+            ("a.swift", "func f(x: Int) -> String { return \"a\" } // c"),
+            ("a.kt", "fun f(x: Int): String { return \"a\" } // c"),
+            ("a.sql", "SELECT a, 1 FROM t WHERE b = 'x'; -- c"),
+            ("Dockerfile", "FROM alpine:3\nRUN echo hi\n# c\n"),
         ];
         for (path, text) in samples {
             let found = kinds(path, text);
@@ -456,13 +675,45 @@ mod tests {
         let found = kinds("a.ts", "const x: string = 'a';");
         assert!(has(&found, "const", Kind::Keyword), "{found:?}");
         assert!(has(&found, "'a'", Kind::String), "{found:?}");
-        assert!(has(&found, "string", Kind::Type), "{found:?}");
+        assert!(has(&found, "string", Kind::Builtin), "{found:?}");
     }
 
     #[test]
     fn markdown_fences_inject_their_language() {
         let found = kinds("a.md", "```rust\nfn main() {}\n```\n");
         assert!(has(&found, "fn", Kind::Keyword), "{found:?}");
+    }
+
+    #[test]
+    fn brackets_colour_by_depth_outside_strings() {
+        let found = kinds("a.rs", "fn f() { g([1], \"(\"); }");
+        let brackets: Vec<(String, Kind)> =
+            found.iter().filter(|(_, k)| matches!(k, Kind::Bracket(_))).cloned().collect();
+        let depth = |n: u8| Kind::Bracket(n);
+        assert_eq!(
+            brackets,
+            vec![
+                ("(".into(), depth(0)),
+                (")".into(), depth(0)),
+                ("{".into(), depth(0)),
+                ("(".into(), depth(1)),
+                ("[".into(), depth(2)),
+                ("]".into(), depth(2)),
+                (")".into(), depth(1)),
+                ("}".into(), depth(0)),
+            ]
+        );
+        assert!(has(&found, "\"(\"", Kind::String), "{found:?}");
+        let md = kinds("a.md", "some (text)\n");
+        assert!(!md.iter().any(|(_, k)| matches!(k, Kind::Bracket(_))), "{md:?}");
+    }
+
+    #[test]
+    fn new_kinds_are_distinct() {
+        let found = kinds("a.rs", "fn f(x: u8) -> Self { println!(\"a\"); self.y }");
+        assert!(has(&found, "println", Kind::Macro), "{found:?}");
+        assert!(has(&found, "u8", Kind::Builtin), "{found:?}");
+        assert!(has(&found, "y", Kind::Property), "{found:?}");
     }
 
     #[test]
