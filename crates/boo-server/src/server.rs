@@ -572,13 +572,20 @@ fn handle(shared: &Arc<Shared>, client: u64, sink: &Arc<Sink>, attached: &mut Ve
         }
         Msg::Attach { id, cols, rows } => {
             let Some(term) = find(shared, &id) else { return reply(missing(&id)) };
+            // The size the replay was written at, before this attach changes it.
+            let ran_at = {
+                let inner = lock(&term.inner);
+                (inner.cols, inner.rows)
+            };
             if cols > 0 && rows > 0 {
                 resize(&term, cols, rows);
             }
+            let alive = term.alive();
             // Replay and registration under one lock: no output is lost or doubled.
             let mut inner = lock(&term.inner);
             inner.attached.retain(|(c, _)| *c != client);
-            reply(Msg::Replay { id: id.clone(), bytes: Term::replay(&inner) });
+            let bytes = Term::replay(&inner);
+            reply(Msg::Replay { id: id.clone(), bytes, pid: term.pid, cols: ran_at.0, rows: ran_at.1, alive });
             match &inner.exit {
                 Some((code, signal)) => reply(Msg::Exited { id: id.clone(), code: *code, signal: signal.clone() }),
                 None => inner.attached.push((client, Arc::clone(sink))),

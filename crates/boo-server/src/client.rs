@@ -34,7 +34,18 @@ pub enum Event {
 }
 
 type Subs = Arc<Mutex<HashMap<String, SyncSender<Event>>>>;
-type Replays = Arc<Mutex<HashMap<String, Sender<Result<Vec<u8>, String>>>>>;
+type Replays = Arc<Mutex<HashMap<String, Sender<Result<Replay, String>>>>>;
+
+/// What an attach finds: the terminal's recent output and how it runs.
+#[derive(Debug)]
+pub struct Replay {
+    pub bytes: Vec<u8>,
+    pub pid: u32,
+    /// The size the output was written at, before the attach resized it.
+    pub cols: u16,
+    pub rows: u16,
+    pub alive: bool,
+}
 
 struct Inner {
     writer: Mutex<UnixStream>,
@@ -52,6 +63,8 @@ pub struct Client {
     inner: Arc<Inner>,
     /// The daemon's build, empty when it is too old to say.
     build: Arc<str>,
+    /// The daemon's protocol minor.
+    minor: u16,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -66,8 +79,8 @@ impl Client {
         let mut reader = stream;
         reader.set_read_timeout(Some(REPLY_TIMEOUT))?;
         write_msg(&mut writer, &Msg::Hello { major: MAJOR, minor: MINOR })?;
-        let build = match read_msg(&mut reader)? {
-            Some(Msg::HelloOk { major, build, .. }) if major == MAJOR => build,
+        let (build, minor) = match read_msg(&mut reader)? {
+            Some(Msg::HelloOk { major, minor, build, .. }) if major == MAJOR => (build, minor),
             Some(Msg::Error { message, .. }) => return Err(io::Error::other(message)),
             _ => return Err(io::Error::other("bad handshake")),
         };
@@ -97,7 +110,7 @@ impl Client {
             // Unblock a request waiting for an answer that will not come.
             drop(reply_tx);
         })?;
-        Ok(Client { inner, build: build.into() })
+        Ok(Client { inner, build: build.into(), minor })
     }
 
     /// The build of the daemon; empty from a daemon older than protocol 1.3.
@@ -159,7 +172,15 @@ impl Client {
     /// Subscribes to terminal `id` (resizing it to `cols` x `rows` first when
     /// both are non-zero). Returns the replay of its recent output and the
     /// live events after it.
-    pub fn attach(&self, id: &str, cols: u16, rows: u16) -> io::Result<(Vec<u8>, Receiver<Event>)> {
+    pub fn attach(&self, id: &str, cols: u16, rows: u16) -> io::Result<(Replay, Receiver<Event>)> {
+        // A daemon older than protocol 1.4 tells how the terminal runs only in its listing,
+        // which must come before the attach resizes it.
+        let listed = if self.minor < 4 {
+            let entry = self.list()?.into_iter().find(|entry| entry.id == id);
+            Some(entry.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such terminal"))?)
+        } else {
+            None
+        };
         let (tx, rx) = mpsc::sync_channel(SUB_QUEUE);
         let (first_tx, first_rx) = mpsc::channel();
         // The replay is routed on its own, so the subscriber sees only live events.
@@ -167,13 +188,19 @@ impl Client {
         lock(&self.inner.replays).insert(id.to_string(), first_tx);
         let sent = self.send(&Msg::Attach { id: id.to_string(), cols, rows });
         let first = sent.and_then(|()| match first_rx.recv_timeout(REPLY_TIMEOUT) {
-            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Ok(replay)) => Ok(replay),
             Ok(Err(message)) => Err(io::Error::other(message)),
             Err(_) => Err(io::ErrorKind::TimedOut.into()),
         });
         lock(&self.inner.replays).remove(id);
         match first {
-            Ok(bytes) => Ok((bytes, rx)),
+            Ok(mut replay) => {
+                if let Some(entry) = listed {
+                    (replay.pid, replay.cols, replay.rows, replay.alive) =
+                        (entry.pid, entry.cols, entry.rows, entry.alive);
+                }
+                Ok((replay, rx))
+            }
             Err(e) => {
                 lock(&self.inner.subs).remove(id);
                 Err(e)
@@ -233,9 +260,9 @@ impl Client {
 
 fn route(subs: &Subs, replays: &Replays, replies: &Sender<Msg>, msg: Msg) {
     match msg {
-        Msg::Replay { id, bytes } => {
+        Msg::Replay { id, bytes, pid, cols, rows, alive } => {
             if let Some(tx) = lock(replays).remove(&id) {
-                let _ = tx.send(Ok(bytes));
+                let _ = tx.send(Ok(Replay { bytes, pid, cols, rows, alive }));
             }
         }
         // The sender is cloned out so a full queue blocks only this reader, never the subscriptions lock.

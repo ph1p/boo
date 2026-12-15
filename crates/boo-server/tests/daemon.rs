@@ -54,7 +54,7 @@ fn terminal_survives_detach_and_replays() {
     assert!(pid > 0);
 
     let (replay, rx) = client.attach("t1", 0, 0).unwrap();
-    let seen = wait_for(&replay, &rx, "hi");
+    let seen = wait_for(&replay.bytes, &rx, "hi");
     assert!(String::from_utf8_lossy(&seen).contains("hi"));
     client.detach("t1");
     drop(rx);
@@ -67,7 +67,10 @@ fn terminal_survives_detach_and_replays() {
     assert!(listed[0].alive);
     assert_eq!(listed[0].id, "t1");
     let (replay, _rx) = client.attach("t1", 100, 30).unwrap();
-    assert!(String::from_utf8_lossy(&replay).contains("hi"));
+    assert!(String::from_utf8_lossy(&replay.bytes).contains("hi"));
+    // The replay tells how the terminal ran: the size before this attach resized it.
+    assert_eq!((replay.pid, replay.alive), (pid, true));
+    assert_eq!((replay.cols, replay.rows), (listed[0].cols, listed[0].rows));
     assert_eq!(client.list().unwrap()[0].cols, 100);
 
     let info = client.query("t1").unwrap();
@@ -92,7 +95,7 @@ fn input_reaches_the_program_and_exit_is_reported() {
     client.spawn(&sh("t2", "read x; echo got:$x; exit 7")).unwrap();
     let (replay, rx) = client.attach("t2", 0, 0).unwrap();
     client.input("t2", b"abc\n").unwrap();
-    let seen = wait_for(&replay, &rx, "got:abc");
+    let seen = wait_for(&replay.bytes, &rx, "got:abc");
     assert!(String::from_utf8_lossy(&seen).contains("got:abc"));
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut code = None;

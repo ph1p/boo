@@ -334,3 +334,47 @@ fn a_second_message_waits_for_the_first_ones_return() {
     let shown = wait_for(&frontend, tab, |screen| ended(screen, "two^[[201~") && ended(screen, "four^[[201~"));
     assert!(shown, "screen: {:?}", frontend.read_screen(tab, None));
 }
+
+/// A reattach replays long output in pieces; a resize asked meanwhile waits
+/// until the old screen is rebuilt, then lands.
+#[cfg(unix)]
+#[test]
+fn a_resize_during_a_long_replay_lands_after_it() {
+    use boo_server::server::{Config, Server};
+    let dir = std::env::temp_dir().join(format!("bl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("s");
+    let server = Server::bind(Config::new(&socket)).unwrap();
+    let handle = std::thread::spawn(move || server.run().unwrap());
+    let client = DaemonClient::connect(&socket).unwrap();
+
+    let size = TermSize { cols: 80, rows: 24 };
+    let options = SpawnOptions {
+        program: Some("/bin/sh".into()),
+        args: vec!["-c".into(), "seq 1 30000; echo replay-end; sleep 30".into()],
+        cwd: None,
+        env: Vec::new(),
+        size,
+    };
+    let first = Session::spawn_in_daemon(&client, "long", options, SCROLLBACK, || {}).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !first.read_text().contains("replay-end") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(first);
+
+    let second = Session::attach_daemon(&client, "long", size, SCROLLBACK, || {}).unwrap();
+    let wider = TermSize { cols: 120, rows: 40 };
+    second.resize(wider).unwrap();
+    let settled =
+        |session: &Session| session.read_text().contains("replay-end") && lock(&session.terminal()).size() == wider;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !settled(&second) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(settled(&second), "screen: {:?}", second.read_text());
+    second.terminate();
+    client.shutdown().unwrap();
+    handle.join().unwrap();
+}

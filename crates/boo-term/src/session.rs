@@ -11,6 +11,9 @@ use crate::pty::{ExitStatus, Pty, SpawnOptions};
 use crate::terminal::{TermEvent, Terminal};
 use crate::TermSize;
 
+/// How much replayed output is fed to the screen per lock.
+const REPLAY_CHUNK: usize = 64 * 1024;
+
 #[derive(Default)]
 struct State {
     events: Vec<TermEvent>,
@@ -43,6 +46,10 @@ struct Shared {
     /// more output needs no new wake. Keeps a hidden tab from redrawing the
     /// window, and a busy one to one wake per frame.
     asleep: AtomicBool,
+    /// `Some` while a reattach replays old output: the screen must keep the
+    /// size that output was written at, so a resize asked meanwhile waits
+    /// here (the last one wins) until the replay is done.
+    replaying: Mutex<Option<Option<TermSize>>>,
 }
 
 impl Shared {
@@ -80,7 +87,7 @@ impl Session {
     ) -> io::Result<Session> {
         let size = opts.size;
         let (pty, rx) = Pty::spawn(opts)?;
-        Self::start(Backend::Local(pty), local_feeds(rx), size, None, scrollback, waker)
+        Self::start(Backend::Local(pty), local_feeds(rx), size, None, false, scrollback, waker)
     }
 
     /// Starts `opts` as terminal `id` in the `boo-server` server, which keeps it
@@ -140,8 +147,8 @@ impl Session {
         let (replay, rx) = client.attach(id, 0, 0)?;
         let backend = Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid });
         // What the program wrote before we attached is ordinary output.
-        let feeds = crate::backend::daemon_feeds(replay, false, rx);
-        Self::start(backend, feeds, opts.size, None, scrollback, waker)
+        let feeds = crate::backend::daemon_feeds(replay.bytes, false, rx);
+        Self::start(backend, feeds, opts.size, None, false, scrollback, waker)
     }
 
     /// Reattaches to terminal `id` that is still alive in the daemon, at
@@ -154,20 +161,20 @@ impl Session {
         scrollback: usize,
         waker: impl Fn() + Send + 'static,
     ) -> io::Result<Session> {
-        let entry = client
-            .list()?
-            .into_iter()
-            .find(|entry| entry.id == id && entry.alive)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "terminal is gone"))?;
         let (replay, rx) = client.attach(id, size.cols.max(1), size.rows.max(1))?;
+        if !replay.alive {
+            client.detach(id);
+            return Err(io::Error::new(io::ErrorKind::NotFound, "terminal is gone"));
+        }
         let backend =
-            Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid: entry.pid });
-        let feeds = crate::backend::daemon_feeds(replay, true, rx);
+            Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid: replay.pid });
         // The replay was written for the size the program ran at. Feeding it to an emulator of
         // another size garbles it, so the emulator starts at the old size and is resized after.
-        let ran_at = TermSize { cols: entry.cols.max(1), rows: entry.rows.max(1) };
+        let ran_at = TermSize { cols: replay.cols.max(1), rows: replay.rows.max(1) };
         let replay_size = (ran_at != size).then_some(ran_at);
-        Self::start(backend, feeds, size, replay_size, scrollback, waker)
+        let replaying = !replay.bytes.is_empty();
+        let feeds = crate::backend::daemon_feeds(replay.bytes, true, rx);
+        Self::start(backend, feeds, size, replay_size, replaying, scrollback, waker)
     }
 
     fn start(
@@ -175,12 +182,16 @@ impl Session {
         feeds: Feeds,
         size: TermSize,
         replay_size: Option<TermSize>,
+        replaying: bool,
         scrollback: usize,
         waker: impl Fn() + Send + 'static,
     ) -> io::Result<Session> {
         let terminal = Arc::new(Mutex::new(Terminal::new(replay_size.unwrap_or(size), scrollback)));
         let backend = Arc::new(backend);
         let shared = Arc::new(Shared::default());
+        if replaying {
+            *shared.replaying.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+        }
 
         let weak: Weak<Backend> = Arc::downgrade(&backend);
         let term = Arc::clone(&terminal);
@@ -190,18 +201,26 @@ impl Session {
             for feed in feeds {
                 match feed {
                     Feed::Replay(bytes) => {
-                        let events = {
+                        // In pieces, so the UI can lock the screen to draw between
+                        // them: a long scrollback never freezes it.
+                        let mut events = Vec::new();
+                        for chunk in bytes.chunks(REPLAY_CHUNK) {
                             let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
-                            term.feed(&bytes);
+                            term.feed(chunk);
+                            events.extend(term.drain_events());
+                        }
+                        {
+                            let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
                             // Now that the old screen is rebuilt, reflow it to the size we run at,
-                            // unless a resize already got there first.
-                            if let Some(ran_at) = replay_size.take() {
-                                if term.size() == ran_at {
-                                    term.resize(size);
-                                }
+                            // or to the last one asked for while it was rebuilt.
+                            replay_size = None;
+                            let asked = state.replaying.lock().unwrap_or_else(|e| e.into_inner()).take().flatten();
+                            let target = asked.unwrap_or(size);
+                            if term.size() != target {
+                                term.resize(target);
                             }
-                            term.drain_events()
-                        };
+                            events.extend(term.drain_events());
+                        }
                         // Old output must not answer queries, ring bells or restart rules;
                         // only the title and directory it set are worth keeping.
                         let kept: Vec<TermEvent> = events
@@ -336,7 +355,20 @@ impl Session {
 
     /// Resizes both the PTY and the emulator.
     pub fn resize(&self, size: TermSize) -> io::Result<()> {
-        self.term().resize(size);
+        let deferred = match self.shared.replaying.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            // Asked again each frame while the screen keeps its old size: once is enough.
+            Some(asked) if *asked == Some(size) => return Ok(()),
+            Some(asked) => {
+                *asked = Some(size);
+                true
+            }
+            None => false,
+        };
+        // The guard is gone before the screen is locked: the replay holds the screen while it
+        // ends the wait, so the two locks are never taken the other way round.
+        if !deferred {
+            self.term().resize(size);
+        }
         if let Some(tap) = self.shared.tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             tap(TapEvent::Resize(size));
         }

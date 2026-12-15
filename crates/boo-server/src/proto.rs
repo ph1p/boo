@@ -8,7 +8,7 @@
 use std::io::{self, Read, Write};
 
 pub const MAJOR: u16 = 1;
-pub const MINOR: u16 = 3;
+pub const MINOR: u16 = 4;
 
 /// The build this code belongs to: the release version, or the crate version
 /// in a dev build. A daemon from another build runs other code.
@@ -122,9 +122,16 @@ pub enum Msg {
         pid: u32,
     },
     /// The recent output of an attached terminal, before any live [`Msg::Output`].
+    /// From protocol 1.4 it also says how the terminal runs, which spares the
+    /// attaching client a [`Msg::List`]; `cols` is 0 from an older daemon.
     Replay {
         id: String,
         bytes: Vec<u8>,
+        pid: u32,
+        /// The size the output was written at, before the attach resized it.
+        cols: u16,
+        rows: u16,
+        alive: bool,
     },
     Output {
         id: String,
@@ -330,10 +337,16 @@ impl Msg {
                 o.str(id);
                 o.u32(*pid);
             }
-            Msg::Replay { id, bytes } => {
+            Msg::Replay { id, bytes, pid, cols, rows, alive } => {
                 o.u8(T_REPLAY);
                 o.str(id);
                 o.bytes(bytes);
+                if minor >= 4 {
+                    o.u32(*pid);
+                    o.u16(*cols);
+                    o.u16(*rows);
+                    o.u8(*alive as u8);
+                }
             }
             Msg::Output { id, bytes } => {
                 o.u8(T_OUTPUT);
@@ -430,7 +443,15 @@ impl Msg {
                 Msg::HelloOk { major, minor, pid, build }
             }
             T_SPAWNED => Msg::Spawned { id: i.str()?, pid: i.u32()? },
-            T_REPLAY => Msg::Replay { id: i.str()?, bytes: i.bytes()? },
+            T_REPLAY => {
+                let (id, bytes) = (i.str()?, i.bytes()?);
+                // Daemons from protocol 1.4 on append the terminal's pid, size and state.
+                if i.0.is_empty() {
+                    Msg::Replay { id, bytes, pid: 0, cols: 0, rows: 0, alive: true }
+                } else {
+                    Msg::Replay { id, bytes, pid: i.u32()?, cols: i.u16()?, rows: i.u16()?, alive: i.u8()? != 0 }
+                }
+            }
             T_OUTPUT => Msg::Output { id: i.str()?, bytes: i.bytes()? },
             T_EXITED => Msg::Exited { id: i.str()?, code: i.u32()?, signal: i.opt_str()? },
             T_LISTING => {
@@ -591,7 +612,14 @@ mod tests {
             Msg::Shutdown,
             Msg::HelloOk { major: 1, minor: 3, pid: 4242, build: "1.4.0".into() },
             Msg::Spawned { id: "t1".into(), pid: 77 },
-            Msg::Replay { id: "t1".into(), bytes: b"\x1b[1mhi\x1b[0m".to_vec() },
+            Msg::Replay {
+                id: "t1".into(),
+                bytes: b"\x1b[1mhi\x1b[0m".to_vec(),
+                pid: 77,
+                cols: 80,
+                rows: 24,
+                alive: true,
+            },
             Msg::Output { id: "t1".into(), bytes: vec![] },
             Msg::Exited { id: "t1".into(), code: 3, signal: None },
             Msg::Exited { id: "t1".into(), code: 1, signal: Some("Killed".into()) },
@@ -753,6 +781,14 @@ mod tests {
         assert!(build.is_empty());
         let Msg::HelloOk { build, .. } = Msg::decode(&hello.encode_for(3)[4..]).unwrap() else { panic!() };
         assert_eq!(build, "1.4.0");
+    }
+
+    #[test]
+    fn a_replay_from_an_older_daemon_has_no_size() {
+        let replay = Msg::Replay { id: "t1".into(), bytes: b"hi".to_vec(), pid: 7, cols: 80, rows: 24, alive: false };
+        let Msg::Replay { cols, alive, .. } = Msg::decode(&replay.encode_for(3)[4..]).unwrap() else { panic!() };
+        assert_eq!((cols, alive), (0, true));
+        assert_eq!(Msg::decode(&replay.encode_for(4)[4..]).unwrap(), replay);
     }
 
     #[test]
