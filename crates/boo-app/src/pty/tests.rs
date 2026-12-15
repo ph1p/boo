@@ -378,3 +378,20 @@ fn a_resize_during_a_long_replay_lands_after_it() {
     client.shutdown().unwrap();
     handle.join().unwrap();
 }
+
+/// Keys typed while a launch command waits for the shell go after it.
+#[test]
+fn keys_typed_during_the_launch_wait_follow_it() {
+    let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
+    let tab = Id::new();
+    // sh has no line editor and keeps echoing, so the launch waits its
+    // whole time and the keys below arrive first.
+    assert!(frontend.open_terminal_in(tab, Id::new(), "/tmp", Some("echo launched")));
+    let session = frontend.session(tab).expect("session");
+    session.write_input(b"echo typed\n").unwrap();
+    let line = |screen: &str, text: &str| screen.lines().position(|line| line.trim_end() == text);
+    let shown = wait_for(&frontend, tab, |screen| line(screen, "typed").and(line(screen, "launched")).is_some());
+    let screen = frontend.read_screen(tab, None).unwrap_or_default();
+    assert!(shown, "screen: {screen:?}");
+    assert!(line(&screen, "launched") < line(&screen, "typed"), "screen: {screen:?}");
+}

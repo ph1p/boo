@@ -38,7 +38,7 @@ impl TabView {
     /// Writes input to the program; a failed write (program gone) is dropped.
     pub fn write(&self, bytes: &[u8]) {
         if let Some(session) = self.session() {
-            let _ = session.write(bytes);
+            let _ = session.write_input(bytes);
         }
     }
 

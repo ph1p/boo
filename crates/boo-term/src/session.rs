@@ -50,6 +50,9 @@ struct Shared {
     /// size that output was written at, so a resize asked meanwhile waits
     /// here (the last one wins) until the replay is done.
     replaying: Mutex<Option<Option<TermSize>>>,
+    /// `Some` while Boo types a launch command: input typed meanwhile
+    /// ([`Session::write_input`]) waits here and goes out after it.
+    held: Mutex<Option<Vec<u8>>>,
 }
 
 impl Shared {
@@ -333,6 +336,38 @@ impl Session {
 
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         self.backend.write(bytes)
+    }
+
+    /// Writes what the user typed, or keeps it while input is held
+    /// ([`Session::hold_input`]).
+    pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+        // Written under the lock, so a release cannot flush after it.
+        let mut held = self.held();
+        match held.as_mut() {
+            Some(kept) => {
+                kept.extend_from_slice(bytes);
+                Ok(())
+            }
+            None => self.backend.write(bytes),
+        }
+    }
+
+    /// Keeps typed input back until [`Session::release_input`], so it cannot
+    /// overtake text Boo is about to type for the user.
+    pub fn hold_input(&self) {
+        self.held().get_or_insert_with(Vec::new);
+    }
+
+    /// Writes the input kept since [`Session::hold_input`] and stops holding.
+    pub fn release_input(&self) {
+        let mut held = self.held();
+        if let Some(kept) = held.take().filter(|kept| !kept.is_empty()) {
+            let _ = self.backend.write(&kept);
+        }
+    }
+
+    fn held(&self) -> MutexGuard<'_, Option<Vec<u8>>> {
+        self.shared.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Writes `text` as a paste rather than typing: bracketed when the

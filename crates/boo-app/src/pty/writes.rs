@@ -35,6 +35,8 @@ struct Job {
     ready: Option<fn(&Session) -> bool>,
     /// The longest the job waits, from when its turn comes.
     within: Duration,
+    /// Typed input is held until this job is written.
+    holds_input: bool,
 }
 
 enum Bytes {
@@ -73,7 +75,7 @@ impl Writer {
     fn send(&self, bytes: Bytes) -> bool {
         let mut queue = lock(&self.queue);
         if queue.draining {
-            queue.jobs.push_back(Job { bytes, ready: None, within: Duration::ZERO });
+            queue.jobs.push_back(Job { bytes, ready: None, within: Duration::ZERO, holds_input: false });
             return true;
         }
         bytes.write_to(&self.session)
@@ -81,7 +83,7 @@ impl Writer {
 
     /// Writes `bytes` once `delay` has passed, after the writes before it.
     pub(super) fn write_after(&self, bytes: Vec<u8>, delay: Duration) {
-        self.enqueue(Job { bytes: Bytes::Raw(bytes), ready: None, within: delay });
+        self.enqueue(Job { bytes: Bytes::Raw(bytes), ready: None, within: delay, holds_input: false });
     }
 
     /// Types a launch command once the shell reads input: while the terminal
@@ -90,11 +92,13 @@ impl Writer {
     /// on also marks the line editor, and costs no daemon round trip. A shell
     /// without a line editor keeps echoing, so the wait ends after
     /// [`LAUNCH_WAIT`]; where echo is unknown (Windows) the command goes at once.
+    /// Keys the user types meanwhile go after it, not before.
     pub(super) fn launch(&self, command: &str) {
         // The leading space keeps it out of history.
         let bytes = Bytes::Raw(format!(" {command}\n").into_bytes());
         let ready = |s: &Session| s.bracketed_paste() || s.echoes() != Some(true);
-        self.enqueue(Job { bytes, ready: Some(ready), within: LAUNCH_WAIT });
+        self.session.hold_input();
+        self.enqueue(Job { bytes, ready: Some(ready), within: LAUNCH_WAIT, holds_input: true });
     }
 
     fn enqueue(&self, job: Job) {
@@ -133,5 +137,8 @@ fn drain(session: &Session, queue: &Mutex<Queue>) {
             }
         }
         job.bytes.write_to(session);
+        if job.holds_input {
+            session.release_input();
+        }
     }
 }
