@@ -62,7 +62,11 @@ impl AgentInbox {
         let agent = app
             .map(str::trim)
             .filter(|app| !app.is_empty())
-            .map(str::to_string)
+            // Claude Code reports "claude-code": the crew types messages only
+            // for an agent under its ipc name ("claude").
+            .map(|app| {
+                AgentKind::infer("", Some(app)).map_or_else(|| app.to_string(), |kind| kind.ipc_name().to_string())
+            })
             .or_else(|| existing.as_ref().map(|item| item.agent.clone()))
             .unwrap_or_else(|| "agent".to_string());
         let mut event = Event::new(name).agent(&agent);

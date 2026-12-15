@@ -756,3 +756,17 @@ fn a_blocked_question_is_answered_in_its_tab() {
     assert_eq!(reply["ok"], json!(false), "{reply}");
     assert!(host.responses.is_empty(), "no key reaches the dialog");
 }
+
+/// Claude Code names itself "claude-code" in OSC 7501; the row must keep the
+/// name the crew types messages for ("claude"), or they never arrive.
+#[test]
+fn program_status_app_aliases_become_the_agent_name() {
+    let mut host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = host.tab();
+    inbox.handle_program_status(tab, report(ProgramState::Idle, Some("claude-code"), None), &mut host);
+    assert_eq!(inbox.items[&tab].agent, "claude");
+    let other = host.tab();
+    inbox.handle_program_status(other, report(ProgramState::Idle, Some("my-tool"), None), &mut host);
+    assert_eq!(inbox.items[&other].agent, "my-tool");
+}
