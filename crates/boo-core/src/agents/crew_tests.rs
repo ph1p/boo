@@ -420,6 +420,26 @@ fn agent_close_leaves_its_own_tab() {
     assert_eq!(close(&mut w, helper, None), json!(false));
 }
 
+/// The caller closed its helper itself, so no "exited" report wakes it.
+#[test]
+fn a_closed_helper_does_not_report_its_exit() {
+    let mut w = World::new();
+    let parent = w.tab();
+    let helper = w.tab();
+    w.event("stop", parent);
+    w.link(helper, parent, "docs");
+    w.event("working", helper);
+    w.apply(helper, Event::new("stop").reply("Done."));
+    w.event("stop", parent); // took the report, idle again
+    w.host.typed.clear();
+
+    let reply = w.command("agent_close", json!({ "tab_id": helper.to_string() }), Some(parent)).unwrap();
+    assert_eq!(reply["ok"], json!(true));
+    w.event("end", helper);
+    w.agents.sync(&mut w.host);
+    assert!(w.host.typed.is_empty(), "no exit report: {:?}", w.host.typed);
+}
+
 #[test]
 fn agent_close_refuses_tabs_the_caller_did_not_start() {
     let mut w = World::new();

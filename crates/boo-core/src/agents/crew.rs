@@ -488,6 +488,8 @@ impl AgentCrew {
             return json!({ "ok": false, "error": format!("{name} was not started by you") });
         }
         host.close_tab(helper);
+        // The caller closed it: no "exited" report back to the caller.
+        self.tab_closed(helper, host);
         json!({ "ok": true, "closed": name })
     }
 
