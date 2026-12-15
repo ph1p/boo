@@ -50,12 +50,11 @@ fn absolute(path: String) -> Result<PathBuf, String> {
 /// Appends each panic, with its thread and backtrace, to
 /// `~/.boo/logs/crash.log`: launched from Finder, Boo's stderr is /dev/null,
 /// and a panic on the main thread ends the app without a crash report.
-fn log_panics(logs: PathBuf) {
+fn log_panics(log: PathBuf) {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default(info);
-        let when =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let when = boo_core::closed::now();
         let thread = std::thread::current();
         let entry = format!(
             "--- unix {when}, boo-gui {}, pid {}, thread {}\n{info}\n{}\n",
@@ -64,8 +63,10 @@ fn log_panics(logs: PathBuf) {
             thread.name().unwrap_or("unnamed"),
             std::backtrace::Backtrace::force_capture(),
         );
-        let _ = std::fs::create_dir_all(&logs);
-        let file = std::fs::OpenOptions::new().create(true).append(true).open(logs.join("crash.log"));
+        if let Some(dir) = log.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(&log);
         if let Ok(mut file) = file {
             let _ = std::io::Write::write_all(&mut file, entry.as_bytes());
         }
@@ -77,7 +78,7 @@ fn main() -> ExitCode {
         eprintln!("boo-gui: HOME is not set");
         return ExitCode::FAILURE;
     };
-    log_panics(paths.config_dir().join("logs"));
+    log_panics(paths.crash_log());
     let options = match parse_args(paths) {
         Ok(options) => options,
         Err(message) => {

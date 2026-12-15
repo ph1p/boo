@@ -555,8 +555,8 @@ impl WorkspaceSection {
 
         // The name, then the branch in mono, muted.
         // Regular weight when active too: bold would widen and shift the name.
-        let (style, ink) = (Type::Control, tokens.text);
-        let font = style.font();
+        let ink = tokens.text;
+        let font = Type::Control.font();
         let name = painter.layout_no_wrap(drawable(ui.ctx(), &font, &ws.name).into_owned(), font.clone(), ink);
         let room = (right - left).max(0.0);
         let truncated = name.size().x > room + 0.5;
@@ -571,7 +571,7 @@ impl WorkspaceSection {
         let name_width = name.size().x;
         painter
             .with_clip_rect(Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())).intersect(clip))
-            .galley(pos2(left, cap_top(&name, style.size(), mid)), name, ink);
+            .galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, ink);
         if let Some(branch) = ws.branch.as_deref().filter(|_| !truncated) {
             let x = left + name_width + Space::SM;
             if x < right {

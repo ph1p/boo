@@ -66,6 +66,11 @@ impl BooPaths {
         self.config_dir().join("run")
     }
 
+    /// `~/.boo/logs/crash.log`: panics, with thread and backtrace.
+    pub fn crash_log(&self) -> PathBuf {
+        self.config_dir().join("logs").join("crash.log")
+    }
+
     /// `~/.boo/hooks/`: user scripts run on events (see `hooks`).
     pub fn hooks_dir(&self) -> PathBuf {
         self.config_dir().join("hooks")
