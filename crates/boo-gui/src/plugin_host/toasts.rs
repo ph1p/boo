@@ -130,7 +130,12 @@ impl PluginHost {
     /// Shows `text` in a toast with a button `label` that runs the app
     /// action `action`, as Undo after a close.
     pub fn toast_with_action(&mut self, text: &str, label: &str, action: Action) {
-        let toast = Toast { action: Some((label.to_string(), action)), ..Toast::new(text, ToastKind::Info) };
+        self.toast_kind_with_action(text, ToastKind::Info, label, action);
+    }
+
+    /// [`Self::toast_with_action`] of `kind`.
+    pub fn toast_kind_with_action(&mut self, text: &str, kind: ToastKind, label: &str, action: Action) {
+        let toast = Toast { action: Some((label.to_string(), action)), ..Toast::new(text, kind) };
         self.requests.toasts.push(toast);
     }
 

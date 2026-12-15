@@ -315,6 +315,9 @@ pub enum Action {
     },
     /// Select tab `1..=9` of the focused pane; 9 is the last.
     SelectTab(u8),
+    /// Show that tab, in whatever window, workspace or pane holds it (a
+    /// notification toast's Show). No shortcut or menu item runs it.
+    FocusTab(boo_core::Id),
     /// Save the workspace layout as a recipe.
     SaveAsRecipe,
     /// New workspaces in this folder (or, `global`, in any folder without

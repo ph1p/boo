@@ -49,9 +49,10 @@ impl Delegate {
     }
 }
 
-/// Posts a notification as Boo. Returns `false` when the process runs
-/// outside an app bundle, where the notification center is not available.
-pub fn send(title: &str, body: &str) -> bool {
+/// Posts a notification as Boo, with the default sound when `sound`.
+/// Returns `false` when the process runs outside an app bundle, where the
+/// notification center is not available.
+pub fn send(title: &str, body: &str, sound: bool) -> bool {
     // The bundle does not change while Boo runs.
     static BUNDLED: OnceLock<bool> = OnceLock::new();
     if !*BUNDLED.get_or_init(|| NSBundle::mainBundle().bundleIdentifier().is_some()) {
@@ -76,7 +77,9 @@ pub fn send(title: &str, body: &str) -> bool {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
-    content.setSound(Some(&UNNotificationSound::defaultSound()));
+    if sound {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
     // A request that reuses an identifier replaces the earlier banner.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = format!("boo-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));

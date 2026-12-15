@@ -1,5 +1,9 @@
-//! Agent notifications: a desktop notification, a sound and the dock badge
-//! when an agent starts waiting, finishes or fails.
+//! Agent notifications when an agent starts waiting, finishes or fails.
+//!
+//! - Away (no Boo window focused): a desktop notification. Where the system
+//!   plays its sound (the macOS notification center), Boo plays none of its own.
+//! - Focused: no banner. Boo plays its sound and toasts which agent it was for.
+//! - The dock badge counts waiting agents either way.
 //!
 //! The GUI already reads the agent rows each frame. [`Notifier::observe`] diffs
 //! their states per tab and plans [`Action`]s; planning is pure, and only
@@ -87,6 +91,7 @@ impl NotifyConfig {
 /// One agent that changed into a state worth telling about.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
+    pub tab: Id,
     pub name: String,
     pub handle: String,
     pub state: State,
@@ -107,9 +112,29 @@ impl Event {
 /// Something to do for the user.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    Desktop { title: String, body: String },
-    Sound { error: bool },
+    /// A desktop notification; `sound` asks for its sound (`error` picks
+    /// which, where Boo plays it itself).
+    Desktop {
+        title: String,
+        body: String,
+        sound: bool,
+        error: bool,
+    },
+    /// Boo's own sound, while a window is focused.
+    Sound {
+        error: bool,
+    },
+    /// The in-app notice that names the agent a sound is for.
+    Indicator(Notice),
     Badge(usize),
+}
+
+/// What the in-app indicator says, and the tab its Show button opens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+    pub tab: Id,
 }
 
 #[derive(Default)]
@@ -137,10 +162,16 @@ impl Notifier {
 
     /// Call every frame with the latest rows. Fires on transitions into
     /// needs-input, done or error; the first call only records the states.
-    pub fn observe(&mut self, rows: &[AgentRow], focused_tab: Option<Id>, window_focused: bool) {
+    /// Returns the in-app indicator to show: the caller toasts it.
+    pub fn observe(&mut self, rows: &[AgentRow], focused_tab: Option<Id>, window_focused: bool) -> Option<Notice> {
+        let mut indicator = None;
         for action in self.plan(rows, focused_tab, window_focused, Instant::now()) {
-            run(action);
+            match action {
+                Action::Indicator(notice) => indicator = Some(notice),
+                action => run(action),
+            }
         }
+        indicator
     }
 
     /// How long until buffered events flush; ask the UI for a repaint then.
@@ -185,7 +216,7 @@ impl Notifier {
                 continue;
             }
             let (name, handle) = (row.name.clone(), row.handle.clone());
-            self.pending.push(Event { name, handle, state: row.state, detail: row.detail.clone() });
+            self.pending.push(Event { tab: row.tab, name, handle, state: row.state, detail: row.detail.clone() });
         }
         self.scratch = std::mem::replace(&mut self.last, seen);
 
@@ -206,7 +237,7 @@ impl Notifier {
         self.pending_since = None;
         // Away only: a focused window already shows it.
         if !(self.config.only_when_away && window_focused) {
-            actions.extend(deliver(&events, &self.config));
+            actions.extend(deliver(&events, &self.config, window_focused));
         }
         actions
     }
@@ -233,7 +264,9 @@ fn next_step(handle: &str, state: State) -> String {
     }
 }
 
-fn deliver(events: &[Event], config: &NotifyConfig) -> Vec<Action> {
+/// One notice per batch of events: a banner while away, or a sound and an
+/// indicator while a window is focused. Never both, so one sound plays.
+fn deliver(events: &[Event], config: &NotifyConfig, window_focused: bool) -> Vec<Action> {
     let (title, body) = match events {
         [] => return Vec::new(),
         // The title names the agent and what happened; the body adds what
@@ -248,10 +281,19 @@ fn deliver(events: &[Event], config: &NotifyConfig) -> Vec<Action> {
             (format!("{} agents need a look", many.len()), lines.join("\n"))
         }
     };
-    let failed = events.iter().any(|e| e.state == State::Error);
-    let mut actions = vec![Action::Desktop { title, body }];
+    let error = events.iter().any(|e| e.state == State::Error);
+    if !window_focused {
+        return vec![Action::Desktop { title, body, sound: config.sound, error }];
+    }
+    let text = match events {
+        [one] => format!("{} {}", one.label(), state_text(one.state)),
+        many => format!("{}: {}", title, many.iter().map(Event::label).collect::<Vec<_>>().join(", ")),
+    };
+    // Show opens the first agent that waits or failed, else the first one.
+    let first = events.iter().find(|e| e.state != State::Done).unwrap_or(&events[0]);
+    let mut actions = vec![Action::Indicator(Notice { text, error, tab: first.tab })];
     if config.sound {
-        actions.push(Action::Sound { error: failed });
+        actions.push(Action::Sound { error });
     }
     actions
 }
@@ -260,14 +302,20 @@ fn deliver(events: &[Event], config: &NotifyConfig) -> Vec<Action> {
 fn run(action: Action) {
     match action {
         Action::Badge(count) => crate::native::dock::set_badge(count),
-        Action::Desktop { title, body } => {
+        Action::Desktop { title, body, sound, error } => {
             std::thread::spawn(move || {
-                let _ = crate::native::notify::send(&title, &body);
+                // The system plays the banner's sound where it can: then Boo plays none.
+                let system = crate::native::notify::send_with_sound(&title, &body, sound).unwrap_or(false);
+                if sound && !system {
+                    play(error);
+                }
             });
         }
         Action::Sound { error } => {
             std::thread::spawn(move || play(error));
         }
+        // The app toasts it: see [`Notifier::observe`].
+        Action::Indicator(_) => {}
     }
 }
 
@@ -327,7 +375,7 @@ mod tests {
         n.plan(&[row(1, State::Working)], None, false, now);
         let a = n.plan(&[row(1, State::NeedsInput)], None, false, now);
         assert_eq!(desktop(&a), 1);
-        assert!(a.iter().any(|x| matches!(x, Action::Sound { error: false })));
+        assert!(a.iter().any(|x| matches!(x, Action::Desktop { sound: true, error: false, .. })));
         assert!(n.plan(&[row(1, State::NeedsInput)], None, false, now).is_empty());
     }
 
@@ -349,7 +397,63 @@ mod tests {
         n.plan(std::slice::from_ref(&r), Some(r.tab), true, now);
         assert!(n.plan(&[row(1, State::Done)], Some(r.tab), true, now).is_empty());
         n.plan(&[row(2, State::Working)], Some(r.tab), true, now);
-        assert_eq!(desktop(&n.plan(&[row(2, State::Done)], Some(r.tab), true, now)), 1);
+        let a = n.plan(&[row(2, State::Done)], Some(r.tab), true, now);
+        assert!(a.iter().any(|x| matches!(x, Action::Indicator(_))));
+    }
+
+    #[test]
+    fn one_sound_per_notice_banner_away_and_toast_when_focused() {
+        let mut n = quiet();
+        let now = Instant::now();
+        // Away: the banner alone, and it asks for the sound.
+        n.plan(&[row(1, State::Working)], None, false, now);
+        let away = n.plan(&[row(1, State::NeedsInput)], None, false, now);
+        assert_eq!(
+            away,
+            vec![Action::Desktop {
+                title: "agent1 needs input".into(),
+                body: "Agent t1 waits for your answer.".into(),
+                sound: true,
+                error: false,
+            }]
+        );
+        // Focused: no banner; Boo's sound and an indicator naming the agent.
+        n.plan(&[row(1, State::Working)], None, true, now);
+        let focused = n.plan(&[row(1, State::Error)], None, true, now);
+        assert_eq!(
+            focused,
+            vec![
+                Action::Indicator(Notice {
+                    text: "t1 agent1 failed".into(),
+                    error: true,
+                    tab: row(1, State::Error).tab
+                }),
+                Action::Sound { error: true },
+            ]
+        );
+        // Sound off: the indicator stays.
+        n.set_config(NotifyConfig { sound: false, group_bursts: false, badge: false, ..NotifyConfig::default() });
+        n.plan(&[row(1, State::Working)], None, true, now);
+        let silent = n.plan(&[row(1, State::Done)], None, true, now);
+        let tab = row(1, State::Done).tab;
+        assert_eq!(silent, vec![Action::Indicator(Notice { text: "t1 agent1 is done".into(), error: false, tab })]);
+    }
+
+    #[test]
+    fn a_burst_shows_the_agent_that_waits() {
+        let mut n = Notifier::default();
+        n.set_config(NotifyConfig { badge: false, sound: false, ..NotifyConfig::default() });
+        let t0 = Instant::now();
+        n.plan(&[row(1, State::Working), row(2, State::Working)], None, true, t0);
+        let rows = [row(1, State::Done), row(2, State::NeedsInput)];
+        n.plan(&rows, None, true, t0);
+        match n.plan(&rows, None, true, t0 + Duration::from_secs(3)).as_slice() {
+            [Action::Indicator(notice)] => {
+                assert_eq!(notice.text, "2 agents need a look: t1 agent1, t2 agent2");
+                assert_eq!(notice.tab, rows[1].tab);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -390,7 +494,7 @@ mod tests {
         let a = n.plan(&rows, None, false, t0 + Duration::from_secs(3));
         assert_eq!(desktop(&a), 1);
         match &a[0] {
-            Action::Desktop { title, body } => {
+            Action::Desktop { title, body, .. } => {
                 assert_eq!(title, "2 agents need a look");
                 assert!(body.contains("t1 agent1 is done") && body.contains("t2 agent2 needs input"));
             }
@@ -405,11 +509,15 @@ mod tests {
         n.set_config(NotifyConfig { group_bursts: false, badge: false, ..NotifyConfig::default() });
         let now = Instant::now();
         n.plan(&[row(1, State::Working)], None, false, now);
-        let a = n.plan(&[row(1, State::Error)], None, false, now);
+        let a = n.plan(&[row(1, State::Error)], None, true, now);
         assert!(a.iter().any(|x| matches!(x, Action::Sound { error: true })));
-        n.plan(&[row(1, State::Working)], None, false, now);
-        let done = n.plan(&[row(1, State::Done)], None, false, now);
+        n.plan(&[row(1, State::Working)], None, true, now);
+        let done = n.plan(&[row(1, State::Done)], None, true, now);
         assert!(done.iter().any(|x| matches!(x, Action::Sound { error: false })));
+        // Away, the banner carries the error.
+        n.plan(&[row(1, State::Working)], None, false, now);
+        let away = n.plan(&[row(1, State::Error)], None, false, now);
+        assert!(away.iter().any(|x| matches!(x, Action::Desktop { error: true, .. })));
     }
 
     #[test]
@@ -440,7 +548,7 @@ mod tests {
             before.state = State::Working;
             n.plan(&[before], None, false, Instant::now());
             match n.plan(&[row], None, false, Instant::now()).into_iter().next() {
-                Some(Action::Desktop { title, body }) => (title, body),
+                Some(Action::Desktop { title, body, .. }) => (title, body),
                 other => panic!("{other:?}"),
             }
         };

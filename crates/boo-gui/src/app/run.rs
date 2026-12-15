@@ -29,6 +29,11 @@ impl BooApp {
             return;
         }
         match action {
+            Action::FocusTab(tab) => {
+                if self.core.focus_tab(tab) {
+                    self.refresh();
+                }
+            }
             Action::NewTab => {
                 let cwd = self.model.next_cwd();
                 self.control("new_tab", json!({ "cwd": cwd }));

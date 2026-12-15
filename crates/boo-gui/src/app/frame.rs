@@ -39,7 +39,12 @@ impl eframe::App for BooApp {
         // One notifier for the app: the root pass sees every window.
         if !self.secondary {
             let away = !ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
-            self.notifier.observe(&self.model.agents, self.model.focused_tab(), !away);
+            // Focused: the sound comes with a toast that names its agent.
+            // Its Show button jumps to that agent's tab.
+            if let Some(notice) = self.notifier.observe(&self.model.agents, self.model.focused_tab(), !away) {
+                let kind = if notice.error { boo_plugin::ToastKind::Error } else { boo_plugin::ToastKind::Info };
+                self.plugins.toast_kind_with_action(&notice.text, kind, "Show", Action::FocusTab(notice.tab));
+            }
             if let Some(wake) = self.notifier.next_wake() {
                 ctx.request_repaint_after(wake);
             }

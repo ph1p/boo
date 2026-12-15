@@ -120,6 +120,7 @@ pub fn route(action: Option<Action>) -> KeyRoute {
         | Action::StepWorkspace { .. }
         | Action::FocusHistory { .. }
         | Action::SelectTab(_)
+        | Action::FocusTab(_)
         | Action::SaveAsRecipe
         | Action::SaveLayout { .. }
         | Action::ForgetLayout { .. }
