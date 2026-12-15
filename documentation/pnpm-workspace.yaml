@@ -6,3 +6,4 @@ allowBuilds:
   vue-demi: false
 minimumReleaseAgeExclude:
   - vite@8.4.0 || 8.4.1
+  - yuhwa@2.2.3

@@ -1,4 +1,5 @@
 import { defineConfig } from 'vocs/config'
+import { codeLangs, remarkYuhwa } from 'yuhwa/vocs'
 
 export default defineConfig({
   title: 'Boo',
@@ -6,6 +7,8 @@ export default defineConfig({
   description:
     'Boo is a terminal for coding agents on macOS, Linux and Windows. Workspaces, split panes, agent tracking, review and a plugin sidebar.',
   srcDir: 'docs',
+  codeHighlight: { langs: codeLangs() },
+  markdown: { remarkPlugins: [remarkYuhwa] },
   renderStrategy: 'full-static',
   basePath: '/boo',
   baseUrl: 'https://ph1p.github.io',

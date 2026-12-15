@@ -180,15 +180,72 @@ Each agent has a short handle such as `t3`. Commands that take an agent accept a
 
 ### Crews and messages
 
-Helpers that an agent starts join its crew and close when the parent's tab closes. When a helper finishes, asks a question or exits, Boo types its report into the parent's prompt:
+Helpers that an agent starts join its crew and close when the parent's tab closes. The lead starts each helper with `boo run`. Helpers report back to the lead and can message each other with `boo send`:
+
+```yuhwa
+direction: right
+
+.agent [pill]
+
+you "You" [shape: circle, #8b5cf6]
+lead "Lead agent" .agent [#3b82f6, sub: "your tab"]
+group crew "Crew" [#10b981] {
+  designer "t4 designer" .agent
+  developer "t5 developer" .agent
+  reviewer "t6 reviewer" .agent
+}
+
+you -> lead: prompt
+lead <-> designer
+lead <-> developer: "boo run, reports"
+lead <-> reviewer
+developer <--> reviewer: boo send
+```
+
+When a helper finishes, asks a question or exits, Boo types its report into the parent's prompt:
 
 ```text
 <boo from="t3 tests" state="done">All 214 tests pass.</boo>
 ```
 
 Messages from `boo send` arrive the same way. Boo types a message only while the receiver waits at its prompt with nothing typed. Until then the message waits. Boo stops a message loop: two agents may send each other at most 8 messages in 10 minutes.
+```yuhwa
+sequence delivery "How a report reaches the lead" {
+  participant helper "Helper", boo "Boo", lead "Lead agent"
+  helper -> boo: turn ends
+  note boo: waits up to 5 s for the reply text
+  helper -> boo: reply
+  --- delivery ---
+  note boo: waits until the lead sits at an empty prompt
+  boo -> lead: types <boo from="t5 developer" state="done">
+  lead -> lead: reads it, carries on
+}
+```
 
 A helper that you close with `boo close` sends no report. A folder trust dialog counts as a question: answer it in the agent's tab.
+
+#### The crew badge
+
+A tab whose agent started helpers shows a badge with one dot per helper, after its title. Past four helpers, `+N` counts the rest. Hover the badge to see each helper's state. Click it to open a menu with the lead and its helpers, each with its state; pick one to go to its tab.
+
+```yuhwa
+direction: down
+subtitle: A new turn spins again.
+
+.state [pill]
+
+working "Working\nspinner" .state [#64748b]
+done "Done\ngreen dot" .state [#10b981]
+input "Needs input\norange dot" .state [#f59e0b]
+error "Error\nred dot" .state [#f43f5e]
+none "No agent\nhollow ring" .state [#94a3b8, style: dashed]
+
+working -> done: turn ends
+working -> input: asks
+working -> error: fails
+```
+
+A helper's dot uses the same colors as its own tab icon.
 
 ## MCP Server
 

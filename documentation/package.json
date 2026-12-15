@@ -17,6 +17,7 @@
     "@types/react": "latest",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
-    "waku": "1.0.0-rc.5"
+    "waku": "1.0.0-rc.5",
+    "yuhwa": "^2.2.3"
   }
 }
