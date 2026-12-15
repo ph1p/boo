@@ -1,7 +1,7 @@
 //! One tmux control-mode client: the protocol, the panes it shows and the
 //! commands it sends.
 
-use super::{lock, HostAction, NewPane, Options, SessionView, WindowChoice};
+use super::{lock, HostAction, NewPane, Options, SessionPrompt, SessionView, WindowChoice};
 use crate::pty::{Waker, SCROLLBACK};
 use boo_core::tmux::{self, CellSize, Line, NameSequenceFilter, WindowInfo, WINDOW_FORMAT};
 use boo_core::{Id, PaneDirection, SplitTree};
@@ -389,6 +389,55 @@ impl Client {
     /// Ends the session and every program in it; control mode then exits.
     pub fn kill_session(&mut self) {
         self.send_shown("kill-session");
+    }
+
+    /// The session's name as tmux knows it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Names the session `name`; tmux answers `%session-renamed`.
+    pub fn rename_session(&mut self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() && name != self.name {
+            self.send_shown(format!("rename-session -- {}", quote(name)));
+        }
+    }
+
+    /// Runs `text` as typed after the prefix and `:`. What it prints, or
+    /// its error, shows in a dialog ([`super::prompt`]). Each command of a
+    /// `a ; b` list goes on its own line, so every reply has its block.
+    pub fn run(&mut self, text: &str) {
+        let commands = split_commands(text);
+        let Some(last) = commands.len().checked_sub(1) else { return };
+        let shown = text.trim().to_string();
+        let output: Arc<Mutex<(Vec<String>, bool)>> = Arc::default();
+        for (index, command) in commands.into_iter().enumerate() {
+            let output = Arc::clone(&output);
+            let shown = shown.clone();
+            let reply: ReplyFn = Box::new(move |client, reply| {
+                let mut out = lock(&output);
+                match reply {
+                    Ok(lines) => out.0.extend(lines),
+                    Err(error) => {
+                        out.0.push(error);
+                        out.1 = true;
+                    }
+                }
+                if index != last {
+                    return;
+                }
+                let (text, error) = (out.0.join("\n").trim().to_string(), out.1);
+                drop(out);
+                if text.is_empty() && !error {
+                    return;
+                }
+                let text = if text.is_empty() { format!("{shown} failed") } else { text };
+                super::set_prompt(client.gateway, Some(SessionPrompt::Output { command: shown, text, error }));
+                client.wake();
+            });
+            self.push(&[command], vec![(Some(reply), true)]);
+        }
     }
 
     /// The model shows `window` as `workspace`.
@@ -803,6 +852,38 @@ fn label(name: &str) -> String {
     }
 }
 
+/// The commands of a tmux command list: `;` ends one where it ends a word
+/// outside quotes, as tmux reads it; `\;` stays text.
+fn split_commands(text: &str) -> Vec<String> {
+    let mut commands = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars().map(|c| if c.is_control() { ' ' } else { c }).peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (q, '\\') if q != Some('\'') => {
+                current.push(c);
+                current.extend(chars.next());
+            }
+            (Some(q), c) if c == q => {
+                quote = None;
+                current.push(c);
+            }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                current.push(c);
+            }
+            (None, ';') if chars.peek().is_none_or(|next| next.is_whitespace()) => {
+                commands.extend(Some(current.trim().to_string()).filter(|command| !command.is_empty()));
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    commands.extend(Some(current.trim().to_string()).filter(|command| !command.is_empty()));
+    commands
+}
+
 /// A tmux argument in single quotes.
 fn quote(text: &str) -> String {
     let clean: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -853,4 +934,9 @@ pub(super) fn to_open_for_test(
 #[cfg(test)]
 pub(super) fn label_for_test(name: &str) -> String {
     label(name)
+}
+
+#[cfg(test)]
+pub(super) fn split_for_test(text: &str) -> Vec<String> {
+    split_commands(text)
 }

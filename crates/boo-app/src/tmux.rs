@@ -151,10 +151,31 @@ pub enum SessionOp {
     NewWindow,
     SwitchSession(String),
     Detach,
-    /// Ask before killing the session ([`kill_asked`]).
+    /// Ask for a tmux command to run ([`prompt`]).
+    AskCommand,
+    /// Ask for the session's new name.
+    AskRename,
+    /// Ask before killing the session.
     AskKill,
-    CancelKill,
+    /// Close the question or the output shown.
+    Dismiss,
+    /// Run a tmux command, as typed after the prefix and `:`.
+    Run(String),
+    Rename(String),
     Kill,
+}
+
+/// What a session asks the user, after a menu choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionPrompt {
+    /// Which tmux command to run.
+    Command,
+    /// The session's new name; holds the current one.
+    Rename(String),
+    /// Whether to kill the session.
+    Kill,
+    /// What a command printed; `error` when tmux refused it.
+    Output { command: String, text: String, error: bool },
 }
 
 /// The clients and what they asked for since the last tick.
@@ -163,8 +184,8 @@ struct Hub {
     clients: Mutex<HashMap<Id, Arc<Mutex<Client>>>>,
     actions: Mutex<Vec<(Weak<Mutex<Client>>, HostAction)>>,
     options: Mutex<Options>,
-    /// The gateway of the session whose kill waits for an answer.
-    kill: Mutex<Option<Id>>,
+    /// What a session asks the user, by gateway.
+    prompt: Mutex<Option<(Id, SessionPrompt)>>,
 }
 
 fn hub() -> &'static Hub {
@@ -209,19 +230,18 @@ pub fn sessions() -> Vec<SessionView> {
 
 /// Runs `op` on the session of `gateway`.
 pub fn session_op(gateway: Id, op: SessionOp) {
-    match op {
-        SessionOp::AskKill => {
-            *lock(&hub().kill) = Some(gateway);
-            return;
+    let Some(client) = lock(&hub().clients).get(&gateway).cloned() else { return };
+    match &op {
+        SessionOp::AskCommand => return set_prompt(gateway, Some(SessionPrompt::Command)),
+        SessionOp::AskRename => {
+            let name = lock(&client).name().to_string();
+            return set_prompt(gateway, Some(SessionPrompt::Rename(name)));
         }
-        SessionOp::CancelKill => {
-            *lock(&hub().kill) = None;
-            return;
-        }
-        SessionOp::Kill => *lock(&hub().kill) = None,
+        SessionOp::AskKill => return set_prompt(gateway, Some(SessionPrompt::Kill)),
+        SessionOp::Dismiss => return set_prompt(gateway, None),
+        SessionOp::Run(_) | SessionOp::Rename(_) | SessionOp::Kill => set_prompt(gateway, None),
         _ => {}
     }
-    let Some(client) = lock(&hub().clients).get(&gateway).cloned() else { return };
     let mut locked = lock(&client);
     match op {
         SessionOp::Choose(chosen) => locked.choose(chosen),
@@ -229,8 +249,10 @@ pub fn session_op(gateway: Id, op: SessionOp) {
         SessionOp::NewWindow => locked.new_window(),
         SessionOp::SwitchSession(name) => locked.switch_session(&name),
         SessionOp::Detach => locked.detach(),
+        SessionOp::Run(command) => locked.run(&command),
+        SessionOp::Rename(name) => locked.rename_session(&name),
         SessionOp::Kill => locked.kill_session(),
-        SessionOp::AskKill | SessionOp::CancelKill => {}
+        SessionOp::AskCommand | SessionOp::AskRename | SessionOp::AskKill | SessionOp::Dismiss => {}
     }
     let actions = locked.take_actions();
     drop(locked);
@@ -238,14 +260,21 @@ pub fn session_op(gateway: Id, op: SessionOp) {
     lock(&client).wake();
 }
 
-/// The session whose kill waits for the user's answer, by gateway.
-pub fn kill_asked() -> Option<Id> {
-    let gateway = (*lock(&hub().kill))?;
-    if lock(&hub().clients).contains_key(&gateway) {
-        Some(gateway)
-    } else {
-        None
+/// Shows `prompt` for the session of `gateway`, or closes the one shown.
+fn set_prompt(gateway: Id, prompt: Option<SessionPrompt>) {
+    let mut shown = lock(&hub().prompt);
+    match prompt {
+        Some(prompt) => *shown = Some((gateway, prompt)),
+        None if shown.as_ref().is_some_and(|(id, _)| *id == gateway) => *shown = None,
+        None => {}
     }
+}
+
+/// What a session asks the user now, by gateway; only while the session
+/// is attached.
+pub fn prompt() -> Option<(Id, SessionPrompt)> {
+    let (gateway, prompt) = lock(&hub().prompt).clone()?;
+    lock(&hub().clients).contains_key(&gateway).then_some((gateway, prompt))
 }
 
 /// Whether a tmux client runs in the terminal of `tab`.

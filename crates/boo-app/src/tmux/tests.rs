@@ -1,4 +1,4 @@
-use super::client::{label_for_test, quote_for_test, to_open_for_test};
+use super::client::{label_for_test, quote_for_test, split_for_test, to_open_for_test};
 use super::{Client, HostAction};
 use boo_core::tmux::WindowInfo;
 use boo_core::Id;
@@ -252,4 +252,25 @@ fn a_real_tmux_attaches_through_the_gateway() {
     wait("end", &mut |action| matches!(action, HostAction::Ended));
     assert!(!super::is_gateway(tab));
     let _ = Command::new("tmux").args(["-L", &socket, "kill-server"]).status();
+}
+
+#[test]
+fn a_command_list_splits_where_tmux_does() {
+    assert_eq!(split_for_test("new-window ; split-window -h"), ["new-window", "split-window -h"]);
+    assert_eq!(split_for_test(r"bind x send-keys \; ; list-keys;"), [r"bind x send-keys \;", "list-keys"]);
+    assert_eq!(split_for_test("display 'a ; b'; display \"c ; d\""), ["display 'a ; b'", "display \"c ; d\""]);
+    assert_eq!(split_for_test("display a;b"), ["display a;b"]);
+    assert!(split_for_test(" ; ").is_empty());
+}
+
+#[test]
+fn a_command_runs_each_part_on_its_own_line() {
+    let (client, written) = client();
+    feed(&client, &["%session-changed $1 main"]);
+    feed(&client, &["%begin 1 2 1", "%error 1 2 1"]);
+    take(&written);
+    client.lock().unwrap().run("list-keys ; show -g");
+    assert!(take(&written).ends_with("list-keys\nshow -g\n"));
+    client.lock().unwrap().rename_session("it's");
+    assert_eq!(take(&written), "rename-session -- 'it'\\''s'\n");
 }

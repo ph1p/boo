@@ -1,8 +1,10 @@
 //! An attached tmux session in the workspace lists, as Swift's session
 //! chip: the windows it shows form a group named after the session, whose
 //! header menu lists them and acts on the session (open a window left
-//! closed, a new window, switch session, detach, kill). Also the dialogs
-//! that ask which windows to open on attach and before a kill.
+//! closed, a new window, switch session, run a tmux command, rename,
+//! detach, kill). Also the dialogs that ask which windows to open on
+//! attach, for a command or a new name, before a kill, and that show what
+//! a command printed.
 //!
 //! The groups exist only while the session is attached and are never
 //! saved; group operations on them do nothing but fold.
@@ -10,13 +12,13 @@
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
-use boo_app::tmux::{self, SessionOp, SessionView};
+use boo_app::tmux::{self, SessionOp, SessionPrompt, SessionView};
 use boo_core::pane::WorkspaceColor;
 use boo_core::workspace::WorkspaceGroup;
 use boo_core::Id;
 use boo_plugin::menu::MenuItem;
-use boo_plugin::style::{Icon, Space, Type};
-use boo_plugin::ui::{form, Dialog, Outcome};
+use boo_plugin::style::{Icon, Radius, Space, Type};
+use boo_plugin::ui::{field_label, form, text_field, Dialog, Outcome};
 use eframe::egui;
 
 use super::workspace_menu::{Choice, Menu};
@@ -111,6 +113,11 @@ pub fn items(menu: &mut Menu, group: &WorkspaceGroup) -> bool {
             }
         });
     }
+    menu.add(
+        MenuItem::new("", "Run tmux Command\u{2026}").icon(Icon::SquareTerminal),
+        tmux_op(gateway, SessionOp::AskCommand),
+    );
+    menu.add(MenuItem::new("", "Rename Session\u{2026}").icon(Icon::Pencil), tmux_op(gateway, SessionOp::AskRename));
     let fold = if group.is_collapsed { "Expand" } else { "Collapse" };
     menu.action(
         fold,
@@ -122,12 +129,16 @@ pub fn items(menu: &mut Menu, group: &WorkspaceGroup) -> bool {
     true
 }
 
-/// Asks which windows of a session with many to open on attach, and
-/// before a session is killed.
+/// Asks which windows of a session with many to open on attach, for a
+/// command or a new name, before a session is killed, and shows what a
+/// command printed.
 #[derive(Debug, Default)]
 pub struct TmuxDialogs {
     /// The windows ticked in the chooser, for this gateway.
     picked: Option<(Id, Vec<String>)>,
+    /// The text typed in the command or rename dialog, for this gateway and
+    /// dialog (true: rename), and whether the field took focus.
+    field: Option<((Id, bool), String, bool)>,
 }
 
 impl Part for TmuxDialogs {
@@ -140,15 +151,25 @@ impl Part for TmuxDialogs {
     }
 
     fn modal(&self, _cx: &Cx) -> bool {
-        tmux::kill_asked().is_some() || tmux::sessions().iter().any(|session| session.choosing.is_some())
+        tmux::prompt().is_some() || tmux::sessions().iter().any(|session| session.choosing.is_some())
     }
 
     fn show(&mut self, ui: &mut egui::Ui, _rect: egui::Rect, _cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
         let sessions = tmux::sessions();
-        if let Some(gateway) = tmux::kill_asked() {
+        if let Some((gateway, prompt)) = tmux::prompt() {
             let Some(session) = sessions.iter().find(|session| session.gateway == gateway) else { return Vec::new() };
-            return kill(ui.ctx(), session);
+            if !matches!(prompt, SessionPrompt::Command | SessionPrompt::Rename(_)) {
+                self.field = None;
+            }
+            let op = match prompt {
+                SessionPrompt::Kill => kill(ui.ctx(), session),
+                SessionPrompt::Command => self.command(ui.ctx(), session),
+                SessionPrompt::Rename(current) => self.rename(ui.ctx(), session, &current),
+                SessionPrompt::Output { command, text, error } => output(ui.ctx(), &command, &text, error),
+            };
+            return op.map(|op| vec![ChromeAction::Tmux { gateway, op }]).unwrap_or_default();
         }
+        self.field = None;
         let Some((session, choices)) = sessions.iter().find_map(|session| Some((session, session.choosing.as_ref()?)))
         else {
             self.picked = None;
@@ -202,7 +223,65 @@ impl Part for TmuxDialogs {
     }
 }
 
-fn kill(ctx: &egui::Context, session: &SessionView) -> Vec<ChromeAction> {
+impl TmuxDialogs {
+    /// The text of the command or rename dialog for `key`, set to `initial`
+    /// when that dialog opens; and whether the field takes focus now.
+    fn field(&mut self, key: (Id, bool), initial: &str) -> (&mut String, bool) {
+        if self.field.as_ref().is_none_or(|(at, _, _)| *at != key) {
+            self.field = Some((key, initial.to_string(), false));
+        }
+        let (_, text, focused) = self.field.get_or_insert_with(|| (key, String::new(), false));
+        let focus = !std::mem::replace(focused, true);
+        (text, focus)
+    }
+
+    /// Asks for a tmux command to run in the session.
+    fn command(&mut self, ctx: &egui::Context, session: &SessionView) -> Option<SessionOp> {
+        let message = format!("Runs in session \u{201c}{}\u{201d}, as if typed after the prefix and :.", session.label);
+        let (text, focus) = self.field((session.gateway, false), "");
+        let outcome = Dialog::new("tmux-command", "Run tmux Command")
+            .icon(Icon::SquareTerminal)
+            .message(&message)
+            .primary("Run")
+            .enabled(!text.trim().is_empty())
+            .show(ctx, |ui, theme| {
+                field_label(ui, theme, "Command");
+                let field = text_field(ui, text, "list-keys -T prefix");
+                if focus {
+                    field.request_focus();
+                }
+            });
+        match outcome {
+            Outcome::Open => None,
+            Outcome::Confirm => Some(SessionOp::Run(text.trim().to_string())),
+            Outcome::Alternate | Outcome::Cancel => Some(SessionOp::Dismiss),
+        }
+    }
+
+    /// Asks for the session's new name, starting from `current`.
+    fn rename(&mut self, ctx: &egui::Context, session: &SessionView, current: &str) -> Option<SessionOp> {
+        let (name, focus) = self.field((session.gateway, true), current);
+        let blank = name.trim().is_empty();
+        let outcome = Dialog::new("tmux-rename", "Rename tmux Session")
+            .icon(Icon::Pencil)
+            .primary("Rename")
+            .enabled(!blank)
+            .show(ctx, |ui, theme| {
+                field_label(ui, theme, "Name");
+                let field = text_field(ui, name, "Session name");
+                if focus {
+                    field.request_focus();
+                }
+            });
+        match outcome {
+            Outcome::Open => None,
+            Outcome::Confirm => Some(SessionOp::Rename(name.trim().to_string())),
+            Outcome::Alternate | Outcome::Cancel => Some(SessionOp::Dismiss),
+        }
+    }
+}
+
+fn kill(ctx: &egui::Context, session: &SessionView) -> Option<SessionOp> {
     let title = format!("Kill tmux session \u{201c}{}\u{201d}?", session.label);
     let windows = session.windows.len() + session.unopened.len();
     let message = if windows == 1 {
@@ -216,12 +295,33 @@ fn kill(ctx: &egui::Context, session: &SessionView) -> Vec<ChromeAction> {
         .primary("Kill Session")
         .destructive(true)
         .ask(ctx);
-    let op = match outcome {
-        Outcome::Open => return Vec::new(),
-        Outcome::Confirm => SessionOp::Kill,
-        Outcome::Alternate | Outcome::Cancel => SessionOp::CancelKill,
-    };
-    vec![ChromeAction::Tmux { gateway: session.gateway, op }]
+    match outcome {
+        Outcome::Open => None,
+        Outcome::Confirm => Some(SessionOp::Kill),
+        Outcome::Alternate | Outcome::Cancel => Some(SessionOp::Dismiss),
+    }
+}
+
+/// What a command printed, in a monospace box; any button closes it.
+fn output(ctx: &egui::Context, command: &str, text: &str, error: bool) -> Option<SessionOp> {
+    let outcome = Dialog::alert("tmux-output", command)
+        .icon(if error { Icon::TriangleAlert } else { Icon::SquareTerminal })
+        .primary("OK")
+        .cancel(None)
+        .show(ctx, |ui, theme| {
+            egui::Frame::new()
+                .fill(theme.subtle_fill)
+                .corner_radius(Radius::corners(Radius::CONTROL))
+                .inner_margin(Space::margin_xy(Space::MD, Space::SM))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
+                        let color = if error { theme.error } else { theme.text };
+                        ui.label(Type::MonoBody.rich(text).color(color));
+                    });
+                });
+        });
+    (outcome != Outcome::Open).then_some(SessionOp::Dismiss)
 }
 
 #[cfg(test)]
