@@ -10,7 +10,7 @@ use eframe::egui::{self, Event, Key, MouseWheelUnit, PointerButton, Sense, Vec2}
 use super::{route, KeyRoute};
 use crate::chrome::input::resolve_key;
 use crate::chrome::Tokens;
-use crate::keys::{encode_key, encode_paste, encode_text, Action};
+use crate::keys::{encode_key, encode_text, Action};
 use crate::layout::{cell_at, grid_size, CellHit};
 use crate::mouse::ClickCounter;
 use crate::term_view::{paint, paint_message, TabView, TermStyle};
@@ -241,7 +241,7 @@ fn input(
                 if let Some(edit) = view.take_selection_edit(mac) {
                     view.write_input(&edit);
                 }
-                view.write_input(&encode_paste(&text, view.bracketed_paste()));
+                view.paste_input(&text);
             }
             Event::MouseWheel { unit, delta, .. } => {
                 scroll.lines += match unit {

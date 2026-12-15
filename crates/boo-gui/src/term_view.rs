@@ -44,15 +44,27 @@ impl TabView {
 
     /// Writes typed input: jumps back to the live screen first, like other terminals.
     pub fn write_input(&self, bytes: &[u8]) {
+        // The first key typed at a fresh prompt shows where the command line
+        // starts; a lone control key (Ctrl+L, Enter) may redraw it elsewhere.
+        self.before_input(!matches!(bytes, [b] if *b < 0x20 || *b == 0x7f));
+        self.write(bytes);
+    }
+
+    /// Pastes `text`, bracketed by the mode when it reaches the program.
+    pub fn paste_input(&self, text: &str) {
+        self.before_input(true);
+        if let Some(session) = self.session() {
+            let _ = session.paste_input(text);
+        }
+    }
+
+    fn before_input(&self, starts_line: bool) {
         if let Some(session) = self.session() {
             session.scroll_to_bottom();
         }
-        // The first key typed at a fresh prompt shows where the command line
-        // starts; a lone control key (Ctrl+L, Enter) may redraw it elsewhere.
-        if !matches!(bytes, [b] if *b < 0x20 || *b == 0x7f) {
+        if starts_line {
             self.with_terminal(|t| t.note_input());
         }
-        self.write(bytes);
     }
 
     /// The keys that put the cursor on the clicked cell of the shell's

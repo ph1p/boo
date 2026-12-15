@@ -52,7 +52,15 @@ struct Shared {
     replaying: Mutex<Option<Option<TermSize>>>,
     /// `Some` while Boo types a launch command: input typed meanwhile
     /// ([`Session::write_input`]) waits here and goes out after it.
-    held: Mutex<Option<Vec<u8>>>,
+    held: Mutex<Option<Vec<Input>>>,
+}
+
+/// Input kept while held.
+enum Input {
+    Typed(Vec<u8>),
+    /// Bracketed or not by the mode when it goes out: the launch ahead of
+    /// it may start a program that turns bracketed paste on.
+    Pasted(String),
 }
 
 impl Shared {
@@ -341,14 +349,31 @@ impl Session {
     /// Writes what the user typed, or keeps it while input is held
     /// ([`Session::hold_input`]).
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+        self.input(Input::Typed(bytes.to_vec()))
+    }
+
+    /// Pastes what the user pasted ([`Session::paste`]), or keeps it while
+    /// input is held.
+    pub fn paste_input(&self, text: &str) -> io::Result<()> {
+        self.input(Input::Pasted(text.to_string()))
+    }
+
+    fn input(&self, input: Input) -> io::Result<()> {
         // Written under the lock, so a release cannot flush after it.
         let mut held = self.held();
         match held.as_mut() {
             Some(kept) => {
-                kept.extend_from_slice(bytes);
+                kept.push(input);
                 Ok(())
             }
-            None => self.backend.write(bytes),
+            None => self.send(&input),
+        }
+    }
+
+    fn send(&self, input: &Input) -> io::Result<()> {
+        match input {
+            Input::Typed(bytes) => self.backend.write(bytes),
+            Input::Pasted(text) => self.paste(text),
         }
     }
 
@@ -361,12 +386,12 @@ impl Session {
     /// Writes the input kept since [`Session::hold_input`] and stops holding.
     pub fn release_input(&self) {
         let mut held = self.held();
-        if let Some(kept) = held.take().filter(|kept| !kept.is_empty()) {
-            let _ = self.backend.write(&kept);
+        for input in held.take().unwrap_or_default() {
+            let _ = self.send(&input);
         }
     }
 
-    fn held(&self) -> MutexGuard<'_, Option<Vec<u8>>> {
+    fn held(&self) -> MutexGuard<'_, Option<Vec<Input>>> {
         self.shared.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -574,6 +599,21 @@ mod tests {
         assert!(session.wait_for_text(WAIT, |t| t.contains("on")));
         assert_eq!(session.echoes(), Some(true));
         session.write(b"\n").unwrap();
+    }
+
+    /// Held input goes out in order, and a paste is bracketed by the mode
+    /// when it is released, not when it was made.
+    #[cfg(unix)]
+    #[test]
+    fn held_input_is_released_in_order_with_the_mode_of_then() {
+        let session = Session::spawn(sh("stty -echo; read go; printf '\\033[?2004hready\\n'; cat -v"), 100).unwrap();
+        session.hold_input();
+        session.paste_input("one").unwrap();
+        session.write_input(b"|two\n").unwrap();
+        session.write(b"\n").unwrap();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("ready")));
+        session.release_input();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("^[[200~one^[[201~|two")));
     }
 
     #[test]

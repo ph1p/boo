@@ -193,21 +193,6 @@ pub fn encode_text(text: &str, mods: Modifiers, mode: KeyMode) -> Vec<u8> {
     }
 }
 
-const PASTE_START: &str = "\x1b[200~";
-const PASTE_END: &str = "\x1b[201~";
-
-/// Pasted text: line breaks become CR like typed Enter; with bracketed paste the
-/// text is wrapped in `ESC [ 200 ~ … ESC [ 201 ~` and may not end the bracket early.
-pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
-    let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    if bracketed {
-        let inner = text.replace(PASTE_END, "").replace(PASTE_START, "");
-        format!("{PASTE_START}{inner}{PASTE_END}").into_bytes()
-    } else {
-        text.replace('\x1b', "").into_bytes()
-    }
-}
-
 /// What a shortcut does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -504,14 +489,6 @@ mod tests {
         assert_eq!(encode_text("x", Modifiers::ALT, PLAIN), b"\x1bx");
         // macOS Option+L is "@" on a German layout: no ESC.
         assert_eq!(encode_text("@", Modifiers::ALT, KeyMode { mac: true, ..PLAIN }), b"@");
-    }
-
-    #[test]
-    fn paste() {
-        assert_eq!(encode_paste("a\nb\r\nc", false), b"a\rb\rc");
-        assert_eq!(encode_paste("x", true), b"\x1b[200~x\x1b[201~");
-        assert_eq!(encode_paste("a\x1b[201~b", true), b"\x1b[200~ab\x1b[201~");
-        assert_eq!(encode_paste("a\x1bb", false), b"ab");
     }
 
     const CMD: Modifiers = Modifiers { mac_cmd: true, command: true, ctrl: false, alt: false, shift: false };

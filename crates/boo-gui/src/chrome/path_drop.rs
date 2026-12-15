@@ -10,7 +10,6 @@ use eframe::egui;
 
 use super::panes::PaneArea;
 use super::{ChromeAction, Model};
-use crate::keys::encode_paste;
 
 /// Highlights the target pane of a path drag and delivers the drop. Call
 /// after the window is drawn; returns the pane to focus after a drop.
@@ -59,7 +58,7 @@ fn os_files(ctx: &egui::Context, model: &Model, dropped: &[String]) -> Option<Ch
 /// Types `paths` into the terminal of `area`; panes showing a panel take none.
 fn deliver(model: &Model, area: PaneArea, paths: &[String]) -> Option<ChromeAction> {
     let (_, view) = model.pane_view(area.pane)?;
-    view.write_input(&encode_paste(&dnd::shell_words(paths), view.bracketed_paste()));
+    view.paste_input(&dnd::shell_words(paths));
     Some(ChromeAction::FocusPane(area.pane))
 }
 

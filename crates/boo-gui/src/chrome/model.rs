@@ -121,12 +121,21 @@ impl Model {
     /// Writes typed `bytes` to the focused terminal and, while it is a
     /// Broadcast Input member, to every other member too.
     pub fn write_typed(&self, bytes: &[u8]) {
+        self.each_typed(|view| view.write_input(bytes));
+    }
+
+    /// Pastes `text` like [`Model::write_typed`] writes.
+    pub fn paste_typed(&self, text: &str) {
+        self.each_typed(|view| view.paste_input(text));
+    }
+
+    fn each_typed(&self, input: impl Fn(&TabView)) {
         let Some(tab) = self.focused_tab() else { return };
         let Some(view) = self.views.get(&tab) else { return };
-        view.write_input(bytes);
+        input(view);
         for target in boo_core::broadcast::Broadcast::targets(&self.broadcast, tab) {
             if let Some(view) = self.views.get(&target) {
-                view.write_input(bytes);
+                input(view);
             }
         }
     }

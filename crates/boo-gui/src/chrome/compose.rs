@@ -13,7 +13,7 @@ use eframe::egui::{self, Key, Modifiers};
 use super::model::Model;
 use super::tab_ops::TabOp;
 use super::{ChromeAction, Cx, Keyboard, Part, Slot, Tokens};
-use crate::keys::{encode_paste, Action};
+use crate::keys::Action;
 use crate::plugin_host::PluginHost;
 
 /// Text rows the editor grows to before it scrolls, and starts with.
@@ -37,17 +37,12 @@ pub struct Compose {
     unsaved: Option<ChromeAction>,
 }
 
-/// What the terminal gets for `script`: the script as one paste (bracketed
-/// when the shell asked for it), then Enter. `None` when there is nothing to
-/// run. Trailing line breaks go, so Enter does not add an empty line.
-pub fn script_bytes(script: &str, bracketed: bool) -> Option<Vec<u8>> {
+/// What the terminal gets pasted for `script`, before an Enter. `None` when
+/// there is nothing to run. Trailing line breaks go, so Enter does not add
+/// an empty line.
+pub fn script_paste(script: &str) -> Option<&str> {
     let script = script.trim_end_matches(['\n', '\r']);
-    if script.trim().is_empty() {
-        return None;
-    }
-    let mut bytes = encode_paste(script, bracketed);
-    bytes.push(b'\r');
-    Some(bytes)
+    (!script.trim().is_empty()).then_some(script)
 }
 
 /// The rows the editor shows for `text`: its lines, within the limits.
@@ -140,7 +135,7 @@ impl Part for Compose {
         // Focus moved to another tab: the editor closes, its draft stays
         // with its own.
         let open = self.open.filter(|tab| cx.model.focused_tab() == Some(*tab));
-        let (Some(tab), Some(view), Some(area)) = (open, cx.model.focused_view(), cx.model.focused_area()) else {
+        let (Some(tab), Some(_), Some(area)) = (open, cx.model.focused_view(), cx.model.focused_area()) else {
             actions.extend(self.close());
             return actions;
         };
@@ -162,8 +157,10 @@ impl Part for Compose {
             .inner;
         self.typing = outcome.focused;
         if outcome.send {
-            if let Some(bytes) = script_bytes(&self.text, view.bracketed_paste()) {
-                cx.model.write_typed(&bytes);
+            if let Some(script) = script_paste(&self.text) {
+                // One paste (bracketed when the shell asks), then Enter.
+                cx.model.paste_typed(script);
+                cx.model.write_typed(b"\r");
                 self.text.clear();
                 actions.extend(self.close());
             }
@@ -249,21 +246,16 @@ fn editor(ui: &mut egui::Ui, draft: &mut String, tokens: &Tokens, mac: bool, typ
 
 #[cfg(test)]
 mod tests {
-    use super::script_bytes;
+    use super::script_paste;
 
     #[test]
-    fn a_script_goes_as_one_paste_then_enter() {
-        assert_eq!(script_bytes("a\nb\n\n", true).unwrap(), b"\x1b[200~a\rb\x1b[201~\r");
-    }
-
-    #[test]
-    fn without_bracketed_paste_each_line_runs() {
-        assert_eq!(script_bytes("a\nb", false).unwrap(), b"a\rb\r");
+    fn trailing_line_breaks_leave_the_script() {
+        assert_eq!(script_paste("a\nb\n\r\n"), Some("a\nb"));
     }
 
     #[test]
     fn a_blank_script_sends_nothing() {
-        assert_eq!(script_bytes(" \n\n", true), None);
+        assert_eq!(script_paste(" \n\n"), None);
     }
 
     #[test]

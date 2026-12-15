@@ -11,7 +11,7 @@ use boo_term::{SelectionKind, Side, TermSize};
 use eframe::egui::{self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2};
 
 use super::{ChromeAction, Model, PaneLayout, TermMode};
-use crate::keys::{encode_paste, encode_text, Action};
+use crate::keys::{encode_text, Action};
 use crate::layout::{autoscroll_lines, cell_at, CellHit, CellMetrics, Divider};
 use crate::mouse::{encode_mouse, Button, ClickCounter, MouseAction, MouseMods, MouseReport};
 use crate::term_view::TabView;
@@ -132,7 +132,7 @@ impl InputRouter {
                     if let Some(edit) = view.take_selection_edit(model.mac) {
                         view.write_input(&edit);
                     }
-                    model.write_typed(&encode_paste(&text, view.bracketed_paste()));
+                    model.paste_typed(&text);
                 }
                 Vec::new()
             }
