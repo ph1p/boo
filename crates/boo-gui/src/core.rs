@@ -169,6 +169,8 @@ pub struct GuiCore {
     shared: Arc<Shared>,
     socket: PathBuf,
     save: bool,
+    /// When the session was last checked for an autosave.
+    autosaved: Mutex<std::time::Instant>,
     agents: Mutex<AgentCache>,
     /// The Remote Control server while it runs.
     remote: Mutex<Option<RemoteControl>>,
@@ -259,6 +261,7 @@ impl GuiCore {
             shared,
             socket,
             save: options.save,
+            autosaved: Mutex::new(std::time::Instant::now()),
             agents: Mutex::default(),
             remote: Mutex::new(None),
             socket_error,

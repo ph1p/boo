@@ -437,12 +437,13 @@ impl Row {
         let plus = Rect::from_min_size(pos2(plus_left, mid - HEIGHT / 2.0), vec2(HEIGHT, HEIGHT));
         let jump = Rect::from_min_size(pos2(plus.left() - GAP - jump_w, mid - HEIGHT / 2.0), vec2(jump_w, HEIGHT));
         self.jump(ui, &frame, jump, if fitted.compact { None } else { jump_key }, occupied, actions);
-        let tooltip = crate::chrome::tab_bar::action_tooltip("New Workspace", Action::NewWorkspace);
+        // "+" asks for the folder; New Workspace (the shortcut) opens the default one.
+        let tooltip = crate::chrome::tab_bar::action_tooltip("New Workspace\u{2026}", Action::OpenFolder);
         let button = Button::icon_only(Icon::Plus).square(HEIGHT, IconSize::INLINE).tooltip(tooltip);
         if ui.put(plus, button).clicked() {
-            actions.push(ChromeAction::NewWorkspace);
+            actions.push(ChromeAction::Run(Action::OpenFolder));
         }
-        key_hints::register_action(&ctx, plus, Action::NewWorkspace, model.mac, key_hints::Place::Bottom);
+        key_hints::register_action(&ctx, plus, Action::OpenFolder, model.mac, key_hints::Place::Bottom);
         occupied.push(plus);
 
         match more {

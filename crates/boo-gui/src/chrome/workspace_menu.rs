@@ -235,8 +235,8 @@ pub fn switcher_items(menu: &mut Menu, workspaces: &[WorkspaceInfo], active: Opt
     }
     menu.separator();
     menu.add(
-        MenuItem::new("", "New Workspace").icon(Icon::Plus).shortcut("Primary+Shift+N"),
-        Choice::Do(ChromeAction::NewWorkspace),
+        MenuItem::new("", "New Workspace\u{2026}").icon(Icon::Plus).shortcut("Primary+Shift+O"),
+        Choice::Do(ChromeAction::Run(crate::keys::Action::OpenFolder)),
     );
     if let Some(index) = active.filter(|&i| i < workspaces.len()) {
         menu.separator();

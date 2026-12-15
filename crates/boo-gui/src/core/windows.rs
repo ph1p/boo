@@ -174,7 +174,41 @@ impl GuiCore {
     /// Reads terminal reports into the model; true when something changed.
     pub fn tick(&self) -> bool {
         Self::apply_retention(&self.handler);
-        self.handler.tick()
+        let changed = self.handler.tick();
+        self.autosave();
+        changed
+    }
+
+    /// How often [`Self::autosave`] looks for changes to write.
+    const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// Writes the session when it changed, at most every few seconds: the
+    /// save at quit does not run when the app ends any other way.
+    fn autosave(&self) {
+        if !self.save {
+            return;
+        }
+        {
+            let mut last = lock(&self.autosaved);
+            if last.elapsed() < Self::AUTOSAVE_INTERVAL {
+                return;
+            }
+            *last = std::time::Instant::now();
+        }
+        if let Err(error) = self.handler.save_if_changed() {
+            eprintln!("boo-gui: cannot save the session: {error}");
+        }
+    }
+
+    /// Writes the session now unless saving is off. For an exit that never
+    /// returns from the event loop (macOS ends the process right after
+    /// `applicationWillTerminate`), where [`Self::shutdown`] does not run.
+    pub fn save_session(&self) {
+        if self.save {
+            if let Err(error) = self.handler.save() {
+                eprintln!("boo-gui: cannot save the session: {error}");
+            }
+        }
     }
 
     /// Stops serving the socket and saves unless saving is off (a dev build

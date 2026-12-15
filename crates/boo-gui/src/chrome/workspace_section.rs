@@ -807,8 +807,9 @@ pub fn new_button(ui: &mut egui::Ui, row: Rect, actions: &mut Vec<ChromeAction>)
             .id_salt("boo.workspaces.new"),
     );
     ui.set_clip_rect(row);
-    if boo_plugin::ui::action(&mut ui, Icon::Plus, "New Workspace").clicked() {
-        actions.push(ChromeAction::NewWorkspace);
+    if boo_plugin::ui::action(&mut ui, Icon::Plus, "New Workspace\u{2026}").clicked() {
+        // Asks for the folder, like Open Folder.
+        actions.push(ChromeAction::Run(crate::keys::Action::OpenFolder));
     }
 }
 

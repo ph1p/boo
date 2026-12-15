@@ -107,6 +107,9 @@ pub struct AppState {
     pub recent: RecentWorkspaces,
     session_file: PathBuf,
     writable: bool,
+    /// Hash of the session bytes last read or written, so an autosave skips
+    /// a session that has not changed.
+    saved_hash: Option<u64>,
     /// The command each tab runs now, and since when (shell integration reports).
     commands: HashMap<Id, (String, Instant)>,
     /// The last shell-integration command starts and ends, for frontends
@@ -152,6 +155,7 @@ impl AppState {
             panels: Vec::new(),
             session_file,
             writable: false,
+            saved_hash: None,
             commands: HashMap::new(),
             command_log: std::collections::VecDeque::new(),
             command_seq: 0,
@@ -386,16 +390,29 @@ impl AppState {
 
     /// Writes the session when writable. Ok(false) when read-only.
     pub fn save(&mut self) -> io::Result<bool> {
+        self.write_session(true)
+    }
+
+    /// Writes the session when writable and changed since it was last
+    /// written. For autosave: the app may end without a clean quit (a crash,
+    /// a kill, macOS ending it from the Dock or at logout).
+    pub fn save_if_changed(&mut self) -> io::Result<bool> {
+        self.write_session(false)
+    }
+
+    fn write_session(&mut self, always: bool) -> io::Result<bool> {
         if !self.writable {
             return Ok(false);
         }
-        let snapshot = self.snapshot();
-        if let Some(parent) = self.session_file.parent() {
-            fs::create_dir_all(parent)?;
+        let data = serde_json::to_vec(&self.snapshot()).map_err(io::Error::other)?;
+        let hash = hash_bytes(&data);
+        let changed = self.saved_hash != Some(hash);
+        if always || changed {
+            session::save_bytes(&data, &self.session_file)?;
+            self.saved_hash = Some(hash);
         }
-        session::save(&snapshot, &self.session_file)?;
         self.save_recent()?;
-        Ok(true)
+        Ok(always || changed)
     }
 
     /// Writes Open Recent when writable and changed since it was last written.
@@ -601,6 +618,14 @@ pub fn is_terminal(kind: ContentType) -> bool {
 
 /// Settings from `~/.boo/settings.json`. Writable: every change is mirrored
 /// back. Read-only: the file is copied into memory and never written.
+/// A hash of session bytes, to tell whether they changed since last written.
+fn hash_bytes(data: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn open_settings(paths: &BooPaths, writable: bool) -> AppSettings<MemoryStore> {
     let home = paths.home().to_string_lossy().into_owned();
     if writable {

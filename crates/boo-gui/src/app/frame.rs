@@ -224,4 +224,10 @@ impl eframe::App for BooApp {
         let bg = self.palette.background();
         self.tokens.material.clear_color([bg.r as f32 / 255.0, bg.g as f32 / 255.0, bg.b as f32 / 255.0, 1.0])
     }
+
+    /// Quit from the Dock, at logout or by AppleScript ends the process
+    /// right after this, so `main` never gets to save: save here.
+    fn on_exit(&mut self) {
+        self.core.save_session();
+    }
 }

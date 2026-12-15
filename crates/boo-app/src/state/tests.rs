@@ -284,3 +284,30 @@ fn a_workspace_takes_a_base_folder_only_when_it_is_one() {
     assert_eq!(state.windows[0].workspaces[0].folder_path, home.to_string_lossy());
     assert!(!state.set_workspace_folder(id, "~"));
 }
+
+/// Autosave writes the session only when it changed since it was last written.
+#[test]
+fn autosave_writes_only_a_changed_session() {
+    let dir = std::env::temp_dir().join(format!("boo-autosave-{}", Id::new()));
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(dir.clone()));
+    state.session_file = dir.join("session.json");
+    state.writable = true;
+    state.windows = vec![Window::new(vec![Workspace::new(&folder, SidebarWorkspaceState::default())], Some(0))];
+
+    assert!(state.save_if_changed().unwrap());
+    assert!(state.session_file.is_file());
+    assert!(!state.save_if_changed().unwrap());
+
+    let workspace = &mut state.windows[0].workspaces[0];
+    let pane = workspace.active_pane_id();
+    workspace.pane_mut(pane).unwrap().add_tab(&folder, None);
+    assert!(state.save_if_changed().unwrap());
+    assert!(!state.save_if_changed().unwrap());
+    // A save at quit always writes.
+    assert!(state.save().unwrap());
+
+    state.writable = false;
+    assert!(!state.save_if_changed().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}

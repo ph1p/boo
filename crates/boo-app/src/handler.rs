@@ -269,6 +269,11 @@ impl AppHandler {
         self.core().state.save()
     }
 
+    /// Writes the session when writable and changed since it was last written.
+    pub fn save_if_changed(&self) -> std::io::Result<bool> {
+        self.core().state.save_if_changed()
+    }
+
     /// Runs `f` on the model, the frontend and the events, then settles as a
     /// control command does: closed tabs reach the agents and terminals start
     /// and stop. For a UI's own actions that have no control command.
