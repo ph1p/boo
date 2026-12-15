@@ -1,4 +1,6 @@
 use super::*;
+use crate::chrome::agent_status::Status;
+use crate::chrome::tokens::Tokens;
 
 /// Where and how one tab draws. `rect` is the tab's slot; the pill inside
 /// it is [`pill_rect`].
@@ -391,9 +393,13 @@ pub(super) fn trailing(active: bool) -> f32 {
     }
 }
 
-/// The crew badge's chevron: a step under the inline icons, so the count
-/// leads.
-const CREW_CHEVRON: f32 = IconSize::INLINE - Space::XS;
+/// A crew dot's diameter: a step under the status dot, so a row of them
+/// fits a badge.
+const CREW_DOT: f32 = 6.0;
+/// The gap between crew dots.
+const CREW_DOT_GAP: f32 = 3.0;
+/// The most helpers a badge shows as dots; the rest count as `+N`.
+const CREW_DOTS: usize = 4;
 
 /// Draws the crew badge of the tab at `index` ending at `right`, centred on
 /// `mid`, and runs its menu. Returns where the title must end, before the
@@ -417,13 +423,49 @@ pub(super) fn crew_trailer(
     Some(badge.left() - BADGE_GAP)
 }
 
-/// The crew badge: the helper count and a chevron.
+/// The `+N` after a crew badge's dots, if it has more helpers than dots.
+fn crew_overflow(helpers: usize) -> Option<String> {
+    (helpers > CREW_DOTS).then(|| format!("+{}", helpers - CREW_DOTS))
+}
+
+/// The crew badge: a dot per helper, up to [`CREW_DOTS`], then `+N`.
 fn crew_badge_size(painter: &egui::Painter, helpers: usize) -> Vec2 {
-    vec2(badge_width(painter, &helpers.to_string()) + Space::XXS + CREW_CHEVRON, BADGE_HEIGHT)
+    let dots = helpers.min(CREW_DOTS) as f32;
+    let mut width = 2.0 * BADGE_PAD + dots * CREW_DOT + (dots - 1.0) * CREW_DOT_GAP;
+    if let Some(more) = crew_overflow(helpers) {
+        width += CREW_DOT_GAP + badge_width(painter, &more) - 2.0 * BADGE_PAD;
+    }
+    vec2(width.ceil(), BADGE_HEIGHT)
+}
+
+/// A crew member's agent status; `None` when its tab runs no agent.
+fn crew_status(pane: &Pane, index: usize, cx: &Cx) -> Option<Status> {
+    let tab = pane.tabs()[index].id;
+    cx.model.agents.iter().find(|row| row.tab == tab).map(|row| Status::from_state(row.state))
+}
+
+/// Paints one helper's dot: a spinner while it works, its status colour
+/// once it stops, a hollow ring when it runs no agent.
+fn paint_crew_dot(painter: &egui::Painter, center: Pos2, status: Option<Status>, tokens: &Tokens) {
+    let radius = CREW_DOT / 2.0;
+    match status {
+        Some(Status::Running) => {
+            let color = Status::Running.color(tokens);
+            let arc = Stroke::new(1.5, color);
+            crate::chrome::agent_status::paint_spinner(painter, center, radius - 0.75, arc, color.gamma_multiply(0.25));
+        }
+        Some(status) => {
+            painter.circle_filled(center, radius, status.color(tokens));
+        }
+        None => {
+            painter.circle_stroke(center, radius - 0.5, Stroke::new(1.0, tokens.text_muted));
+        }
+    }
 }
 
 /// Draws a crew's badge in `rect` and runs its menu: the parent tab and
-/// each helper, the one in view checked. Picking one selects its tab.
+/// each helper with its state, the one in view checked. Picking one
+/// selects its tab.
 fn crew_badge(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -435,27 +477,43 @@ fn crew_badge(
 ) {
     let tokens = cx.tokens;
     let tab = pane.tabs()[index].id;
+    let statuses: Vec<Option<Status>> = helpers.iter().map(|&helper| crew_status(pane, helper, cx)).collect();
     // The badge paints small, but takes clicks over a small control's height.
     let hit = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), Size::CONTROL_SM.max(rect.height())));
-    let response = ui.interact(hit, egui::Id::unique(("boo.crew", tab)), Sense::CLICK).on_hover_text("Helpers");
-    let (fill, color) = if response.hovered() {
-        (tokens.hover_strong, tokens.text)
-    } else {
-        (tokens.text_muted.gamma_multiply(0.15), tokens.text_muted)
-    };
+    let response = ui
+        .interact(hit, egui::Id::unique(("boo.crew", tab)), Sense::CLICK)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_ui(|ui| {
+            ui.label(egui::RichText::new("Crew").strong());
+            for (&helper, status) in helpers.iter().zip(&statuses) {
+                let word = status.map_or("No agent", Status::word);
+                ui.label(format!("{}: {word}", crew_label(pane, helper, cx)));
+            }
+        });
+    let fill = if response.hovered() { tokens.hover_strong } else { tokens.text_muted.gamma_multiply(0.15) };
     let painter = ui.painter();
-    paint_badge(painter, rect, &helpers.len().to_string(), fill, color);
-    let chevron = pos2(rect.right() - BADGE_PAD - CREW_CHEVRON / 2.0, rect.center().y);
-    paint_icon(painter, chevron, Icon::ChevronDown, CREW_CHEVRON, color);
+    painter.rect_filled(rect, Radius::SM, fill);
+    let mid = rect.center().y;
+    let mut x = rect.left() + BADGE_PAD + CREW_DOT / 2.0;
+    for status in statuses.iter().take(CREW_DOTS) {
+        paint_crew_dot(painter, pos2(x, mid), *status, tokens);
+        x += CREW_DOT + CREW_DOT_GAP;
+    }
+    if let Some(more) = crew_overflow(helpers.len()) {
+        let color = if response.hovered() { tokens.text } else { tokens.text_muted };
+        let galley = painter.layout_no_wrap(more, badge_font(), color);
+        painter.galley(pos2(x - CREW_DOT / 2.0, mid - galley.size().y / 2.0), galley, color);
+    }
     let owner = egui::Id::unique(("boo.crew_menu", tab));
     if response.clicked() {
         let active = pane.active_tab_index();
         let mut menu = ActionMenu::new();
         for member in std::iter::once(index).chain(helpers.iter().copied()) {
-            menu.add(
-                MenuItem::new("", crew_label(pane, member, cx)).checked(active == Some(member)),
-                ChromeAction::SelectTab { pane: pane.id, index: member },
-            );
+            let mut item = MenuItem::new("", crew_label(pane, member, cx)).checked(active == Some(member));
+            if let Some(status) = crew_status(pane, member, cx) {
+                item = item.shortcut(status.word());
+            }
+            menu.add(item, ChromeAction::SelectTab { pane: pane.id, index: member });
         }
         menu.show_for(ui.ctx(), owner, &response);
     }
