@@ -374,6 +374,8 @@ impl GuiCore {
 
 impl Drop for GuiCore {
     fn drop(&mut self) {
+        // tmux sessions outlive the app: detach, so tmux keeps them.
+        boo_app::tmux::detach_all();
         self.handler.with_frontend(|_, frontend| frontend.discard_retired());
         if let Some(mut server) = lock(&self.server).take() {
             server.stop();

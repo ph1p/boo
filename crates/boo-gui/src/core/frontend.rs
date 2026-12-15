@@ -168,4 +168,13 @@ impl Frontend for GuiFrontend {
     fn echoes(&self, tab: Id) -> Option<bool> {
         self.inner.echoes(tab)
     }
+
+    fn adopt_session(&mut self, tab: Id, pane: Id, session: Arc<Session>) {
+        self.inner.adopt_session(tab, pane, session);
+    }
+
+    fn copy_to_clipboard(&mut self, text: String) {
+        lock(&self.shared.clipboard).push(text);
+        self.shared.wake();
+    }
 }

@@ -266,6 +266,13 @@ pub trait Frontend: Send {
     fn echoes(&self, _tab: Id) -> Option<bool> {
         None
     }
+
+    /// Shows `session`, a terminal another part of the app already runs (a
+    /// tmux pane), in tab `tab` of pane `pane`.
+    fn adopt_session(&mut self, _tab: Id, _pane: Id, _session: Arc<Session>) {}
+
+    /// Puts `text` on the system clipboard.
+    fn copy_to_clipboard(&mut self, _text: String) {}
 }
 
 /// Terminal output a test hands to [`HeadlessFrontend`], by tab.

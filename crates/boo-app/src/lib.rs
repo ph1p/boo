@@ -26,6 +26,7 @@ pub mod status;
 pub mod tab_moves;
 pub mod tasks;
 pub mod themes;
+pub mod tmux;
 pub mod workspace_order;
 
 pub use agents::AgentRuntime;

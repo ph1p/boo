@@ -1,12 +1,15 @@
 //! A PTY wired to a [`Terminal`]: a thread feeds output in and writes query replies back.
 
+use std::cell::Cell;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::backend::{local_feeds, Backend, Feed, Feeds};
+use crate::backend::{local_feeds, Backend, Feed, Feeds, VirtualPty};
+use crate::control_mode::{ControlScanner, Scanned};
 use crate::pty::{ExitStatus, Pty, SpawnOptions};
 use crate::terminal::{TermEvent, Terminal};
 use crate::TermSize;
@@ -56,6 +59,46 @@ struct Shared {
     /// About how many characters the user typed on the line since its
     /// last Return ([`draft_after`]).
     drafted: AtomicUsize,
+    /// Sees a tmux control-mode stream ([`Session::set_control_sink`]).
+    control: Mutex<Option<Arc<dyn ControlSink>>>,
+    /// The output is a control-mode stream right now.
+    controlling: AtomicBool,
+}
+
+/// What a [`ControlSink`] hears about a `tmux -CC` control-mode stream.
+pub enum ControlEvent<'a> {
+    /// tmux entered control mode.
+    Enter,
+    /// One notification or reply line, without its line ending.
+    Line(&'a [u8]),
+    /// Keys the user typed into the terminal while control mode runs; they
+    /// never reach tmux, which would read them as commands.
+    Input(&'a [u8]),
+    /// Control mode ended, or its program exited.
+    Exit,
+}
+
+/// Receives a session's control-mode stream.
+pub trait ControlSink: Send + Sync {
+    fn event(&self, event: ControlEvent<'_>);
+}
+
+/// Output for a virtual session ([`Session::start_virtual`]). Dropping it
+/// ends the reader thread without an exit.
+pub struct VirtualFeed {
+    tx: mpsc::Sender<Feed>,
+}
+
+impl VirtualFeed {
+    /// Bytes the program wrote.
+    pub fn output(&self, bytes: Vec<u8>) {
+        let _ = self.tx.send(Feed::Output(bytes));
+    }
+
+    /// The program ended.
+    pub fn exit(&self, code: u32) {
+        let _ = self.tx.send(Feed::Exit(ExitStatus { code, signal: None }));
+    }
 }
 
 /// Input kept while held.
@@ -101,7 +144,7 @@ impl Session {
     ) -> io::Result<Session> {
         let size = opts.size;
         let (pty, rx) = Pty::spawn(opts)?;
-        Self::start(Backend::Local(pty), local_feeds(rx), size, None, false, scrollback, waker)
+        Self::start(Backend::Local(pty), local_feeds(rx), size, None, false, scrollback, true, waker)
     }
 
     /// Starts `opts` as terminal `id` in the `boo-server` server, which keeps it
@@ -162,7 +205,7 @@ impl Session {
         let backend = Backend::Daemon(crate::backend::Daemon { client: client.clone(), id: id.to_string(), pid });
         // What the program wrote before we attached is ordinary output.
         let feeds = crate::backend::daemon_feeds(replay.bytes, false, rx);
-        Self::start(backend, feeds, opts.size, None, false, scrollback, waker)
+        Self::start(backend, feeds, opts.size, None, false, scrollback, true, waker)
     }
 
     /// Reattaches to terminal `id` that is still alive in the daemon, at
@@ -188,9 +231,10 @@ impl Session {
         let replay_size = (ran_at != size).then_some(ran_at);
         let replaying = !replay.bytes.is_empty();
         let feeds = crate::backend::daemon_feeds(replay.bytes, true, rx);
-        Self::start(backend, feeds, size, replay_size, replaying, scrollback, waker)
+        Self::start(backend, feeds, size, replay_size, replaying, scrollback, true, waker)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start(
         backend: Backend,
         feeds: Feeds,
@@ -198,6 +242,7 @@ impl Session {
         replay_size: Option<TermSize>,
         replaying: bool,
         scrollback: usize,
+        host: bool,
         waker: impl Fn() + Send + 'static,
     ) -> io::Result<Session> {
         let terminal = Arc::new(Mutex::new(Terminal::new(replay_size.unwrap_or(size), scrollback)));
@@ -210,15 +255,87 @@ impl Session {
         let weak: Weak<Backend> = Arc::downgrade(&backend);
         let term = Arc::clone(&terminal);
         let state = Arc::clone(&shared);
-        let mut replay_size = replay_size;
+        let replay_size = Cell::new(replay_size);
         thread::Builder::new().name("boo-session".into()).spawn(move || {
+            // Only a program running here can start tmux control mode; a
+            // virtual terminal's output already comes out of one.
+            let mut scanner = host.then(ControlScanner::default);
+            let output = |bytes: &[u8]| {
+                if let Some(tap) = state.tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    tap(TapEvent::Output(bytes));
+                }
+                if let Some(tap) = state.output_tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    tap(bytes);
+                }
+                let events = {
+                    let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
+                    // No replay came first (the ring was empty): nothing to reflow, just resize.
+                    if let Some(ran_at) = replay_size.take() {
+                        if term.size() == ran_at {
+                            term.resize(size);
+                        }
+                    }
+                    term.feed(bytes);
+                    term.drain_events()
+                };
+                let mut rest = Vec::with_capacity(events.len());
+                for event in events {
+                    match event {
+                        // A virtual terminal's far end (tmux) answers queries
+                        // itself; a reply from here would arrive there as typing.
+                        TermEvent::PtyWrite(reply) => {
+                            if host {
+                                if let Some(backend) = weak.upgrade() {
+                                    let _ = backend.write(reply.as_bytes());
+                                }
+                            }
+                        }
+                        other => rest.push(other),
+                    }
+                }
+                let has_events = !rest.is_empty();
+                state.lock().events.extend(rest);
+                state.changed.notify_all();
+                if state.should_wake(has_events) {
+                    waker();
+                }
+            };
+            let control = |event: ControlEvent<'_>| {
+                match event {
+                    ControlEvent::Enter => state.controlling.store(true, Ordering::Release),
+                    ControlEvent::Exit => state.controlling.store(false, Ordering::Release),
+                    _ => {}
+                }
+                let sink = state.control.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(sink) = sink {
+                    sink.event(event);
+                }
+                // Always wakes: the app acts on what tmux reports even while
+                // nobody draws this tab.
+                state.should_wake(true);
+                waker();
+            };
             for feed in feeds {
                 match feed {
                     Feed::Replay(bytes) => {
+                        // Old control-mode lines would replay commands long done:
+                        // only the plain output rebuilds the screen.
+                        let plain: Vec<u8> = match scanner.as_mut() {
+                            Some(scanner) => scanner
+                                .scan(&bytes)
+                                .into_iter()
+                                .filter_map(|item| match item {
+                                    Scanned::Bytes(bytes) => Some(bytes),
+                                    _ => None,
+                                })
+                                .flatten()
+                                .collect(),
+                            None => bytes,
+                        };
                         // In pieces, so the UI can lock the screen to draw between
                         // them: a long scrollback never freezes it.
                         let mut events = Vec::new();
-                        for chunk in bytes.chunks(REPLAY_CHUNK) {
+                        for chunk in plain.chunks(REPLAY_CHUNK) {
                             let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
                             term.feed(chunk);
                             events.extend(term.drain_events());
@@ -227,7 +344,7 @@ impl Session {
                             let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
                             // Now that the old screen is rebuilt, reflow it to the size we run at,
                             // or to the last one asked for while it was rebuilt.
-                            replay_size = None;
+                            replay_size.set(None);
                             let asked = state.replaying.lock().unwrap_or_else(|e| e.into_inner()).take().flatten();
                             let target = asked.unwrap_or(size);
                             if term.size() != target {
@@ -247,43 +364,23 @@ impl Session {
                             waker();
                         }
                     }
-                    Feed::Output(bytes) => {
-                        if let Some(tap) = state.tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                            tap(TapEvent::Output(&bytes));
-                        }
-                        if let Some(tap) = state.output_tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                            tap(&bytes);
-                        }
-                        let events = {
-                            let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
-                            // No replay came first (the ring was empty): nothing to reflow, just resize.
-                            if let Some(ran_at) = replay_size.take() {
-                                if term.size() == ran_at {
-                                    term.resize(size);
+                    Feed::Output(bytes) => match scanner.as_mut() {
+                        None => output(&bytes),
+                        Some(scanner) => {
+                            for item in scanner.scan(&bytes) {
+                                match item {
+                                    Scanned::Bytes(bytes) => output(&bytes),
+                                    Scanned::Enter => control(ControlEvent::Enter),
+                                    Scanned::Line(line) => control(ControlEvent::Line(&line)),
+                                    Scanned::Exit => control(ControlEvent::Exit),
                                 }
                             }
-                            term.feed(&bytes);
-                            term.drain_events()
-                        };
-                        let mut rest = Vec::with_capacity(events.len());
-                        for event in events {
-                            match event {
-                                TermEvent::PtyWrite(reply) => {
-                                    if let Some(backend) = weak.upgrade() {
-                                        let _ = backend.write(reply.as_bytes());
-                                    }
-                                }
-                                other => rest.push(other),
-                            }
                         }
-                        let has_events = !rest.is_empty();
-                        state.lock().events.extend(rest);
-                        state.changed.notify_all();
-                        if state.should_wake(has_events) {
-                            waker();
-                        }
-                    }
+                    },
                     Feed::Exit(status) => {
+                        if state.controlling.load(Ordering::Acquire) {
+                            control(ControlEvent::Exit);
+                        }
                         state.lock().exit = Some(status);
                         state.changed.notify_all();
                         waker();
@@ -293,6 +390,38 @@ impl Session {
             }
         })?;
         Ok(Session { backend, terminal, shared })
+    }
+
+    /// A terminal whose program runs elsewhere (see [`VirtualPty`]): input
+    /// and resizes go to `pty`, output comes in through the returned feed.
+    /// Its output never answers terminal queries; the far end does.
+    pub fn start_virtual(
+        pty: Arc<dyn VirtualPty>,
+        size: TermSize,
+        scrollback: usize,
+        waker: impl Fn() + Send + 'static,
+    ) -> io::Result<(Session, VirtualFeed)> {
+        let (tx, rx) = mpsc::channel();
+        let feeds: Feeds = Box::new(rx.into_iter());
+        let session = Self::start(Backend::Virtual(pty), feeds, size, None, false, scrollback, false, waker)?;
+        Ok((session, VirtualFeed { tx }))
+    }
+
+    /// Installs (or with `None` removes) what sees a `tmux -CC` control-mode
+    /// stream in the output, and the input typed while it runs. Calls come
+    /// from the reader thread and the input path.
+    pub fn set_control_sink(&self, sink: Option<Arc<dyn ControlSink>>) {
+        *self.shared.control.lock().unwrap_or_else(|e| e.into_inner()) = sink;
+    }
+
+    /// Whether the program's output is a tmux control-mode stream.
+    pub fn in_control_mode(&self) -> bool {
+        self.shared.controlling.load(Ordering::Acquire)
+    }
+
+    /// Whether this terminal's program runs elsewhere (see [`Session::start_virtual`]).
+    pub fn is_virtual(&self) -> bool {
+        matches!(*self.backend, Backend::Virtual(_))
     }
 
     /// Installs (or with `None` removes) the callback that sees raw output and resizes.
@@ -368,6 +497,13 @@ impl Session {
     }
 
     fn input(&self, input: Input) -> io::Result<()> {
+        if self.in_control_mode() {
+            let sink = self.shared.control.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let (Some(sink), Input::Typed(bytes)) = (sink, &input) {
+                sink.event(ControlEvent::Input(bytes));
+            }
+            return Ok(());
+        }
         // Written under the lock, so a release cannot flush after it.
         let mut held = self.held();
         let count = self.shared.drafted.load(Ordering::Relaxed);
@@ -629,6 +765,82 @@ mod tests {
     }
 
     const WAIT: Duration = Duration::from_secs(10);
+
+    /// Records what a control sink hears, as text.
+    #[derive(Default)]
+    struct Heard(Mutex<Vec<String>>);
+
+    impl ControlSink for Heard {
+        fn event(&self, event: ControlEvent<'_>) {
+            let text = match event {
+                ControlEvent::Enter => "enter".to_string(),
+                ControlEvent::Line(line) => String::from_utf8_lossy(line).into_owned(),
+                ControlEvent::Input(bytes) => format!("input {}", String::from_utf8_lossy(bytes)),
+                ControlEvent::Exit => "exit".to_string(),
+            };
+            self.0.lock().unwrap().push(text);
+        }
+    }
+
+    #[test]
+    fn control_mode_goes_to_the_sink_not_the_screen() {
+        let heard = Arc::new(Heard::default());
+        // Waits for a line, so the sink is installed before the stream starts.
+        let script =
+            r"read go; printf 'before\033P1000p%%begin 1 1 0\n%%end 1 1 0\n'; read key; printf '%%exit\n\033\\after'";
+        let session = Session::spawn(sh(script), 100).unwrap();
+        session.set_control_sink(Some(heard.clone()));
+        session.write(b"\r").unwrap();
+        let deadline = Instant::now() + WAIT;
+        while !session.in_control_mode() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(session.in_control_mode());
+        // Typed keys go to the sink while tmux runs; the program never sees them.
+        session.write_input(b"q").unwrap();
+        session.write(b"\r").unwrap();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("after")), "screen: {:?}", session.read_text());
+        assert!(session.wait_exit(WAIT).is_some());
+        let text = session.read_text();
+        assert!(text.contains("before") && !text.contains("%begin"), "screen: {text:?}");
+        assert!(!session.in_control_mode());
+        assert_eq!(*heard.0.lock().unwrap(), ["enter", "%begin 1 1 0", "%end 1 1 0", "input q", "%exit", "exit"]);
+    }
+
+    /// Records what reaches a virtual terminal's far end.
+    #[derive(Default)]
+    struct FarEnd(Mutex<Vec<String>>);
+
+    impl VirtualPty for FarEnd {
+        fn write(&self, bytes: &[u8]) -> io::Result<()> {
+            self.0.lock().unwrap().push(format!("write {}", String::from_utf8_lossy(bytes)));
+            Ok(())
+        }
+
+        fn resize(&self, size: TermSize) {
+            self.0.lock().unwrap().push(format!("resize {}x{}", size.cols, size.rows));
+        }
+
+        fn close(&self) {
+            self.0.lock().unwrap().push("close".into());
+        }
+    }
+
+    #[test]
+    fn virtual_session_feeds_and_forwards() {
+        let far = Arc::new(FarEnd::default());
+        let (session, feed) = Session::start_virtual(far.clone(), TermSize::new(40, 10), 100, || {}).unwrap();
+        // A device-attributes query is tmux's to answer, not ours.
+        feed.output(b"hello\x1b[c".to_vec());
+        assert!(session.wait_for_text(WAIT, |t| t.contains("hello")));
+        session.write_input(b"x").unwrap();
+        session.resize(TermSize::new(30, 5)).unwrap();
+        session.terminate();
+        feed.exit(0);
+        assert!(session.wait_exit(WAIT).is_some());
+        assert_eq!(*far.0.lock().unwrap(), ["write x", "resize 30x5", "close"]);
+        assert!(session.pid().is_none());
+    }
 
     #[test]
     fn printf_shows_text_and_reports_exit() {

@@ -44,6 +44,7 @@ struct Core {
     frontend: Box<dyn Frontend>,
     agents: AgentRuntime,
     rules: RulesRuntime,
+    tmux: crate::tmux::TmuxRuntime,
     waiters: Vec<Waiter>,
     /// When foreground processes were last read ([`PROCESS_INTERVAL`]).
     processes_read: Instant,
@@ -132,6 +133,7 @@ impl AppHandler {
                 frontend,
                 agents,
                 rules: RulesRuntime::new(),
+                tmux: crate::tmux::TmuxRuntime::default(),
                 waiters: Vec::new(),
                 processes_read: Instant::now(),
             }),
@@ -203,7 +205,8 @@ impl AppHandler {
     pub fn tick(&self) -> bool {
         let changed = {
             let core = &mut *self.core();
-            let changed = core.agents.tick(&mut core.state, core.frontend.as_mut(), &self.events);
+            let changed = core.tmux.tick(&mut core.state, core.frontend.as_mut(), &self.events);
+            let changed = core.agents.tick(&mut core.state, core.frontend.as_mut(), &self.events) || changed;
             let changed = core.rules.tick(&mut core.state, core.frontend.as_mut()) || changed;
             let changed = if core.processes_read.elapsed() >= PROCESS_INTERVAL {
                 core.processes_read = Instant::now();

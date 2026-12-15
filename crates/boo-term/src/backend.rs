@@ -82,8 +82,21 @@ pub(crate) fn daemon_feeds(replay: Vec<u8>, quiet: bool, rx: Receiver<DaemonEven
     Box::new(DaemonFeed { replay: first, rx })
 }
 
+/// A terminal whose program runs elsewhere and reaches Boo through
+/// another channel, such as a tmux pane in control mode. Boo feeds its output
+/// with [`crate::VirtualFeed`].
+pub trait VirtualPty: Send + Sync {
+    /// Input for the program.
+    fn write(&self, bytes: &[u8]) -> io::Result<()>;
+    /// The screen changed size.
+    fn resize(&self, size: TermSize);
+    /// The terminal was closed for good: end the program.
+    fn close(&self);
+}
+
 pub(crate) enum Backend {
     Local(Pty),
+    Virtual(std::sync::Arc<dyn VirtualPty>),
     #[cfg(unix)]
     Daemon(Daemon),
 }
@@ -92,6 +105,7 @@ impl Backend {
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         match self {
             Backend::Local(pty) => pty.write(bytes),
+            Backend::Virtual(v) => v.write(bytes),
             #[cfg(unix)]
             Backend::Daemon(d) => d.client.input(&d.id, bytes),
         }
@@ -100,6 +114,10 @@ impl Backend {
     pub fn resize(&self, size: TermSize) -> io::Result<()> {
         match self {
             Backend::Local(pty) => pty.resize(size),
+            Backend::Virtual(v) => {
+                v.resize(size);
+                Ok(())
+            }
             #[cfg(unix)]
             Backend::Daemon(d) => d.client.resize(&d.id, size.cols.max(1), size.rows.max(1)),
         }
@@ -108,6 +126,7 @@ impl Backend {
     pub fn pid(&self) -> Option<u32> {
         match self {
             Backend::Local(pty) => pty.pid(),
+            Backend::Virtual(_) => None,
             #[cfg(unix)]
             Backend::Daemon(d) => Some(d.pid),
         }
@@ -116,6 +135,7 @@ impl Backend {
     pub fn echoes(&self) -> Option<bool> {
         match self {
             Backend::Local(pty) => pty.echoes(),
+            Backend::Virtual(_) => None,
             #[cfg(unix)]
             Backend::Daemon(d) => match d.client.query(&d.id).ok()?.echo {
                 0 => Some(false),
@@ -128,6 +148,10 @@ impl Backend {
     pub fn kill(&self) -> io::Result<()> {
         match self {
             Backend::Local(pty) => pty.kill(),
+            Backend::Virtual(v) => {
+                v.close();
+                Ok(())
+            }
             #[cfg(unix)]
             Backend::Daemon(d) => d.client.kill(&d.id, 0),
         }
@@ -135,7 +159,7 @@ impl Backend {
 
     pub fn terminal_id(&self) -> Option<&str> {
         match self {
-            Backend::Local(_) => None,
+            Backend::Local(_) | Backend::Virtual(_) => None,
             #[cfg(unix)]
             Backend::Daemon(d) => Some(&d.id),
         }
@@ -144,6 +168,7 @@ impl Backend {
     pub fn local(&self) -> Option<&Pty> {
         match self {
             Backend::Local(pty) => Some(pty),
+            Backend::Virtual(_) => None,
             #[cfg(unix)]
             Backend::Daemon(_) => None,
         }

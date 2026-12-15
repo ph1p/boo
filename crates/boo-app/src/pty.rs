@@ -401,6 +401,20 @@ impl PtyFrontend {
         remote: Option<RemoteLink>,
         launch: Option<String>,
     ) {
+        let session = Arc::new(session);
+        crate::tmux::GatewaySink::install(tab, &session, self.waker.clone());
+        self.register_shared(tab, pane, session, token, remote, launch);
+    }
+
+    fn register_shared(
+        &mut self,
+        tab: Id,
+        pane: Option<Id>,
+        session: Arc<Session>,
+        token: String,
+        remote: Option<RemoteLink>,
+        launch: Option<String>,
+    ) {
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let (sink, watching) = (Arc::clone(&output), Arc::clone(&self.watching));
         session.set_output_tap(Some(Box::new(move |bytes: &[u8]| {
@@ -409,7 +423,6 @@ impl PtyFrontend {
             }
         })));
         self.lost.remove(&tab);
-        let session = Arc::new(session);
         let writer = writes::Writer::new(Arc::clone(&session));
         if let Some(command) = launch {
             writer.launch(&command);
@@ -471,7 +484,11 @@ impl Frontend for PtyFrontend {
             forget_terminal(tab);
         }
         let Some(terminal) = self.terminals.remove(&tab) else { return };
-        if !undoable || self.retention.is_zero() || terminal.session.exit_status().is_some() {
+        if !undoable
+            || terminal.session.is_virtual()
+            || self.retention.is_zero()
+            || terminal.session.exit_status().is_some()
+        {
             // A local program dies with its session; a daemon terminal needs telling.
             Self::end(tab, &terminal);
             return;
@@ -696,6 +713,10 @@ impl Frontend for PtyFrontend {
 
     fn echoes(&self, tab: Id) -> Option<bool> {
         self.terminals.get(&tab)?.session.echoes()
+    }
+
+    fn adopt_session(&mut self, tab: Id, pane: Id, session: Arc<Session>) {
+        self.register_shared(tab, Some(pane), session, format!("tmux-{}", Id::new()), None, None);
     }
 
     fn poll(&mut self) -> Vec<TerminalEvent> {

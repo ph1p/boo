@@ -180,6 +180,7 @@ impl GuiCore {
     /// Stops serving the socket and saves unless saving is off (a dev build
     /// without `--save`, or `--no-save`).
     pub fn shutdown(&self) -> std::io::Result<()> {
+        boo_app::tmux::detach_all();
         self.handler.with_frontend(|_, frontend| frontend.discard_retired());
         if let Some(mut server) = lock(&self.server).take() {
             server.stop();
