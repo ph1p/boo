@@ -249,7 +249,6 @@ p { margin: 0 0 12px; }
 .checks strong { color: var(--text); }
 
 /* theme preview */
-.tpick { display: grid; gap: 12px; margin-top: 24px; }
 .tfam { display: flex; flex-wrap: wrap; gap: 8px; }
 .tfam button {
   display: inline-flex; align-items: center; gap: 8px; font: 600 13.5px/1 var(--sans); padding: 8px 12px 8px 9px; border-radius: 99px; cursor: pointer;
@@ -258,32 +257,62 @@ p { margin: 0 0 12px; }
 .tfam button i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128,128,128,.35); }
 .tfam button[aria-pressed="true"] { color: var(--text); border-color: var(--text); }
 .tctl { display: flex; flex-wrap: wrap; gap: 10px; }
-.tp { --k: 6%; --kl: 13%; margin: 0; }
+.tp { margin: 0; }
 .tp-win {
-  display: grid; grid-template-columns: 170px 1fr; border-radius: 12px; overflow: hidden; min-height: 380px;
-  background: var(--b); color: var(--f); border: 1px solid color-mix(in oklab, var(--b), var(--f) var(--kl));
-  box-shadow: 0 30px 70px -30px var(--shadow); transition: background .25s, color .25s;
+  display: grid; grid-template-rows: 40px 1fr 28px; height: 500px; border-radius: 12px; overflow: hidden;
+  background: var(--bd); color: var(--tx); font: 500 12px/1 var(--sans);
+  box-shadow: 0 0 0 1px var(--bc), 0 30px 70px -30px var(--shadow); transition: background .25s, color .25s;
 }
-.tp-side { background: color-mix(in oklab, var(--b), var(--f) var(--k)); border-right: 1px solid color-mix(in oklab, var(--b), var(--f) var(--kl)); padding: 12px 10px; font: 500 13px/1 var(--sans); }
-.tp-dots { display: flex; gap: 6px; margin: 0 0 18px 2px; }
-.tp-dots i { width: 10px; height: 10px; border-radius: 50%; background: color-mix(in oklab, var(--b), var(--f) 22%); }
-.tp-h { margin: 16px 6px 8px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: color-mix(in oklab, var(--f), var(--b) 45%); }
-.tp-ws, .tp-ag { display: flex; align-items: center; gap: 8px; margin: 2px 0; padding: 7px 8px; border-radius: 7px; }
-.tp-ws i, .tp-ag i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.tp-ws.on { background: color-mix(in oklab, var(--b), var(--f) calc(var(--k) * 1.8)); }
-.tp-ag em { margin-left: auto; font: 500 11px/1 var(--mono); font-style: normal; color: color-mix(in oklab, var(--f), var(--b) 45%); }
-.tp-main { display: flex; flex-direction: column; min-width: 0; }
-.tp-tabs { display: flex; gap: 2px; padding: 6px 6px 0; background: color-mix(in oklab, var(--b), var(--f) var(--k)); border-bottom: 1px solid color-mix(in oklab, var(--b), var(--f) var(--kl)); }
-.tp-tabs span { font: 500 12.5px/1 var(--sans); padding: 8px 14px; border-radius: 7px 7px 0 0; color: color-mix(in oklab, var(--f), var(--b) 40%); }
-.tp-tabs span.on { background: var(--b); color: var(--f); box-shadow: inset 0 2px 0 var(--a); }
-.tp-term { flex: 1; margin: 0; padding: 14px 16px; font: 500 12.5px/1.65 var(--mono); overflow: hidden; white-space: pre; }
-.tp-term b { font-weight: 600; }
-.tp-term s { text-decoration: none; color: color-mix(in oklab, var(--f), var(--b) 50%); }
-.tp-cur { display: inline-block; width: .6em; height: 1.15em; vertical-align: text-bottom; background: var(--a); }
-.tp-status { display: flex; gap: 14px; padding: 6px 12px; font: 500 11.5px/1.4 var(--mono); color: color-mix(in oklab, var(--f), var(--b) 40%); background: color-mix(in oklab, var(--b), var(--f) var(--k)); border-top: 1px solid color-mix(in oklab, var(--b), var(--f) var(--kl)); }
-.tp-sp { margin-left: auto; color: var(--a); }
+.tp-win svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tp-bar { display: flex; align-items: center; gap: 4px; padding: 0 10px 0 14px; min-width: 0; }
+.tp-dots { display: flex; gap: 8px; margin-right: 12px; }
+.tp-dots i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--mu) 35%, transparent); }
+.tp-wsp { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 7px; white-space: nowrap; }
+.tp-wsp i { width: 7px; height: 7px; border-radius: 50%; }
+.tp-wsp em { font-style: normal; color: var(--mu); opacity: .6; font-size: 11px; }
+.tp-wsp.on { background: color-mix(in srgb, var(--mu) 18%, transparent); }
+.tp-grow { flex: 1; }
+.tp-kbd { display: inline-flex; align-items: center; gap: 6px; color: var(--mu); padding: 0 6px; }
+.tp-kbd b { font: 500 10.5px/1 var(--sans); padding: 3px 5px; border-radius: 4px; background: color-mix(in srgb, var(--mu) 15%, transparent); }
+.tp-body { display: grid; grid-template-columns: 1fr 1fr 188px; grid-template-rows: 1.45fr 1fr; gap: 8px; padding: 0 8px; min-height: 0; }
+.tp-pane, .tp-files { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 10px; overflow: hidden; }
+.tp-pane { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 1px var(--bp); }
+.tp-pane.focus { box-shadow: inset 0 0 0 1.5px var(--fb); }
+.tp-pane.tall { grid-row: span 2; }
+.tp-files { grid-row: span 2; background: var(--sf); box-shadow: inset 0 0 0 1px var(--bc); color: var(--tx); }
+.tp-head { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; flex: none; color: var(--mu); }
+.tp-tab { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 7px; white-space: nowrap; overflow: hidden; }
+.tp-tab.on { color: var(--tx); background: color-mix(in srgb, var(--mu) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mu) 18%, transparent); }
+.tp-tab i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.tp-tab .x { opacity: .7; font-size: 11px; }
+.tp-ico { display: inline-flex; gap: 10px; margin-left: auto; padding-right: 4px; opacity: .85; }
+.tp-term { flex: 1; margin: 0; padding: 2px 10px 8px; font: 500 11.5px/1.55 var(--mono); overflow: hidden; white-space: pre; }
+.tp-term b { font-weight: 700; }
+.tp-term s { text-decoration: none; opacity: .62; }
+.tp-cur { display: inline-block; width: .62em; height: 1.2em; vertical-align: text-bottom; box-shadow: inset 0 0 0 1px var(--fg); }
+.focus .tp-cur { background: var(--fg); }
+.tp-fh { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; flex: none; }
+.tp-fh b { font-weight: 650; }
+.tp-fh span { color: var(--mu); }
+.tp-filter { margin: 2px 8px 8px; height: 24px; border-radius: 7px; padding: 0 8px; display: flex; align-items: center; color: var(--mu); opacity: .8; background: color-mix(in srgb, var(--mu) 15%, transparent); }
+.tp-tree { flex: 1; padding: 0 6px; }
+.tp-tree p { display: flex; align-items: center; gap: 7px; margin: 0; height: 24px; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
+.tp-tree p svg { color: var(--mu); }
+.tp-tree p.sel { background: color-mix(in srgb, var(--ac) 15%, transparent); }
+.tp-tree .chev { width: 8px; color: var(--mu); font-size: 9px; }
+.tp-tree em { font-style: normal; margin-left: auto; font: 600 10px/1 var(--mono); }
+.tp-rail { display: flex; justify-content: space-between; padding: 8px 10px; color: var(--mu); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mu) 20%, transparent); }
+.tp-rail svg:first-child { color: var(--ac); }
+.tp-status { display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--mu); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+.tp-status span { display: inline-flex; align-items: center; gap: 5px; }
+.tp-status svg { width: 12px; height: 12px; }
+.tp-status .hi { color: var(--tx); }
+.tp-status .hi i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--c3); }
+.tp-status .ac { color: var(--ac); }
 .tp-pal { display: grid; grid-template-columns: repeat(16, 1fr); gap: 4px; margin-top: 12px; }
 .tp-pal i { height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(128,128,128,.25); }
+.tp-intro { align-items: start; }
+.tpick { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin: 36px 0 16px; }
 
 /* plugins */
 .plug { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
@@ -357,6 +386,8 @@ footer .sp { margin-left: auto; }
   .steps { position: static; }
   .grid.three, .os { grid-template-columns: 1fr 1fr; }
   .plug { grid-template-columns: repeat(3, 1fr); }
+  .tp-body { grid-template-columns: 1fr 1fr; }
+  .tp-files { display: none; }
   .quick { grid-template-columns: 1fr; }
 }
 @media (max-width: 680px) {
@@ -364,8 +395,8 @@ footer .sp { margin-left: auto; }
   nav .wrap { justify-content: space-between; }
   .grid.three, .grid.two, .os { grid-template-columns: 1fr; }
   .plug { grid-template-columns: 1fr 1fr; }
-  .tp-win { grid-template-columns: 1fr; }
-  .tp-side { display: none; }
+  .tp-body { grid-template-columns: 1fr; }
+  .tp-pane.tall, .tp-wsp.hide, .tp-path { display: none; }
   section { padding: 80px 0; }
   .hero { padding-top: 56px; }
   footer .sp { margin-left: 0; }
@@ -541,17 +572,12 @@ footer .sp { margin-left: auto; }
 </section>
 
 <section class="band" id="themes">
-  <div class="wrap split">
-    <div>
-      <p class="kicker">Themes</p>
-      <h2>One palette colors the whole app</h2>
-      <p class="muted">Pick a theme and Boo builds the sidebar, tabs, borders and status bar from its colors. Try the twelve built-in themes here; this preview uses their real palettes.</p>
-      <div class="tpick">
-        <div class="tfam" id="tfam" role="group" aria-label="Theme family"></div>
-        <div class="tctl">
-          <div class="seg" id="tvar" role="group" aria-label="Variant"><button type="button" data-v="0">Dark</button><button type="button" data-v="1">Light</button></div>
-          <div class="seg" id="tcon" role="group" aria-label="Interface contrast"><button type="button" data-c="0">Subtle</button><button type="button" data-c="1" aria-pressed="true">Balanced</button><button type="button" data-c="2">Strong</button></div>
-        </div>
+  <div class="wrap">
+    <div class="split tp-intro">
+      <div>
+        <p class="kicker">Themes</p>
+        <h2>One palette colors the whole app</h2>
+        <p class="muted">Pick a theme and Boo builds the panes, tabs, borders, panels and status bar from its colors. Try the twelve built-in themes here; the preview derives its colors the way Boo does.</p>
       </div>
       <ul class="checks">
         <li><span><strong>The Ghostty catalog</strong>: search hundreds of themes and add one, import an iTerm2 or Ghostty file, or make your own.</span></li>
@@ -560,33 +586,112 @@ footer .sp { margin-left: auto; }
         <li><span><strong>Window and icon</strong>: solid or a blurred window material, and five app icons.</span></li>
       </ul>
     </div>
+    <div class="tpick">
+      <div class="tfam" id="tfam" role="group" aria-label="Theme family"></div>
+      <div class="tctl">
+        <div class="seg" id="tvar" role="group" aria-label="Variant"><button type="button" data-v="0">Dark</button><button type="button" data-v="1">Light</button></div>
+        <div class="seg" id="tcon" role="group" aria-label="Interface contrast"><button type="button" data-c="0">Subtle</button><button type="button" data-c="1" aria-pressed="true">Balanced</button><button type="button" data-c="2">Strong</button></div>
+      </div>
+    </div>
     <figure class="tp" id="tp" aria-label="Preview of Boo in the selected theme">
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="ti-sr" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M8 2.5v11"/></symbol>
+        <symbol id="ti-sd" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 8h12"/></symbol>
+        <symbol id="ti-more" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4"/></symbol>
+        <symbol id="ti-term" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="m5 6.5 2 1.5-2 1.5M8.5 10h2.5"/></symbol>
+        <symbol id="ti-dir" viewBox="0 0 16 16"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></symbol>
+        <symbol id="ti-file" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8.5h4M6 11h4"/></symbol>
+        <symbol id="ti-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></symbol>
+        <symbol id="ti-git" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 3-4 2.5-6.5 4.5"/></symbol>
+        <symbol id="ti-find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m13.5 13.5-3.3-3.3"/></symbol>
+        <symbol id="ti-mark" viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></symbol>
+        <symbol id="ti-box" viewBox="0 0 16 16"><path d="m8 1.5 6 3v7l-6 3-6-3v-7zM2 4.5l6 3 6-3M8 7.5v7"/></symbol>
+        <symbol id="ti-code" viewBox="0 0 16 16"><path d="M6 3C4 3 5 8 3 8c2 0 1 5 3 5M10 3c2 0 1 5 3 5-2 0-1 5-3 5"/></symbol>
+        <symbol id="ti-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+      </svg>
       <div class="tp-win">
-        <div class="tp-side">
+        <div class="tp-bar">
           <div class="tp-dots"><i></i><i></i><i></i></div>
-          <p class="tp-h">Workspaces</p>
-          <p class="tp-ws on"><i style="background:var(--c4)"></i>tidepool</p>
-          <p class="tp-ws"><i style="background:var(--c2)"></i>docs</p>
-          <p class="tp-ws"><i style="background:var(--c3)"></i>dotfiles</p>
-          <p class="tp-h">Agents</p>
-          <p class="tp-ag"><i style="background:var(--a)"></i>claude<em>busy</em></p>
-          <p class="tp-ag"><i style="background:var(--c3)"></i>codex<em>asks</em></p>
-          <p class="tp-ag"><i style="background:var(--c2)"></i>review<em>done</em></p>
+          <span class="tp-wsp on"><i style="background:var(--c4)"></i>tidepool <em>main</em></span>
+          <span class="tp-wsp"><i style="background:var(--c2)"></i>docs</span>
+          <span class="tp-wsp hide"><i style="background:var(--c3)"></i>dotfiles</span>
+          <span class="tp-grow"></span>
+          <span class="tp-kbd"><svg><use href="#ti-find"/></svg><b>⌘P</b></span>
+          <span class="tp-kbd"><svg><use href="#ti-plus"/></svg></span>
         </div>
-        <div class="tp-main">
-          <div class="tp-tabs"><span class="on">tests</span><span>claude</span><span>pnpm dev</span></div>
-          <pre class="tp-term"><b style="color:var(--c4)">~/code/tidepool</b> <b style="color:var(--c5)">main</b> <b style="color:var(--c2)">❯</b> pnpm test
- <b style="color:var(--c2)">✓</b> src/tide.test.ts <s>(12)</s>
- <b style="color:var(--c2)">✓</b> src/pool.test.ts <s>(8)</s>
- <b style="color:var(--c1)">✗</b> src/sync.test.ts <s>›</s> merges offline edits
-   <span style="color:var(--c3)">expected 3, received 2</span>
- Tests  <b style="color:var(--c1)">1 failed</b> <s>|</s> <b style="color:var(--c2)">20 passed</b>
+        <div class="tp-body">
+          <div class="tp-pane tall">
+            <div class="tp-head"><span class="tp-tab on"><i style="box-shadow:inset 0 0 0 1.5px var(--ac)"></i>claude · parser <span class="x">✕</span></span><span class="tp-tab"><i style="background:var(--c3)"></i>codex · compaction</span><span class="tp-ico"><svg><use href="#ti-sr"/></svg><svg><use href="#ti-sd"/></svg><svg><use href="#ti-more"/></svg></span></div>
+<pre class="tp-term"><b>❯ claude</b>
 
-<b style="color:var(--c4)">~/code/tidepool</b> <b style="color:var(--c5)">main</b> <b style="color:var(--c2)">❯</b> git status -s
- <span style="color:var(--c3)">M</span> src/sync.ts
-<span style="color:var(--c6)">??</span> src/sync.fix.ts
-<b style="color:var(--c4)">~/code/tidepool</b> <b style="color:var(--c5)">main</b> <b style="color:var(--c2)">❯</b> <i class="tp-cur"></i></pre>
-          <div class="tp-status"><span>⎇ main</span><span>±2</span><span class="tp-sp" id="tp-name">Boo Dark</span></div>
+<b>&gt;</b> Add an AND operator to the query parser.
+
+<span style="color:var(--c5)">●</span> I'll extend the AST first, then the parser.
+
+<span style="color:var(--c5)">●</span> <b>Read</b>(src/parser/ast.rs)
+  <s>⎿  Read 1 line</s>
+
+<span style="color:var(--c5)">●</span> <b>Update</b>(src/parser/ast.rs)
+  <s>⎿  1 addition and 1 removal</s>
+<span style="color:var(--c1)">     - enum Expr { Field, Cmp }</span>
+<span style="color:var(--c2)">     + enum Expr { Field, Cmp, And }</span>
+
+<span style="color:var(--c5)">●</span> <b>Bash</b>(cargo test parser)
+  <s>⎿</s>  test parses_and ... <span style="color:var(--c2)">ok</span>
+
+<span style="color:var(--c3)">✶</span> Wiring AND into the precedence…
+  <s>(42s · esc to interrupt)</s>
+<i class="tp-cur"></i></pre>
+          </div>
+          <div class="tp-pane focus">
+            <div class="tp-head"><span class="tp-tab on"><svg><use href="#ti-term"/></svg>tidepool</span><span class="tp-ico"><svg><use href="#ti-sr"/></svg><svg><use href="#ti-sd"/></svg><svg><use href="#ti-more"/></svg></span></div>
+<pre class="tp-term"><b>❯</b> cargo test
+   <b style="color:var(--c2)">Compiling</b> tidepool v0.4.2
+    <b style="color:var(--c2)">Finished</b> `test` profile in 3.84s
+     <b style="color:var(--c2)">Running</b> unittests src/lib.rs
+running 5 tests
+test lexer::idents     ... <span style="color:var(--c2)">ok</span>
+test parser::and       ... <span style="color:var(--c2)">ok</span>
+test store::compact    ... <span style="color:var(--c2)">ok</span>
+test store::flush      ... <span style="color:var(--c1)">FAILED</span>
+test query::eval       ... <span style="color:var(--c2)">ok</span>
+test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
+<b>❯</b> <i class="tp-cur"></i></pre>
+          </div>
+          <div class="tp-files">
+            <div class="tp-fh"><b>Files</b><span>tidepool</span></div>
+            <div class="tp-filter">Filter files</div>
+            <div class="tp-tree">
+              <p><span class="chev">›</span><svg><use href="#ti-dir"/></svg>docs</p>
+              <p class="sel"><span class="chev">›</span><svg><use href="#ti-dir"/></svg>src<em style="color:var(--c3)">M</em></p>
+              <p><span class="chev">›</span><svg><use href="#ti-dir"/></svg>tests</p>
+              <p><span class="chev">›</span><svg><use href="#ti-dir"/></svg>web<em style="color:var(--c2)">A</em></p>
+              <p><span class="chev"></span><svg><use href="#ti-gear"/></svg>Cargo.toml</p>
+              <p><span class="chev"></span><svg><use href="#ti-gear"/></svg>Makefile</p>
+              <p><span class="chev"></span><svg><use href="#ti-file"/></svg>README.md</p>
+            </div>
+            <div class="tp-rail"><svg><use href="#ti-dir"/></svg><svg><use href="#ti-git"/></svg><svg><use href="#ti-mark"/></svg><svg><use href="#ti-box"/></svg><svg><use href="#ti-code"/></svg><svg><use href="#ti-more"/></svg></div>
+          </div>
+          <div class="tp-pane">
+            <div class="tp-head"><span class="tp-tab on"><svg><use href="#ti-term"/></svg>pnpm dev</span><span class="tp-ico"><svg><use href="#ti-sr"/></svg><svg><use href="#ti-sd"/></svg><svg><use href="#ti-more"/></svg></span></div>
+<pre class="tp-term"><b>❯</b> pnpm dev
+
+  <b style="color:var(--c2)">VITE</b> <span style="color:var(--c2)">v6.2.0</span>  ready in <b>312</b> ms
+
+  <span style="color:var(--c2)">➜</span>  <b>Local</b>:   <span style="color:var(--c6)">http://localhost:<b>5173</b>/</span>
+  <s>➜  Network: use --host to expose</s>
+
+<s>10:42:07</s> <span style="color:var(--c6)">[vite]</span> hmr update /src/App.tsx
+<i class="tp-cur"></i></pre>
+          </div>
+        </div>
+        <div class="tp-status">
+          <span><svg><use href="#ti-git"/></svg>main, 3 changed</span>
+          <span class="tp-path"><svg><use href="#ti-dir"/></svg>~/code/tidepool</span>
+          <span class="tp-grow"></span>
+          <span class="hi"><i></i>Codex needs your input</span>
+          <span>3 panes</span>
+          <span class="ac" id="tp-name">Boo Dark</span>
         </div>
       </div>
       <div class="tp-pal" id="tp-pal" aria-hidden="true"></div>
@@ -805,7 +910,65 @@ footer .sp { margin-left: auto; }
     ["GitHub Light","1f2328","fafbfc","0252cc","1f2328 cf222e 1a7f37 9b6700 0252cc 8250df 056b79 1f2328 6e7781 a4262c 006e21 8a5500 003cbd 7237cf 005a69 1f2328"],
   ];
   const FAMILIES = ['Boo', 'Catppuccin', 'Tokyo Night', 'Rosé Pine', 'Gruvbox', 'GitHub'];
-  const CONTRAST = [['3.5%', '8%'], ['6%', '13%'], ['9.5%', '20%']]; // panel tint, border
+  // Interface contrast: [surface scale, muted contrast, border scale], as in
+  // crates/boo-app/src/themes/chrome.rs.
+  const CONTRAST = [[0.55, 4.5, 0.7], [1, 4.8, 1], [1.7, 5.8, 1.5]];
+  // Chrome colors derived the way ChromeColors::generate does, in OKLab.
+  const rgbOf = (h) => [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const hexOf = (c) => '#' + c.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
+  const lin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const gam = (v) => { const x = Math.min(1, Math.max(0, v)); return x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055; };
+  const toLab = (c) => {
+    const [r, g, b] = c.map(lin);
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  };
+  const linRgb = ([L, A, B]) => {
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3, m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3, s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  };
+  const fromLab = ([L, A, B]) => {
+    for (let k = 1, i = 0; i < 12; i++, k *= 0.8) {
+      const c = linRgb([L, A * k, B * k]);
+      if (c.every((v) => v >= -0.0001 && v <= 1.0001)) return c.map(gam);
+    }
+    return linRgb([L, 0, 0]).map(gam);
+  };
+  const lum = (c) => { const [r, g, b] = c.map(lin); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (x, y) => { const a = lum(x), b = lum(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+  const ensure = (c, against, min, lighter) => {
+    const ok = (x) => against.every((o) => ratio(x, o) >= min);
+    if (ok(c)) return c;
+    let lab = toLab(c);
+    for (let i = 0; i < 60; i++) {
+      lab = [Math.min(1, Math.max(0, lab[0] + (lighter ? 0.01 : -0.01))), lab[1], lab[2]];
+      const x = fromLab(lab);
+      if (ok(x) || lab[0] <= 0 || lab[0] >= 1) return x;
+    }
+    return fromLab(lab);
+  };
+  const over = (f, b, a) => f.map((v, i) => v * a + b[i] * (1 - a));
+  function chrome(fg, bg, ac, level) {
+    const [scale, mutedTarget, borderScale] = CONTRAST[level];
+    const back = rgbOf(bg), lab = toLab(back), dark = lum(back) < 0.5;
+    const cs = 0.022 * scale, bs = 0.034 * scale;
+    const cl = lab[0] - cs - bs >= 0.04 ? lab[0] - cs : lab[0] + cs;
+    const sLab = [cl, lab[1], lab[2]], surface = fromLab(sLab);
+    const backdrop = fromLab([Math.max(0, cl - bs), lab[1], lab[2]]);
+    const text = ensure(rgbOf(fg), [surface], 7, dark), tLab = toLab(text);
+    const mix = (t) => fromLab(tLab.map((v, i) => v + (sLab[i] - v) * t));
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (ratio(mix(mid), surface) >= mutedTarget) lo = mid; else hi = mid; }
+    const muted = mix(lo), alpha = 0.2 * borderScale;
+    const accent = ensure(rgbOf(ac), [surface, back], 3, dark);
+    return {
+      '--bg': '#' + bg, '--fg': '#' + fg, '--bd': hexOf(backdrop), '--sf': hexOf(surface), '--tx': hexOf(text), '--mu': hexOf(muted),
+      '--bc': hexOf(over(muted, surface, alpha)), '--bp': hexOf(over(muted, back, alpha)), '--ac': hexOf(accent),
+      '--fb': `color-mix(in srgb, ${hexOf(accent)} 45%, transparent)`,
+    };
+  }
   const tp = document.getElementById('tp');
   const tfam = document.getElementById('tfam');
   const pal = document.getElementById('tp-pal');
@@ -818,8 +981,7 @@ footer .sp { margin-left: auto; }
   function paintTheme() {
     const [name, fg, bg, ac, ansi] = THEMES[pick.fam * 2 + pick.v];
     const st = tp.style;
-    st.setProperty('--f', '#' + fg); st.setProperty('--b', '#' + bg); st.setProperty('--a', '#' + ac);
-    st.setProperty('--k', CONTRAST[pick.c][0]); st.setProperty('--kl', CONTRAST[pick.c][1]);
+    Object.entries(chrome(fg, bg, ac, pick.c)).forEach(([k, v]) => st.setProperty(k, v));
     ansi.split(' ').forEach((c, i) => { st.setProperty('--c' + i, '#' + c); pal.children[i].style.background = '#' + c; });
     document.getElementById('tp-name').textContent = name;
     tfam.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.f === pick.fam));
