@@ -316,7 +316,7 @@ impl Control<'_> {
     }
 
     fn read_tab(&self, tab: Id, message: &Message) -> Reply {
-        if !self.frontend.has_terminal(tab) {
+        if !self.frontend.has_terminal(tab) && !self.frontend.is_opening(tab) {
             return Err(fail("no open terminal tab with that tab_id"));
         }
         let lines = screen_lines(message);
@@ -405,10 +405,10 @@ impl Control<'_> {
         self.workspace(workspace).pane(pane).and_then(|pane| pane.active_tab()).map(|tab| tab.id)
     }
 
-    /// The running terminal of a pane's active tab.
+    /// The running (or opening) terminal of a pane's active tab.
     fn terminal_of(&self, workspace: usize, pane: Id) -> Result<Id, Message> {
         self.active_tab_of(workspace, pane)
-            .filter(|tab| self.frontend.has_terminal(*tab))
+            .filter(|tab| self.frontend.has_terminal(*tab) || self.frontend.is_opening(*tab))
             .ok_or_else(|| fail("pane has no running terminal"))
     }
 

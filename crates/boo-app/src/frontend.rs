@@ -118,6 +118,12 @@ pub trait Frontend: Send {
     /// Whether `tab` has a running terminal.
     fn has_terminal(&self, tab: Id) -> bool;
 
+    /// Whether the terminal of `tab` is still opening off the UI thread. Text
+    /// sent to it meanwhile is typed once it is up.
+    fn is_opening(&self, _tab: Id) -> bool {
+        false
+    }
+
     /// Types `text` into the terminal of `tab`; `submit` presses return after it.
     fn send_text(&mut self, tab: Id, text: &str, submit: bool) -> bool;
 

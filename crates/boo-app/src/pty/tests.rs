@@ -2,6 +2,19 @@ use super::*;
 use boo_term::{CellView, Color, Flags};
 use std::time::{Duration, Instant};
 
+/// Polls until the terminal a worker opens for `tab` is registered.
+fn wait_opened(frontend: &mut PtyFrontend, tab: Id) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        frontend.poll();
+        if frontend.has_terminal(tab) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
 fn wait_for(frontend: &PtyFrontend, tab: Id, pred: impl Fn(&str) -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -221,7 +234,10 @@ fn persistent_terminals_survive_the_frontend_and_end_on_close() {
     let mut first = PtyFrontend::new(None).with_shell("/bin/sh");
     first.daemon = Some(client.clone());
     assert!(first.open_terminal(tab, "/tmp", None));
+    assert!(!first.has_terminal(tab), "a daemon terminal opens off the calling thread");
+    // Sent before the shell is up, typed once it is.
     assert!(first.send_text(tab, "echo persisted-mark", true));
+    assert!(wait_opened(&mut first, tab));
     assert!(wait_for(&first, tab, |screen| screen.contains("persisted-mark")));
     let id = terminal_ids().get(&tab).cloned().expect("tab registered");
     let token = first.terminals.get(&tab).unwrap().token.clone();
@@ -232,13 +248,19 @@ fn persistent_terminals_survive_the_frontend_and_end_on_close() {
     let mut second = PtyFrontend::new(None).with_shell("/bin/sh");
     second.daemon = Some(client.clone());
     assert!(second.open_terminal(tab, "/tmp", None));
+    assert!(wait_opened(&mut second, tab));
     assert!(wait_for(&second, tab, |screen| screen.contains("persisted-mark")));
     assert_eq!(second.tab_for_token(&id), Some(tab));
 
+    // Closed while its worker still opens it: the terminal ends once it is up.
+    let closed = Id::new();
+    assert!(second.open_terminal(closed, "/tmp", None));
+    second.close_terminal(closed);
     second.close_terminal(tab);
     assert!(!terminal_ids().contains_key(&tab));
     let deadline = Instant::now() + Duration::from_secs(10);
     while !client.list().unwrap().is_empty() && Instant::now() < deadline {
+        second.poll();
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(client.list().unwrap().is_empty());

@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+mod opening;
 mod process;
 mod registry;
 mod remote;
@@ -168,6 +170,12 @@ pub struct PtyFrontend {
     /// The `boo-server` connection when terminals persist.
     #[cfg(unix)]
     daemon: Option<DaemonClient>,
+    /// Tabs whose daemon terminal a worker is opening.
+    #[cfg(unix)]
+    pending: HashMap<Id, opening::Pending>,
+    /// Where open workers deliver their sessions, drained by `poll`.
+    #[cfg(unix)]
+    opened: (std::sync::mpsc::Sender<opening::Opened>, std::sync::mpsc::Receiver<opening::Opened>),
     /// OSC 52 reads waiting for an answer: how to format the reply, per tab.
     clipboard_reads: HashMap<Id, ClipboardReply>,
 }
@@ -195,6 +203,10 @@ impl PtyFrontend {
             attempts: std::sync::mpsc::channel(),
             #[cfg(unix)]
             daemon: None,
+            #[cfg(unix)]
+            pending: HashMap::new(),
+            #[cfg(unix)]
+            opened: std::sync::mpsc::channel(),
             clipboard_reads: HashMap::new(),
         }
     }
@@ -333,6 +345,10 @@ impl PtyFrontend {
         if self.terminals.contains_key(&tab) {
             return true;
         }
+        #[cfg(unix)]
+        if self.pending.contains_key(&tab) {
+            return true;
+        }
         // A fresh shell replaces whatever waited for an undo.
         if let Some((old, _)) = self.retired.remove(&tab) {
             Self::end(tab, &old);
@@ -357,16 +373,21 @@ impl PtyFrontend {
         let cwd = launch.cwd.as_deref().filter(|cwd| !cwd.is_empty()).unwrap_or(cwd);
         let cwd = Some(cwd.to_string()).filter(|cwd| std::path::Path::new(cwd).is_dir());
         let options = SpawnOptions { program, args, cwd, env, size: self.size };
-        let (session, token, reattached) = match self.open_session(tab, options, token) {
-            Some(opened) => opened,
-            None => return false,
-        };
         // A profile's command only runs when the caller asked for none.
         let typed = command.map(str::to_string).or(launch.command.filter(|command| !command.is_empty()));
         let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
-        self.resumes.started(tab, resume_token, reattached, resumable);
-        // A reattached shell already ran its command.
-        self.register(tab, pane, session, token, None, typed.filter(|_| !reattached));
+        #[cfg(unix)]
+        if let Some(client) = self.daemon.clone() {
+            let pending = opening::Pending { pane, command: typed, resume_token, resumable, early: Vec::new() };
+            return self.open_in_background(tab, client, options, token, pending);
+        }
+        let spawned = match self.waker.clone() {
+            Some(waker) => Session::spawn_with_waker(options, SCROLLBACK, move || waker()),
+            None => Session::spawn(options, SCROLLBACK),
+        };
+        let Ok(session) = spawned else { return false };
+        self.resumes.started(tab, resume_token, false, resumable);
+        self.register(tab, pane, session, token, None, typed);
         true
     }
 
@@ -398,38 +419,6 @@ impl PtyFrontend {
 }
 
 impl PtyFrontend {
-    /// The session for `tab`: reattached to its daemon terminal when the saved
-    /// session had one that still runs, else a new terminal (in the daemon when
-    /// persisting, locally otherwise). Returns the session, the token its shell
-    /// knows and whether it was reattached.
-    #[cfg_attr(not(unix), allow(unused_variables))]
-    fn open_session(&mut self, tab: Id, options: SpawnOptions, token: String) -> Option<(Session, String, bool)> {
-        #[cfg(unix)]
-        if let Some(client) = self.daemon.clone() {
-            if let Some(id) = terminal_id_of(tab) {
-                match Session::attach_daemon(&client, &id, self.size, SCROLLBACK, wake_with(self.waker.clone())) {
-                    // The id doubles as the token, so hooks the shell fires still find the tab.
-                    Ok(session) => return Some((session, id, true)),
-                    Err(_) => forget_terminal(tab),
-                }
-            }
-            let spawned =
-                Session::spawn_in_daemon(&client, &token, options.clone(), SCROLLBACK, wake_with(self.waker.clone()));
-            match spawned {
-                Ok(session) => {
-                    set_terminal_id(tab, token.clone());
-                    return Some((session, token, false));
-                }
-                Err(error) => eprintln!("boo: persistent terminal failed ({error}); starting a local one"),
-            }
-        }
-        let spawned = match self.waker.clone() {
-            Some(waker) => Session::spawn_with_waker(options, SCROLLBACK, move || waker()),
-            None => Session::spawn(options, SCROLLBACK),
-        };
-        spawned.ok().map(|session| (session, token, false))
-    }
-
     /// Ends a terminal for good: its program stops and the daemon forgets it.
     fn end(tab: Id, terminal: &Terminal) {
         terminal.session.terminate();
@@ -476,6 +465,11 @@ impl Frontend for PtyFrontend {
             }
             forget_terminal(tab);
         }
+        // Still opening: the worker ends its terminal when it is up.
+        #[cfg(unix)]
+        if self.pending.remove(&tab).is_some() {
+            forget_terminal(tab);
+        }
         let Some(terminal) = self.terminals.remove(&tab) else { return };
         if !undoable || self.retention.is_zero() || terminal.session.exit_status().is_some() {
             // A local program dies with its session; a daemon terminal needs telling.
@@ -519,7 +513,17 @@ impl Frontend for PtyFrontend {
         self.terminals.contains_key(&tab)
     }
 
+    #[cfg(unix)]
+    fn is_opening(&self, tab: Id) -> bool {
+        self.pending.contains_key(&tab)
+    }
+
     fn send_text(&mut self, tab: Id, text: &str, submit: bool) -> bool {
+        #[cfg(unix)]
+        if let Some(pending) = self.pending.get_mut(&tab) {
+            pending.early.push(opening::Early::Text { text: text.to_string(), submit });
+            return true;
+        }
         let Some(terminal) = self.terminals.get(&tab) else { return false };
         // Typed in one burst, a multi-line message reads as a paste to an
         // agent such as Claude Code: the return lands inside it and nothing
@@ -546,6 +550,11 @@ impl Frontend for PtyFrontend {
     }
 
     fn paste(&mut self, tab: Id, text: &str) -> bool {
+        #[cfg(unix)]
+        if let Some(pending) = self.pending.get_mut(&tab) {
+            pending.early.push(opening::Early::Paste(text.to_string()));
+            return true;
+        }
         self.terminals.get(&tab).is_some_and(|terminal| terminal.writer.paste(text))
     }
 
@@ -702,6 +711,8 @@ impl Frontend for PtyFrontend {
         }
         #[cfg(unix)]
         self.reattach_lost();
+        #[cfg(unix)]
+        self.finish_opening();
         let mut exited = Vec::new();
         let mut dropped = Vec::new();
         let mut reads = Vec::new();
