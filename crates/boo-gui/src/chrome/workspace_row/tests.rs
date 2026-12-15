@@ -139,10 +139,10 @@ fn ws(name: &str, branch: Option<&str>) -> WorkspaceInfo {
 fn overflow_sections_put_the_hidden_that_ask_first() {
     let all = vec![ws("a", None), ws("b", None), ws("c", None), ws("d", None), ws("e", Some("main"))];
     let statuses = vec![Status::Idle, Status::Error, Status::NeedsInput, Status::Idle, Status::Done];
-    let groups = vec![("innoq", vec![4])];
+    let groups = vec![("clients", vec![4])];
     let sections = overflow_sections(&all, &statuses, &[0, 1, 2], &[3], &groups, "");
     let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
-    assert_eq!(titles, ["Needs attention", "Not in strip", "In strip", "innoq"]);
+    assert_eq!(titles, ["Needs attention", "Not in strip", "In strip", "clients"]);
     assert_eq!(sections[0].rows, vec![2, 1]);
     assert_eq!(sections[1].rows, vec![0]);
 }
@@ -151,11 +151,11 @@ fn overflow_sections_put_the_hidden_that_ask_first() {
 fn the_filter_matches_name_branch_or_group_and_drops_empty_sections() {
     let all = vec![ws("korro", None), ws("handbook", Some("fix/login")), ws("site", None)];
     let statuses = vec![Status::Idle; 3];
-    let groups = vec![("innoq", vec![2])];
+    let groups = vec![("clients", vec![2])];
     let by_branch = overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "login");
-    assert_eq!(by_branch, vec![Section { title: "Not in strip".into(), rows: vec![1] }]);
-    let by_group = overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "inq");
-    assert_eq!(by_group, vec![Section { title: "innoq".into(), rows: vec![2] }]);
+    assert_eq!(by_branch, vec![Section { title: "Not in strip".into(), rows: vec![1], reorders: false }]);
+    let by_group = overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "cli");
+    assert_eq!(by_group, vec![Section { title: "clients".into(), rows: vec![2], reorders: true }]);
     assert!(overflow_sections(&all, &statuses, &[0, 1], &[], &groups, "zzz").is_empty());
 }
 
@@ -172,4 +172,33 @@ fn digits_follow_the_published_strip_order() {
     assert_eq!(strip_digit(&ctx, &all, 1), None);
     clear_order(&ctx);
     assert_eq!(strip_target(&ctx, &all, 1), Some(0));
+}
+
+#[test]
+fn a_row_dragged_within_its_list_lands_between_rows() {
+    let row = |index: usize, top: f32| (index, Rect::from_min_size(pos2(0.0, top), vec2(100.0, 10.0)));
+    // A group list at model indices 4..7, a filtered one skipping 5.
+    let rows = [row(4, 0.0), row(5, 10.0), row(6, 20.0)];
+    assert_eq!(list_drop(&rows, 4, 26.0), Some(7));
+    assert_eq!(list_drop(&rows, 6, 2.0), Some(4));
+    assert_eq!(list_drop(&rows, 6, 14.0), Some(5));
+    // Beside its own place: no move.
+    assert_eq!(list_drop(&rows, 5, 12.0), None);
+    assert_eq!(list_drop(&rows, 5, 18.0), None);
+    let filtered = [row(4, 0.0), row(6, 10.0)];
+    assert_eq!(list_drop(&filtered, 4, 18.0), Some(7));
+    assert_eq!(list_drop(&[], 4, 0.0), None);
+}
+
+#[test]
+fn a_hidden_group_member_shows_only_in_its_group() {
+    let all = vec![ws("a", None), ws("b", None), ws("c", None)];
+    let statuses = vec![Status::Idle, Status::Error, Status::Idle];
+    // The group's tray has no room: its members are hidden too.
+    let groups = vec![("clients", vec![1, 2])];
+    let sections = overflow_sections(&all, &statuses, &[0, 1, 2], &[], &groups, "");
+    let titles: Vec<&str> = sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Not in strip", "clients"]);
+    assert_eq!(sections[0].rows, vec![0]);
+    assert_eq!(sections[1].rows, vec![1, 2]);
 }

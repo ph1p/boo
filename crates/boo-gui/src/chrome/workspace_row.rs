@@ -59,7 +59,7 @@ mod show;
 mod tests;
 
 pub use fit::{clear_order, strip_digit, strip_target};
-use fit::{fit, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
+use fit::{fit, list_drop, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
 use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_fill, tray_slash, tray_wash};
 pub use parts::{search_field, search_field_width, search_hint, search_key};
 
@@ -162,6 +162,8 @@ struct Popover {
     selected: usize,
     opened: f64,
     focus: bool,
+    /// A group member dragged within its list, which keeps it open.
+    drag: Option<PopDrag>,
 }
 
 /// A drag in progress: a workspace pill (and its zone) or a group head, and
@@ -332,6 +334,8 @@ struct HeadLook<'a> {
 struct GroupPop {
     group: String,
     opened: f64,
+    /// A member dragged within the list, which keeps it open.
+    drag: Option<PopDrag>,
 }
 
 /// A workspace dragged out of a popover row: its zone in the strip and

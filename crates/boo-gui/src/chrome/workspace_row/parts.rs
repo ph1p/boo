@@ -186,7 +186,8 @@ impl Row {
                 self.renaming = Some(Rename::group(&group.id, &group.name));
                 self.group_pop = None;
             } else if response.clicked() {
-                self.group_pop = (!popped).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time) });
+                self.group_pop =
+                    (!popped).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time), drag: None });
             }
         }
         group_menu(&response, group);

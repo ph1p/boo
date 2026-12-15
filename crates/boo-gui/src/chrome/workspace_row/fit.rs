@@ -140,15 +140,18 @@ pub(super) fn fuzzy(query: &str, text: &str) -> bool {
 }
 
 /// A section of the overflow popover: its title and its workspaces.
+/// `reorders` marks a group's, in model order: a drag within it reorders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Section {
     pub(super) title: String,
     pub(super) rows: Vec<usize>,
+    pub(super) reorders: bool,
 }
 
 /// The overflow popover's sections for `query`: Needs attention (hidden
-/// ones that ask for the user, the most urgent first), Not in strip (the
-/// other hidden ones), In strip, then one per group. A workspace matches
+/// loose ones that ask for the user, the most urgent first), Not in strip
+/// (the other hidden loose ones), In strip, then one per group, which alone
+/// lists its members. A workspace matches
 /// when its name, branch or group's name does; empty sections drop out.
 pub(super) fn overflow_sections(
     workspaces: &[WorkspaceInfo],
@@ -167,19 +170,24 @@ pub(super) fn overflow_sections(
             || group.is_some_and(|name| fuzzy(query, name))
     };
     let status = |index: usize| statuses.get(index).copied().unwrap_or_default();
-    let mut attention: Vec<usize> = hidden.iter().copied().filter(|&i| status(i).attention() && matches(i)).collect();
+    // A group member shows once, in its group section: a tray with no room
+    // puts its members among the hidden too.
+    let loose = |index: usize| !groups.iter().any(|(_, members)| members.contains(&index));
+    let hidden = || hidden.iter().copied().filter(|&i| loose(i) && matches(i));
+    let mut attention: Vec<usize> = hidden().filter(|&i| status(i).attention()).collect();
     attention.sort_by_key(|&i| std::cmp::Reverse(status(i).rank()));
-    let rest: Vec<usize> = hidden.iter().copied().filter(|&i| !status(i).attention() && matches(i)).collect();
+    let rest: Vec<usize> = hidden().filter(|&i| !status(i).attention()).collect();
     let strip: Vec<usize> = in_strip.iter().copied().filter(|&i| matches(i)).collect();
     let mut out = vec![
-        Section { title: "Needs attention".into(), rows: attention },
-        Section { title: "Not in strip".into(), rows: rest },
-        Section { title: "In strip".into(), rows: strip },
+        Section { title: "Needs attention".into(), rows: attention, reorders: false },
+        Section { title: "Not in strip".into(), rows: rest, reorders: false },
+        Section { title: "In strip".into(), rows: strip, reorders: false },
     ];
     for (name, members) in groups {
         out.push(Section {
             title: (*name).to_string(),
             rows: members.iter().copied().filter(|&i| matches(i)).collect(),
+            reorders: true,
         });
     }
     out.retain(|section| !section.rows.is_empty());
@@ -226,4 +234,16 @@ pub fn strip_digit(ctx: &egui::Context, workspaces: &[WorkspaceInfo], index: usi
         }
         None => key_hints::tab_digit(index, workspaces.len()),
     }
+}
+
+/// Where a row dragged within a dropdown list lands for the pointer at `y`:
+/// before the first row whose middle is below it, else after the last, as
+/// an insertion index in model order. `rows` are the list's workspaces and
+/// rects, top down. `None` when the drop would leave `from` where it is.
+pub(super) fn list_drop(rows: &[(usize, Rect)], from: usize, y: f32) -> Option<usize> {
+    let to = match rows.iter().find(|(_, rect)| y < rect.center().y) {
+        Some(&(index, _)) => index,
+        None => rows.last()?.0 + 1,
+    };
+    (to != from && to != from + 1).then_some(to)
 }

@@ -58,6 +58,54 @@ struct Picked {
     all: bool,
     /// A row dragged out: its workspace and rect.
     lifted: Option<(usize, Rect)>,
+    /// A row of a group list grabbed: it drags within the list first.
+    grabbed: Option<(usize, Rect)>,
+    /// Where the row dragged within its list lands: an insertion index.
+    target: Option<usize>,
+}
+
+/// A drag within a popover list after this frame.
+enum Step {
+    /// Still on, or over (`None`).
+    Hold(Option<PopDrag>),
+    /// The pointer left the popover: the row lifts out onto the strip.
+    Lift(PopDrag),
+}
+
+/// Steps the drag within a popover list: a release reorders to `target`,
+/// the pointer leaving `area` lifts the row out.
+fn step_list_drag(
+    ctx: &egui::Context,
+    drag: Option<PopDrag>,
+    area: Rect,
+    target: Option<usize>,
+    actions: &mut Vec<ChromeAction>,
+) -> Step {
+    let Some(drag) = drag else { return Step::Hold(None) };
+    let (released, pointer) = ctx.input(|i| (!i.pointer.primary_down(), i.pointer.interact_pos()));
+    if released {
+        if let Some(to) = target {
+            actions.push(ChromeAction::Workspace(WorkspaceOp::Reorder { from: drag.index, to }));
+        }
+        return Step::Hold(None);
+    }
+    if pointer.is_some_and(|p| !area.contains(p)) {
+        return Step::Lift(drag);
+    }
+    Step::Hold(Some(drag))
+}
+
+/// Marks where the row dragged within `rows` (a group list, top down)
+/// lands, and records it in `picked`. Call after the rows.
+fn list_line(ui: &egui::Ui, rows: &[(usize, Rect)], dragging: Option<usize>, tokens: &Tokens, picked: &mut Picked) {
+    let Some(from) = dragging.filter(|d| rows.iter().any(|(i, _)| i == d)) else { return };
+    let Some(pointer) = ui.ctx().pointer_interact_pos() else { return };
+    let Some(to) = list_drop(rows, from, pointer.y) else { return };
+    picked.target = Some(to);
+    let at = rows.iter().find(|(i, _)| *i == to).map(|(_, rect)| rect.top());
+    let y = at.or_else(|| rows.last().map(|(_, rect)| rect.bottom())).unwrap_or_default();
+    let span = rows[0].1.x_range();
+    ui.painter().hline(span.min + Space::SM..=span.max - Space::SM, y, Stroke::new(2.0, tokens.focus_border));
 }
 
 impl Row {
@@ -73,7 +121,7 @@ impl Row {
         actions: &mut Vec<ChromeAction>,
     ) {
         let ctx = &frame.ctx;
-        let Some(pop) = self.group_pop.take() else {
+        let Some(mut pop) = self.group_pop.take() else {
             self.group_fade(frame, members, now);
             return;
         };
@@ -87,10 +135,22 @@ impl Row {
         if t < 1.0 {
             ctx.request_repaint();
         }
-        let (area, picked) = Self::group_area(frame, members, g, head, t, true, now - pop.opened < f64::from(POP_IN));
+        let reveal = now - pop.opened < f64::from(POP_IN);
+        let dragging = pop.drag.map(|drag| drag.index);
+        let (area, picked) = Self::group_area(frame, members, g, head, t, true, reveal, dragging);
         if let Some((index, from)) = picked.lifted {
             self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
             return;
+        }
+        if let Some((index, from)) = picked.grabbed {
+            pop.drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
+        }
+        match step_list_drag(ctx, pop.drag, area, picked.target, actions) {
+            Step::Lift(drag) => {
+                self.pop_drag = Some(drag);
+                return;
+            }
+            Step::Hold(drag) => pop.drag = drag,
         }
         if let Some(index) = picked.chosen {
             if frame.active != Some(index) {
@@ -110,7 +170,7 @@ impl Row {
     fn group_fade(&self, frame: &Frame, members: &[Vec<usize>], now: f64) {
         if let Some((group, t)) = closing::<String>(&frame.ctx, "group", now) {
             if let Some((g, head)) = self.group_head(frame, &group) {
-                Self::group_area(frame, members, g, head, t, false, false);
+                Self::group_area(frame, members, g, head, t, false, false, None);
             }
         }
     }
@@ -123,8 +183,9 @@ impl Row {
     }
 
     /// The group popover under `head`, `t` of the way in. `live` false
-    /// draws it fading out, taking no clicks. Returns its rect and the
-    /// member clicked.
+    /// draws it fading out, taking no clicks. `dragging` is the member
+    /// dragged within it. Returns its rect and the member clicked.
+    #[allow(clippy::too_many_arguments)]
     fn group_area(
         frame: &Frame,
         members: &[Vec<usize>],
@@ -133,6 +194,7 @@ impl Row {
         t: f32,
         live: bool,
         reveal: bool,
+        dragging: Option<usize>,
     ) -> (Rect, Picked) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
@@ -158,10 +220,15 @@ impl Row {
                         ui.add_space(Space::SM);
                         list_scroll(ui, Space::SM, ("group", g)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            let mut rows = Vec::new();
                             for &index in &members[g] {
                                 let selected = frame.active == Some(index);
-                                Self::overflow_row(ui, frame, width, index, selected, selected && reveal, &mut picked);
+                                let reveal = selected && reveal;
+                                let rect =
+                                    Self::overflow_row(ui, frame, width, index, selected, reveal, true, &mut picked);
+                                rows.push((index, rect));
                             }
+                            list_line(ui, &rows, dragging, tokens, &mut picked);
                             ui.add_space(Space::SM);
                             edge_scroll(ui, live, tokens);
                         });
@@ -232,10 +299,20 @@ impl Row {
         let reveal = up || down || now - pop.opened < f64::from(POP_IN);
         let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true, reveal);
         remember_open(ctx, "overflow", (pop.query.clone(), pop.selected));
+        let zone = |index: usize| frame.group_of[index].map_or(Zone::Recent, Zone::Tray);
         if let Some((index, from)) = picked.lifted {
-            let zone = frame.group_of[index].map_or(Zone::Recent, Zone::Tray);
-            self.pop_drag = Some(PopDrag { index, zone, from });
+            self.pop_drag = Some(PopDrag { index, zone: zone(index), from });
             return;
+        }
+        if let Some((index, from)) = picked.grabbed {
+            pop.drag = Some(PopDrag { index, zone: zone(index), from });
+        }
+        match step_list_drag(ctx, pop.drag, area, picked.target, actions) {
+            Step::Lift(drag) => {
+                self.pop_drag = Some(drag);
+                return;
+            }
+            Step::Hold(drag) => pop.drag = drag,
         }
 
         if picked.all {
@@ -311,20 +388,29 @@ impl Row {
                                 return;
                             }
                             let mut n = 0;
+                            let dragging = pop.drag.map(|drag| drag.index);
                             for section in sections {
                                 section_title(ui, section, width, tokens);
+                                let mut rows = Vec::new();
                                 for &index in &section.rows {
                                     let selected = n == pop.selected;
-                                    Self::overflow_row(
+                                    let reveal = selected && reveal;
+                                    let reorders = section.reorders;
+                                    let rect = Self::overflow_row(
                                         ui,
                                         frame,
                                         width,
                                         index,
                                         selected,
-                                        selected && reveal,
+                                        reveal,
+                                        reorders,
                                         &mut picked,
                                     );
+                                    rows.push((index, rect));
                                     n += 1;
+                                }
+                                if section.reorders {
+                                    list_line(ui, &rows, dragging, tokens, &mut picked);
                                 }
                             }
                             ui.add_space(Space::SM);
@@ -341,9 +427,11 @@ impl Row {
     }
 
     /// One row of the popover: glyph, name, branch, and the status word
-    /// when it asks for the user, else the shortcut. Returns whether it was
-    /// clicked.
-    /// `reveal` scrolls the row into view.
+    /// when it asks for the user, else the shortcut. Records a click or a
+    /// drag in `picked` and returns its rect.
+    /// `reveal` scrolls the row into view. A row that `reorders` (of a
+    /// group list) drags within its list first, dimmed while it does.
+    #[allow(clippy::too_many_arguments)]
     fn overflow_row(
         ui: &mut egui::Ui,
         frame: &Frame,
@@ -351,8 +439,9 @@ impl Row {
         index: usize,
         selected: bool,
         reveal: bool,
+        reorders: bool,
         picked: &mut Picked,
-    ) {
+    ) -> Rect {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
         let ws = &frame.cx.model.workspaces[index];
@@ -369,12 +458,21 @@ impl Row {
             picked.chosen = Some(index);
         }
         if response.drag_started() {
-            picked.lifted = Some((index, rect));
+            let place = Some((index, rect));
+            if reorders {
+                picked.grabbed = place;
+            } else {
+                picked.lifted = place;
+            }
         }
         // The same menu as the pill's; Rename… in it opens the edit dialog.
         let group = frame.group_of.get(index).copied().flatten();
         workspace_menu::workspace_menu(&response, &frame.cx.model.workspaces, index, group, &frame.groups);
-        let painter = ui.painter();
+        let mut painter = ui.painter().clone();
+        if reorders && response.dragged() {
+            painter.multiply_opacity(0.4);
+        }
+        let painter = &painter;
         if selected {
             painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
         } else if response.hovered() {
@@ -412,6 +510,7 @@ impl Row {
                 painter.galley(at, galley, tokens.text_muted);
             }
         }
+        rect
     }
 }
 
