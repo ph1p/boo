@@ -23,6 +23,7 @@ mod remote;
 mod screen;
 #[cfg(all(test, unix))]
 mod tests;
+mod writes;
 
 use boo_server::fgproc::foreground_group;
 #[cfg(unix)]
@@ -46,33 +47,6 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 /// How long after a pasted message return is pressed, so the program has
 /// taken the paste in first.
 const SUBMIT_DELAY: Duration = Duration::from_millis(150);
-
-/// The longest a launch command waits for the shell's line editor.
-const LAUNCH_WAIT: Duration = Duration::from_secs(1);
-
-/// Writes `bytes` to a session from a thread once `ready` holds or `within`
-/// has passed. Polls back off from 10ms to 50ms, since a daemon terminal
-/// answers each check with a socket round trip.
-fn write_when(session: Arc<Session>, bytes: Vec<u8>, ready: fn(&Session) -> bool, within: Duration) {
-    std::thread::spawn(move || {
-        let deadline = Instant::now() + within;
-        let mut pause = Duration::from_millis(10);
-        while !ready(&session) && Instant::now() < deadline {
-            std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
-            pause = (pause * 2).min(Duration::from_millis(50));
-        }
-        let _ = session.write(&bytes);
-    });
-}
-
-/// Types a tab's launch command once its shell reads input: while the
-/// terminal still echoes, the shell has not started its line editor, and
-/// text typed then shows twice, once echoed and once redrawn. A shell
-/// without a line editor keeps echoing, so the wait ends after a second;
-/// where echo is unknown (Windows) the command goes at once.
-fn type_launch(session: Arc<Session>, command: &str) {
-    write_when(session, format!(" {command}\n").into_bytes(), |s| s.echoes() != Some(true), LAUNCH_WAIT);
-}
 
 /// Lines of scrollback each terminal keeps.
 pub const SCROLLBACK: usize = 10_000;
@@ -120,6 +94,8 @@ struct Terminal {
     output: Arc<Mutex<OutputBuffer>>,
     /// The host and connection of a terminal that runs on another machine.
     remote: Option<RemoteLink>,
+    /// Text typed for someone else, kept in order.
+    writer: writes::Writer,
 }
 
 impl Terminal {
@@ -390,10 +366,10 @@ impl PtyFrontend {
         let typed = command.map(str::to_string).or(launch.command.filter(|command| !command.is_empty()));
         let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
         self.resumes.started(tab, resume_token, reattached, resumable);
-        let session = self.register(tab, pane, session, token, None);
+        let terminal = self.register(tab, pane, session, token, None);
         // A reattached shell already ran its command.
         if let (Some(command), false) = (typed, reattached) {
-            type_launch(session, &command);
+            terminal.writer.launch(&command);
         }
         true
     }
@@ -406,7 +382,7 @@ impl PtyFrontend {
         session: Session,
         token: String,
         remote: Option<RemoteLink>,
-    ) -> Arc<Session> {
+    ) -> &Terminal {
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let (sink, watching) = (Arc::clone(&output), Arc::clone(&self.watching));
         session.set_output_tap(Some(Box::new(move |bytes: &[u8]| {
@@ -416,8 +392,8 @@ impl PtyFrontend {
         })));
         self.lost.remove(&tab);
         let session = Arc::new(session);
-        self.terminals.insert(tab, Terminal { session: Arc::clone(&session), token, pane, output, remote });
-        session
+        let writer = writes::Writer::new(Arc::clone(&session));
+        self.terminals.entry(tab).insert_entry(Terminal { session, token, pane, output, remote, writer }).into_mut()
     }
 }
 
@@ -549,17 +525,17 @@ impl Frontend for PtyFrontend {
         // agent such as Claude Code: the return lands inside it and nothing
         // is sent. Pasted bracketed, with return a moment later, it submits.
         if submit && text.contains('\n') && terminal.session.bracketed_paste() {
-            if terminal.session.write(&paste_bytes(text, true)).is_err() {
+            if !terminal.writer.write(&paste_bytes(text, true)) {
                 return false;
             }
-            write_when(Arc::clone(&terminal.session), b"\r".to_vec(), |_| false, SUBMIT_DELAY);
+            terminal.writer.write_after(b"\r".to_vec(), SUBMIT_DELAY);
             return true;
         }
         let mut bytes = text.to_string();
         if submit {
             bytes.push('\r');
         }
-        terminal.session.write(bytes.as_bytes()).is_ok()
+        terminal.writer.write(bytes.as_bytes())
     }
 
     fn answer_clipboard_read(&mut self, tab: Id, text: Option<&str>) {
@@ -636,7 +612,7 @@ impl Frontend for PtyFrontend {
             let at_shell = self.at_shell(tab) != Some(false);
             let Some(terminal) = self.terminals.get(&tab) else { continue };
             let write = |text: &str| {
-                let _ = terminal.session.write(text.as_bytes());
+                terminal.writer.write(text.as_bytes());
             };
             changed |= self.resumes.launch_shown(tab, at_shell, &write);
         }

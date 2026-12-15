@@ -296,3 +296,19 @@ fn a_multi_line_message_is_pasted_then_submitted() {
     let shown = wait_for(&frontend, tab, |screen| screen.contains("^[[200~one") && screen.contains("two^[[201~"));
     assert!(shown, "screen: {:?}", frontend.read_screen(tab, None));
 }
+
+#[test]
+fn a_second_message_waits_for_the_first_ones_return() {
+    let mut frontend = PtyFrontend::new(None).with_shell("/bin/sh");
+    let tab = Id::new();
+    let program = r"stty -echo; printf '\033[?2004hready\n'; cat -v";
+    frontend.open_terminal_in(tab, Id::new(), "/tmp", Some(program));
+    assert!(wait_for(&frontend, tab, |screen| screen.lines().any(|line| line.trim_end() == "ready")));
+    assert!(frontend.send_text(tab, "one\ntwo", true));
+    assert!(frontend.send_text(tab, "three\nfour", true));
+    // Each paste ends its own line: the first one's return came before the
+    // second paste, not after both.
+    let ended = |screen: &str, end: &str| screen.lines().any(|line| line.trim_end() == end);
+    let shown = wait_for(&frontend, tab, |screen| ended(screen, "two^[[201~") && ended(screen, "four^[[201~"));
+    assert!(shown, "screen: {:?}", frontend.read_screen(tab, None));
+}

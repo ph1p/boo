@@ -317,7 +317,7 @@ impl AgentRuntime {
     }
 
     /// Types each queued resume command once its tab is shown and its shell is the foreground
-    /// and has had [`RESUME_SETTLE`] to draw its prompt; gives up after
+    /// and has its line editor up, or has had [`RESUME_SETTLE`] to draw its prompt; gives up after
     /// [`RESUME_GIVE_UP`] or when the tab closed.
     fn type_resumes(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events, now: Instant) {
         if self.resuming.is_empty() {
@@ -341,8 +341,11 @@ impl AgentRuntime {
             if host.at_shell(resume.tab) != Some(true) {
                 return true;
             }
+            // Echo off means the line editor runs: typed now, the command
+            // shows once. Until then, or where echo is unknown, the shell
+            // gets RESUME_SETTLE to draw its prompt.
             let ready = *resume.ready_at.get_or_insert(now);
-            if now.duration_since(ready) < RESUME_SETTLE {
+            if host.frontend.echoes(resume.tab) != Some(false) && now.duration_since(ready) < RESUME_SETTLE {
                 return true;
             }
             !host.type_text(resume.tab, &resume.command)
