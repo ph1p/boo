@@ -329,6 +329,10 @@ impl Group<'_> {
                 ui.spacing_mut().interact_size.y = 0.0;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = Space::XS;
+                    if let Some(icon) = row.icon {
+                        ui.label(icon.rich(IconSize::INLINE).color(theme.text_secondary));
+                        ui.add_space(Space::XXS);
+                    }
                     ui.label(BODY.rich(row.label).color(theme.text));
                     if row.modified {
                         modified_dot(ui, theme);
@@ -430,6 +434,8 @@ impl Group<'_> {
 /// What a form row shows besides its control.
 #[derive(Clone, Copy, Default)]
 pub struct Row<'a> {
+    /// A glyph before the label, drawn in the icon font.
+    pub icon: Option<Icon>,
     pub label: &'a str,
     pub help: &'a str,
     /// The value differs from its default: a small accent dot after the label.

@@ -28,6 +28,7 @@ impl SettingsWindow {
             modified,
             restart: field.restart,
             problem: problem.as_deref(),
+            ..form::Row::default()
         };
         g.row_with(row, |ui| {
             let width = control_width(ui);

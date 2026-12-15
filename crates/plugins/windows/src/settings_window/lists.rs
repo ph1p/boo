@@ -100,13 +100,13 @@ impl SettingsWindow {
             }
             for manifest in &plugins {
                 let mut enabled = host.is_plugin_enabled(manifest.id);
-                let label = if manifest.icon.is_empty() {
-                    manifest.name.to_string()
-                } else {
-                    format!("{}  {}", boo_plugin::icons::icon(manifest.icon), manifest.name)
+                let row = form::Row {
+                    icon: (!manifest.icon.is_empty()).then(|| boo_plugin::icons::icon(manifest.icon)),
+                    label: manifest.name,
+                    help: manifest.description,
+                    ..form::Row::default()
                 };
-                let changed =
-                    g.row(&label, manifest.description, |ui| form::switch(ui, &mut enabled, &label).changed());
+                let changed = g.row_with(row, |ui| form::switch(ui, &mut enabled, manifest.name).changed());
                 if changed {
                     host.set_plugin_enabled(manifest.id, enabled);
                 }
