@@ -75,7 +75,14 @@ impl BooApp {
                 self.core.rename_workspace(id, &name);
                 self.refresh();
             }
-            ChromeAction::AskClose(id) => self.model.confirm_close = Some(id),
+            // A tmux window closes by tmux killing it; Boo alone cannot.
+            ChromeAction::AskClose(id) => match boo_app::tmux::owner(id) {
+                Some(gateway) => {
+                    boo_app::tmux::session_op(gateway, boo_app::tmux::SessionOp::AskKillWindow(id));
+                    ctx.request_repaint();
+                }
+                None => self.model.confirm_close = Some(id),
+            },
             ChromeAction::Close(id) => {
                 self.model.confirm_close = None;
                 // Refused for pinned and last workspaces, which offer no close button.

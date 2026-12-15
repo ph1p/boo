@@ -163,6 +163,10 @@ pub enum SessionOp {
     Run(String),
     Rename(String),
     Kill,
+    /// Ask before killing the window shown by this workspace.
+    AskKillWindow(Id),
+    /// Kill the window shown by this workspace.
+    KillWindow(Id),
 }
 
 /// What a session asks the user, after a menu choice.
@@ -174,6 +178,8 @@ pub enum SessionPrompt {
     Rename(String),
     /// Whether to kill the session.
     Kill,
+    /// Whether to kill the window shown by `workspace`, named `name`.
+    KillWindow { workspace: Id, name: String },
     /// What a command printed; `error` when tmux refused it.
     Output { command: String, text: String, error: bool },
 }
@@ -238,8 +244,15 @@ pub fn session_op(gateway: Id, op: SessionOp) {
             return set_prompt(gateway, Some(SessionPrompt::Rename(name)));
         }
         SessionOp::AskKill => return set_prompt(gateway, Some(SessionPrompt::Kill)),
+        SessionOp::AskKillWindow(workspace) => {
+            let name = lock(&client).window_of(*workspace).map(|(_, name)| name.to_string());
+            let Some(name) = name else { return };
+            return set_prompt(gateway, Some(SessionPrompt::KillWindow { workspace: *workspace, name }));
+        }
         SessionOp::Dismiss => return set_prompt(gateway, None),
-        SessionOp::Run(_) | SessionOp::Rename(_) | SessionOp::Kill => set_prompt(gateway, None),
+        SessionOp::Run(_) | SessionOp::Rename(_) | SessionOp::Kill | SessionOp::KillWindow(_) => {
+            set_prompt(gateway, None)
+        }
         _ => {}
     }
     let mut locked = lock(&client);
@@ -252,7 +265,12 @@ pub fn session_op(gateway: Id, op: SessionOp) {
         SessionOp::Run(command) => locked.run(&command),
         SessionOp::Rename(name) => locked.rename_session(&name),
         SessionOp::Kill => locked.kill_session(),
-        SessionOp::AskCommand | SessionOp::AskRename | SessionOp::AskKill | SessionOp::Dismiss => {}
+        SessionOp::KillWindow(workspace) => locked.kill_window(workspace),
+        SessionOp::AskCommand
+        | SessionOp::AskRename
+        | SessionOp::AskKill
+        | SessionOp::AskKillWindow(_)
+        | SessionOp::Dismiss => {}
     }
     let actions = locked.take_actions();
     drop(locked);
@@ -280,6 +298,15 @@ pub fn prompt() -> Option<(Id, SessionPrompt)> {
 /// Whether a tmux client runs in the terminal of `tab`.
 pub fn is_gateway(tab: Id) -> bool {
     lock(&hub().clients).contains_key(&tab)
+}
+
+/// The gateway of the session whose window `workspace` shows: such a
+/// workspace is tmux's, not the user's to set up.
+pub fn owner(workspace: Id) -> Option<Id> {
+    clients().iter().find_map(|client| {
+        let client = lock(client);
+        client.window_of(workspace).map(|_| client.gateway())
+    })
 }
 
 /// Splits the tmux pane shown as Boo pane `pane`: tmux makes the new pane

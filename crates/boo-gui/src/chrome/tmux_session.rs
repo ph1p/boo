@@ -2,9 +2,10 @@
 //! chip: the windows it shows form a group named after the session, whose
 //! header menu lists them and acts on the session (open a window left
 //! closed, a new window, switch session, run a tmux command, rename,
-//! detach, kill). Also the dialogs that ask which windows to open on
-//! attach, for a command or a new name, before a kill, and that show what
-//! a command printed.
+//! detach, kill). A window's own menu holds tmux window actions in place
+//! of the workspace settings. Also the dialogs that ask which windows to
+//! open on attach, for a command or a new name, before a kill, and that
+//! show what a command printed.
 //!
 //! The groups exist only while the session is attached and are never
 //! saved; group operations on them do nothing but fold.
@@ -129,6 +130,25 @@ pub fn items(menu: &mut Menu, group: &WorkspaceGroup) -> bool {
     true
 }
 
+/// The menu of a workspace that shows a tmux window, in place of the
+/// workspace settings: tmux owns its name, place and life. False when no
+/// session shows `workspace`.
+pub fn window_items(menu: &mut Menu, workspace: Id) -> bool {
+    let Some(gateway) = tmux::owner(workspace) else { return false };
+    menu.add(
+        MenuItem::new("", "Rename Window\u{2026}").icon(Icon::Pencil),
+        Choice::Rename(super::inline_rename::Target::Workspace(workspace)),
+    );
+    menu.add(MenuItem::new("", "New Window").icon(Icon::Plus), tmux_op(gateway, SessionOp::NewWindow));
+    menu.separator();
+    menu.action("Detach Session", tmux_op(gateway, SessionOp::Detach));
+    menu.add(
+        MenuItem::new("", "Kill Window\u{2026}").icon(Icon::Trash).destructive(),
+        tmux_op(gateway, SessionOp::AskKillWindow(workspace)),
+    );
+    true
+}
+
 /// Asks which windows of a session with many to open on attach, for a
 /// command or a new name, before a session is killed, and shows what a
 /// command printed.
@@ -163,6 +183,7 @@ impl Part for TmuxDialogs {
             }
             let op = match prompt {
                 SessionPrompt::Kill => kill(ui.ctx(), session),
+                SessionPrompt::KillWindow { workspace, name } => kill_window(ui.ctx(), session, workspace, &name),
                 SessionPrompt::Command => self.command(ui.ctx(), session),
                 SessionPrompt::Rename(current) => self.rename(ui.ctx(), session, &current),
                 SessionPrompt::Output { command, text, error } => output(ui.ctx(), &command, &text, error),
@@ -278,6 +299,27 @@ impl TmuxDialogs {
             Outcome::Confirm => Some(SessionOp::Rename(name.trim().to_string())),
             Outcome::Alternate | Outcome::Cancel => Some(SessionOp::Dismiss),
         }
+    }
+}
+
+/// Asks before the window `name`, shown by `workspace`, is killed.
+fn kill_window(ctx: &egui::Context, session: &SessionView, workspace: Id, name: &str) -> Option<SessionOp> {
+    let title = format!("Kill tmux window \u{201c}{name}\u{201d}?");
+    let message = if session.windows.len() + session.unopened.len() == 1 {
+        "Every program running in it ends, and with its last window the session.".to_string()
+    } else {
+        format!("Every program running in it ends. Session \u{201c}{}\u{201d} keeps its other windows.", session.label)
+    };
+    let outcome = Dialog::alert("tmux-kill-window", &title)
+        .icon(Icon::Trash)
+        .message(&message)
+        .primary("Kill Window")
+        .destructive(true)
+        .ask(ctx);
+    match outcome {
+        Outcome::Open => None,
+        Outcome::Confirm => Some(SessionOp::KillWindow(workspace)),
+        Outcome::Alternate | Outcome::Cancel => Some(SessionOp::Dismiss),
     }
 }
 

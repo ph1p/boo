@@ -122,6 +122,9 @@ pub fn workspace_items(
     groups: &[WorkspaceGroup],
 ) {
     let Some(ws) = workspaces.get(index) else { return };
+    if super::tmux_session::window_items(menu, ws.id) {
+        return;
+    }
     menu.add(MenuItem::new("", "Edit Workspace…").icon(Icon::Pencil), Choice::Edit(edit_workspace(ws)));
     let id = ws.id;
     let pick = |color| op(WorkspaceOp::SetColor { workspace: id, color });

@@ -391,6 +391,22 @@ impl Client {
         self.send_shown("kill-session");
     }
 
+    /// The tmux window shown by `workspace`, as (id, name).
+    pub fn window_of(&self, workspace: Id) -> Option<(&str, &str)> {
+        self.windows
+            .iter()
+            .find(|(_, link)| link.workspace == Some(workspace))
+            .map(|(id, link)| (id.as_str(), link.name.as_str()))
+    }
+
+    /// Kills the tmux window shown by `workspace`; its workspace closes
+    /// when tmux says the window went.
+    pub fn kill_window(&mut self, workspace: Id) {
+        let Some((window, _)) = self.window_of(workspace) else { return };
+        let command = format!("kill-window -t {window}");
+        self.send_shown(command);
+    }
+
     /// The session's name as tmux knows it.
     pub fn name(&self) -> &str {
         &self.name

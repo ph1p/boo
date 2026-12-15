@@ -103,6 +103,12 @@ pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
         return false;
     }
     core.handler().update(|state, _, _| {
+        // A workspace showing a tmux window is tmux's: its place, group and
+        // settings follow the session, not the bar.
+        let shown = |index: usize| state.window().and_then(|window| window.workspaces.get(index)).map(|ws| ws.id);
+        if touched(&op, shown).into_iter().flatten().any(|id| boo_app::tmux::owner(id).is_some()) {
+            return false;
+        }
         match op {
             WorkspaceOp::SetSettings { workspace, settings } => {
                 return state.set_workspace_settings(workspace, *settings)
@@ -121,6 +127,29 @@ pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
         }
         changed
     })
+}
+
+/// The workspaces `op` moves, regroups or sets up; `at` gives the one at a
+/// bar position.
+fn touched(op: &WorkspaceOp, at: impl Fn(usize) -> Option<Id>) -> [Option<Id>; 2] {
+    match op {
+        WorkspaceOp::Reorder { from, .. } | WorkspaceOp::MoveOut { from, .. } | WorkspaceOp::JoinGroup { from, .. } => {
+            [at(*from), None]
+        }
+        WorkspaceOp::Stack { from, onto } => [at(*from), at(*onto)],
+        WorkspaceOp::Assign { workspace, .. }
+        | WorkspaceOp::NewGroup { workspace, .. }
+        | WorkspaceOp::SetColor { workspace, .. }
+        | WorkspaceOp::SetCustomColor { workspace, .. }
+        | WorkspaceOp::SetSettings { workspace, .. }
+        | WorkspaceOp::SetFolder { workspace, .. } => [Some(*workspace), None],
+        WorkspaceOp::MoveGroup { .. }
+        | WorkspaceOp::RenameGroup { .. }
+        | WorkspaceOp::SetGroupColor { .. }
+        | WorkspaceOp::SetGroupCustomColor { .. }
+        | WorkspaceOp::ToggleGroup(_)
+        | WorkspaceOp::Ungroup(_) => [None, None],
+    }
 }
 
 /// The tmux session group `op` acts on, if any.
@@ -172,5 +201,22 @@ fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: Workspa
         }
         // Run by `apply`, which has the whole state.
         WorkspaceOp::SetSettings { .. } | WorkspaceOp::SetFolder { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ops_name_the_workspaces_they_touch() {
+        let (a, b) = (Id::new(), Id::new());
+        let at = |index: usize| [a, b].get(index).copied();
+        assert_eq!(touched(&WorkspaceOp::Reorder { from: 1, to: 0 }, at), [Some(b), None]);
+        assert_eq!(touched(&WorkspaceOp::Stack { from: 0, onto: 1 }, at), [Some(a), Some(b)]);
+        assert_eq!(touched(&WorkspaceOp::Assign { workspace: b, group: None }, at), [Some(b), None]);
+        let color = WorkspaceOp::SetColor { workspace: a, color: WorkspaceColor::None };
+        assert_eq!(touched(&color, at), [Some(a), None]);
+        assert_eq!(touched(&WorkspaceOp::ToggleGroup("g".into()), at), [None, None]);
     }
 }

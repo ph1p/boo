@@ -274,3 +274,23 @@ fn a_command_runs_each_part_on_its_own_line() {
     client.lock().unwrap().rename_session("it's");
     assert_eq!(take(&written), "rename-session -- 'it'\\''s'\n");
 }
+
+#[test]
+fn killing_a_window_targets_the_one_its_workspace_shows() {
+    let (client, written) = client();
+    feed(&client, &["%session-changed $1 main"]);
+    feed(&client, &["%begin 1 2 1", "%error 1 2 1"]);
+    reply(&client, 3, &["main"]);
+    reply(&client, 4, &["@1 1 b25d,80x24,0,0,0 %0 0 one", "@2 0 b25d,80x24,0,0,1 %1 0 two"]);
+    take(&written);
+    let (shown, other) = (Id::new(), Id::new());
+    let mut locked = client.lock().unwrap();
+    locked.shown_as("@2", shown);
+    assert_eq!(locked.window_of(shown), Some(("@2", "two")));
+    assert_eq!(locked.window_of(other), None);
+
+    locked.kill_window(other);
+    assert_eq!(take(&written), "");
+    locked.kill_window(shown);
+    assert_eq!(take(&written), "kill-window -t @2\n");
+}
