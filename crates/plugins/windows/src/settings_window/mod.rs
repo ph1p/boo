@@ -75,6 +75,7 @@ const SIDEBAR: &[(&str, &[Section])] = &[
     ("Appearance", &[Section::Theme, Section::Fonts, Section::Layout, Section::StatusBar]),
     ("Apps", &[Section::Editor, Section::Browser]),
     ("Plugins", &[Section::Agents, Section::Plugins]),
+    ("Advanced", &[Section::Developer]),
 ];
 /// The sidebar island's width.
 const SIDEBAR_WIDTH: f32 = 200.0;

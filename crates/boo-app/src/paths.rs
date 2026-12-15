@@ -71,6 +71,12 @@ impl BooPaths {
         self.config_dir().join("logs").join("crash.log")
     }
 
+    /// `~/.boo/logs/boo.log`: the debug log, written while the `debugLogging`
+    /// setting is on (`boo_core::log`).
+    pub fn debug_log(&self) -> PathBuf {
+        self.config_dir().join("logs").join("boo.log")
+    }
+
     /// `~/.boo/hooks/`: user scripts run on events (see `hooks`).
     pub fn hooks_dir(&self) -> PathBuf {
         self.config_dir().join("hooks")

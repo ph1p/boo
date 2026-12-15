@@ -237,6 +237,7 @@ impl PtyFrontend {
     pub fn with_persistence(mut self, state: &mut crate::state::AppState, daemon_exe: &std::path::Path) -> Self {
         let Some(control) = self.socket.clone() else { return self };
         let socket = daemon_socket_for(&control);
+        let connecting = std::time::Instant::now();
         let client = match boo_term::connect_or_start(&socket, daemon_exe, Duration::from_secs(2)) {
             Ok(client) => client,
             Err(error) => {
@@ -254,6 +255,12 @@ impl PtyFrontend {
         for (tab, id) in state.adopt_terminals(&alive) {
             set_terminal_id(tab, id);
         }
+        boo_core::debug_log!(
+            "startup",
+            "boo-server connected in {}ms, {} live terminals",
+            connecting.elapsed().as_millis(),
+            alive.len()
+        );
         self.daemon = Some(client);
         self.reap_orphans();
         self
@@ -423,6 +430,9 @@ impl PtyFrontend {
             }
         })));
         self.lost.remove(&tab);
+        if boo_core::log::enabled() {
+            log_readiness(tab, Arc::clone(&session));
+        }
         let writer = writes::Writer::new(Arc::clone(&session));
         if let Some(command) = launch {
             writer.launch(&command);
@@ -813,4 +823,38 @@ impl Frontend for PtyFrontend {
         }
         events
     }
+}
+
+/// Debug log: when `tab` first shows output and when its shell's line
+/// editor is up (bracketed paste on), the moment typing works.
+fn log_readiness(tab: Id, session: Arc<Session>) {
+    let registered = std::time::Instant::now();
+    let _ = std::thread::Builder::new().name("boo-ready".to_string()).spawn(move || {
+        let deadline = registered + Duration::from_secs(30);
+        let mut output = false;
+        let mut replayed = !session.is_replaying();
+        let note = |what: &str| {
+            boo_core::debug_log!(
+                "terminal",
+                "tab {tab} {what} after {}ms (at {}ms since start)",
+                registered.elapsed().as_millis(),
+                boo_core::log::since_start()
+            );
+        };
+        while std::time::Instant::now() < deadline && session.exit_status().is_none() {
+            if !output && !session.read_text().trim().is_empty() {
+                output = true;
+                note("first output");
+            }
+            if !replayed && !session.is_replaying() {
+                replayed = true;
+                note("replay rebuilt");
+            }
+            if replayed && session.bracketed_paste() {
+                note("line editor ready");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
 }

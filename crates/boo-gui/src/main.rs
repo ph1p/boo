@@ -79,6 +79,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     log_panics(paths.crash_log());
+    boo_core::log::init(paths.debug_log());
     let options = match parse_args(paths) {
         Ok(options) => options,
         Err(message) => {

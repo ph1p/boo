@@ -282,10 +282,11 @@ pub enum Section {
     Rules,
     Agents,
     Plugins,
+    Developer,
 }
 
 impl Section {
-    pub const ALL: [Section; 16] = [
+    pub const ALL: [Section; 17] = [
         Self::General,
         Self::Terminal,
         Self::Recordings,
@@ -302,6 +303,7 @@ impl Section {
         Self::Rules,
         Self::Agents,
         Self::Plugins,
+        Self::Developer,
     ];
 
     pub fn title(self) -> &'static str {
@@ -322,6 +324,7 @@ impl Section {
             Self::Rules => "Rules",
             Self::Agents => "Agents",
             Self::Plugins => "Plugins",
+            Self::Developer => "Developer",
         }
     }
 
@@ -355,6 +358,7 @@ impl Section {
             Self::Rules => Icon::ListChecks,
             Self::Agents => Icon::Bot,
             Self::Plugins => Icon::Puzzle,
+            Self::Developer => Icon::Bug,
         }
     }
 
@@ -374,6 +378,7 @@ impl Section {
             Self::Shortcuts => SHORTCUTS,
             Self::StatusBar => STATUS_BAR,
             Self::Agents => AGENTS,
+            Self::Developer => DEVELOPER,
             Self::Permissions | Self::Profiles | Self::Rules | Self::Plugins => &[],
         }
     }

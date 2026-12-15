@@ -69,10 +69,15 @@ pub(super) const GENERAL: &[Group] = &[
             )
             .help("The local port the boo CLI and remote clients connect to.")
             .restart(),
-            b("debugLogging", "Debug logging", false),
         ],
     },
 ];
+
+pub(super) const DEVELOPER: &[Group] = &[Group {
+    title: "Logging",
+    fields: &[b("debugLogging", "Debug logging", false)
+        .help("Writes ~/.boo/logs/boo.log: startup timings, terminal starts and errors. Rolls over at 5 MB.")],
+}];
 
 pub(super) const NOTIFICATIONS: &[Group] = &[
     Group {

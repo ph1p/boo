@@ -203,6 +203,9 @@ impl GuiCore {
         // Only the unix daemon setup below changes it.
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut state = AppState::load(options.paths.clone(), &load);
+        // Also synced every frame; set here so startup logs before the first.
+        boo_core::log::set_enabled(state.settings.debug_logging());
+        boo_core::debug_log!("startup", "state loaded at {}ms", boo_core::log::since_start());
         let mut pty = PtyFrontend::new(Some(socket.clone())).with_waker(waker);
         if let Some(shell) = &options.shell {
             pty = pty.with_shell(shell.clone());
@@ -249,6 +252,7 @@ impl GuiCore {
         Self::apply_retention(&handler);
         handler.start_sweeper();
         handler.start_ticker();
+        boo_core::debug_log!("startup", "core ready at {}ms", boo_core::log::since_start());
         Ok(GuiCore {
             handler,
             server: Mutex::new(server),

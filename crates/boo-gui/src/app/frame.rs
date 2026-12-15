@@ -3,6 +3,9 @@ use super::*;
 impl eframe::App for BooApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if ctx.cumulative_pass_nr() == 0 && !self.secondary {
+            boo_core::debug_log!("startup", "first frame at {}ms", boo_core::log::since_start());
+        }
         keep_tab_for_terminal(&ctx);
         self.frame_hud.begin(&ctx, frame);
         crate::visuals::sync(&ctx, &self.core, &mut self.palette);
@@ -54,7 +57,10 @@ impl eframe::App for BooApp {
         let material = self.core.read_settings(crate::native::vibrancy::Material::of);
         let material = crate::native::vibrancy::sync(&ctx, frame, material);
         crate::native::window::hold_still(&ctx, egui::ViewportId::ROOT, frame);
-        crate::native::app_icon::sync(self.core.read_settings(|settings| settings.app_icon()));
+        let (app_icon, debug_logging) =
+            self.core.read_settings(|settings| (settings.app_icon(), settings.debug_logging()));
+        crate::native::app_icon::sync(app_icon);
+        boo_core::log::set_enabled(debug_logging);
         // Embedded native views (web pages) are child views of this window.
         crate::plugins::native_window(boo_plugin::NativeWindowEvent::Main(frame));
         self.tokens = Tokens::from_theme(self.plugins.theme()).with_material(material);

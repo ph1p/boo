@@ -9,6 +9,7 @@ pub mod focus_history;
 pub mod git_branches;
 pub mod git_head;
 pub mod id;
+pub mod log;
 pub mod orchestrator_events;
 pub mod pane;
 pub mod path;

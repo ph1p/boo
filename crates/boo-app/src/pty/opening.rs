@@ -96,7 +96,22 @@ impl PtyFrontend {
             Job { tab, client, known: terminal_id_of(tab), options, token, size: self.size, waker: self.waker.clone() };
         let (results, waker) = (self.opened.0.clone(), self.waker.clone());
         let worker = std::thread::Builder::new().name("boo-open".to_string()).spawn(move || {
-            let _ = results.send(job.run());
+            let started = std::time::Instant::now();
+            let opened = job.run();
+            boo_core::debug_log!(
+                "terminal",
+                "tab {} {} in {}ms (at {}ms since start)",
+                opened.tab,
+                match &opened.session {
+                    Some((_, _, Origin::Reattached)) => "reattached",
+                    Some((_, _, Origin::Daemon)) => "spawned in boo-server",
+                    Some((_, _, Origin::Local)) => "spawned locally",
+                    None => "failed to open",
+                },
+                started.elapsed().as_millis(),
+                boo_core::log::since_start()
+            );
+            let _ = results.send(opened);
             if let Some(waker) = waker {
                 waker();
             }
@@ -126,6 +141,7 @@ impl PtyFrontend {
                 set_terminal_id(tab, token.clone());
             }
             let reattached = origin == Origin::Reattached;
+            boo_core::debug_log!("terminal", "tab {tab} registered at {}ms", boo_core::log::since_start());
             let Pending { pane, command, resume_token, resumable, early } = pending;
             self.resumes.started(tab, resume_token, reattached, resumable);
             // A reattached shell already ran its command.

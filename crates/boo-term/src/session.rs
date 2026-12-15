@@ -458,6 +458,11 @@ impl Session {
         self.backend.terminal_id()
     }
 
+    /// True while a reattach still rebuilds the screen from the daemon replay.
+    pub fn is_replaying(&self) -> bool {
+        self.shared.replaying.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     /// Call before reading the screen to draw it: the next output runs the
     /// waker again. A session whose screen nobody draws (a hidden tab) wakes
     /// once after output and then only for events (title, bell, cwd) and exit.
