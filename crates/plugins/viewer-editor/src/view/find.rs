@@ -1,7 +1,40 @@
+use boo_plugin::egui::StrokeKind;
+use boo_plugin::style::{Radius, Size};
+
 use super::*;
 
 /// The width the match count keeps, so the buttons after it hold still.
 const COUNT_WIDTH: f32 = 84.0;
+/// The side of an option toggle inside the find field.
+const TOGGLE: f32 = 20.0;
+/// The gap between option toggles, and between the last and the field edge.
+const TOGGLE_GAP: f32 = 2.0;
+
+/// A find or replace field: a [`Size::CONTROL_SM`] tall well, as tall as the
+/// buttons beside it, with a frameless text edit and `trailing` points kept
+/// free on its right for option toggles. Returns the edit and the free strip.
+fn field_box(ui: &mut Ui, width: f32, trailing: f32, edit: egui::TextEdit<'_>) -> (egui::Response, Rect) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, Size::CONTROL_SM), Sense::hover());
+    let visuals = ui.visuals();
+    let radius = Radius::corners(Radius::CONTROL);
+    ui.painter().rect(rect, radius, visuals.extreme_bg_color, visuals.widgets.inactive.bg_stroke, StrokeKind::Inside);
+    let strip = Rect::from_min_max(
+        egui::pos2(rect.right() - trailing - TOGGLE_GAP, rect.top()),
+        egui::pos2(rect.right() - TOGGLE_GAP, rect.bottom()),
+    );
+    let text = Rect::from_min_max(
+        egui::pos2(rect.left() + Space::MD, rect.top()),
+        egui::pos2(strip.left() - Space::XS, rect.bottom()),
+    );
+    let edit = edit
+        .frame(egui::Frame::NONE)
+        .font(Type::Control.font())
+        .align(egui::Align2::LEFT_CENTER)
+        .desired_width(text.width());
+    let response = ui.put(text, edit);
+    boo_plugin::style::focus_ring_at(ui, &response, rect, radius);
+    (response, strip)
+}
 
 impl EditorTab {
     /// Selects match `index` and scrolls to it.
@@ -94,15 +127,12 @@ impl EditorTab {
                 }
             }
             let miss = typed && count == 0;
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.find.query.text)
-                    .id(field_id)
-                    .hint_text(Type::Control.rich("Find"))
-                    .font(Type::Control.font())
-                    .text_color_opt(miss.then_some(theme.red))
-                    .desired_width(field_width),
-            );
-            boo_plugin::style::focus_ring(ui, &response);
+            let edit = egui::TextEdit::singleline(&mut self.find.query.text)
+                .id(field_id)
+                .hint_text(Type::Control.rich("Find").color(theme.text_tertiary))
+                .text_color_opt(miss.then_some(theme.red));
+            let toggles_width = 4.0 * TOGGLE + 3.0 * TOGGLE_GAP;
+            let (response, strip) = field_box(ui, field_width, toggles_width, edit);
             if self.find.focus_query {
                 response.request_focus();
                 // Select the seeded text, so typing replaces it.
@@ -135,8 +165,12 @@ impl EditorTab {
                 (Icon::Regex, query.regex, "Use regular expression"),
                 (Icon::TextSelect, query.scope.is_some(), "Find in selection"),
             ];
+            // The options sit inside the field, on its right, like other editors.
             for (i, (icon, on, tip)) in toggles.into_iter().enumerate() {
-                if ui.add(Button::icon_only(icon).size(ButtonSize::Sm).selected(on).tooltip(tip)).clicked() {
+                let x = strip.left() + i as f32 * (TOGGLE + TOGGLE_GAP);
+                let at = Rect::from_min_size(egui::pos2(x, strip.center().y - TOGGLE / 2.0), Vec2::splat(TOGGLE));
+                let toggle = Button::icon_only(icon).square(TOGGLE, IconSize::STANDARD).selected(on).tooltip(tip);
+                if ui.put(at, toggle).clicked() {
                     match i {
                         0 => query.case_sensitive ^= true,
                         1 => query.whole_word ^= true,
@@ -147,7 +181,7 @@ impl EditorTab {
                 }
             }
 
-            ui.add_space(Space::XS);
+            ui.add_space(Space::SM);
             let (label, color) = match (&self.find.error, current) {
                 (Some(error), _) => (error.clone(), theme.red),
                 (None, Some(i)) => (format!("{} of {count}", i + 1), theme.text_secondary),
@@ -184,18 +218,12 @@ impl EditorTab {
         if self.find.replace {
             kit::bar(ui, theme, Edge::Top, |ui| {
                 // Line the field up under the find field.
-                ui.add_space(boo_plugin::style::Size::CONTROL_SM + ui.spacing().item_spacing.x);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.find.replacement)
-                        .hint_text(Type::Control.rich(if self.find.query.regex {
-                            "Replace ($1 for a group)"
-                        } else {
-                            "Replace"
-                        }))
-                        .font(Type::Control.font())
-                        .desired_width(field_width),
-                );
-                boo_plugin::style::focus_ring(ui, &response);
+                ui.add_space(Size::CONTROL_SM + ui.spacing().item_spacing.x);
+                let hint = if self.find.query.regex { "Replace ($1 for a group)" } else { "Replace" };
+                let edit = egui::TextEdit::singleline(&mut self.find.replacement)
+                    .hint_text(Type::Control.rich(hint).color(theme.text_tertiary));
+                let (response, _) = field_box(ui, field_width, 0.0, edit);
+                ui.add_space(Space::SM);
                 if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     replace_one = true;
                     response.request_focus();

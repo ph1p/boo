@@ -41,7 +41,7 @@ const SYNC_HIGHLIGHT_BYTES: usize = 128 * 1024;
 pub const RELOAD_PREFIX: &str = "editor.reload:";
 const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
 /// The narrowest the find field gets.
-const FIND_FIELD_WIDTH: f32 = 240.0;
+const FIND_FIELD_WIDTH: f32 = 300.0;
 /// How wide a tab stop is, in columns, unless the settings say otherwise.
 const TAB_WIDTH: usize = 4;
 /// Longer lines are drawn cut off here, to keep layout cheap.
