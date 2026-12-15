@@ -92,12 +92,11 @@ pub fn hold_still(ctx: &egui::Context, viewport: egui::ViewportId, window: &impl
     if custom_title_bar() {
         mac::hold_still(window);
         let fullscreen = ctx.input_for(viewport, |i| i.viewport().fullscreen.unwrap_or(false));
-        if let (false, Some(header)) = (fullscreen, header(ctx, viewport)) {
-            // AppKit lays the buttons out again after focus and size changes,
-            // often after this frame ran. Without another frame they would
-            // sit at AppKit's spot until the next input, so check again soon
-            // after any move and after any such change.
-            let moved = mac::place_traffic_lights(window, header, ctx.zoom_factor());
+        let header = header(ctx, viewport).filter(|_| !fullscreen);
+        let moved = mac::place_traffic_lights(window, header, ctx.zoom_factor());
+        if header.is_some() {
+            // The buttons put themselves back when AppKit moves them; a
+            // frame soon after a move, focus or size change checks anyway.
             let (focus, size) = ctx.input_for(viewport, |i| {
                 let focus = i.raw.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(_)));
                 (focus, i.viewport().inner_rect.map(|r| r.size()))
@@ -143,9 +142,16 @@ pub fn traffic_light_origin(header: Rect, button: egui::Vec2) -> egui::Pos2 {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSView, NSWindowButton};
-    use objc2_foundation::{NSPoint, NSRect};
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2::rc::{Retained, Weak};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, MainThreadMarker};
+    use objc2_app_kit::{NSButton, NSView, NSWindow, NSWindowButton};
+    use objc2_foundation::{NSPoint, NSRect, NSString};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     pub fn hold_still(window: &impl HasWindowHandle) {
@@ -165,12 +171,14 @@ mod mac {
     }
 
     /// Moves the close, minimize and zoom buttons so they center in the top
-    /// bar `header` (egui points, times `zoom` for AppKit points). All three
-    /// shift by one offset, keeping AppKit's spacing. AppKit lays them out
-    /// again on resize and focus changes, so this runs every frame and does
-    /// nothing once they sit right.
+    /// bar `header` (egui points, times `zoom` for AppKit points), keeping
+    /// AppKit's spacing. AppKit lays them out again on its own (focus, size
+    /// and title changes), so each button also reports its frame changes and
+    /// is put back at once, before the window draws: waiting for the next
+    /// frame showed them at AppKit's spot for a frame or two. `None` (full
+    /// screen) leaves them where AppKit puts them.
     /// Returns whether the buttons had to move.
-    pub fn place_traffic_lights(window: &impl HasWindowHandle, header: egui::Rect, zoom: f32) -> bool {
+    pub fn place_traffic_lights(window: &impl HasWindowHandle, header: Option<egui::Rect>, zoom: f32) -> bool {
         if MainThreadMarker::new().is_none() {
             return false;
         }
@@ -179,15 +187,117 @@ mod mac {
         // SAFETY: as in `hold_still`.
         let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
         let Some(window) = view.window() else { return false };
-        let buttons: Vec<_> =
-            [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
-                .into_iter()
-                .filter_map(|kind| window.standardWindowButton(kind))
-                .collect();
-        let Some(close) = buttons.first() else { return false };
+        let key = Retained::as_ptr(&window) as usize;
+        let buttons = buttons(&window);
+        LIGHTS.with(|lights| {
+            let mut lights = lights.borrow_mut();
+            // Windows that closed take their observers with them.
+            lights.retain(|_, entry| {
+                let live = entry.view.load().is_some();
+                if !live {
+                    entry.unobserve();
+                }
+                live
+            });
+            let entry = lights.entry(key).or_insert_with(|| Lights::new(view));
+            entry.target = header.map(|h| (h, zoom));
+            let ids = buttons.as_ref().map(|b| b.each_ref().map(|b| Retained::as_ptr(b) as usize));
+            if entry.buttons != ids {
+                entry.unobserve();
+                entry.buttons = ids;
+                if let Some(buttons) = &buttons {
+                    // AppKit's own layout: the buttons have not been moved yet.
+                    let close = buttons[0].frame().origin;
+                    entry.offsets = buttons.each_ref().map(|b| {
+                        let origin = b.frame().origin;
+                        (origin.x - close.x, origin.y - close.y)
+                    });
+                    entry.observers = buttons.iter().filter_map(|b| observe(b, key)).collect();
+                }
+            }
+        });
+        place(key)
+    }
+
+    /// Per window: where its buttons go and the observers that keep them there.
+    struct Lights {
+        view: Weak<NSView>,
+        target: Option<(egui::Rect, f32)>,
+        buttons: Option<[usize; 3]>,
+        /// Each button's origin relative to the close button, as AppKit spaces them.
+        offsets: [(f64, f64); 3],
+        observers: Vec<Retained<AnyObject>>,
+    }
+
+    impl Lights {
+        fn new(view: &NSView) -> Self {
+            Self { view: Weak::new(view), target: None, buttons: None, offsets: [(0.0, 0.0); 3], observers: Vec::new() }
+        }
+
+        fn unobserve(&mut self) {
+            for observer in self.observers.drain(..) {
+                // SAFETY: removing an observer this module added, on the main thread.
+                unsafe {
+                    let center: Retained<AnyObject> = msg_send![class!(NSNotificationCenter), defaultCenter];
+                    let _: () = msg_send![&center, removeObserver: &*observer];
+                }
+            }
+        }
+    }
+
+    thread_local! {
+        static LIGHTS: RefCell<HashMap<usize, Lights>> = RefCell::new(HashMap::new());
+        /// Inside `place`: the moves it makes report back, and need nothing.
+        static PLACING: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn buttons(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
+        Some([
+            window.standardWindowButton(NSWindowButton::CloseButton)?,
+            window.standardWindowButton(NSWindowButton::MiniaturizeButton)?,
+            window.standardWindowButton(NSWindowButton::ZoomButton)?,
+        ])
+    }
+
+    /// Calls `place` for window `key` whenever `button`'s frame changes.
+    fn observe(button: &NSButton, key: usize) -> Option<Retained<AnyObject>> {
+        button.setPostsFrameChangedNotifications(true);
+        let name = NSString::from_str("NSViewFrameDidChangeNotification");
+        let block = RcBlock::new(move |_note: NonNull<AnyObject>| {
+            place(key);
+        });
+        // SAFETY: a documented NSNotificationCenter call on the main thread;
+        // the block lives as long as the observer the center returns.
+        unsafe {
+            let center: Retained<AnyObject> = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let queue: *const AnyObject = std::ptr::null();
+            msg_send![&center, addObserverForName: &*name, object: button, queue: queue, usingBlock: &*block]
+        }
+    }
+
+    /// Puts window `key`'s buttons where its last target says.
+    fn place(key: usize) -> bool {
+        if PLACING.with(|p| p.replace(true)) {
+            return false;
+        }
+        let moved = place_now(key);
+        PLACING.with(|p| p.set(false));
+        moved
+    }
+
+    fn place_now(key: usize) -> bool {
+        let Some((view, (header, zoom), offsets)) = LIGHTS.with(|lights| {
+            let lights = lights.borrow();
+            let entry = lights.get(&key)?;
+            Some((entry.view.load()?, entry.target?, entry.offsets))
+        }) else {
+            return false;
+        };
+        let Some(window) = view.window() else { return false };
+        let Some(buttons) = buttons(&window) else { return false };
         // SAFETY: reading the button's superview on the main thread.
-        let Some(parent) = (unsafe { close.superview() }) else { return false };
-        let frame = close.frame();
+        let Some(parent) = (unsafe { buttons[0].superview() }) else { return false };
+        let frame = buttons[0].frame();
         let size = egui::vec2(frame.size.width as f32, frame.size.height as f32);
         let header = egui::Rect::from_min_max(header.min * zoom, header.max * zoom);
         let top_left = super::traffic_light_origin(header, size);
@@ -197,16 +307,17 @@ mod mac {
             view.bounds().size.height - f64::from(top_left.y) - frame.size.height
         };
         let wanted = NSRect::new(NSPoint::new(f64::from(top_left.x), y), frame.size);
-        let target = parent.convertRect_fromView(wanted, Some(view));
-        let (dx, dy) = (target.origin.x - frame.origin.x, target.origin.y - frame.origin.y);
-        if dx.abs() < 0.5 && dy.abs() < 0.5 {
-            return false;
-        }
-        for button in &buttons {
+        let close = parent.convertRect_fromView(wanted, Some(&view)).origin;
+        let mut moved = false;
+        for (button, (dx, dy)) in buttons.iter().zip(offsets) {
+            let target = NSPoint::new(close.x + dx, close.y + dy);
             let origin = button.frame().origin;
-            button.setFrameOrigin(NSPoint::new(origin.x + dx, origin.y + dy));
+            if (target.x - origin.x).abs() >= 0.5 || (target.y - origin.y).abs() >= 0.5 {
+                button.setFrameOrigin(target);
+                moved = true;
+            }
         }
-        true
+        moved
     }
 }
 
