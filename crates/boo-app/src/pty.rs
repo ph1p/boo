@@ -10,7 +10,7 @@ use boo_core::sync::lock;
 use boo_core::Id;
 #[cfg(unix)]
 use boo_term::DaemonClient;
-use boo_term::{default_shell, login_flag, paste_bytes, Session, SpawnOptions, TermEvent, TermSize};
+use boo_term::{default_shell, login_flag, Session, SpawnOptions, TermEvent, TermSize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -361,16 +361,12 @@ impl PtyFrontend {
             Some(opened) => opened,
             None => return false,
         };
-        // The leading space keeps it out of history.
         // A profile's command only runs when the caller asked for none.
         let typed = command.map(str::to_string).or(launch.command.filter(|command| !command.is_empty()));
         let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
         self.resumes.started(tab, resume_token, reattached, resumable);
-        let terminal = self.register(tab, pane, session, token, None);
         // A reattached shell already ran its command.
-        if let (Some(command), false) = (typed, reattached) {
-            terminal.writer.launch(&command);
-        }
+        self.register(tab, pane, session, token, None, typed.filter(|_| !reattached));
         true
     }
 
@@ -382,7 +378,8 @@ impl PtyFrontend {
         session: Session,
         token: String,
         remote: Option<RemoteLink>,
-    ) -> &Terminal {
+        launch: Option<String>,
+    ) {
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let (sink, watching) = (Arc::clone(&output), Arc::clone(&self.watching));
         session.set_output_tap(Some(Box::new(move |bytes: &[u8]| {
@@ -393,7 +390,10 @@ impl PtyFrontend {
         self.lost.remove(&tab);
         let session = Arc::new(session);
         let writer = writes::Writer::new(Arc::clone(&session));
-        self.terminals.entry(tab).insert_entry(Terminal { session, token, pane, output, remote, writer }).into_mut()
+        if let Some(command) = launch {
+            writer.launch(&command);
+        }
+        self.terminals.insert(tab, Terminal { session, token, pane, output, remote, writer });
     }
 }
 
@@ -524,8 +524,8 @@ impl Frontend for PtyFrontend {
         // Typed in one burst, a multi-line message reads as a paste to an
         // agent such as Claude Code: the return lands inside it and nothing
         // is sent. Pasted bracketed, with return a moment later, it submits.
-        if submit && text.contains('\n') && terminal.session.bracketed_paste() {
-            if !terminal.writer.write(&paste_bytes(text, true)) {
+        if submit && text.contains('\n') {
+            if !terminal.writer.paste(text) {
                 return false;
             }
             terminal.writer.write_after(b"\r".to_vec(), SUBMIT_DELAY);
@@ -546,7 +546,7 @@ impl Frontend for PtyFrontend {
     }
 
     fn paste(&mut self, tab: Id, text: &str) -> bool {
-        self.terminals.get(&tab).is_some_and(|terminal| terminal.session.paste(text).is_ok())
+        self.terminals.get(&tab).is_some_and(|terminal| terminal.writer.paste(text))
     }
 
     /// The visible screen without trailing blank lines; `lines` keeps the

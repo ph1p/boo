@@ -30,10 +30,28 @@ struct Queue {
 }
 
 struct Job {
-    bytes: Vec<u8>,
-    ready: fn(&Session) -> bool,
-    /// The longest the job waits for `ready`, from when its turn comes.
+    bytes: Bytes,
+    /// What the job waits for; with none it waits all of `within`.
+    ready: Option<fn(&Session) -> bool>,
+    /// The longest the job waits, from when its turn comes.
     within: Duration,
+}
+
+enum Bytes {
+    Raw(Vec<u8>),
+    /// Bracketed or not by the program's mode when it goes out, not when it
+    /// was queued: a program started by a launch ahead of it may turn it on.
+    Paste(String),
+}
+
+impl Bytes {
+    fn write_to(&self, session: &Session) -> bool {
+        match self {
+            Bytes::Raw(bytes) => session.write(bytes),
+            Bytes::Paste(text) => session.paste(text),
+        }
+        .is_ok()
+    }
 }
 
 impl Writer {
@@ -44,40 +62,50 @@ impl Writer {
     /// Writes `bytes` now, or after the writes still waiting. False when a
     /// write made now failed.
     pub(super) fn write(&self, bytes: &[u8]) -> bool {
-        let mut queue = lock(&self.queue);
-        if queue.draining {
-            queue.jobs.push_back(Job { bytes: bytes.to_vec(), ready: |_| true, within: Duration::ZERO });
-            return true;
-        }
-        self.session.write(bytes).is_ok()
+        self.send(Bytes::Raw(bytes.to_vec()))
     }
 
-    /// Writes `bytes` once `ready` holds or `within` has passed, after the
-    /// writes before it.
-    pub(super) fn write_when(&self, bytes: Vec<u8>, ready: fn(&Session) -> bool, within: Duration) {
+    /// Pastes `text` now, or after the writes still waiting.
+    pub(super) fn paste(&self, text: &str) -> bool {
+        self.send(Bytes::Paste(text.to_string()))
+    }
+
+    fn send(&self, bytes: Bytes) -> bool {
         let mut queue = lock(&self.queue);
-        queue.jobs.push_back(Job { bytes, ready, within });
+        if queue.draining {
+            queue.jobs.push_back(Job { bytes, ready: None, within: Duration::ZERO });
+            return true;
+        }
+        bytes.write_to(&self.session)
+    }
+
+    /// Writes `bytes` once `delay` has passed, after the writes before it.
+    pub(super) fn write_after(&self, bytes: Vec<u8>, delay: Duration) {
+        self.enqueue(Job { bytes: Bytes::Raw(bytes), ready: None, within: delay });
+    }
+
+    /// Types a launch command once the shell reads input: while the terminal
+    /// still echoes, the shell has not started its line editor, and text typed
+    /// then shows twice, once echoed and once redrawn. Bracketed paste turned
+    /// on also marks the line editor, and costs no daemon round trip. A shell
+    /// without a line editor keeps echoing, so the wait ends after
+    /// [`LAUNCH_WAIT`]; where echo is unknown (Windows) the command goes at once.
+    pub(super) fn launch(&self, command: &str) {
+        // The leading space keeps it out of history.
+        let bytes = Bytes::Raw(format!(" {command}\n").into_bytes());
+        let ready = |s: &Session| s.bracketed_paste() || s.echoes() != Some(true);
+        self.enqueue(Job { bytes, ready: Some(ready), within: LAUNCH_WAIT });
+    }
+
+    fn enqueue(&self, job: Job) {
+        let mut queue = lock(&self.queue);
+        queue.jobs.push_back(job);
         if std::mem::replace(&mut queue.draining, true) {
             return;
         }
         drop(queue);
         let (session, queue) = (Arc::clone(&self.session), Arc::clone(&self.queue));
         std::thread::spawn(move || drain(&session, &queue));
-    }
-
-    /// Writes `bytes` once `delay` has passed, after the writes before it.
-    pub(super) fn write_after(&self, bytes: Vec<u8>, delay: Duration) {
-        self.write_when(bytes, |_| false, delay);
-    }
-
-    /// Types a launch command once the shell reads input: while the terminal
-    /// still echoes, the shell has not started its line editor, and text typed
-    /// then shows twice, once echoed and once redrawn. A shell without a line
-    /// editor keeps echoing, so the wait ends after [`LAUNCH_WAIT`]; where echo
-    /// is unknown (Windows) the command goes at once.
-    pub(super) fn launch(&self, command: &str) {
-        // The leading space keeps it out of history.
-        self.write_when(format!(" {command}\n").into_bytes(), |s| s.echoes() != Some(true), LAUNCH_WAIT);
     }
 }
 
@@ -93,12 +121,17 @@ fn drain(session: &Session, queue: &Mutex<Queue>) {
                 }
             }
         };
-        let deadline = Instant::now() + job.within;
-        let mut pause = POLL_MIN;
-        while !(job.ready)(session) && Instant::now() < deadline {
-            std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
-            pause = (pause * 2).min(POLL_MAX);
+        match job.ready {
+            None => std::thread::sleep(job.within),
+            Some(ready) => {
+                let deadline = Instant::now() + job.within;
+                let mut pause = POLL_MIN;
+                while !ready(session) && Instant::now() < deadline {
+                    std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
+                    pause = (pause * 2).min(POLL_MAX);
+                }
+            }
         }
-        let _ = session.write(&job.bytes);
+        job.bytes.write_to(session);
     }
 }

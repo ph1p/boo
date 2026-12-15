@@ -345,7 +345,8 @@ impl AgentRuntime {
             // shows once. Until then, or where echo is unknown, the shell
             // gets RESUME_SETTLE to draw its prompt.
             let ready = *resume.ready_at.get_or_insert(now);
-            if host.frontend.echoes(resume.tab) != Some(false) && now.duration_since(ready) < RESUME_SETTLE {
+            // The cheap clock goes first: echoes() can be a daemon round trip.
+            if now.duration_since(ready) < RESUME_SETTLE && host.frontend.echoes(resume.tab) != Some(false) {
                 return true;
             }
             !host.type_text(resume.tab, &resume.command)

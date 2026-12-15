@@ -113,10 +113,7 @@ impl PtyFrontend {
         if !reattached {
             set_terminal_id(tab, token.clone());
         }
-        let terminal = self.register(tab, pane, session, token, Some((host, client)));
-        if let (Some(command), false) = (command, reattached) {
-            terminal.writer.launch(&command);
-        }
+        self.register(tab, pane, session, token, Some((host, client)), command.filter(|_| !reattached));
     }
 }
 
