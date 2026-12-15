@@ -43,6 +43,10 @@ pub use screen::styled_screen;
 /// to redraw a window.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// How long after a pasted message return is pressed, so the program has
+/// taken the paste in first.
+const SUBMIT_DELAY: Duration = Duration::from_millis(150);
+
 /// Lines of scrollback each terminal keeps.
 pub const SCROLLBACK: usize = 10_000;
 
@@ -508,6 +512,20 @@ impl Frontend for PtyFrontend {
 
     fn send_text(&mut self, tab: Id, text: &str, submit: bool) -> bool {
         let Some(terminal) = self.terminals.get(&tab) else { return false };
+        // Typed in one burst, a multi-line message reads as a paste to an
+        // agent such as Claude Code: the return lands inside it and nothing
+        // is sent. Pasted bracketed, with return a moment later, it submits.
+        if submit && text.contains('\n') && terminal.session.bracketed_paste() {
+            if terminal.session.paste(text).is_err() {
+                return false;
+            }
+            let session = Arc::clone(&terminal.session);
+            std::thread::spawn(move || {
+                std::thread::sleep(SUBMIT_DELAY);
+                let _ = session.write(b"\r");
+            });
+            return true;
+        }
         let mut bytes = text.to_string();
         if submit {
             bytes.push('\r');

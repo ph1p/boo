@@ -320,8 +320,12 @@ impl Session {
     /// program asked for bracketed paste, so a multi-line paste does not
     /// submit line by line.
     pub fn paste(&self, text: &str) -> io::Result<()> {
-        let bracketed = self.term().modes().bracketed_paste;
-        self.write(&paste_bytes(text, bracketed))
+        self.write(&paste_bytes(text, self.bracketed_paste()))
+    }
+
+    /// Whether the program asked for bracketed paste.
+    pub fn bracketed_paste(&self) -> bool {
+        self.term().modes().bracketed_paste
     }
 
     /// Writes `bytes` to the emulator only, as if the program had printed them: the
