@@ -61,6 +61,7 @@ mod tests;
 pub use fit::{clear_order, strip_digit, strip_target};
 use fit::{fit, list_drop, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
 use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_fill, tray_slash, tray_wash};
+use parts::head_chevron;
 pub use parts::{search_field, search_field_width, search_hint, search_key};
 
 /// Height of a pill, a group head, "N more", the jump button and "+".

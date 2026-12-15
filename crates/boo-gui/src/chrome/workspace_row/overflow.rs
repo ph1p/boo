@@ -62,6 +62,8 @@ struct Picked {
     grabbed: Option<(usize, Rect)>,
     /// Where the row dragged within its list lands: an insertion index.
     target: Option<usize>,
+    /// The group list's title row clicked: it closes the list.
+    title: bool,
 }
 
 /// A drag within a popover list after this frame.
@@ -158,6 +160,12 @@ impl Row {
             }
             return;
         }
+        // The title row covers the head: a click on it closes the list the way
+        // a click on the head would.
+        if picked.title {
+            self.group_fade(frame, members, now);
+            return;
+        }
         let outside = ctx.input(|i| {
             i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.contains(p) && !head.contains(p))
         });
@@ -198,11 +206,13 @@ impl Row {
     ) -> (Rect, Picked) {
         let ctx = &frame.ctx;
         let tokens = frame.cx.tokens;
-        let top = head.bottom() + Space::SM - POP_DROP * (1.0 - t);
+        // The popover opens over its head: the title row lands where the
+        // head stands, so the head reads as having opened into the list.
+        let inset = TITLE_INSET + Size::HAIRLINE;
         let mut picked = Picked::default();
         let area = egui::Area::new(egui::Id::unique("boo.header.workspace_group_pop"))
             .order(egui::Order::Foreground)
-            .fixed_pos(pos2(head.left() - Space::SM, top))
+            .fixed_pos(head.min - vec2(inset, inset))
             .constrain(true)
             .interactable(live)
             .show(ctx, |ui| {
@@ -213,11 +223,22 @@ impl Row {
                     .corner_radius(Radius::corners(Radius::ISLAND))
                     .shadow(ctx.global_style().visuals.popup_shadow)
                     .show(ui, |ui| {
-                        let width = GROUP_POP_WIDTH - 2.0;
+                        let width = (GROUP_POP_WIDTH - 2.0).max(head.width() + 2.0 * TITLE_INSET);
                         ui.set_width(width);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        // No title: the head it drops from already names the group.
-                        ui.add_space(Space::SM);
+                        picked.title = group_title(ui, &frame.groups[g], width, head.size(), tokens);
+                        // The list unrolls down from the title as it opens. It
+                        // lays out at full size and only its clip grows, so the
+                        // scroll offset (and the reveal of the open workspace)
+                        // never sees a shrunken viewport.
+                        let unroll = if live { t } else { 1.0 };
+                        let height_id = egui::Id::unique(("boo.workspace_row.group_list_height", g));
+                        let full = ctx.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(0.0);
+                        let (shown, _) = ui.allocate_exact_size(vec2(width, full * unroll), Sense::hover());
+                        let room = Rect::from_min_max(shown.min, pos2(shown.right(), ctx.content_rect().bottom()));
+                        let mut list = ui.new_child(egui::UiBuilder::new().max_rect(room));
+                        list.set_clip_rect(shown.intersect(ui.clip_rect()));
+                        let ui = &mut list;
                         list_scroll(ui, Space::SM, ("group", g)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                             let mut rows = Vec::new();
@@ -232,6 +253,8 @@ impl Row {
                             ui.add_space(Space::SM);
                             edge_scroll(ui, live, tokens);
                         });
+                        let height = ui.min_rect().height();
+                        ctx.data_mut(|d| d.insert_temp(height_id, height));
                     });
             });
         if !live {
@@ -468,16 +491,46 @@ impl Row {
         // The same menu as the pill's; Rename… in it opens the edit dialog.
         let group = frame.group_of.get(index).copied().flatten();
         workspace_menu::workspace_menu(&response, &frame.cx.model.workspaces, index, group, &frame.groups);
+        let lifted = reorders && response.dragged();
         let mut painter = ui.painter().clone();
-        if reorders && response.dragged() {
-            painter.multiply_opacity(0.4);
+        if lifted {
+            // The row stays behind as a faint trace; its ghost follows the pointer.
+            painter.multiply_opacity(0.3);
         }
-        let painter = &painter;
         if selected {
             painter.rect_filled(rect, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
-        } else if response.hovered() {
+        } else if response.hovered() && !lifted {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover);
         }
+        Self::paint_row(&painter, frame, rect, index);
+        if lifted {
+            // Up and down the list only, held where it was grabbed.
+            let press = ctx.input(|i| i.pointer.press_origin());
+            let dy = match (press, ctx.pointer_interact_pos()) {
+                (Some(press), Some(pointer)) => pointer.y - press.y,
+                _ => 0.0,
+            };
+            let ghost = rect.translate(vec2(0.0, dy));
+            crate::chrome::drag::paint_ghost(ctx, "workspace_list_row", ghost, Radius::CONTROL, |painter| {
+                painter.rect_filled(ghost, Radius::CONTROL, tokens.floating);
+                if selected {
+                    painter.rect_filled(ghost, Radius::CONTROL, tokens.accent.gamma_multiply(WASH));
+                }
+                let edge = Stroke::new(Size::HAIRLINE, tokens.border);
+                painter.rect_stroke(ghost, Radius::CONTROL, edge, StrokeKind::Inside);
+                Self::paint_row(painter, frame, ghost, index);
+            });
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        rect
+    }
+
+    /// A popover row's face in `rect`: glyph, name, branch, and the status
+    /// word when it asks for the user, else the shortcut.
+    fn paint_row(painter: &egui::Painter, frame: &Frame, rect: Rect, index: usize) {
+        let ctx = &frame.ctx;
+        let tokens = frame.cx.tokens;
+        let ws = &frame.cx.model.workspaces[index];
         let mid = rect.center().y;
         frame.glyph(painter, index, pos2(rect.left() + Space::SM + GLYPH / 2.0, mid));
         let left = rect.left() + Space::SM + GLYPH + GLYPH_GAP;
@@ -510,8 +563,29 @@ impl Row {
                 painter.galley(at, galley, tokens.text_muted);
             }
         }
-        rect
     }
+}
+
+/// Space between the popover's edge and its title row, the head's twin.
+const TITLE_INSET: f32 = Space::XS;
+
+/// The popover's title row: a plain header at the head's place, size and
+/// type, opened (chevron down), without the head's tray or count. A hairline
+/// parts it from the members.
+fn group_title(ui: &mut egui::Ui, group: &WorkspaceGroup, width: f32, head: egui::Vec2, tokens: &Tokens) -> bool {
+    let (row, response) = ui.allocate_exact_size(vec2(width, head.y + 2.0 * TITLE_INSET), Sense::click());
+    let rect = Rect::from_min_size(row.min + vec2(TITLE_INSET, TITLE_INSET), head);
+    let painter = ui.painter();
+    let tint = group_tint(group);
+    let mid = rect.center().y;
+    let left = head_chevron(painter, rect, 1.0, tint.unwrap_or(tokens.text));
+    let room = (width - (left - row.left()) - 3.0 * Space::MD).max(0.0);
+    let name = line(painter, ui.ctx(), &group.name, Type::Control, tokens.text, room.min(NAME_MAX));
+    painter.galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, tokens.text);
+    let edge = Stroke::new(Size::HAIRLINE, tokens.border);
+    painter.hline(row.x_range().shrink(Space::SM), row.bottom() - Size::HAIRLINE / 2.0, edge);
+    ui.add_space(Space::XS);
+    response.clicked()
 }
 
 /// The popover's filter field: a search icon and a frameless text edit on a

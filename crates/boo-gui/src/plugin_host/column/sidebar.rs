@@ -37,9 +37,17 @@ impl PluginHost {
         let mut outcome = SidebarOutcome { builtin: None, workspaces: None, refresh: false };
         for entry in &placed {
             match entry.id.as_str() {
-                SWITCHER => {
-                    self.draw_switcher(ui, entry.rect.shrink(Space::XS), core, &layout, &tabs, &selected, false, None)
-                }
+                SWITCHER => self.draw_switcher(
+                    ui,
+                    entry.rect.shrink(Space::XS),
+                    core,
+                    &layout,
+                    &tabs,
+                    &selected,
+                    false,
+                    None,
+                    style,
+                ),
                 MAIN => match builtin.iter().find(|(id, _, _)| *id == selected) {
                     Some((id, _, _)) => outcome.builtin = Some((id, entry.rect)),
                     None => outcome.refresh |= self.draw_main(ui, entry.rect, core, &selected),
@@ -49,7 +57,7 @@ impl PluginHost {
             }
         }
         if let Some(rail) = rail {
-            self.draw_switcher(ui, rail.shrink(Space::XS), core, &layout, &tabs, &selected, true, None);
+            self.draw_switcher(ui, rail.shrink(Space::XS), core, &layout, &tabs, &selected, true, None, style);
         }
         for card in &cards {
             paint_island(&painter, *card, &style.border_only());
@@ -159,9 +167,14 @@ impl PluginHost {
             vec2(width, height),
         );
         // A pill of its own, apart from the toolbar's buttons.
-        ui.painter().rect_filled(pill, Radius::CONTROL, self.theme.highlight.gamma_multiply(0.5));
+        let card = IslandStyle {
+            fill: self.theme.highlight.gamma_multiply(0.5),
+            border: Stroke::NONE,
+            radius: Radius::CONTROL,
+        };
+        paint_island(ui.painter(), pill, &card);
         let stacks = !empty && !tabs.is_empty();
-        self.draw_switcher(ui, pill, core, &layout, &tabs, &selected, false, Some(stacks));
+        self.draw_switcher(ui, pill, core, &layout, &tabs, &selected, false, Some(stacks), card);
         // The grip that pops out beside the pill is the switcher's too: a
         // press on it must move the switcher, not the window.
         let grip = grip_rect(pill, false, ui.ctx().content_rect(), 0.0);

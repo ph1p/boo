@@ -154,9 +154,7 @@ impl Row {
         tray_fill(frame, painter, rect, g, hover, popped);
         let mid = rect.center().y;
         let ink = if popped { tokens.text } else { tokens.text_muted.lerp_to_gamma(tokens.text, hover) };
-        let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, mid);
-        agent_status::paint_chevron(painter, chevron, CHEVRON, open, group_tint(group).unwrap_or(ink));
-        let left = chevron.x + CHEVRON / 2.0 + GLYPH_GAP;
+        let left = head_chevron(painter, rect, open, group_tint(group).unwrap_or(ink));
         let name = pos2(left, cap_top(look.name, Type::Control.size(), mid));
         let room = name_room(look.name.size().x, renaming);
         if renaming {
@@ -338,4 +336,12 @@ pub fn search_field(
     }
     key_hints::register_action(&ctx, rect, Action::QuickSwitcher, cx.model.mac, key_hints::Place::Bottom);
     response.on_hover_text(crate::chrome::tab_bar::action_tooltip("Jump to Workspace", Action::QuickSwitcher));
+}
+
+/// A group head's chevron, turned by `open`; returns where its name starts.
+/// The group popover's title row shares it to sit exactly over the head.
+pub(super) fn head_chevron(painter: &egui::Painter, rect: Rect, open: f32, ink: Color32) -> f32 {
+    let chevron = pos2(rect.left() + HEAD_PAD_LEFT + CHEVRON / 2.0, rect.center().y);
+    agent_status::paint_chevron(painter, chevron, CHEVRON, open, ink);
+    chevron.x + CHEVRON / 2.0 + GLYPH_GAP
 }

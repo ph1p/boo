@@ -18,6 +18,7 @@ impl PluginHost {
         selected: &str,
         vertical: bool,
         stacks: Option<bool>,
+        card: IslandStyle,
     ) {
         let ctx = ui.ctx().clone();
         let painter = ui.painter().clone();
@@ -31,7 +32,8 @@ impl PluginHost {
         let pad = if stacks.is_some() { 0.0 } else { Space::XS };
         let grip = grip_rect(strip, vertical, ctx.content_rect(), pad);
         let source = strip.union(grip);
-        ctx.data_mut(|d| d.insert_temp(switcher_ghost(), (source, strip, grip)));
+        let mut look =
+            SwitcherLook { card: strip.expand(pad), style: card, strip, grip, vertical, cells: Vec::new(), more: None };
         switcher_drag().arm(&with_rect(&background, source), ());
         crate::chrome::drag::grab_on_hover(&background);
         let moving = switcher_drag().dragged(&ctx).is_some() || switcher_drag().returning(&ctx);
@@ -84,6 +86,7 @@ impl PluginHost {
             sidebar_strip::context_menu(&ctx, &response, id, name);
             drawn.push((index, r));
             let active = id == selected;
+            look.cells.push((r, *icon, active));
             paint_icon(&painter, r.center(), *icon, IconSize::STANDARD, self.cell_ink(active, response.hovered()));
             if response.clicked() && sidebar_strip::drag().dragged(&ctx).is_none() {
                 self.selected = Some(id.clone());
@@ -103,15 +106,9 @@ impl PluginHost {
             } else {
                 Rect::from_min_size(pos2(strip.right() - cell, strip.top()), vec2(cell, strip.height()))
             };
+            look.more = Some((r, !drawn.is_empty()));
             if !drawn.is_empty() {
-                // A hairline sets it apart from the tabs.
-                let stroke = Stroke::new(1.0, self.theme.separator);
-                let inset = Space::SM;
-                if vertical {
-                    painter.hline(r.x_range().shrink(inset), r.top(), stroke);
-                } else {
-                    painter.vline(r.left(), r.y_range().shrink(inset), stroke);
-                }
+                self.more_divider(&painter, r, vertical);
             }
             let tip = if lay.overflow || addable.is_empty() { "More Panels" } else { "Add Island" };
             if self.strip_button(ui, r, more, Icon::Ellipsis, tip).clicked() {
@@ -156,6 +153,7 @@ impl PluginHost {
             None => {}
         }
 
+        ctx.data_mut(|d| d.insert_temp(switcher_ghost(), look));
         let order: Vec<String> = tabs.iter().map(|t| t.0.clone()).collect();
         self.targets.strip = Some(StripTarget {
             pass: ctx.cumulative_pass_nr(),
@@ -182,7 +180,7 @@ impl PluginHost {
         if let Some(id) = sidebar_strip::take_choice(&ctx, core) {
             self.open_island(core, &id);
         }
-        self.finish_switcher_drag(&ctx, core, tabs, vertical);
+        self.finish_switcher_drag(&ctx, core);
         match ActionMenu::<SwitcherChoice>::take(&ctx, switcher_menu()) {
             Some(SwitcherChoice::Place(place, slot)) => self.edit_layout(core, |l| l.place_switcher(place, slot)),
             Some(SwitcherChoice::Save { global }) => {
@@ -332,40 +330,23 @@ impl PluginHost {
 
     /// Advances the drag of the switcher itself: the target marked while it
     /// drags, the layout changed on a drop.
-    fn finish_switcher_drag(&mut self, ctx: &egui::Context, core: &GuiCore, tabs: &[Tab], vertical: bool) {
-        // The ghost has the size of the strip and its grip together.
-        let parts = ctx.data(|d| d.get_temp::<(Rect, Rect, Rect)>(switcher_ghost()));
-        let ghost_of = |painter: &egui::Painter, ghost: Rect, theme: &boo_plugin::Theme| {
-            painter.rect_filled(ghost, Radius::CONTROL, theme.raised);
-            let (cells, grip) = match parts {
-                Some((source, strip, grip)) => {
-                    let to = ghost.min - source.min;
-                    (strip.translate(to), grip.translate(to))
-                }
-                None => (ghost, Rect::NOTHING),
-            };
-            if grip.is_positive() {
-                grip_bar(painter, grip, cells, Vec2::ZERO, true, theme.accent);
-            }
-            let cell = if vertical { cells.width() } else { cells.height() };
-            for (slot, (_, _, icon)) in tabs.iter().enumerate() {
-                let r = cell_at(cells, vertical, cell, slot);
-                if !cells.contains(r.center()) {
-                    break;
-                }
-                paint_icon(painter, r.center(), *icon, IconSize::STANDARD, theme.muted);
+    fn finish_switcher_drag(&mut self, ctx: &egui::Context, core: &GuiCore) {
+        // The look is read only while a ghost is drawn.
+        let ghost = |ghost: Rect| {
+            if let Some(look) = ctx.data(|d| d.get_temp::<SwitcherLook>(switcher_ghost())) {
+                self.paint_switcher_ghost(ctx, &look, ghost);
             }
         };
         match switcher_drag().update(ctx) {
             Step::Idle => {}
-            Step::Dragging { pointer, ghost, .. } => {
+            Step::Dragging { pointer, ghost: at, .. } => {
                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                 self.paint_switcher_target(ctx, self.switcher_target(ctx, pointer));
-                paint_ghost(ctx, "sidebar-switcher", ghost, Radius::CONTROL, |p| ghost_of(p, ghost, &self.theme));
+                ghost(at);
                 ctx.request_repaint();
             }
-            Step::Returning { ghost, .. } => {
-                paint_ghost(ctx, "sidebar-switcher", ghost, Radius::CONTROL, |p| ghost_of(p, ghost, &self.theme));
+            Step::Returning { ghost: at, .. } => {
+                ghost(at);
                 ctx.request_repaint();
             }
             Step::Dropped { pointer, .. } => {
@@ -374,6 +355,49 @@ impl PluginHost {
                 }
             }
         }
+    }
+
+    /// The hairline that sets "…" (`r`) apart from the tabs before it.
+    fn more_divider(&self, painter: &egui::Painter, r: Rect, vertical: bool) {
+        let stroke = Stroke::new(1.0, self.theme.separator);
+        if vertical {
+            painter.hline(r.x_range().shrink(Space::SM), r.top(), stroke);
+        } else {
+            painter.vline(r.left(), r.y_range().shrink(Space::SM), stroke);
+        }
+    }
+
+    /// The switcher's ghost at `ghost` (where the cells and grip moved to):
+    /// its card, cells and grip as the sidebar draws them, so what lifts off
+    /// is the switcher itself.
+    fn paint_switcher_ghost(&self, ctx: &egui::Context, look: &SwitcherLook, ghost: Rect) {
+        // The drag moves the cells and grip together.
+        let to = ghost.min - look.strip.union(look.grip).min;
+        let card = look.card.translate(to);
+        let radius = look.style.radius;
+        paint_ghost(ctx, "sidebar-switcher", card, radius, |painter| {
+            // The card may be translucent over the window: an opaque base
+            // keeps what it passes over from showing through.
+            painter.rect_filled(card, radius, self.theme.surface);
+            paint_island(painter, card, &look.style);
+            for &(cell, icon, active) in &look.cells {
+                paint_icon(
+                    painter,
+                    cell.translate(to).center(),
+                    icon,
+                    IconSize::STANDARD,
+                    self.cell_ink(active, false),
+                );
+            }
+            if let Some((more, after_tabs)) = look.more {
+                let more = more.translate(to);
+                if after_tabs {
+                    self.more_divider(painter, more, look.vertical);
+                }
+                paint_icon(painter, more.center(), Icon::Ellipsis, IconSize::STANDARD, self.cell_ink(false, false));
+            }
+            grip_bar(painter, look.grip.translate(to), look.strip.translate(to), Vec2::ZERO, true, self.theme.accent);
+        });
     }
 
     /// Marks every place a dragged switcher can go as a faint band: the
@@ -448,4 +472,20 @@ enum More {
     Add(String),
     /// Puts a hidden panel back in the switcher.
     Unhide(String),
+}
+
+/// The switcher as drawn this frame, for its ghost.
+#[derive(Clone)]
+struct SwitcherLook {
+    /// The card around the cells, and how the sidebar paints it.
+    card: Rect,
+    style: IslandStyle,
+    /// The cells' band inside the card, and the grip beside it.
+    strip: Rect,
+    grip: Rect,
+    vertical: bool,
+    /// Each shown cell: its rect, icon, and whether its tab is selected.
+    cells: Vec<(Rect, Icon, bool)>,
+    /// "…" at the far end, and whether a hairline sets it apart from tabs.
+    more: Option<(Rect, bool)>,
 }

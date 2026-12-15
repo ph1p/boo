@@ -592,7 +592,9 @@ pub fn any_active(ctx: &egui::Context) -> bool {
 /// Paints a ghost at `rect` above everything: the soft shadow, then
 /// `content` at [`GHOST_OPACITY`]. A ghost that leaves its window is not
 /// clipped by it: it moves into a borderless, click-through window of its
-/// own that follows it across the screen.
+/// own that follows it across the screen. The first frames of a drag lift
+/// it: it grows a little past its rest size and its shadow deepens, so the
+/// grab reads before the pointer has gone far.
 pub fn paint_ghost(
     ctx: &egui::Context,
     layer: &'static str,
@@ -600,6 +602,7 @@ pub fn paint_ghost(
     radius: f32,
     content: impl FnOnce(&egui::Painter),
 ) {
+    let lifted = lift(ctx, layer);
     let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(("boo.drag.ghost", layer)));
     let window = ctx.input(|i| i.viewport().inner_rect);
     match window.filter(|_| !ctx.content_rect().contains_rect(rect)) {
@@ -607,23 +610,79 @@ pub fn paint_ghost(
         // every window, so the floating one would shift the next ghost here.
         Some(window) => {
             let layer = egui::LayerId::new(layer.order, layer.id.with("float"));
-            float_ghost(ctx, layer, rect, radius, window.min.to_vec2(), content)
+            float_ghost(ctx, layer, rect, radius, lifted, window.min.to_vec2(), content)
         }
-        None => ghost_shape(ctx, &ctx.layer_painter(layer), rect, radius, content),
+        None => {
+            ctx.set_transform_layer(layer, lift_transform(rect, lifted));
+            ghost_shape(ctx, &ctx.layer_painter(layer), rect, radius, lifted, content)
+        }
     }
 }
 
-/// The shadow and the content, on `painter`.
+/// How long a ghost takes to lift off once a drag starts.
+const LIFT_SECS: f32 = 0.18;
+/// How much larger a lifted ghost is than its rest size, at rest in the
+/// air; the lift overshoots it briefly.
+const LIFT_SCALE: f32 = 0.03;
+/// How far past [`LIFT_SCALE`] the lift overshoots, as a share of it.
+const LIFT_OVERSHOOT: f32 = 0.6;
+
+/// How far the ghost on `layer` has lifted: 0 the frame its drag starts,
+/// eased to 1 over [`LIFT_SECS`] with a small overshoot past it. A ghost
+/// not painted last pass starts a new lift.
+fn lift(ctx: &egui::Context, layer: &'static str) -> f32 {
+    let id = egui::Id::unique(("boo.drag.ghost.lift", layer)).with(ctx.viewport_id());
+    let (now, pass) = (ctx.input(|i| i.time), ctx.cumulative_pass_nr());
+    let start = match ctx.data(|d| d.get_temp::<(f64, u64)>(id)) {
+        Some((start, last)) if last + 1 >= pass => start,
+        _ => now,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (start, pass)));
+    if Motion::reduced(ctx) {
+        return 1.0;
+    }
+    let t = ((now - start) as f32 / LIFT_SECS).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+    lift_curve(t)
+}
+
+/// The lift at `t` of its way (0..=1): out past 1 by [`LIFT_OVERSHOOT`] at
+/// about two thirds, settling on 1.
+fn lift_curve(t: f32) -> f32 {
+    // An ease-out-back: overshoots once, then settles.
+    let c = LIFT_OVERSHOOT * 4.0;
+    let u = t - 1.0;
+    1.0 + (c + 1.0) * u * u * u + c * u * u
+}
+
+/// The transform that grows `rect` about its centre by the lift.
+fn lift_transform(rect: Rect, lifted: f32) -> egui::emath::TSTransform {
+    let scale = 1.0 + LIFT_SCALE * lifted;
+    let c = rect.center().to_vec2();
+    egui::emath::TSTransform::new(c - c * scale, scale)
+}
+
+/// The shadow and the content, on `painter`. The shadow deepens as the
+/// ghost lifts.
 fn ghost_shape(
     ctx: &egui::Context,
     painter: &egui::Painter,
     rect: Rect,
     radius: f32,
+    lifted: f32,
     content: impl FnOnce(&egui::Painter),
 ) {
     let mut painter = painter.clone();
     let color = ctx.global_style().visuals.popup_shadow.color;
-    let shadow = egui::epaint::Shadow { offset: [0, 2], blur: 10, spread: 0, color };
+    let up = lifted.clamp(0.0, 1.2);
+    let shadow = egui::epaint::Shadow {
+        offset: [0, (2.0 + 4.0 * up).round() as i8],
+        blur: (8.0 + 10.0 * up).round() as u8,
+        spread: 0,
+        color,
+    };
     painter.add(shadow.as_shape(rect, radius));
     painter.set_opacity(GHOST_OPACITY);
     content(&painter);
@@ -644,10 +703,12 @@ fn float_ghost(
     layer: egui::LayerId,
     rect: Rect,
     radius: f32,
+    lifted: f32,
     origin: Vec2,
     content: impl FnOnce(&egui::Painter),
 ) {
-    let area = rect.expand(GHOST_MARGIN);
+    // Room for the lift too: it grows the ghost about its centre.
+    let area = rect.expand(GHOST_MARGIN + rect.size().max_elem() * LIFT_SCALE);
     let builder = egui::ViewportBuilder::default()
         .with_title("Boo drag")
         .with_decorations(false)
@@ -662,10 +723,11 @@ fn float_ghost(
         .with_inner_size(area.size());
     let mut content = Some(content);
     ctx.show_viewport_immediate(ghost_viewport(), builder, |ctx, _| {
-        ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(-area.min.to_vec2()));
+        let to_window = egui::emath::TSTransform::from_translation(-area.min.to_vec2());
+        ctx.set_transform_layer(layer, to_window * lift_transform(rect, lifted));
         let painter = egui::Painter::new(ctx.clone(), layer, area);
         if let Some(content) = content.take() {
-            ghost_shape(ctx, &painter, rect, radius, content);
+            ghost_shape(ctx, &painter, rect, radius, lifted, content);
         }
     });
 }
@@ -963,6 +1025,15 @@ pub fn paint_window_ghost(
 mod tests {
     use super::*;
     use eframe::egui::{pos2, vec2};
+
+    /// The lift starts at rest, overshoots once and settles on 1.
+    #[test]
+    fn lift_overshoots_then_settles() {
+        assert!(lift_curve(0.0).abs() < 1e-5);
+        assert!((lift_curve(1.0) - 1.0).abs() < 1e-5);
+        let peak = (0..=100).map(|i| lift_curve(i as f32 / 100.0)).fold(0.0, f32::max);
+        assert!(peak > 1.05 && peak < 1.0 + LIFT_OVERSHOOT, "peak {peak}");
+    }
 
     #[test]
     fn a_preview_is_small_and_keeps_the_press_on_it() {
