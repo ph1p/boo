@@ -126,24 +126,34 @@ impl Client {
         write(&mut writer).and_then(|()| writer.flush())
     }
 
-    fn request(&self, msg: &Msg, timeout: Duration) -> io::Result<Msg> {
+    /// Sends `msg` and returns the first reply `pick` accepts. A reply it
+    /// refuses is a late answer to an earlier request that timed out: taking
+    /// it would hand one request another's answer.
+    fn request<T>(&self, msg: &Msg, timeout: Duration, pick: impl Fn(Msg) -> Option<T>) -> io::Result<T> {
         let replies = lock(&self.inner.replies);
         while replies.try_recv().is_ok() {}
         self.send(msg)?;
-        match replies.recv_timeout(timeout) {
-            Ok(Msg::Error { message, .. }) => Err(io::Error::other(message)),
-            Ok(reply) => Ok(reply),
-            Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
-            Err(RecvTimeoutError::Disconnected) => Err(io::ErrorKind::BrokenPipe.into()),
+        let deadline = Instant::now() + timeout;
+        loop {
+            match replies.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(Msg::Error { message, .. }) => return Err(io::Error::other(message)),
+                Ok(reply) => {
+                    if let Some(value) = pick(reply) {
+                        return Ok(value);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Err(io::ErrorKind::TimedOut.into()),
+                Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::BrokenPipe.into()),
+            }
         }
     }
 
     /// Starts a terminal; returns the child's pid.
     pub fn spawn(&self, req: &SpawnReq) -> io::Result<u32> {
-        match self.request(&Msg::Spawn(req.clone()), REPLY_TIMEOUT)? {
-            Msg::Spawned { pid, .. } => Ok(pid),
-            _ => Err(io::Error::other("unexpected reply")),
-        }
+        self.request(&Msg::Spawn(req.clone()), REPLY_TIMEOUT, |reply| match reply {
+            Msg::Spawned { id, pid } if id == req.id => Some(pid),
+            _ => None,
+        })
     }
 
     /// Subscribes to terminal `id` (resizing it to `cols` x `rows` first when
@@ -197,22 +207,22 @@ impl Client {
 
     /// [`Client::list`] that gives up after `timeout`: for callers on a path a person waits on.
     pub fn list_within(&self, timeout: Duration) -> io::Result<Vec<Entry>> {
-        match self.request(&Msg::List, timeout)? {
-            Msg::Listing(entries) => Ok(entries),
-            _ => Err(io::Error::other("unexpected reply")),
-        }
+        self.request(&Msg::List, timeout, |reply| match reply {
+            Msg::Listing(entries) => Some(entries),
+            _ => None,
+        })
     }
 
     /// Foreground process, its directory and the echo flag of terminal `id`.
     pub fn query(&self, id: &str) -> io::Result<Info> {
-        match self.request(&Msg::Query { id: id.to_string() }, Duration::from_secs(1))? {
-            Msg::Info(info) => Ok(info),
-            _ => Err(io::Error::other("unexpected reply")),
-        }
+        self.request(&Msg::Query { id: id.to_string() }, Duration::from_secs(1), |reply| match reply {
+            Msg::Info(info) if info.id == id => Some(info),
+            _ => None,
+        })
     }
 
     pub fn ping(&self) -> io::Result<()> {
-        self.request(&Msg::Ping, REPLY_TIMEOUT).map(|_| ())
+        self.request(&Msg::Ping, REPLY_TIMEOUT, |reply| matches!(reply, Msg::Pong).then_some(()))
     }
 
     /// Ends the daemon and every terminal.
