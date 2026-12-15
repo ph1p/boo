@@ -572,7 +572,7 @@ impl WorkspaceSection {
         painter
             .with_clip_rect(Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())).intersect(clip))
             .galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, ink);
-        if let Some(branch) = ws.branch.as_deref().filter(|_| !truncated) {
+        if let Some(branch) = ws.branch_name().filter(|_| !truncated) {
             let x = left + name_width + Space::SM;
             if x < right {
                 let font = Type::MonoCaption.font();
@@ -836,7 +836,6 @@ mod snapshots {
             panes: 1,
             tabs: vec![Id::new()],
             folder: "/tmp".into(),
-            branch_folder: "/tmp".into(),
         }
     }
 

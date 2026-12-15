@@ -166,7 +166,7 @@ pub(super) fn overflow_sections(
         let group = groups.iter().find(|(_, members)| members.contains(&index)).map(|(name, _)| *name);
         query.trim().is_empty()
             || fuzzy(query, &ws.name)
-            || ws.branch.as_deref().is_some_and(|branch| fuzzy(query, branch))
+            || ws.branch_name().is_some_and(|branch| fuzzy(query, branch))
             || group.is_some_and(|name| fuzzy(query, name))
     };
     let status = |index: usize| statuses.get(index).copied().unwrap_or_default();

@@ -14,7 +14,7 @@ use boo_app::remote_control::RemoteControl;
 use boo_app::{AppHandler, AppState, BooPaths, Events, Frontend, LoadOptions, PtyFrontend, TerminalEvent};
 use boo_core::closed::{self, ClosedItem, ClosedKind};
 use boo_core::content::{BrowserContentState, ContentState, ContentType};
-use boo_core::settings::{AppSettings, MemoryStore, SidebarPosition, WorkspacesSlot};
+use boo_core::settings::{AppSettings, MemoryStore, SidebarPosition, WorkspaceBranch, WorkspacesSlot};
 use boo_core::sidebar_layout::{SidebarLayout, WORKSPACES};
 use boo_core::workspace::Workspace;
 use boo_core::{Id, Size};
@@ -329,16 +329,17 @@ impl GuiCore {
             }
             let own = workspace.as_ref().map(|ws| &ws.settings);
             let sidebar_left = state.settings.effective_settings(own).sidebar_position == SidebarPosition::Left;
-            let branch_source = crate::workspaces::BranchSource {
-                show: state.settings.workspace_show_branch(),
-                follow_terminal: state.settings.workspace_branch_follows_terminal(),
+            let mode = state.settings.workspace_branch();
+            // One cache lock for every workspace; none at all with branches off.
+            let mut git = (mode != WorkspaceBranch::Off).then(crate::workspaces::branch::lookup).flatten();
+            let info = |ws| {
+                let branch = git.as_mut().and_then(|git| crate::workspaces::Branch::of(ws, mode, git));
+                WorkspaceInfo::of(ws, branch)
             };
             Snapshot {
                 workspace,
                 sessions,
-                workspaces: window
-                    .map(|w| w.workspaces.iter().map(|ws| WorkspaceInfo::of(ws, branch_source)).collect())
-                    .unwrap_or_default(),
+                workspaces: window.map(|w| w.workspaces.iter().map(info).collect()).unwrap_or_default(),
                 active: window.and_then(|w| w.active_workspace),
                 sidebar_visible: window.is_some_and(|w| w.sidebar_visible),
                 sidebar_width: state.settings.sidebar_width() as f32,

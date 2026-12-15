@@ -87,8 +87,8 @@ impl QuickSwitcher {
             let ws = &workspaces[index];
             let color = ws.color.map_or(t.neutral, |[r, g, b]| Color32::from_rgb(r, g, b));
             let mut item = Item::new(format!("w:{index}"), ws.name.clone()).dot(color).section(section);
-            if let Some(branch) = &ws.branch {
-                item = item.subtitle(branch.clone()).keywords(branch.clone());
+            if let Some(branch) = ws.branch_name() {
+                item = item.subtitle(branch.to_string()).keywords(branch.to_string());
             }
             if let Some((state, n)) = agent_summary(&rows_for(ws, &cx.model.agents)) {
                 item = item.detail(agent_label(state, n)).detail_tint(t.agent_state(state));

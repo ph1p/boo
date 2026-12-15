@@ -165,7 +165,7 @@ fn paint_title(ui: &egui::Ui, rect: Rect, cx: &Cx) -> Option<branch::ChipAt> {
 
     let font = Type::ControlStrong.font();
     let name = painter.layout_no_wrap(drawable(ctx, &font, &ws.name).into_owned(), font, tokens.text);
-    let branch = ws.branch.as_deref().map(|branch| branch::chip_label(ui, branch));
+    let branch = ws.branch_name().map(|branch| branch::chip_label(ui, branch));
     // Centred in the window when it fits, else from the leading edge.
     let chip = branch.as_ref().map_or(0.0, |label| Space::MD + branch::chip_width(label));
     let total = IconSize::LARGE + Space::SM + name.size().x + chip;
@@ -298,7 +298,6 @@ mod snapshots {
             panes: 1,
             tabs: vec![Id::new()],
             folder: "/tmp".into(),
-            branch_folder: "/tmp".into(),
         }
     }
 
@@ -483,11 +482,10 @@ mod branch_snapshots {
                     name: "boo".into(),
                     color: Some([0x4c, 0x8d, 0xf6]),
                     pinned: false,
-                    branch: Some(branch.into()),
+                    branch: Some(crate::workspaces::Branch { name: branch.into(), folder: "/tmp".into() }),
                     panes: 1,
                     tabs: vec![Id::new()],
                     folder: "/tmp".into(),
-                    branch_folder: "/tmp".into(),
                 }];
                 model.active = Some(0);
                 let name = format!("header-branch-{case}-{suffix}");

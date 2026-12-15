@@ -207,7 +207,12 @@ impl Switcher {
 /// The repository the switcher acts on: the shown workspace's folder, the
 /// one whose branch the chip names, so the list and the chip always agree.
 pub(super) fn folder(cx: &Cx) -> String {
-    cx.model.active.and_then(|i| cx.model.workspaces.get(i)).map(|ws| ws.branch_folder.clone()).unwrap_or_default()
+    cx.model
+        .active
+        .and_then(|i| cx.model.workspaces.get(i))
+        .and_then(|ws| ws.branch.as_ref())
+        .map(|branch| branch.folder.clone())
+        .unwrap_or_default()
 }
 
 /// The chip: a pill with the branch icon, the name ("…" when cut short)

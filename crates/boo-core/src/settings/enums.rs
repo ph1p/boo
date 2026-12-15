@@ -133,6 +133,12 @@ str_enum!(
     /// The scale of each step lives in `boo_plugin::style::Scale`.
     InterfaceSize { Small = "small", Medium = "medium", Large = "large" }
 );
+str_enum!(
+    /// Which git branch the workspace pill and the header title show: none,
+    /// the workspace folder's, or that one and, outside a repository, the
+    /// focused local terminal's folder's.
+    WorkspaceBranch { Off = "off", Folder = "folder", Terminal = "terminal" }
+);
 str_enum!(SidebarStateScope { Window = "window", Workspace = "workspace", Tab = "tab" });
 str_enum!(MarkdownOpenMode {
     Preview = "preview",

@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use boo_app::Window;
 use boo_core::agents::State;
+use boo_core::settings::WorkspaceBranch;
 use boo_core::workspace::Workspace;
 use boo_core::Id;
 use eframe::egui::{pos2, Rect};
@@ -21,11 +22,8 @@ pub struct WorkspaceInfo {
     /// The workspace color as 8-bit RGB; None for neutral.
     pub color: Option<[u8; 3]>,
     pub pinned: bool,
-    /// The git branch of the workspace folder, or else of its focused
-    /// terminal's folder (see [`BranchSource`]); None outside a repository.
-    pub branch: Option<String>,
-    /// The folder `branch` was read in: where the branch switcher runs git.
-    pub branch_folder: String,
+    /// The git branch it shows (see [`Branch::of`]); None outside a repository.
+    pub branch: Option<Branch>,
     pub panes: usize,
     /// Every tab of the workspace, in no order.
     pub tabs: Vec<Id>,
@@ -33,56 +31,61 @@ pub struct WorkspaceInfo {
     pub folder: String,
 }
 
-/// Where a workspace's branch comes from, from the settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BranchSource {
-    /// `workspaceShowBranch`: off, no workspace shows a branch.
-    pub show: bool,
-    /// `workspaceBranchFollowsTerminal`: a folder outside a repository
-    /// borrows the focused terminal's.
-    pub follow_terminal: bool,
+/// A workspace's git branch, and the folder it was read in: where the
+/// branch switcher runs git.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branch {
+    pub name: String,
+    pub folder: String,
 }
 
-impl BranchSource {
-    /// Both settings at their default, on.
-    #[cfg(test)]
-    pub const ON: Self = Self { show: true, follow_terminal: true };
-
-    /// The branch `ws` shows, and the folder it was read in.
-    fn of(self, ws: &Workspace) -> (Option<String>, String) {
-        let own = ws.folder_path.as_str();
-        if !self.show {
-            return (None, own.to_string());
-        }
-        // The focused local terminal: a remote shell's folder is not on this disk.
+impl Branch {
+    /// The branch `ws` shows under the `workspaceBranch` setting: its own
+    /// folder's, or with `Terminal`, outside a repository, the focused local
+    /// terminal's folder's.
+    pub fn of(ws: &Workspace, mode: WorkspaceBranch, git: &mut branch::Lookup) -> Option<Self> {
+        // A remote shell's folder is not on this disk.
         let terminal = || {
             let tab = ws.pane(ws.terminal_pane_id())?.active_tab()?;
             tab.state.remote_session.is_none().then(|| tab.working_directory())
         };
-        let terminal = self.follow_terminal.then(terminal).flatten();
-        let found =
-            [Some(own), terminal].into_iter().flatten().find_map(|folder| Some((branch::git_branch(folder)?, folder)));
-        match found {
-            Some((branch, folder)) => (Some(branch), folder.to_string()),
-            None => (None, own.to_string()),
-        }
+        let folders = match mode {
+            WorkspaceBranch::Off => [None, None],
+            WorkspaceBranch::Folder => [Some(ws.folder_path.as_str()), None],
+            WorkspaceBranch::Terminal => [Some(ws.folder_path.as_str()), terminal()],
+        };
+        folders
+            .into_iter()
+            .flatten()
+            .find_map(|folder| Some(Self { name: git.git_branch(folder)?, folder: folder.into() }))
+    }
+}
+
+/// A branch by name alone, for test fixtures.
+#[cfg(test)]
+impl From<&str> for Branch {
+    fn from(name: &str) -> Self {
+        Self { name: name.into(), folder: String::new() }
     }
 }
 
 impl WorkspaceInfo {
-    pub fn of(ws: &Workspace, source: BranchSource) -> Self {
-        let (branch, branch_folder) = source.of(ws);
+    pub fn of(ws: &Workspace, branch: Option<Branch>) -> Self {
         Self {
             id: ws.id,
             name: ws.display_name(),
             color: ws.resolved_color().map(|c| c.to_rgb8()),
             pinned: ws.is_pinned,
             branch,
-            branch_folder,
             panes: ws.panes().len(),
             tabs: ws.panes().values().flat_map(|pane| pane.tabs().iter().map(|tab| tab.id)).collect(),
             folder: ws.folder_path.clone(),
         }
+    }
+
+    /// The branch's name, for display.
+    pub fn branch_name(&self) -> Option<&str> {
+        self.branch.as_ref().map(|branch| branch.name.as_str())
     }
 }
 
@@ -292,17 +295,16 @@ mod tests {
         let mut ws = workspace(plain_s);
         let active = ws.active_pane_id();
         ws.pane_mut(active).unwrap().update_working_directory(0, repo_s);
-        let info = |source| WorkspaceInfo::of(&ws, source);
-        let on = info(BranchSource::ON);
-        assert_eq!((on.branch.as_deref(), on.branch_folder.as_str()), (Some("feat/x"), repo_s));
-        // Not following: the workspace folder alone, which has none.
-        let own = info(BranchSource { follow_terminal: false, ..BranchSource::ON });
-        assert_eq!((own.branch, own.branch_folder.as_str()), (None, plain_s));
-        // Hidden: no branch at all.
-        assert_eq!(info(BranchSource { show: false, ..BranchSource::ON }).branch, None);
+        let mut git = branch::lookup().unwrap();
+        let mut of = |ws: &Workspace, mode| Branch::of(ws, mode, &mut git);
+        let feat_x = |folder: &str| Some(Branch { name: "feat/x".into(), folder: folder.into() });
+        assert_eq!(of(&ws, WorkspaceBranch::Terminal), feat_x(repo_s));
+        // The workspace folder alone, which has none.
+        assert_eq!(of(&ws, WorkspaceBranch::Folder), None);
+        assert_eq!(of(&ws, WorkspaceBranch::Off), None);
         // A workspace in a repository keeps its own branch.
-        let in_repo = WorkspaceInfo::of(&workspace(repo_s), BranchSource::ON);
-        assert_eq!(in_repo.branch.as_deref(), Some("feat/x"));
+        assert_eq!(of(&workspace(repo_s), WorkspaceBranch::Folder), feat_x(repo_s));
+        drop(git);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -310,12 +312,12 @@ mod tests {
     fn info_takes_name_color_and_tabs() {
         let mut ws = workspace("/src/boo");
         ws.color = WorkspaceColor::Red;
-        let info = WorkspaceInfo::of(&ws, BranchSource::ON);
+        let info = WorkspaceInfo::of(&ws, None);
         assert_eq!(info.name, "boo");
         assert!(info.color.is_some());
         assert_eq!(info.tabs.len(), 1);
         assert_eq!(info.panes, 1);
-        assert_eq!(WorkspaceInfo::of(&workspace("/x"), BranchSource::ON).color, None);
+        assert_eq!(WorkspaceInfo::of(&workspace("/x"), None).color, None);
     }
 
     #[test]
@@ -352,7 +354,7 @@ mod tests {
 
     #[test]
     fn rows_for_filters_and_orders() {
-        let mut one = WorkspaceInfo::of(&workspace("/one"), BranchSource::ON);
+        let mut one = WorkspaceInfo::of(&workspace("/one"), None);
         let (a, b, c, other) = (Id::new(), Id::new(), Id::new(), Id::new());
         one.tabs = vec![a, b, c];
         let reply = json!({ "items": [
@@ -363,12 +365,9 @@ mod tests {
         let handles: Vec<_> = rows_for(&one, &rows).into_iter().map(|r| r.handle).collect();
         assert_eq!(handles, ["t11", "t2", "t10"]);
 
-        let mut two = WorkspaceInfo::of(&workspace("/two"), BranchSource::ON);
+        let mut two = WorkspaceInfo::of(&workspace("/two"), None);
         two.tabs = vec![other];
-        assert_eq!(
-            attention_counts(&[one, two, WorkspaceInfo::of(&workspace("/3"), BranchSource::ON)], &rows),
-            [1, 1, 0]
-        );
+        assert_eq!(attention_counts(&[one, two, WorkspaceInfo::of(&workspace("/3"), None)], &rows), [1, 1, 0]);
     }
 
     #[test]

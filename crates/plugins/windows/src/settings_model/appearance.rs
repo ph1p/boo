@@ -132,9 +132,13 @@ pub(super) const LAYOUT: &[Group] = &[
             b("openWorkspaceEditorOnCreate", "Edit name and color of new workspaces", true),
             b("workspaceGroupShowsLastOpened", "Show the last opened workspace beside its group", true)
                 .help("A group in the title bar opens as a dropdown. It always shows its active workspace; with this on it also shows the one opened last."),
-            b("workspaceShowBranch", "Show the git branch of the active workspace", true),
-            b("workspaceBranchFollowsTerminal", "Branch follows the focused terminal", true)
-                .help("When the workspace folder is not in a git repository, show the branch of the folder the focused terminal is in."),
+            str_choice(
+                "workspaceBranch",
+                "Git branch of the active workspace",
+                "terminal",
+                &[("off", "Hidden"), ("folder", "Workspace folder"), ("terminal", "Follow the terminal")],
+            )
+            .help("Follow the terminal: when the workspace folder is not in a git repository, show the branch of the folder the focused terminal is in."),
         ],
     },
     Group {

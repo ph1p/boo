@@ -502,7 +502,7 @@ impl Row {
         let name = line(painter, ctx, &ws.name, Type::Control, tokens.text, room.min(NAME_MAX));
         let name_w = name.size().x;
         painter.galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, tokens.text);
-        if let Some(branch) = &ws.branch {
+        if let Some(branch) = ws.branch_name() {
             let room = room - name_w - Space::SM;
             if room > 24.0 {
                 let galley = line(painter, ctx, branch, Type::MonoCaption, tokens.text_muted, room);

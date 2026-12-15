@@ -112,7 +112,7 @@ impl Row {
             .collect();
         let renaming = renaming.map(|(index, _)| index);
         let branch = active
-            .and_then(|a| workspaces[a].branch.as_deref())
+            .and_then(|a| workspaces[a].branch_name())
             .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX));
         let mut statuses = Status::each(workspaces, &model.agents);
         // The workspace on screen shows its agents itself: its pill (and its
