@@ -7,7 +7,7 @@ description: The default keyboard shortcuts of Boo on macOS, Linux and Windows f
 Boo uses one set of commands on every system. The keys differ:
 
 - On macOS, most shortcuts use **Cmd**.
-- On Linux and Windows, the same shortcuts use **Ctrl+Shift**. Plain **Ctrl** stays with the shell, so **Ctrl+C**, **Ctrl+D** and **Ctrl+R** reach the program in the terminal.
+- On Linux and Windows, the same shortcuts use **Ctrl+Shift**. Plain **Ctrl** stays with the shell, so **Ctrl+C** and **Ctrl+D** reach the program in the terminal. **Ctrl+R** is the one exception: see [Terminal](#terminal).
 - A macOS shortcut with **Cmd+Opt** is **Ctrl+Shift+Alt** on Linux and Windows.
 
 Modifiers match exactly: **Cmd+D** and **Cmd+Shift+D** are two different shortcuts.
@@ -115,7 +115,7 @@ See [Windows & Splits](/windows-and-splits).
 | Smaller font | **Cmd+-** | **Ctrl+Shift+-** |
 | Reset font size | **Cmd+Shift+0** | **Ctrl+Shift+0** |
 
-**Edit → Search Command History**, or the command palette, opens the command history. It has no default shortcut, and **Ctrl+R** stays with the shell. The setting **⌃R opens history search** in **Settings → Terminal** has no effect yet. See [History & Sync](/history-and-sync).
+**Edit → Search Command History**, or the command palette, opens the command history. Press **Ctrl+R** while the shell waits at a prompt and Boo opens the history search instead of the shell's own search. This needs shell integration. In a running program (vim, ssh, an agent) **Ctrl+R** goes to the program. Turn off **⌃R opens history search** in **Settings → Terminal** to give **Ctrl+R** back to the shell everywhere. See [History & Sync](/history-and-sync).
 
 ## Bookmarks
 

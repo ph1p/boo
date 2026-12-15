@@ -195,6 +195,12 @@ impl BooApp {
             self.run(ctx, action, mods);
             return;
         }
+        if to_terminal && self.history_search_key(key, mods) {
+            if self.plugins.run_command(crate::native::menu::HISTORY, &self.core, ctx).1 {
+                self.refresh();
+            }
+            return;
+        }
         if let Some(id) = self.plugins.command_for(key, physical, mods, mac) {
             if self.plugins.run_command(&id, &self.core, ctx).1 {
                 self.refresh();
@@ -220,6 +226,18 @@ impl BooApp {
                 self.model.write_typed(&bytes);
             }
         }
+    }
+
+    /// Plain Ctrl+R opens the history search only while the focused shell
+    /// waits at a prompt and the setting allows it. Anywhere else (vim, ssh,
+    /// an agent) the key goes to the program, which has its own Ctrl+R.
+    fn history_search_key(&self, key: Key, mods: Modifiers) -> bool {
+        key == Key::R
+            && mods.ctrl
+            && !(mods.shift || mods.alt || mods.mac_cmd)
+            && self.mode.is_none()
+            && self.model.focused_view().is_some_and(|view| view.at_prompt())
+            && self.core.handler().with_state(|s| s.settings.history_search_shortcut_enabled())
     }
 
     /// Reads terminal reports into the model (titles, folders, exits), hands

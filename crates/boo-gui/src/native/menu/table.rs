@@ -62,7 +62,8 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         Separator,
         action(mac, Action::Find),
         action(mac, Action::ComposeScript),
-        // No shortcut: Ctrl+R reaches the shell first.
+        // No menu shortcut: plain Ctrl+R opens it only at a shell prompt
+        // (`BooApp::history_search_key`); elsewhere the program gets the key.
         command("Search Command History", MenuCommand::Command(HISTORY), None),
     ];
 

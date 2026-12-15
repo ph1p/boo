@@ -539,6 +539,17 @@ fn no_click_moves_without_a_waiting_prompt() {
 }
 
 #[test]
+fn at_prompt_only_while_the_shell_waits() {
+    let mut t = term();
+    t.feed(b"$ echo");
+    assert!(!t.at_prompt(), "no shell integration");
+    let mut t = at_prompt("ls");
+    assert!(t.at_prompt());
+    t.feed(b"\x1b]133;C\x07\r\n");
+    assert!(!t.at_prompt(), "a command runs");
+}
+
+#[test]
 fn input_starts_at_the_cursor_before_anything_is_typed() {
     let mut t = term();
     t.feed(b"\x1b]133;A\x07$ ");

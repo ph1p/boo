@@ -23,7 +23,7 @@ The search window reads at most the newest 5,000 commands. When it finds 10,000 
 
 ## Searching History
 
-**Edit → Search Command History**, or **Search Command History** in the command palette, opens the search window. The menu shows no shortcut.
+**Edit → Search Command History**, or **Search Command History** in the command palette, opens the search window. **Ctrl+R** opens it too, but only while the shell waits at a prompt with shell integration. In a running program the key goes to the program.
 
 The window merges Boo's records with your shell history files:
 
@@ -44,7 +44,7 @@ Each command appears once, newest first. Commands from the current folder come f
 
 ## Settings
 
-**Settings → Terminal → Command History** holds **Record commands**, **⌃R opens history search**, **Ignore pattern** and **Keep history for** (365 days by default). This version of Boo does not read them yet. Boo records commands whether or not they are on.
+**Settings → Terminal → Command History** holds **Record commands**, **⌃R opens history search**, **Ignore pattern** and **Keep history for** (365 days by default). Boo reads only **⌃R opens history search** (on by default) so far. It records commands whether or not the other three are on.
 
 ## Settings Sync
 

@@ -67,6 +67,11 @@ impl TabView {
         }
     }
 
+    /// Whether the shell waits at a prompt with shell integration.
+    pub fn at_prompt(&self) -> bool {
+        self.with_terminal(|t| t.at_prompt()).unwrap_or(false)
+    }
+
     /// The keys that put the cursor on the clicked cell of the shell's
     /// command line (viewport `row`/`col`; `after`: its right half).
     pub fn click_to_move(&self, row: usize, col: usize, after: bool, mac: bool) -> Option<Vec<u8>> {

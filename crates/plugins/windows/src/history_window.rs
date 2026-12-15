@@ -240,10 +240,6 @@ impl Window for HistoryWindow {
         Some("Search Command History")
     }
 
-    fn shortcut(&self) -> Option<&'static str> {
-        Some("Ctrl+R")
-    }
-
     fn menu(&self) -> Option<&'static str> {
         Some("Edit")
     }

@@ -23,6 +23,13 @@ pub struct PromptEdit {
 }
 
 impl Terminal {
+    /// Whether the shell waits at a prompt with shell integration: a
+    /// `Prompt` or `Input` mark is the newest, off the alternate screen.
+    /// A program that runs (vim, ssh, an agent) leaves it false.
+    pub fn at_prompt(&self) -> bool {
+        self.input_span().is_some()
+    }
+
     /// Marks where the command line starts, at the cursor, when the shell
     /// is at a fresh prompt whose start no mark tells yet: call it as the
     /// user types into the terminal.
