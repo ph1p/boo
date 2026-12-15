@@ -93,6 +93,11 @@ impl InputRouter {
             pos.and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background)
         };
         let model = cx.model;
+        // Text the input method composed (a dead key and its letter) is typed text.
+        let event = match event {
+            Event::Ime(egui::ImeEvent::Commit(text)) => Event::Text(text),
+            event => event,
+        };
         match event {
             Event::Key { .. } | Event::Text(_) | Event::Paste(_) if gate.typing => Vec::new(),
             Event::MouseWheel { .. } | Event::PointerButton { .. } | Event::PointerMoved(_) if gate.modal => Vec::new(),

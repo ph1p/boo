@@ -178,6 +178,11 @@ fn input(
         cell_at(pos.x - inner.left(), pos.y - inner.top(), style.cell, size)
     };
     for event in input {
+        // Text the input method composed (a dead key and its letter) is typed text.
+        let event = match event {
+            Event::Ime(egui::ImeEvent::Commit(text)) => Event::Text(text),
+            event => event,
+        };
         match event {
             // A press on the terminal (not on a popup over it) selects: one
             // click cells, two a word, three a line. Shift keeps it from a

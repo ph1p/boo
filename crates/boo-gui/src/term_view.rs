@@ -371,6 +371,28 @@ fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &Terminal, style: &
 
     paint_link_hover(painter, rect, term, grid, &palette, style);
     paint_cursor(painter, term, grid, &palette, style, focused);
+    if focused {
+        let (row, col) = term.cursor();
+        request_ime(painter.ctx(), rect, grid.rect(row, col, 1));
+    }
+}
+
+/// Turns the input method on while a terminal holds the keyboard. Without it
+/// winit skips the input method, and dead keys (Option+N for `~` on macOS)
+/// and composed scripts never produce text. Their result arrives as
+/// `ImeEvent::Commit`. A focused text field asks for its own.
+fn request_ime(ctx: &egui::Context, rect: egui::Rect, cursor: egui::Rect) {
+    if ctx.memory(|m| m.focused().is_some()) {
+        return;
+    }
+    ctx.output_mut(|o| {
+        o.ime.get_or_insert(egui::output::IMEOutput {
+            purpose: egui::IMEPurpose::Terminal,
+            rect,
+            cursor_rect: cursor,
+            should_interrupt_composition: false,
+        });
+    });
 }
 
 /// Underlines the link under the pointer while Cmd (Ctrl elsewhere) is held,
