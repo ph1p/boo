@@ -23,6 +23,9 @@ fn candidate_groups() -> Vec<(&'static str, Vec<PathBuf>)> {
         vec![
             ("boo-mono", paths(&["/System/Library/Fonts/Menlo.ttc"])),
             ("boo-symbols", paths(&["/System/Library/Fonts/Apple Symbols.ttf"])),
+            // The only text font on macOS with ⏺ ⏵ ⏸ ⏹, which Claude Code
+            // draws; without it they fall through to the colour emoji.
+            ("boo-math", paths(&["/System/Library/Fonts/Supplemental/STIXTwoMath.otf"])),
             (
                 "boo-cjk",
                 paths(&[
@@ -808,6 +811,22 @@ mod tests {
             let at = |name: &str| chain.iter().position(|n| n == name).unwrap();
             assert!(at("boo-symbols") < at(EMOJI_FONT), "{family:?}: {chain:?}");
             assert!(at(EMOJI_FONT) < at(NOTO_EMOJI), "{family:?}: {chain:?}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn media_symbols_have_a_text_glyph_on_macos() {
+        let path = PathBuf::from("/System/Library/Fonts/Supplemental/STIXTwoMath.otf");
+        let mut fonts = FontDefinitions::empty();
+        fonts.font_data.insert("boo-math".into(), FontData::from_owned(std::fs::read(path).unwrap()).into());
+        fonts.families.insert(FontFamily::Monospace, vec!["boo-math".into()]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let font = egui::FontId::new(boo_plugin::style::Type::Body.font().size, FontFamily::Monospace);
+        for c in ['\u{23fa}', '\u{23f5}', '\u{23f8}', '\u{23f9}'] {
+            assert!(ctx.fonts_mut(|f| f.has_glyph(&font, c)), "{c}");
         }
     }
 }
