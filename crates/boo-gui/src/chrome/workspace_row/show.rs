@@ -114,7 +114,7 @@ impl Row {
         let renaming = renaming.map(|(index, _)| index);
         let branch = active
             .and_then(|a| workspaces[a].branch_name())
-            .map(|b| line(&painter, &ctx, b, Type::MonoCaption, tokens.text_faint, BRANCH_MAX));
+            .map(|b| line(&painter, &ctx, b, Type::MonoCaption, Color32::PLACEHOLDER, BRANCH_MAX));
         let mut statuses = Status::each(workspaces, &model.agents);
         // The workspace on screen shows its agents itself: its pill (and its
         // group head) carry no spinner or badge for them.
@@ -373,24 +373,22 @@ impl Row {
                         frame.holds_active(g),
                         Motion::secs(&ctx, Motion::HOVER),
                     );
-                    if wash > 0.0 {
-                        let band = Rect::from_x_y_ranges(shown.x_range(), mid - HEIGHT / 2.0..=mid + HEIGHT / 2.0);
-                        frame.painter.rect_filled(band, Radius::CONTROL, tray_wash(&frame, g).gamma_multiply(wash));
-                    }
+                    // Every other tray sits on a fainter capsule, so its
+                    // head and member still read as one unit.
+                    let band = Rect::from_x_y_ranges(shown.x_range(), mid - HEIGHT / 2.0..=mid + HEIGHT / 2.0);
+                    let rest = tray_rest(&frame, g).lerp_to_gamma(tray_wash(&frame, g), wash);
+                    frame.painter.rect_filled(band, Radius::CONTROL, rest);
                     let head = Rect::from_min_size(pos2(x + left, mid - HEIGHT / 2.0), vec2(head_width(g), HEIGHT));
                     let look = HeadLook { name: &head_names[g], count: &counts[g], aggregate: aggregate[g] };
                     self.head(ui, &frame, head, g, look, occupied, actions, &mut drag);
                     let mut px = head.right();
                     let mut pills = Vec::new();
                     if let Some(i) = tray_pick[g] {
-                        // A slash between head and member, as in a path.
-                        frame.painter.text(
-                            pos2(px + TRAY_GAP / 2.0, mid),
-                            egui::Align2::CENTER_CENTER,
-                            "/",
-                            Type::Control.font(),
-                            tray_slash(&frame, g),
-                        );
+                        // A short divider between head and member; an active
+                        // member's own fill already sets it apart.
+                        if frame.active != Some(i) {
+                            tray_divider(&frame, g, px + TRAY_GAP / 2.0);
+                        }
                         px += TRAY_GAP;
                         let width = frame.pill_width(i, false);
                         let slot = Rect::from_min_size(pos2(px, mid - HEIGHT / 2.0), vec2(width, HEIGHT));

@@ -60,7 +60,10 @@ mod tests;
 
 pub use fit::{clear_order, strip_digit, strip_target};
 use fit::{fit, list_drop, loose_fit, overflow_sections, publish_order, update_recents, Section, TrayWidth, Widths};
-use paint::{follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_fill, tray_slash, tray_wash};
+use paint::{
+    follow, kbd_width, line, name_room, paint_fill, paint_kbd, pill_width, tray_divider, tray_fill, tray_rest,
+    tray_wash,
+};
 use parts::head_chevron;
 pub use parts::{search_field, search_field_width, search_hint, search_key};
 
@@ -80,26 +83,40 @@ const NAME_MAX: f32 = 160.0;
 /// least room, so an emptied name still gives a place to type.
 const CURSOR: f32 = 2.0;
 const RENAME_MIN: f32 = 24.0;
-/// The active pill's branch, in faint text after its name.
+/// The active pill's branch after its name: a branch icon, then the name.
 const BRANCH_MAX: f32 = 140.0;
 const BRANCH_GAP: f32 = Space::MD;
+const BRANCH_ICON: f32 = 12.0;
+const BRANCH_ICON_GAP: f32 = 3.0;
+/// How far the branch leans from the name's ink to the accent: set apart
+/// from the name in hue, not sunk into the fill in brightness.
+const BRANCH_TINT: f32 = 0.45;
+/// The active pill's hairline: the accent at this opacity, so the pill
+/// keeps an edge on a bar close to its fill.
+const SELECTED_EDGE: f32 = 0.22;
 /// How many loose workspaces the strip keeps as recents at the least; more
 /// when the room holds them (see `Row::fits`).
 pub const RECENTS: usize = 4;
 /// The pinned separator.
 const SEPARATOR: f32 = 1.0;
 const SEPARATOR_HEIGHT: f32 = 16.0;
-/// A group's tray: no box, its head and shown member side by side, a
-/// slash in the group colour between them. Its height and radius are the
+/// A group's tray: one faint capsule holding its head and shown member,
+/// a short divider in the group colour between them. Its height and radius are the
 /// drop target's and the drag hole's, a little taller than a pill.
 const TRAY_HEIGHT: f32 = HEIGHT + 2.0 * Space::XS;
 const TRAY_RADIUS: f32 = Radius::CONTROL + Space::XS;
-/// The ink of the slash between a head and its shown member.
-const TRAY_SLASH_INK: f32 = 0.7;
+/// The ink of the divider between a head and its shown member.
+const TRAY_DIVIDER_INK: f32 = 0.45;
+/// The divider's height, as a share of a pill's.
+const TRAY_DIVIDER_HEIGHT: f32 = 0.5;
 /// The ink of the wash behind the tray holding the active workspace.
 const TRAY_WASH_INK: f32 = 0.14;
-/// The room for that slash: a crumb, as in a path.
-const TRAY_GAP: f32 = Space::LG;
+/// The ink of the capsule behind every other tray: enough to bind head and
+/// member into one unit, quieter than the active one's wash.
+const TRAY_REST_INK: f32 = 0.06;
+/// The room for that divider: the head's and the pill's own padding
+/// already space it.
+const TRAY_GAP: f32 = Space::XXS;
 /// A group head's padding and its chevron.
 const HEAD_PAD_LEFT: f32 = Space::XS;
 const HEAD_PAD_RIGHT: f32 = Space::SM;

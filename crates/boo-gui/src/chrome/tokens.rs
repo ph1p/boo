@@ -47,8 +47,8 @@ pub struct Tokens {
     pub hover: Color32,
     /// A hovered button.
     pub hover_strong: Color32,
-    /// The shown workspace's pill: the active tab's fill, lifted and faintly
-    /// tinted toward the accent, so it outranks the active tab beneath it.
+    /// The shown workspace's pill: the bar washed with the accent, so it
+    /// takes each theme's hue and outranks the active tab.
     pub selected: Color32,
     /// Separator lines.
     pub border: Color32,
@@ -107,14 +107,13 @@ impl Tokens {
             material: Material::OPAQUE,
             hover: theme.row_hover,
             hover_strong: theme.hover_fill,
-            selected: {
-                let (lift, by, tint) = if theme.dark {
-                    (theme.foreground, SELECTED_LIFT_DARK, SELECTED_TINT_DARK)
-                } else {
-                    (Color32::WHITE, SELECTED_LIFT_LIGHT, SELECTED_TINT_LIGHT)
-                };
-                mix(mix(theme.tab_active, lift, by), theme.accent, tint)
-            },
+            // The bar washed with the accent: each theme gets its own pill,
+            // and a lift toward grey would read too bright on a dark bar.
+            selected: mix(
+                theme.surface,
+                theme.accent,
+                if theme.dark { SELECTED_TINT_DARK } else { SELECTED_TINT_LIGHT },
+            ),
             border: theme.separator,
             border_pane: theme.border_pane,
             focus_border: theme.focus_border,
@@ -185,14 +184,10 @@ impl Default for Tokens {
     }
 }
 
-/// How far the shown workspace's pill lifts the tab fill: toward the
-/// foreground on dark themes, toward white on light ones, so it reads light
-/// rather than heavy on the bar.
-const SELECTED_LIFT_DARK: f32 = 0.13;
-const SELECTED_LIFT_LIGHT: f32 = 1.0;
-/// How far the lifted fill then leans to the accent: a hint, not a color.
-const SELECTED_TINT_DARK: f32 = 0.06;
-const SELECTED_TINT_LIGHT: f32 = 0.07;
+/// How far a dark theme's bar leans to the accent under the pill.
+const SELECTED_TINT_DARK: f32 = 0.16;
+/// How far a light theme's bar leans to the accent under the pill.
+const SELECTED_TINT_LIGHT: f32 = 0.11;
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);

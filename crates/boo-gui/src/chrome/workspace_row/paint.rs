@@ -120,7 +120,7 @@ impl Frame<'_> {
     /// one's branch.
     pub(super) fn pill_width(&self, index: usize, chip: bool) -> f32 {
         let branch = match (&self.branch, chip && self.active == Some(index)) {
-            (Some(branch), true) => BRANCH_GAP + branch.size().x,
+            (Some(branch), true) => BRANCH_GAP + BRANCH_ICON + BRANCH_ICON_GAP + branch.size().x,
             _ => 0.0,
         };
         pill_width(self.name_width(index), branch)
@@ -186,7 +186,8 @@ impl Frame<'_> {
         // regular weight: a bold one is wider and shifts the pills after it.
         let is_active = self.active == Some(index);
         if is_active {
-            painter.rect_filled(rect, Radius::CONTROL, tokens.selected);
+            let edge = Stroke::new(1.0, tokens.accent.gamma_multiply(SELECTED_EDGE));
+            painter.rect(rect, Radius::CONTROL, tokens.selected, edge, egui::StrokeKind::Inside);
         } else if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
@@ -206,10 +207,13 @@ impl Frame<'_> {
             painter.galley(name.min, self.names[index].clone(), ink);
         }
         if let (true, true, Some(branch)) = (chip, is_active, &self.branch) {
-            // Plain muted text: a boxed chip outweighs the name beside it,
-            // and faint text is too weak to read.
-            let at = pos2(name.right() + BRANCH_GAP, cap_top(branch, Type::MonoCaption.size(), mid));
-            painter.galley(at, branch.clone(), tokens.text_muted);
+            // Plain text behind a branch icon, tinted toward the accent: a
+            // boxed chip outweighs the name, and a muted grey sinks into the fill.
+            let ink = tokens.tab_active_text.lerp_to_gamma(tokens.accent, BRANCH_TINT);
+            let left = name.right() + BRANCH_GAP;
+            paint_icon(painter, pos2(left + BRANCH_ICON / 2.0, mid), Icon::GitBranch, BRANCH_ICON, ink);
+            let at = pos2(left + BRANCH_ICON + BRANCH_ICON_GAP, cap_top(branch, Type::MonoCaption.size(), mid));
+            painter.galley(at, branch.clone(), ink);
         }
     }
 }
@@ -245,8 +249,20 @@ pub(super) fn tray_fill(frame: &Frame, painter: &egui::Painter, rect: Rect, g: u
     }
 }
 
-/// The ink of the slash between group `g`'s head and its shown member:
-/// its colour, or a quiet grey for a group without one.
-pub(super) fn tray_slash(frame: &Frame, g: usize) -> Color32 {
-    group_tint(&frame.groups[g]).map_or(frame.cx.tokens.text_faint, |tint| tint.gamma_multiply(TRAY_SLASH_INK))
+/// The capsule behind a tray that does not hold the active workspace: a
+/// trace of its colour, or of the hover grey without one.
+pub(super) fn tray_rest(frame: &Frame, g: usize) -> Color32 {
+    let tokens = frame.cx.tokens;
+    group_tint(&frame.groups[g]).map_or(tokens.hover.gamma_multiply(0.6), |tint| tint.gamma_multiply(TRAY_REST_INK))
+}
+
+/// Paints the divider between group `g`'s head and its shown member,
+/// centred at `x`: a short rounded hairline in its colour, or the border
+/// grey for a group without one.
+pub(super) fn tray_divider(frame: &Frame, g: usize, x: f32) {
+    let color =
+        group_tint(&frame.groups[g]).map_or(frame.cx.tokens.border, |tint| tint.gamma_multiply(TRAY_DIVIDER_INK));
+    let half = HEIGHT * TRAY_DIVIDER_HEIGHT / 2.0;
+    let x = x.round() + 0.5;
+    frame.painter.line_segment([pos2(x, frame.mid - half), pos2(x, frame.mid + half)], Stroke::new(1.0, color));
 }
