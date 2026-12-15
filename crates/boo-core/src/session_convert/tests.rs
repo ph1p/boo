@@ -516,6 +516,27 @@ fn terminal_extras_round_trip() {
 }
 
 #[test]
+fn helpers_come_back_nested_under_their_parent() {
+    let mut ws = workspace("/tmp");
+    let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
+    pane.add_tab("/tmp", Some("helper"));
+    let ids: Vec<Id> = pane.tabs().iter().map(|tab| tab.id).collect();
+    assert!(pane.nest_helper(ids[1], ids[0]));
+    let link = SessionCrewLink { parent: ids[0], name: "tests".into() };
+    let crews = HashMap::from([(ids[1], link.clone())]);
+
+    let window = build_window(&mut [ws], Some(0), &TabExtras { crews, ..TabExtras::default() });
+    let saved = &window.workspaces[0].panes[0].tabs;
+    assert_eq!((saved[0].crew_parent, saved[1].crew_parent), (None, Some(ids[0])));
+    assert_eq!(saved[1].crew.as_ref(), Some(&link));
+
+    let restored = restore(&window);
+    let tabs = active_pane(&restored.workspaces[0]).tabs();
+    assert_eq!(tabs[1].crew_parent, Some(tabs[0].id), "nested under the new id");
+    assert_eq!(restored.crews, vec![(ids[0], "tests".to_string(), tabs[1].id)]);
+}
+
+#[test]
 fn non_terminal_tabs_drop_terminal_extras() {
     let mut ws = workspace("/tmp");
     let pane = ws.pane_mut(ws.active_pane_id()).unwrap();

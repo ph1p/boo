@@ -54,8 +54,22 @@ pub struct SessionTab {
     pub sidebar_visible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f64>,
+    /// A helper's tab: the saved id (`scrollbackID`) of the pane tab it is nested under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_parent: Option<Id>,
+    /// The agent that started the tab's agent, and the name it gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<SessionCrewLink>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A helper agent's tie to the agent that started it (see `agents/crew.rs`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCrewLink {
+    /// The saved id (`scrollbackID`) of the parent's tab.
+    pub parent: Id,
+    pub name: String,
 }
 
 impl SessionTab {

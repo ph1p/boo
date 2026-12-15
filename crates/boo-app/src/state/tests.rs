@@ -34,6 +34,31 @@ fn adopted_terminals_skip_the_agent_resume() {
     assert!(restored.adopt_terminals(&alive).is_empty(), "matches are taken once");
 }
 
+/// Helper links survive a restart on the new tab ids, and a save before the
+/// runtime picks them up keeps them.
+#[test]
+fn crew_links_come_back_on_the_new_tab_ids() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let mut workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let pane = workspace.pane_mut(workspace.active_pane_id()).unwrap();
+    pane.add_tab(&folder, None);
+    let (parent, helper) = (pane.tabs()[0].id, pane.tabs()[1].id);
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    state.set_crew_links(HashMap::from([(helper, SessionCrewLink { parent, name: "tests".into() })]));
+    let saved = state.snapshot();
+
+    let mut restored = AppState::new(BooPaths::new(std::env::temp_dir()));
+    restored.restore(&saved, &|_| true);
+    let again = restored.snapshot();
+    let workspace = &restored.windows[0].workspaces[0];
+    let pane = workspace.pane(workspace.active_pane_id()).unwrap();
+    let tabs: Vec<Id> = pane.tabs().iter().map(|tab| tab.id).collect();
+    assert_eq!(restored.take_pending_links(), vec![(tabs[1], tabs[0], "tests".to_string())]);
+    let kept = &again.all_windows()[0].workspaces[0].panes[0].tabs[1];
+    assert_eq!(kept.crew, Some(SessionCrewLink { parent: tabs[0], name: "tests".into() }));
+}
+
 /// An older session that splits a group loads in the one top-level
 /// order: each group together, a pinned workspace where it was.
 #[test]

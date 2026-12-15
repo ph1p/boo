@@ -14,6 +14,7 @@ use boo_core::agents::{
     TabLocation, Terminals, TimelineStore, Windows,
 };
 use boo_core::orchestrator_events::EventLog;
+use boo_core::session::SessionCrewLink;
 use boo_core::settings::{AgentRecoveryMode, ProgramResumeMode};
 use boo_core::Id;
 use boo_ipc::server::{error_reply, ok_reply};
@@ -220,6 +221,10 @@ impl AgentRuntime {
     pub fn tick(&mut self, state: &mut AppState, frontend: &mut dyn Frontend, events: &Events) -> bool {
         crate::program_resume::set_mode(state.settings.program_resume());
         self.queue_resumes(state);
+        for (tab, parent, name) in state.take_pending_links() {
+            self.owned.insert(tab);
+            self.agents.crew.relink(tab, parent, &name);
+        }
         let reports = frontend.poll();
         let reported = !reports.is_empty();
         let mut resumes_changed = false;
@@ -374,6 +379,10 @@ impl AgentRuntime {
             true
         });
         state.set_agent_sessions(sessions);
+        let links = self.agents.crew.links().iter();
+        state.set_crew_links(
+            links.map(|(tab, link)| (*tab, SessionCrewLink { parent: link.parent, name: link.name.clone() })).collect(),
+        );
     }
 
     /// After a change: tells the agents about closed tabs (which can close

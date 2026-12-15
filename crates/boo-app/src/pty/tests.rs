@@ -389,7 +389,9 @@ fn keys_typed_during_the_launch_wait_follow_it() {
     assert!(frontend.open_terminal_in(tab, Id::new(), "/tmp", Some("echo launched")));
     let session = frontend.session(tab).expect("session");
     session.write_input(b"echo typed\n").unwrap();
-    let line = |screen: &str, text: &str| screen.lines().position(|line| line.trim_end() == text);
+    // Output can land after a prompt (`$ typed`).
+    let line =
+        |screen: &str, text: &str| screen.lines().position(|line| line.trim_end().trim_start_matches("$ ") == text);
     let shown = wait_for(&frontend, tab, |screen| line(screen, "typed").and(line(screen, "launched")).is_some());
     let screen = frontend.read_screen(tab, None).unwrap_or_default();
     assert!(shown, "screen: {screen:?}");

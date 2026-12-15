@@ -12,7 +12,7 @@ use boo_core::recent::RecentWorkspaces;
 use boo_core::remote::RemoteSessionType;
 use boo_core::rule_engine::FileStamp;
 use boo_core::rules::RuleSet;
-use boo_core::session::{self, SessionSnapshot, SessionWindow, SideWindows};
+use boo_core::session::{self, SessionCrewLink, SessionSnapshot, SessionWindow, SideWindows};
 use boo_core::session_convert::{
     build_window, resolved_active_index, workspaces_from_window, RestoreOptions, TabExtras,
 };
@@ -126,6 +126,12 @@ pub struct AppState {
     /// (daemon terminal id, new tab id) the loaded session ran in, until
     /// [`AppState::adopt_terminals`] has matched them with live terminals.
     restored_terminals: Vec<(String, Id)>,
+    /// Each helper agent's parent tab and name, kept current by the agent
+    /// runtime and saved with the session.
+    crew_links: HashMap<Id, SessionCrewLink>,
+    /// (helper tab, parent tab, name) the loaded session had, until the agent
+    /// runtime has linked them: see [`AppState::take_pending_links`].
+    pending_links: Vec<(Id, Id, String)>,
 }
 
 impl AppState {
@@ -154,6 +160,8 @@ impl AppState {
             agent_sessions: HashMap::new(),
             pending_resumes: Vec::new(),
             restored_terminals: Vec::new(),
+            crew_links: HashMap::new(),
+            pending_links: Vec::new(),
             closed: ClosedItems::default(),
             recent: RecentWorkspaces::default(),
         }
@@ -250,6 +258,10 @@ impl AppState {
             .unwrap_or_default();
         self.pending_resumes.clear();
         self.restored_terminals.clear();
+        self.pending_links.clear();
+        // Saved tab id to new tab id, across windows: a link may cross them.
+        let mut new_ids: HashMap<Id, Id> = HashMap::new();
+        let mut crews: Vec<(Id, String, Id)> = Vec::new();
         let groups = self.settings.workspace_groups();
         for (index, saved) in snapshot.all_windows().iter().enumerate() {
             let restored = workspaces_from_window(saved, &options);
@@ -258,6 +270,8 @@ impl AppState {
             }
             self.pending_resumes.extend(restored.agents);
             self.restored_terminals.extend(restored.terminals);
+            new_ids.extend(restored.scrollback.iter().copied());
+            crews.extend(restored.crews);
             for (resume, tab) in restored.resumes {
                 crate::pty::set_program_resume(tab, Some(resume));
             }
@@ -279,6 +293,8 @@ impl AppState {
             window.full_screen = saved.is_full_screen.unwrap_or(false);
             self.windows.push(window);
         }
+        self.pending_links =
+            crews.into_iter().filter_map(|(parent, name, tab)| Some((tab, *new_ids.get(&parent)?, name))).collect();
         self.ensure_window();
     }
 
@@ -319,6 +335,16 @@ impl AppState {
         std::mem::take(&mut self.pending_resumes)
     }
 
+    /// Replaces the crew links saved with each helper tab (tab to its parent and name).
+    pub fn set_crew_links(&mut self, links: HashMap<Id, SessionCrewLink>) {
+        self.crew_links = links;
+    }
+
+    /// The (helper tab, parent tab, name) links of the loaded session, once.
+    pub fn take_pending_links(&mut self) -> Vec<(Id, Id, String)> {
+        std::mem::take(&mut self.pending_links)
+    }
+
     /// The session snapshot of every window.
     pub fn snapshot(&mut self) -> SessionSnapshot {
         // Agents not yet resumed stay in the file, so a second quit keeps them.
@@ -326,7 +352,12 @@ impl AppState {
         for (agent, tab) in &self.pending_resumes {
             agents.entry(*tab).or_insert_with(|| agent.clone());
         }
+        let mut crews = self.crew_links.clone();
+        for (tab, parent, name) in &self.pending_links {
+            crews.entry(*tab).or_insert_with(|| SessionCrewLink { parent: *parent, name: name.clone() });
+        }
         let extras = TabExtras {
+            crews,
             agents,
             terminals: crate::pty::terminal_ids(),
             remotes: crate::pty::remote_hosts(),

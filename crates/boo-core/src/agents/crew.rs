@@ -166,12 +166,18 @@ impl AgentCrew {
     }
 
     pub fn link(&mut self, child: Id, parent: Id, name: &str, inbox: &AgentInbox) {
-        self.handle(parent);
-        self.handle(child);
-        self.links.insert(child, Link { parent, name: name.to_string() });
+        self.relink(child, parent, name);
         if !inbox.items.contains_key(&child) {
             self.unstarted.insert(child, 0);
         }
+    }
+
+    /// Ties `child` to `parent` again after a restart, without watching for
+    /// its start: a helper that is not resumed must not report as exited.
+    pub fn relink(&mut self, child: Id, parent: Id, name: &str) {
+        self.handle(parent);
+        self.handle(child);
+        self.links.insert(child, Link { parent, name: name.to_string() });
         self.changed();
     }
 

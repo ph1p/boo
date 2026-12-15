@@ -8,8 +8,8 @@ use crate::content::{ContentState, ContentType, TerminalContentState};
 use crate::pane::{Pane, TabGroup, WorkspaceColor};
 use crate::program_resume::ProgramResume;
 use crate::session::{
-    SessionAxis, SessionFloatRect, SessionFloatingPane, SessionMinimisedPane, SessionPane, SessionSlot,
-    SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace,
+    SessionAxis, SessionCrewLink, SessionFloatRect, SessionFloatingPane, SessionMinimisedPane, SessionPane,
+    SessionSlot, SessionSnapshot, SessionTab, SessionTabGroup, SessionWindow, SessionWorkspace,
 };
 use crate::workspace::{ensure_unique_pane_ids, FloatRect, Rgb, SidebarWorkspaceState, Workspace, WorkspaceSettings};
 use crate::{Id, Slot, SplitDirection};
@@ -64,6 +64,8 @@ pub struct TabExtras {
     pub remotes: HashMap<Id, String>,
     /// The OSC 7577 token and resume command of the tab's shell.
     pub resumes: HashMap<Id, ProgramResume>,
+    /// The agent that started the tab's agent (its tab id) and the name it gave it.
+    pub crews: HashMap<Id, SessionCrewLink>,
 }
 
 fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
@@ -92,6 +94,8 @@ fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
                 program_resume: if terminal { extras.resumes.get(&tab.id).cloned() } else { None },
                 sidebar_visible: state.sidebar_visible,
                 sidebar_width: state.sidebar_width,
+                crew_parent: if terminal { tab.crew_parent } else { None },
+                crew: if terminal { extras.crews.get(&tab.id).cloned() } else { None },
                 extra: Map::new(),
             }
         })
@@ -214,6 +218,8 @@ pub struct Restored {
     pub remotes: Vec<(String, String, Id)>,
     /// (resume token and command, new tab id): commands to run again in a terminal.
     pub resumes: Vec<(ProgramResume, Id)>,
+    /// (saved parent tab id, name, new tab id): helper agents to link to their parent again.
+    pub crews: Vec<(Id, String, Id)>,
 }
 
 /// The first window's workspaces.
@@ -345,6 +351,8 @@ fn restore_out_of_layout_pane(
 }
 
 fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &RestoreOptions, restored: &mut Restored) {
+    let mut new_ids: HashMap<Id, Id> = HashMap::new();
+    let mut nested: Vec<(Id, Id)> = Vec::new();
     for tab in &saved.tabs {
         let content = tab
             .content_state
@@ -382,6 +390,15 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
         if let (Some(agent), true) = (&tab.agent, terminal) {
             restored.agents.push((agent.clone(), tab_id));
         }
+        if let (Some(crew), true) = (&tab.crew, terminal) {
+            restored.crews.push((crew.parent, crew.name.clone(), tab_id));
+        }
+        if let Some(saved_id) = tab.scrollback_id {
+            new_ids.insert(saved_id, tab_id);
+        }
+        if let Some(parent) = tab.crew_parent {
+            nested.push((parent, tab_id));
+        }
         if let Some(state) = pane.tab_mut(index).map(|tab| &mut tab.state) {
             state.sidebar_visible = tab.sidebar_visible;
             state.sidebar_width = tab.sidebar_width.filter(|width| *width > 0.0);
@@ -399,6 +416,14 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
                 .collect::<BTreeMap<_, _>>();
             state.sidebar_section_order = tab.sidebar_section_order.clone().unwrap_or_default();
             state.selected_plugin_tab_id = tab.selected_plugin_tab_id.clone();
+        }
+    }
+    // Helpers nest under their saved parent again; one whose parent is gone stays a tab.
+    for (parent, tab) in nested {
+        if let (Some(&parent), Some(index)) = (new_ids.get(&parent), pane.index_of(tab)) {
+            if let Some(live) = pane.tab_mut(index) {
+                live.crew_parent = Some(parent);
+            }
         }
     }
     if let Some(groups) = &saved.groups {
