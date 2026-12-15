@@ -132,23 +132,22 @@ impl Frame<'_> {
         name_room(self.names[index].size().x, self.renaming == Some(index))
     }
 
-    /// The type style and ink of a pill's name.
-    pub(super) fn name_look(&self, index: usize, hover: f32) -> (Type, Color32) {
+    /// The ink of a pill's name.
+    pub(super) fn name_ink(&self, index: usize, hover: f32) -> Color32 {
         let tokens = self.cx.tokens;
         if self.active == Some(index) {
-            (Type::ControlStrong, tokens.tab_active_text)
+            tokens.tab_active_text
         } else {
-            (Type::Control, tokens.text_muted.lerp_to_gamma(tokens.text, hover))
+            tokens.text_muted.lerp_to_gamma(tokens.text, hover)
         }
     }
 
     /// Where a pill's name sits in `rect`: the label's box, which the
     /// rename field takes so the text stays in place.
     pub(super) fn name_rect(&self, rect: Rect, index: usize) -> Rect {
-        let (kind, _) = self.name_look(index, 0.0);
         let name = &self.names[index];
         let left = rect.left() + PAD_LEFT + GLYPH + GLYPH_GAP;
-        let top = cap_top(name, kind.size(), rect.center().y);
+        let top = cap_top(name, Type::Control.size(), rect.center().y);
         Rect::from_min_size(pos2(left, top), vec2(self.name_width(index), name.size().y))
     }
 
@@ -183,8 +182,12 @@ impl Frame<'_> {
         close: f32,
     ) {
         let tokens = self.cx.tokens;
-        // The active workspace has no fill: its brighter, bolder name marks it.
-        if hover > 0.0 {
+        // The active workspace sits on a quiet fill. Its name keeps the
+        // regular weight: a bold one is wider and shifts the pills after it.
+        let is_active = self.active == Some(index);
+        if is_active {
+            painter.rect_filled(rect, Radius::CONTROL, tokens.selected);
+        } else if hover > 0.0 {
             painter.rect_filled(rect, Radius::CONTROL, tokens.hover.gamma_multiply(hover));
         }
         let mid = rect.center().y;
@@ -194,8 +197,7 @@ impl Frame<'_> {
             faded.multiply_opacity(1.0 - close);
             self.glyph(&faded, index, glyph);
         }
-        let is_active = self.active == Some(index);
-        let (_, ink) = self.name_look(index, hover);
+        let ink = self.name_ink(index, hover);
         if close > 0.0 {
             paint_icon(painter, glyph, Icon::X, IconSize::INLINE, ink.gamma_multiply(close));
         }

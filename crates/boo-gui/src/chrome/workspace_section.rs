@@ -554,7 +554,8 @@ impl WorkspaceSection {
         }
 
         // The name, then the branch in mono, muted.
-        let (style, ink) = if active { (Type::ControlStrong, tokens.text) } else { (Type::Control, tokens.text) };
+        // Regular weight when active too: bold would widen and shift the name.
+        let (style, ink) = (Type::Control, tokens.text);
         let font = style.font();
         let name = painter.layout_no_wrap(drawable(ui.ctx(), &font, &ws.name).into_owned(), font.clone(), ink);
         let room = (right - left).max(0.0);

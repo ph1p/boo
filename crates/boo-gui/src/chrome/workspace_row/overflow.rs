@@ -401,10 +401,9 @@ impl Row {
             0.0
         };
         let room = rect.right() - Space::MD - trailing - Space::MD - left;
-        let kind = if frame.active == Some(index) { Type::ControlStrong } else { Type::Control };
-        let name = line(painter, ctx, &ws.name, kind, tokens.text, room.min(NAME_MAX));
+        let name = line(painter, ctx, &ws.name, Type::Control, tokens.text, room.min(NAME_MAX));
         let name_w = name.size().x;
-        painter.galley(pos2(left, cap_top(&name, kind.size(), mid)), name, tokens.text);
+        painter.galley(pos2(left, cap_top(&name, Type::Control.size(), mid)), name, tokens.text);
         if let Some(branch) = &ws.branch {
             let room = room - name_w - Space::SM;
             if room > 24.0 {

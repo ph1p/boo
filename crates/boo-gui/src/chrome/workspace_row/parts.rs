@@ -77,12 +77,12 @@ impl Row {
         if renaming {
             // The text stays where the name was, in its type and ink; only
             // the cursor shows the name is being edited.
-            let (kind, ink) = frame.name_look(index, hover);
+            let ink = frame.name_ink(index, hover);
             // As tall as the pill and centred on the name: a shorter field
             // grows downwards and drops the text below the line.
             let name = frame.name_rect(draw, index);
             let field = Rect::from_center_size(name.center(), vec2(name.width(), HEIGHT));
-            let look = Look::inline(kind.font(), ink, egui::Align::LEFT);
+            let look = Look::inline(Type::Control.font(), ink, egui::Align::LEFT);
             inline_rename::show(&mut self.renaming, ui, field, look, actions);
         }
 

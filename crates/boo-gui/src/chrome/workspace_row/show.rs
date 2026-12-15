@@ -106,9 +106,8 @@ impl Row {
             .iter()
             .enumerate()
             .map(|(i, ws)| {
-                let kind = if active == Some(i) { Type::ControlStrong } else { Type::Control };
                 let text = renaming.filter(|(at, _)| *at == i).map_or(ws.name.as_str(), |(_, text)| text);
-                line(&painter, &ctx, text, kind, tokens.text, NAME_MAX)
+                line(&painter, &ctx, text, Type::Control, tokens.text, NAME_MAX)
             })
             .collect();
         let renaming = renaming.map(|(index, _)| index);
