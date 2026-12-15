@@ -10,7 +10,7 @@ use boo_core::sync::lock;
 use boo_core::Id;
 #[cfg(unix)]
 use boo_term::DaemonClient;
-use boo_term::{default_shell, login_flag, Session, SpawnOptions, TermEvent, TermSize};
+use boo_term::{default_shell, login_flag, paste_bytes, Session, SpawnOptions, TermEvent, TermSize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +46,33 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 /// How long after a pasted message return is pressed, so the program has
 /// taken the paste in first.
 const SUBMIT_DELAY: Duration = Duration::from_millis(150);
+
+/// The longest a launch command waits for the shell's line editor.
+const LAUNCH_WAIT: Duration = Duration::from_secs(1);
+
+/// Writes `bytes` to a session from a thread once `ready` holds or `within`
+/// has passed. Polls back off from 10ms to 50ms, since a daemon terminal
+/// answers each check with a socket round trip.
+fn write_when(session: Arc<Session>, bytes: Vec<u8>, ready: fn(&Session) -> bool, within: Duration) {
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + within;
+        let mut pause = Duration::from_millis(10);
+        while !ready(&session) && Instant::now() < deadline {
+            std::thread::sleep(pause.min(deadline.saturating_duration_since(Instant::now())));
+            pause = (pause * 2).min(Duration::from_millis(50));
+        }
+        let _ = session.write(&bytes);
+    });
+}
+
+/// Types a tab's launch command once its shell reads input: while the
+/// terminal still echoes, the shell has not started its line editor, and
+/// text typed then shows twice, once echoed and once redrawn. A shell
+/// without a line editor keeps echoing, so the wait ends after a second;
+/// where echo is unknown (Windows) the command goes at once.
+fn type_launch(session: Arc<Session>, command: &str) {
+    write_when(session, format!(" {command}\n").into_bytes(), |s| s.echoes() != Some(true), LAUNCH_WAIT);
+}
 
 /// Lines of scrollback each terminal keeps.
 pub const SCROLLBACK: usize = 10_000;
@@ -361,21 +388,25 @@ impl PtyFrontend {
         // The leading space keeps it out of history.
         // A profile's command only runs when the caller asked for none.
         let typed = command.map(str::to_string).or(launch.command.filter(|command| !command.is_empty()));
-        let write = |text: &str| {
-            let _ = session.write(text.as_bytes());
-        };
         let resumable = typed.is_none() && self.shell_syntax() == ShellSyntax::Posix;
         self.resumes.started(tab, resume_token, reattached, resumable);
+        let session = self.register(tab, pane, session, token, None);
         // A reattached shell already ran its command.
         if let (Some(command), false) = (typed, reattached) {
-            write(&format!(" {command}\n"));
+            type_launch(session, &command);
         }
-        self.register(tab, pane, session, token, None);
         true
     }
 
     /// Keeps `session` as the terminal of `tab`, copying its output for the rules.
-    fn register(&mut self, tab: Id, pane: Option<Id>, session: Session, token: String, remote: Option<RemoteLink>) {
+    fn register(
+        &mut self,
+        tab: Id,
+        pane: Option<Id>,
+        session: Session,
+        token: String,
+        remote: Option<RemoteLink>,
+    ) -> Arc<Session> {
         let output = Arc::new(Mutex::new(OutputBuffer::default()));
         let (sink, watching) = (Arc::clone(&output), Arc::clone(&self.watching));
         session.set_output_tap(Some(Box::new(move |bytes: &[u8]| {
@@ -384,7 +415,9 @@ impl PtyFrontend {
             }
         })));
         self.lost.remove(&tab);
-        self.terminals.insert(tab, Terminal { session: Arc::new(session), token, pane, output, remote });
+        let session = Arc::new(session);
+        self.terminals.insert(tab, Terminal { session: Arc::clone(&session), token, pane, output, remote });
+        session
     }
 }
 
@@ -516,14 +549,10 @@ impl Frontend for PtyFrontend {
         // agent such as Claude Code: the return lands inside it and nothing
         // is sent. Pasted bracketed, with return a moment later, it submits.
         if submit && text.contains('\n') && terminal.session.bracketed_paste() {
-            if terminal.session.paste(text).is_err() {
+            if terminal.session.write(&paste_bytes(text, true)).is_err() {
                 return false;
             }
-            let session = Arc::clone(&terminal.session);
-            std::thread::spawn(move || {
-                std::thread::sleep(SUBMIT_DELAY);
-                let _ = session.write(b"\r");
-            });
+            write_when(Arc::clone(&terminal.session), b"\r".to_vec(), |_| false, SUBMIT_DELAY);
             return true;
         }
         let mut bytes = text.to_string();

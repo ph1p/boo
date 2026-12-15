@@ -112,11 +112,11 @@ impl PtyFrontend {
         let RemoteOpened { session, token, host, client, reattached } = opened;
         if !reattached {
             set_terminal_id(tab, token.clone());
-            if let Some(command) = command {
-                let _ = session.write(format!(" {command}\n").as_bytes());
-            }
         }
-        self.register(tab, pane, session, token, Some((host, client)));
+        let session = self.register(tab, pane, session, token, Some((host, client)));
+        if let (Some(command), false) = (command, reattached) {
+            super::type_launch(session, &command);
+        }
     }
 }
 
