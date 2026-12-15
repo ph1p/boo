@@ -338,8 +338,6 @@ mod tests {
             include_str!("../../boo-app/assets/integration/boo-hermes-plugin.py"),
         ];
         for plugin in plugins {
-            // A Windows checkout may give the plugins CRLF; rustc reads the literal as LF.
-            let plugin = plugin.replace("\r\n", "\n");
             assert!(plugin.contains(CREW_CONTEXT), "a plugin's copy of CREW_CONTEXT differs from hook.rs");
         }
         assert!(!CREW_CONTEXT.contains(['"', '`', '\\']));
