@@ -125,10 +125,10 @@ fn agent_rows_join_inbox_and_layout() {
     let tabs = parse_layout(&layout_reply()).unwrap();
     let rows = agent_rows(&inbox, &tabs);
     let ids: Vec<&str> = rows.iter().map(|row| row.item.tab_id.as_str()).collect();
-    assert_eq!(ids, ["A", "S", "B"], "waiting first, then newest");
+    assert_eq!(ids, ["A", "B", "S"], "layout order, whatever the state");
     assert_eq!(rows[0].label(), "boo \u{2014} Claude needs your input");
-    assert!(rows[1].owned);
-    assert_eq!(rows[2].workspace.as_deref(), Some("task"));
+    assert!(rows[2].owned);
+    assert_eq!(rows[1].workspace.as_deref(), Some("task"));
 }
 
 #[test]

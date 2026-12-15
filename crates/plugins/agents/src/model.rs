@@ -480,7 +480,10 @@ pub fn agent_rows(inbox: &Inbox, tabs: &[LayoutTab]) -> Vec<AgentRow> {
             helpers: false,
         });
     }
-    rows.sort_by(|a, b| b.item.attention.cmp(&a.item.attention).then(b.item.updated_at.total_cmp(&a.item.updated_at)));
+    // Layout order, so a row stays put when its agent starts or stops working.
+    let order: std::collections::HashMap<&str, usize> =
+        tabs.iter().enumerate().map(|(index, tab)| (tab.tab_id.as_str(), index)).collect();
+    rows.sort_by_key(|row| order.get(row.item.tab_id.as_str()).copied().unwrap_or(usize::MAX));
     nest(rows)
 }
 
