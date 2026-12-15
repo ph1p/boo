@@ -1,0 +1,23 @@
+{"version":2,"keyWindowIndex":0,"activeWorkspaceIndex":0,"workspaces":[],
+ "windows":[{"activeWorkspaceIndex":0,"frame":[120,80,1440,900],"isFullScreen":false,"sidebarIsVisible":true,"sidebarWidth":260,
+  "workspaces":[
+   {"id":"11111111-0000-0000-0000-000000000001","folderPath":"@HOME@/code/tidepool","customName":"tidepool","color":"blue","isPinned":false,
+    "splitTree":{"type":"split","direction":"horizontal","ratio":0.52,
+      "first":{"type":"leaf","id":"AAAAAAAA-0000-0000-0000-000000000001"},
+      "second":{"type":"split","direction":"vertical","ratio":0.58,
+        "first":{"type":"leaf","id":"AAAAAAAA-0000-0000-0000-000000000002"},
+        "second":{"type":"leaf","id":"AAAAAAAA-0000-0000-0000-000000000003"}}},
+    "panes":[
+      {"id":"AAAAAAAA-0000-0000-0000-000000000001","activeTabIndex":0,"tabs":[{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@/code/tidepool/src"}}}},{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@/code/tidepool/src/parser"}}}}]},
+      {"id":"AAAAAAAA-0000-0000-0000-000000000002","activeTabIndex":0,"tabs":[{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@/code/tidepool"}}}}]},
+      {"id":"AAAAAAAA-0000-0000-0000-000000000003","activeTabIndex":0,"tabs":[{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@/code/tidepool/web"}}}}]}],
+    "activePaneID":"AAAAAAAA-0000-0000-0000-000000000002","sidebarIsVisible":true},
+   {"id":"11111111-0000-0000-0000-000000000002","folderPath":"@HOME@/code/tidepool/docs","customName":"docs","color":"green","isPinned":false,
+    "splitTree":{"type":"leaf","id":"BBBBBBBB-0000-0000-0000-000000000001"},
+    "panes":[{"id":"BBBBBBBB-0000-0000-0000-000000000001","activeTabIndex":0,"tabs":[{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@/code/tidepool/docs"}}}}]}],
+    "activePaneID":"BBBBBBBB-0000-0000-0000-000000000001"},
+   {"id":"11111111-0000-0000-0000-000000000003","folderPath":"@HOME@","customName":"dotfiles","color":"orange","isPinned":false,
+    "splitTree":{"type":"leaf","id":"CCCCCCCC-0000-0000-0000-000000000001"},
+    "panes":[{"id":"CCCCCCCC-0000-0000-0000-000000000001","activeTabIndex":0,"tabs":[{"contentState":{"terminal":{"_0":{"workingDirectory":"@HOME@"}}}}]}],
+    "activePaneID":"CCCCCCCC-0000-0000-0000-000000000001"}
+  ]}]}

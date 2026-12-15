@@ -1,0 +1,19 @@
+From 8dcb75fbf94f2fe2958fbcef634f4ac9a2611f34 Mon Sep 17 00:00:00 2001
+From: Demo <demo@example.com>
+Date: Sun, 13 Dec 2026 00:03:28 +0100
+Subject: [PATCH 2/4] feat(store): segment ids
+
+---
+ src/store/segment.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/store/segment.rs b/src/store/segment.rs
+index 4879d3b..4c7a891 100644
+--- a/src/store/segment.rs
++++ b/src/store/segment.rs
+@@ -1 +1 @@
+-pub struct Segment;
++pub struct Segment { pub id: u64 }
+-- 
+2.54.0
+

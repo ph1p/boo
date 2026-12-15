@@ -1,0 +1,23 @@
+diff --git a/src/parser/ast.rs b/src/parser/ast.rs
+index 514e41f..a7e5452 100644
+--- a/src/parser/ast.rs
++++ b/src/parser/ast.rs
+@@ -1 +1 @@
+-pub enum Expr { Field(String), Cmp(Box<Expr>, char, Box<Expr>) }
++pub enum Expr { Field(String), Cmp(Box<Expr>, char, Box<Expr>), And(Box<Expr>, Box<Expr>) }
+diff --git a/src/store/compact.rs b/src/store/compact.rs
+new file mode 100644
+index 0000000..8408ab3
+--- /dev/null
++++ b/src/store/compact.rs
+@@ -0,0 +1 @@
++pub struct Compactor;
+diff --git a/tests/parser.rs b/tests/parser.rs
+index 8aba454..fe26324 100644
+--- a/tests/parser.rs
++++ b/tests/parser.rs
+@@ -1,2 +1,4 @@
+ #[test]
+ fn parses_fields() {}
++#[test]
++fn parses_and() {}
