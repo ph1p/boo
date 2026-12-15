@@ -112,6 +112,25 @@ pub fn sticky_headers(levels: &[(usize, bool)], row: f32, offset: f32, max: usiz
     out
 }
 
+/// Where the sticky headers end, in list coordinates, when the list is
+/// scrolled down by `offset`: a line whose top lies above this is hidden
+/// under them or above the view. Without headers it is `offset` itself.
+pub fn header_bottom(levels: &[(usize, bool)], row: f32, offset: f32, max: usize) -> f32 {
+    sticky_headers(levels, row, offset, max).iter().map(|s| s.y + row).fold(offset, f32::max)
+}
+
+/// The scroll offset that shows line `index` just below its sticky headers.
+///
+/// Scrolling the line itself to the top would hide it under its own folders.
+/// Take the smallest lift (in lines) whose headers end at or above the line.
+pub fn reveal_offset(levels: &[(usize, bool)], row: f32, index: usize, max: usize) -> f32 {
+    let top = index as f32 * row;
+    (0..=index.min(max))
+        .map(|lift| (index - lift) as f32 * row)
+        .find(|&offset| header_bottom(levels, row, offset, max) <= top)
+        .unwrap_or_else(|| index.saturating_sub(max) as f32 * row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +200,34 @@ mod tests {
         assert_eq!(sticky_headers(&levels, h, 55.0, 5), vec![Sticky { index: 5, y: 55.0 }]);
         // The cap holds.
         assert_eq!(sticky_headers(&levels, h, 15.0, 1).len(), 1);
+    }
+
+    #[test]
+    fn header_bottom_covers_the_pinned_rows() {
+        let rows = rows();
+        let levels = levels(&rows, &lines(&rows, None));
+        let h = 10.0;
+        // No headers: only the lines above the view are hidden.
+        assert_eq!(header_bottom(&levels, h, 0.0, 5), 0.0);
+        // a and b stacked at 15 and 25: lines above 35 are hidden.
+        assert_eq!(header_bottom(&levels, h, 15.0, 5), 35.0);
+        // b slid up under a: a ends lowest.
+        assert_eq!(header_bottom(&levels, h, 22.0, 5), 40.0);
+    }
+
+    #[test]
+    fn reveal_lifts_a_line_clear_of_its_folders() {
+        let rows = rows();
+        let levels = levels(&rows, &lines(&rows, None));
+        let h = 10.0;
+        // y.rs (line 3) sits under a and b: two lines of lift.
+        assert_eq!(reveal_offset(&levels, h, 3, 5), 10.0);
+        assert!(header_bottom(&levels, h, 10.0, 5) <= 30.0);
+        // A top-level row needs none.
+        assert_eq!(reveal_offset(&levels, h, 7, 5), 70.0);
+        // The first line goes to the top.
+        assert_eq!(reveal_offset(&levels, h, 0, 5), 0.0);
+        // With one header at most, y.rs needs one line.
+        assert_eq!(reveal_offset(&levels, h, 3, 1), 20.0);
     }
 }

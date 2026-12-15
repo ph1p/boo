@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use boo_plugin::egui::text::{LayoutJob, TextFormat};
 use boo_plugin::egui::{
-    self, pos2, vec2, Color32, Event, EventFilter, FontId, Key, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align, Color32, Event, EventFilter, FontId, Key, Rect, Response, Sense, Shadow, Stroke,
+    StrokeKind, Ui,
 };
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Space, Type, UserFont};
@@ -28,6 +29,9 @@ use crate::{fetch, icons, Action, EditKind, FileTreePlugin, ViewSettings};
 
 /// Folder headers that stick at most.
 const MAX_STICKY: usize = 5;
+
+/// The drop shadow under the sticky folder headers.
+const STICKY_SHADOW: Shadow = Shadow { offset: [0, 1], blur: 6, spread: 0, color: Color32::from_black_alpha(31) };
 
 /// The id the tree's context menus answer to.
 fn menu_owner() -> egui::Id {
@@ -376,23 +380,29 @@ impl FileTreePlugin {
         }
         let line_rect =
             |i: usize| Rect::from_min_size(pos2(list.left(), list.top() + i as f32 * ROW), vec2(list.width(), ROW));
-        let line_depth = |i: usize| match lines[i] {
-            Line::Row(r) => rows[r].depth,
-            Line::Edit { depth } => depth,
-        };
         let clip = ui.clip_rect();
         let first = (((clip.top() - list.top()) / ROW).floor().max(0.0) as usize).min(lines.len());
         let last = (((clip.bottom() - list.top()) / ROW).ceil().max(0.0) as usize).min(lines.len());
+        let offset = clip.top() - list.top();
+        let levels = if settings.sticky_folders { layout::levels(&rows, &lines) } else { Vec::new() };
+        let max_sticky = ((clip.height() / ROW / 3.0) as usize).clamp(1, MAX_STICKY);
 
         if let Some(target) = self.scroll_to.take() {
             let found = lines
                 .iter()
                 .position(|l| matches!(l, Line::Row(r) if node(&rows[*r]).is_some_and(|e| e.path == target)));
             if let Some(i) = found {
-                // Leave room above for the folder headers that stick.
-                let rect = line_rect(i);
-                let room = Rect::from_min_max(rect.min - vec2(0.0, ROW * line_depth(i) as f32), rect.max);
-                ui.scroll_to_rect(room, None);
+                // A row above the view or under the sticky headers goes just
+                // below the folders that pin over it; any other row scrolls
+                // only as far as it must.
+                let covered = i as f32 * ROW < layout::header_bottom(&levels, ROW, offset, max_sticky);
+                if settings.sticky_folders && covered {
+                    let top = list.top() + layout::reveal_offset(&levels, ROW, i, max_sticky);
+                    let rect = Rect::from_min_size(pos2(list.left(), top), vec2(list.width(), ROW));
+                    ui.scroll_to_rect(rect, Some(Align::TOP));
+                } else {
+                    ui.scroll_to_rect(line_rect(i), None);
+                }
             }
         }
 
@@ -474,13 +484,16 @@ impl FileTreePlugin {
         // Folder headers stick over the rows they hold. Interacted after the
         // rows, so they win the pointer; deepest first, so an outer header
         // covers the one sliding up under it.
-        let offset = clip.top() - list.top();
-        if settings.sticky_folders && offset > 0.0 {
-            let levels = layout::levels(&rows, &lines);
-            let max = ((clip.height() / ROW / 3.0) as usize).clamp(1, MAX_STICKY);
+        let headers =
+            if settings.sticky_folders { layout::sticky_headers(&levels, ROW, offset, max_sticky) } else { Vec::new() };
+        if !headers.is_empty() {
             let fill = if theme.sidebar.a() == u8::MAX { theme.sidebar } else { theme.surface };
+            // A soft drop shadow under the pinned rows lifts them off the tree.
+            let (top, low) = headers.iter().fold((f32::MAX, f32::MIN), |(t, l), s| (t.min(s.y), l.max(s.y)));
+            let block = Rect::from_x_y_ranges(list.x_range(), list.top() + top..=list.top() + low + ROW);
+            painter.add(STICKY_SHADOW.as_shape(block, 0.0));
             let mut bottom: Option<f32> = None;
-            for sticky in layout::sticky_headers(&levels, ROW, offset, max).iter().rev() {
+            for sticky in headers.iter().rev() {
                 let Line::Row(r) = lines[sticky.index] else { continue };
                 let row = &rows[r];
                 let Some(entry) = node(row) else { continue };
