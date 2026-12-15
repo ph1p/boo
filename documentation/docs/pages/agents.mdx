@@ -195,10 +195,10 @@ Messages from `boo send` arrive the same way. Boo stops a message loop: two agen
 claude mcp add -s user boo -- boo-mcp
 ```
 
-It offers the tools `get_layout`, `split_pane`, `open_panel`, `read_pane`, `send_text`, `focus_pane`, `close_pane`, `list_agents`, `new_agent_task`, `send_message`, `read_messages`, `wait_for_events`, `agent_respond`, `close_agent`, `open_review` and `run_recipe`. Outside a Boo terminal it lists no tools. See [IPC Socket](/ipc-socket#mcp-server) for details.
+It offers the tools `get_layout`, `split_pane`, `open_panel`, `read_pane`, `send_text`, `focus_pane`, `close_pane`, `list_agents`, `new_agent_task`, `send_message`, `read_messages`, `wait_for_events`, `agent_respond`, `close_agent`, `open_review` and `run_recipe`. `agent_respond` only approves or denies a permission prompt; `send_message` sends text. Outside a Boo terminal it lists no tools. See [IPC Socket](/ipc-socket#mcp-server) for details.
 
 :::note
-`boo-mcp` and `boo help` also list `browser_*` tools and `boo browser` commands. The current Boo has no built-in browser and refuses them.
+Boo cannot drive its browser for agents yet. `boo browser` is left out of `boo help`, and `boo-mcp` lists its `browser_*` tools only while Settings › Browser › **Browser tools over MCP** is on. Boo refuses all of them.
 :::
 
 ## Agent Instructions File

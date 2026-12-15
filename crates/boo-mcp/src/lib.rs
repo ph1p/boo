@@ -263,19 +263,12 @@ impl Server {
             "agent_respond" => {
                 let mut message = cmd("agent_respond");
                 message.insert("tab_id".into(), required_tab(args)?.into());
-                match args.str("text") {
-                    Some(text) if !args.contains_key("response") => {
-                        message.insert("text".into(), text.into());
-                    }
-                    _ => {
-                        let response = args
-                            .str("response")
-                            .ok_or_else(|| Failure::new("response (approve or deny) or text is required"))?;
-                        message.insert("response".into(), response.into());
-                        if let Some(shown) = args.get("updated_at") {
-                            message.insert("updated_at".into(), shown.clone());
-                        }
-                    }
+                let response = args.str("response").ok_or_else(|| {
+                    Failure::new("response (approve or deny) is required; to message an agent, use send_message")
+                })?;
+                message.insert("response".into(), response.into());
+                if let Some(shown) = args.get("updated_at") {
+                    message.insert("updated_at".into(), shown.clone());
                 }
                 let reply = self.boo(message, None, send)?;
                 Ok(pending(&reply).unwrap_or_else(|| "sent".into()))

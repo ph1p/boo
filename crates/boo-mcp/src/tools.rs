@@ -354,16 +354,15 @@ fn core_tools() -> Vec<Value> {
         }),
         json!({
             "name": "agent_respond",
-            "description": "Answers an agent: approve or deny the permission prompt it waits on, or send it text as a message (for an agent that is not waiting on a prompt). Needs the user's approval unless you started the agent.",
+            "description": "Approves or denies the permission prompt an agent waits on. Needs the user's approval unless you started the agent. To message an agent, use send_message.",
             "inputSchema": object(json!({
                 "tab_id": tab,
                 "response": {"type": "string", "enum": ["approve", "deny"]},
-                "text": {"type": "string", "description": "A message instead of approve or deny"},
                 "updated_at": {
                     "type": "number",
                     "description": "The agent's updated_at you looked at, so the answer never lands on a newer prompt"
                 }
-            }), &["tab_id"])
+            }), &["tab_id", "response"])
         }),
         json!({
             "name": "focus_pane",

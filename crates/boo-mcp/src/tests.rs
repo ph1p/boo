@@ -241,10 +241,10 @@ fn orchestrator_tools_forward_by_tab() {
     h.call("agent_respond", json!({"tab_id": "t", "response": "approve", "updated_at": 12.5}));
     assert_eq!(h.last().str("response"), Some("approve"));
     assert_eq!(h.last().get("updated_at").and_then(Value::as_f64), Some(12.5));
-    h.call("agent_respond", json!({"tab_id": "t", "text": "also add tests"}));
-    assert_eq!(h.last().str("text"), Some("also add tests"));
-    assert!(h.last().get("response").is_none());
+    let sent = h.sent.len();
+    assert!(is_error(&h.call("agent_respond", json!({"tab_id": "t", "text": "also add tests"}))));
     assert!(is_error(&h.call("agent_respond", json!({"tab_id": "t"}))));
+    assert_eq!(h.sent.len(), sent, "nothing reaches Boo without a response");
 
     h.call("focus_pane", json!({"tab_id": "t"}));
     assert_eq!(h.last().str("cmd"), Some("agent_jump"));

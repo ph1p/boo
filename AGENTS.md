@@ -55,7 +55,7 @@ default, an installed one does. Only its socket differs from an installed Boo.
 - `boo-core`: the platform-independent model. `session` reads and writes
   `~/.boo/session.json` losslessly; `workspace`, `split_tree`, `pane` (tabs,
   groups, crews), `settings` (`AppSettings` over a `SettingsStore`), `profile`,
-  `rules`, `agents` (inbox, crew handles and messages, cost ledger), `content`,
+  `rules`, `agents` (inbox, crew handles and messages, timeline), `content`,
   `recipe`, `remote`, `tmux`, `sync`.
 - `boo-app`: the app core. `AppState` (windows, session, settings),
   `AppHandler` (socket and control commands) and the `Frontend` trait for what

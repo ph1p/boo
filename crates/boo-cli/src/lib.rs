@@ -50,6 +50,7 @@ pub fn usage() -> String {
     format!(
         r#"usage: boo <command> [args]
 
+Agents
   agents                       Agents in every Boo window, with handles (t1, t2, ...)
   run [options] <prompt>       Start a helper agent in a tab next to this one, in this
                                folder; it reports back to this tab
@@ -59,7 +60,6 @@ pub fn usage() -> String {
       --profile <name>         Profile for the helper's terminal (default: the usual rules)
   send <to> <text>             Message an agent: a handle (t3), parent, or tab id.
                                Delivered when it finishes its current turn.
-  inbox                        Read and clear messages waiting for this tab
   wait <agent> [--timeout S]   Block until the agent finishes its turn, asks or exits;
                                prints its answer. Exit 0 done, 1 error/exited, 3 asks,
                                124 still working after S seconds (default 540,
@@ -67,9 +67,11 @@ pub fn usage() -> String {
   read <agent> [--lines N]     Print the agent's screen (default 60 lines)
   close <agent>                Close a helper you started with run, once you are
                                done with it
+  inbox                        Read and clear messages waiting for this tab (for
+                               programs Boo does not know as agents)
   status <state> [message]     Report this tab's state: working, blocked, done, error
-  tmux mode [always|ask|never] Print or set what a plain `tmux` in a Boo shell does
-  shortcuts [--json]           Keyboard shortcuts of the running Boo (menu, command, keys)
+
+Workspace
   panel <name> [--direction D] [--focus]
                                Show a sidebar panel (Git, Agents, ...) as an island: a
                                tab of its own in a split beside this pane. D: right
@@ -82,11 +84,22 @@ pub fn usage() -> String {
   recipe export <name> [file]  Print a recipe or write it to a file, to share it
   recipe import <file|url> [--name N] [--force]
                                Save a recipe from a file, link or gist (- reads stdin)
+  shortcuts [--json]           Keyboard shortcuts of the running Boo (menu, command, keys)
+  tmux mode [always|ask|never] Print or set what a plain `tmux` in a Boo shell does
+
+Remote
   remote status [host]         SSH hosts with a Boo Server tunnel and their state
   remote install <host>        Copy Boo Server to the host (~/.local/bin) and connect
-  remote uninstall <host>      End the host's Boo terminals and remove Boo Server
+  remote uninstall <host>      End the host's Boo terminals and remove Boo Server"#,
+        AGENT_KINDS.join("|")
+    )
+}
 
-The built-in browser (on in Settings › Browser), to check a web app you build:
+/// `boo browser` without a valid action. Kept out of `usage`: Boo cannot
+/// drive its browser for agents yet, and every Boo refuses these commands.
+pub const BROWSER_USAGE: &str = r#"usage: boo browser <action> [args]
+
+Not available yet: this Boo refuses browser commands.
   browser open <url> [--show] [--viewport V] [--mobile]
                                Open a page in a tab behind this one and wait for it
   browser go <url>|back|forward|reload
@@ -105,11 +118,7 @@ The built-in browser (on in Settings › Browser), to check a web app you build:
   browser eval <js>            Run JavaScript in the page; prints the value
   browser ls                   Browser tabs; * marks the ones you opened
   browser close                Close a tab you opened
-  Each takes --tab <id> (default: the tab you used last). Tabs you did not open
-  need your approval in Boo."#,
-        AGENT_KINDS.join("|")
-    )
-}
+  Each takes --tab <id> (default: the tab you used last)."#;
 
 pub const BROWSER_PENDING: &str =
     "waiting for your approval in Boo; it runs once allowed (“Allow for this tab” skips the card next time)";
@@ -422,7 +431,7 @@ pub fn envelope(messages: &[CrewMessage]) -> String {
 pub fn browser(arguments: &[String], cwd: &str, request: &mut Send<'_>) -> Result<Output, Failure> {
     let mut args = arguments.to_vec();
     if args.is_empty() {
-        return Ok(Output::new(usage(), 2));
+        return Ok(Output::new(BROWSER_USAGE, 2));
     }
     let action = args.remove(0);
     let mut message = Message::new();
@@ -547,7 +556,7 @@ pub fn browser(arguments: &[String], cwd: &str, request: &mut Send<'_>) -> Resul
                 set(&mut message, "tab_id", json!(tab));
             }
         }
-        _ => return Ok(Output::new(format!("unknown browser command {action}\n\n{}", usage()), 2)),
+        _ => return Ok(Output::new(format!("unknown browser command {action}\n\n{BROWSER_USAGE}"), 2)),
     }
 
     let reply = request(&message)?;

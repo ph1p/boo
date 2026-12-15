@@ -68,7 +68,7 @@ pub const MAX_SCREEN_LINES: i64 = 5000;
 /// Smallest pane side when resizing.
 pub const MIN_PANE_DIMENSION: f64 = 80.0;
 
-/// Browser commands, refused by headless Boo.
+/// Browser commands. Boo cannot drive its browser for agents yet and refuses them.
 pub const BROWSER_COMMANDS: &[&str] = &[
     "browser_open",
     "browser_navigate",
@@ -279,7 +279,9 @@ impl Control<'_> {
                 let tab = tab_id?;
                 Some(self.read_tab(tab, message))
             }
-            _ if BROWSER_COMMANDS.contains(&cmd) => Some(Err(fail(format!("{cmd} is not available in headless Boo")))),
+            _ if BROWSER_COMMANDS.contains(&cmd) => {
+                Some(Err(fail(format!("{cmd}: Boo cannot drive its browser for agents yet"))))
+            }
             _ => None,
         }
     }

@@ -12,19 +12,13 @@ import { join } from "node:path"
 const DISABLED_FLAG = join(homedir(), ".boo", "agents-disabled")
 
 // Keep in sync with CREW_CONTEXT in boo-cli (hook.rs).
-const CREW_CONTEXT = `You run in a tab of Boo, a terminal app for coding agents. When the user \
-wants another agent (a helper beside you, parallel work, a second opinion), start a real \
-one with the \`boo\` CLI instead of an in-process subagent, so the user can watch and talk to it:
-- boo run --here "<prompt>": helper in a tab next to yours (your crew group), same folder.
-- boo run "<prompt>": helper on its own git worktree and branch (for code changes).
-- boo agents: every agent with its handle (t1, t2...) and state; "(you)" marks your own tab.
-- boo wait <handle>: blocks until it finishes its turn, prints its answer (exit 3: it asks a question; exit 124 after 9 min: still working, run it again).
-- boo send <handle> <text>: message it; delivered when it finishes its turn.
-- boo read <handle>: its screen.
-- boo diff / boo merge / boo discard <handle>: review a \`boo run\` task, merge its branch into the main checkout (closes it), or throw it away. Use these instead of git merge; ask the user before merging or discarding.
-- boo close <handle>: close a --here helper once you have its answer and need it no more. Close browser tabs you opened the same way: boo browser close --tab <id>.
-Helpers report back to you on their own in a <boo from=... state=...> message, and close when \
-your tab closes. \`boo help\` lists the rest.`
+const CREW_CONTEXT = `You run in a tab of Boo, a terminal app for coding agents. For a helper agent (parallel work, a review, a second opinion), start a real one with the boo CLI instead of an in-process subagent, so the user can watch it and talk to it:
+- boo run '<prompt>': a helper in a tab next to yours, in your folder. Boo makes no branch or worktree; git stays with the user.
+- boo agents: every agent with its handle (t1, t2, ...) and state; (you) marks your tab.
+- boo wait <handle>: blocks until it finishes its turn and prints its answer. Exit 3: it asks a question. Exit 124: still working after 9 minutes, run it again.
+- boo send <handle> <text>: message it (or parent); delivered when it finishes its turn.
+- boo close <handle>: close a helper once you have its answer.
+Helpers report back on their own as <boo from=... state=...> messages and close when your tab closes. boo help lists the rest.`
 
 function active() {
   return Boolean(process.env.BOO_SOCK && process.env.BOO_PANE_ID) && !existsSync(DISABLED_FLAG)
