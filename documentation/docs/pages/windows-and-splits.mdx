@@ -6,6 +6,31 @@ description: Work with several Boo windows, split panes in any direction, float,
 
 Each window has its own workspaces. Inside a workspace, panes split the terminal area, and each pane has its own tabs.
 
+A window shows one workspace at a time. Each workspace keeps its own tree of splits:
+
+```yuhwa
+direction: down
+
+.split [pill, #64748b]
+.pane [#3b82f6]
+
+group window "Window" [#3b82f6] {
+  app "Workspace ~/code/app" [#3b82f6, sub: "shown"]
+  api "Workspace ~/code/api" [#64748b, style: dashed]
+  root "Split right" .split
+  p1 "Pane" .pane [sub: "tabs: zsh, editor"]
+  down "Split down" .split
+  p2 "Pane" .pane [sub: "tab: dev server"]
+  p3 "Pane" .pane [sub: "tab: agent"]
+}
+
+app -> root: split tree
+root -> p1
+root -> down
+down -> p2
+down -> p3
+```
+
 Shortcuts below are given as macOS / Linux & Windows. See [Keyboard Shortcuts](/keyboard-shortcuts) for the full list.
 
 ## Windows
@@ -45,8 +70,8 @@ Boo saves the session unless it runs with `--no-save`. A development build saves
 - Drag a divider to resize the panes next to it.
 - **Zoom Pane** fills the workspace with one pane. Run it again to go back. Adding, closing or moving a pane also ends the zoom.
 - **Equalize Splits** gives all panes the same size.
-- The **…** button at the end of a pane's tab bar has New Tab, Split Right, Split Down, Zoom Pane, Equalize Splits, Detach Pane and Close Tab.
-- Right-click a terminal for Copy, Paste, Split Right, Split Down, Find, Compose Script, Record and Close Tab.
+- The **…** button at the end of a pane's tab bar has New Tab, Split Right, Split Down, Zoom Pane, Equalize Splits, Detach Pane and Close Tab. Zoom Pane and Equalize Splits appear only when the workspace has more than one pane.
+- Right-click a terminal for Copy, Paste, Split Right, Split Down, Find, Compose Script, Record Session and Close Tab. Copy works only with a selection.
 
 ### Moving focus
 

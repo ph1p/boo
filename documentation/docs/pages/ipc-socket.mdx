@@ -6,6 +6,31 @@ description: Script Boo over its control socket and MCP server. Read the pane la
 
 Boo listens on a control socket. Scripts, the `boo` CLI and the `boo-mcp` server use it to read and drive the app.
 
+Every client talks to the same handler:
+
+```yuhwa
+direction: right
+
+.you [#8b5cf6]
+.app [#3b82f6]
+.out [#10b981]
+
+agent "coding agent" .you [pill]
+mcp "boo-mcp" .you [sub: "stdio"]
+cli "scripts, boo" .you [pill]
+socket "control socket" .app [sub: "JSON lines"]
+handler "AppHandler" .app
+subs "subscribers" .out [pill]
+hooks "~/.boo/hooks/" .out [pill]
+
+agent -> mcp: tool call
+mcp -> socket
+cli -> socket
+socket -> handler: request
+handler -> socket: reply
+handler -> subs, hooks: events
+```
+
 | Platform      | Endpoint                                                   |
 | ------------- | ---------------------------------------------------------- |
 | macOS, Linux  | Unix socket `~/.boo/boo.sock` (a dev build: `~/.boo/boo-dev.sock`) |
@@ -68,7 +93,7 @@ Commands that act on a pane or tab take `pane_id` or `tab_id`. Without them, the
 - `command` and `cwd`
 - `focus`: default `true`
 
-It returns the new `pane_id`.
+It returns the new `pane_id` and `started`.
 
 ```sh
 echo '{"cmd":"split_pane","direction":"down","command":"pnpm dev","focus":false}' | nc -U ~/.boo/boo.sock
@@ -90,7 +115,7 @@ echo '{"cmd":"split_pane","direction":"down","command":"pnpm dev","focus":false}
 
 `send_key` sends one key: `enter`, `tab`, `escape`, `backspace`, `up`, `down`, `left`, `right`, `ctrl_c`, `ctrl_d`, `ctrl_z` or `ctrl_l`.
 
-`get_screen` returns the pane's `text`, `title` and `cwd`. It returns at most 5000 lines. Called without arguments, it also returns the raw VT snapshot (`vt`) and the size (`cols`, `rows`). A `tab_id` may name a tab in any window.
+`get_screen` returns the pane's `text`, `title` and `cwd`. `lines` sets how many lines it returns, at most 5000. Called without arguments, it also returns the raw VT snapshot (`vt`) and the size (`cols`, `rows`). A `tab_id` may name a tab in any window.
 
 ### Status
 
@@ -144,7 +169,8 @@ Send `subscribe` with a list of event names. `*` subscribes to all. Keep the con
 | `settings_changed`    | `topic`                                                                     |
 | `cmd_started`         | `command`, `pane_id`                                                        |
 | `cmd_ended`           | `command`, `exit_code`, `duration`, `pane_id`                               |
-| `agent_state_changed` | `tab_id`, `state`, `previous`, `owned`, `updated_at`, and `message`, `tool` when set. State `ended` means the agent is gone |
+| `agent_state_changed` | `tab_id`, `agent`, `state`, `previous`, `owned`, `updated_at`, and `message`, `tool` when set. State `ended` means the agent is gone |
+| `remote_session_changed` | `active`, `pane_id`. While active also `type` (`ssh`, `mosh` or `container`) and `host`, `alias` or `target`, `tool` |
 
 `cmd_started` and `cmd_ended` need shell integration.
 
@@ -177,7 +203,7 @@ jq -r '.data | "\(.command) exited \(.exit_code)"' >> ~/cmd.log
 | `start`                                 | Adds the agent |
 | `end`                                   | Removes the agent |
 
-Other fields: `message`, `tool`, `session_id`, `cwd`, `tab_id` or `pane_id`, `agent` (default `claude`), `reply`, `at`, `subagent_id` and `pid`. If `tab_id` names a closed tab, Boo uses `pane_id`. `subagent-start` and `subagent-stop` only count subagents.
+Other fields: `message`, `tool`, `session_id`, `cwd`, `tab_id` or `pane_id`, `agent` (default `claude`), `reply`, `at` and `subagent_id`. Boo takes the process ID from the tab's foreground process. If `tab_id` names a closed tab, Boo uses `pane_id`. `subagent-start` and `subagent-stop` only count subagents.
 
 `boo status <state> [message]` sends the same report from a shell script.
 
@@ -235,4 +261,4 @@ On macOS and Linux the socket file is readable and writable only by you (mode 06
 
 ### Tokens
 
-Each tab gets a token in `BOO_TOKEN`. A request that carries a token tells Boo which tab sent it. With a token, `close_pane` only closes panes and tabs that this tab opened. A token is not a permission system: any process of your user can use the socket.
+Each tab gets a token in `BOO_TOKEN`. A request that carries a token tells Boo which tab sent it. With a token, `close_pane` only closes panes and tabs that this tab opened, and never the caller's own pane. A token is not a permission system: any process of your user can use the socket.

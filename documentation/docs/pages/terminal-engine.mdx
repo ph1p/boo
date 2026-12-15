@@ -21,7 +21,29 @@ Both cores offer the same `Terminal` API, so the rest of Boo does not know which
 - **`Terminal`**: the emulator. Feed it bytes, read the grid, drain the events.
 - **`Session`**: ties a PTY to a terminal. A thread feeds the output into the terminal and writes query replies back to the program.
 
-A program runs either in the app's own process or in the `boo-server` server. With `boo-server`, shells and agents keep running while Boo quits, updates or crashes. The setting **Keep terminals running in the background** (`persistentTerminals`) turns it on. It is on by default on macOS and Linux and not available on Windows.
+Program output takes this path to the screen:
+
+```yuhwa
+direction: right
+
+.lib [#64748b]
+.app [#3b82f6]
+
+program "program" .lib [pill, sub: "shell or agent"]
+pty "Pty" .lib [sub: "in the app or boo-server"]
+session "Session" .lib [sub: "reader thread"]
+terminal "Terminal" .lib [sub: "ghostty or alacritty"]
+view "boo-gui" .app [sub: "draws the grid"]
+
+program -> pty: output
+pty -> session
+session -> terminal: bytes
+terminal -> session: query replies
+session -> pty
+terminal -> view: cells
+```
+
+A program runs either in the app's own process or in `boo-server`. With `boo-server`, shells and agents keep running while Boo quits, updates or crashes. The setting **Keep terminals running in the background** (`persistentTerminals`) turns it on. It is on by default on macOS and Linux and not available on Windows.
 
 Some code is shared by both cores (`crates/boo-term/src/terminal/`):
 
@@ -56,7 +78,7 @@ The first build runs `zig build` for libghostty-vt and takes about a minute. Lat
 | Variable | Effect |
 | --- | --- |
 | `GHOSTTY_SOURCE_DIR` | Build from another Ghostty checkout instead of `Vendor/ghostty` |
-| `BOO_GHOSTTY_OPTIMIZE` | The Zig optimize mode. Unset, it is `ReleaseFast`, or `ReleaseSmall` for size-optimized builds, so even debug builds of Boo get a fast core. Set `Debug` for Zig's safety checks |
+| `BOO_GHOSTTY_OPTIMIZE` | The Zig optimize mode. Unset, it is `ReleaseFast`, or `ReleaseSmall` for size-optimized builds. So even debug builds of Boo get a fast core. Set `Debug` for Zig's safety checks |
 
 A cross build passes the cargo target on to Zig. On Windows with MSVC, Boo links `ghostty-vt-static.lib`. Elsewhere it links `libghostty-vt.a`.
 
@@ -90,7 +112,7 @@ Every `boo-term` test passes on both cores except `title_reset`. The title stack
 
 - Ghostty drops scrollback a whole page at a time. Boo hides the extra rows so the scrollback limit still holds.
 - The C API has no selection and no search. Boo does both in Rust, for both cores.
-- Ghostty answers OSC 52 clipboard reads only at once, before Boo could ask you. Boo leaves its read callback off and answers the read itself after you allow it, as with the Alacritty core.
+- Ghostty answers OSC 52 clipboard reads at once, before Boo can ask you. So Boo leaves Ghostty's read callback off. Boo answers the read itself after you allow it, as with the alacritty core.
 
 ## Ghostty in Remote Control
 

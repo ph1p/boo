@@ -52,7 +52,7 @@ Choose **Install**, and Boo:
 4. runs `boo-server --version` there to check that the copy works,
 5. connects.
 
-The download happens on your machine, so the host needs no internet access. When the host has the same system as your machine, Boo copies its own `boo-server` and downloads nothing. While it runs, the host shows **boo installing** in the Hosts panel. Hover it to see the current step. Nothing is written outside `~/.local/bin/boo-server` and `~/.boo/` in your home folder on the host.
+The download happens on your machine, so the host needs no internet access. When your own `boo-server` has the exact build of the host, Boo copies it and downloads nothing. This is the case from an Apple silicon Mac to another one. While Boo installs, the host shows **boo installing** in the Hosts panel. Hover it to see the current step. Nothing is written outside `~/.local/bin/boo-server` and `~/.boo/` in your home folder on the host.
 
 Choose **Cancel** to leave the host alone. The host then shows **boo not installed** in the Hosts panel. Right-click it and choose **Install Boo Server** when you want it after all.
 
@@ -77,19 +77,38 @@ Boo looks for `boo-server` on the `PATH` of a login shell, and also in `~/.local
 
 ### How Boo Connects
 
-When you open a Boo terminal on a host, Boo starts one managed `ssh` connection to it. In short:
+When you open a Boo terminal on a host, Boo first runs `boo-server --ensure` there in a short `ssh` call. It prints the socket path, or shows that Boo Server is missing. Then Boo starts one managed `ssh` connection to the host. In short:
 
 ```sh
 ssh -T <host> 'boo-server --ensure; exec cat'
 ```
 
-- `ssh -T` logs in with your SSH config, keys and agent, without a terminal of its own. The command runs in a login shell, with `~/.local/bin` and `~/.cargo/bin` added to its `PATH`.
+- `ssh -T` logs in with your SSH config, keys and agent, without a terminal of its own. It runs in batch mode and never asks for a password, so use a key or your SSH agent. It opens its own connection and does not share a ControlMaster. The command runs in a login shell, with `~/.local/bin` and `~/.cargo/bin` added to its `PATH`.
 - `boo-server --ensure` starts Boo Server on the host if it does not run yet. Its socket is `~/.boo/server.sock` on the host, the same one a Boo app on that machine uses.
 - `exec cat` keeps the connection open. Boo forwards the host's socket to a local socket at `~/.boo/run/remote/<host>.sock`. That folder is readable only by you.
 
-Every Boo terminal on the host shares this one connection. If it drops, Boo reconnects with a growing delay. When Boo quits, the connection ends, but the terminals on the host keep running.
+The tabs on your machine reach the host's shells through this one connection:
 
-**Attach Boo Server…** shows the list "Boo server on &lt;host&gt;". It says **Connecting…** while it connects and **No terminals running** when there are none. Choose a terminal to open it, **Open all** to open every one, or **New terminal** to start another.
+```yuhwa
+direction: right
+
+group mac "Your machine" [#3b82f6] {
+  tabs "Boo terminals" [sub: "tabs in Boo"]
+  local "Local socket" [sub: "~/.boo/run/remote/web.sock"]
+}
+group host "Host web" [#10b981] {
+  server "boo-server" [sub: "~/.boo/server.sock"]
+  shells "Shells" [sub: "keep running"]
+}
+
+tabs -> local
+local -> server: "one ssh connection"
+server -> shells
+```
+
+Every Boo terminal on the host shares this one connection. If it drops, Boo reconnects after 1, 2, 4, 8 and 16 seconds, then every 30 seconds. When Boo Server is missing, Boo stops retrying until you install it. When Boo quits, the connection ends, but the terminals on the host keep running.
+
+**Attach Boo Server…** shows the list "Boo server on &lt;host&gt;". It says **Connecting…** while it connects and **No terminals running** when there are none. Choose a terminal to open it, or **New terminal** to start another. With more than one terminal, **Open all** opens every one.
 
 After a restart, Boo reattaches the remote terminals of your restored session through the same connection.
 
@@ -97,7 +116,7 @@ Remote terminals get `BOO_TERM=1`. The other `BOO_*` variables and the control s
 
 ### Removing It
 
-Removing Boo Server stops every Boo terminal on the host, then deletes `~/.local/bin/boo-server` and its socket. There are three ways:
+Removing Boo Server stops every Boo terminal on the host, then deletes `~/.local/bin/boo-server` and its socket. It also removes `~/.boo` on the host when that folder is empty. There are three ways:
 
 - **Hosts panel.** Right-click the host and choose **Uninstall Boo Server…**. Boo asks first, then shows the result.
 - **Boo CLI.** In a Boo terminal on your machine, run `boo remote uninstall <host>`.

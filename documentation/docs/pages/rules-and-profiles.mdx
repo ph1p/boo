@@ -32,12 +32,12 @@ Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings › Profi
 | Field | Description |
 | --- | --- |
 | `name` | Required and unique. Rules refer to the profile by name |
-| `basedOn` | The name of another profile. Every field this profile leaves out takes that profile's value |
+| `basedOn` | The name of another profile. Every field this profile leaves out takes that profile's value. `env` merges key by key, and this profile wins |
 | `theme` | A theme name from Settings › Theme |
 | `fontFamily`, `fontSize` | Terminal font. `fontSize` must be between 4 and 200 |
 | `cursorStyle` | `"block"`, `"beam"`, `"underline"` or `"outline"` |
 | `tabColor` | `"#RRGGBB"`. Colors the tab's accent and badge instead of the theme's accent |
-| `badge` | A short label shown in the tab, for example `"PROD"` |
+| `badge` | A short label next to the tab title, for example `"PROD"` |
 | `padding` | Space between the terminal text and the pane's edge, in points: `0` to `40` |
 | `shell` | Program that runs instead of your login shell in new tabs |
 | `env` | Extra environment variables for new tabs |
@@ -45,10 +45,10 @@ Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings › Profi
 
 `shell`, `env` and `cwd` affect only new tabs.
 
-A profile with an empty or duplicate name, or an out-of-range `fontSize`, is skipped. An invalid `padding` is ignored and the rest of the profile still applies. Settings › Profiles lists these problems. If the file does not parse, Boo keeps the last good profiles.
+A profile with an empty or duplicate name, or an out-of-range `fontSize`, is skipped. An invalid `cursorStyle`, `tabColor` or `padding` is ignored, and the rest of the profile still applies. Settings › Profiles lists these problems. If the file does not parse, Boo keeps the last good profiles.
 
 :::note
-`profiles.json` may also hold `shader` and `linkTarget`. Boo keeps them in the file but does not apply them.
+`profiles.json` may also hold `shader` and `linkTarget`. Boo keeps them in the file but does not apply them. Settings › Profiles shows a **Shader** field, which has no effect yet.
 :::
 
 ### Building on another profile
@@ -64,7 +64,7 @@ A profile with an empty or duplicate name, or an out-of-range `fontSize`, is ski
 }
 ```
 
-Chains can be several profiles long. A `basedOn` that names a missing profile, or a chain that loops, is reported in Settings › Profiles.
+Chains can be several profiles long. A `basedOn` that names a missing profile, or a chain that loops, is reported in Settings › Profiles. Boo then uses the profile as written.
 
 ### Which profile a tab uses
 
@@ -72,6 +72,7 @@ Chains can be several profiles long. A `basedOn` that names a missing profile, o
 2. Otherwise, the profile of the first [rule](#rules) whose `when` matches
 3. Otherwise, the workspace's default profile
 4. Otherwise, the default from Settings › Profiles › **New tabs use**
+5. Otherwise, the plain settings
 
 A step that names a profile that no longer exists is skipped, and the next one decides.
 
@@ -102,7 +103,7 @@ Rules are stored in `~/.boo/rules.json`, either as `{"rules": [...]}` or as a ba
 | Field | Default | Description |
 | --- | --- | --- |
 | `id` | `rule-N` | Names the rule in notifications and settings. A duplicate id is renamed `id#N` |
-| `when` | none | Conditions. Every key you set must match |
+| `when` | none | Conditions. Set at least one. Every key you set must match |
 | `then` | none | A profile, or one or more actions |
 | `cooldown` | `5` | Output rules only: seconds before the rule can fire again. Must not be negative |
 | `altScreen` | `false` | Output rules only: also match output of full-screen programs (vim, less, htop) |
@@ -130,7 +131,7 @@ A rule with errors is skipped and reported on the settings page. The other rules
 { "id": "release-evenings", "when": { "gitBranch": "release/*", "time": "18:00-23:00" }, "then": { "profile": "Careful" } }
 ```
 
-All keys except `output` and `time` take glob patterns: `*` and `?`, case-insensitive. In `cwd` and `workspaceFolder`, `*` stops at `/` and `**` crosses it, and a leading `~` is your home folder.
+All keys except `output` and `time` take glob patterns with `*` and `?`. Most keys ignore case. `cwd` and `workspaceFolder` are path patterns: `*` stops at `/`, `**` crosses it, and a leading `~` is your home folder. A path pattern also matches every folder below it, and case counts.
 
 :::note
 In a tab that runs `ssh`, `mosh` or a container shell, `host` and `container` match the detected session and `cwd` sees the remote folder (see [Remote Sessions](/remote-sessions#ssh-mosh-and-containers-in-a-tab)).
@@ -150,13 +151,40 @@ In a tab that runs `ssh`, `mosh` or a container shell, `host` and `container` ma
 | `markTab` | Marks the tab with activity |
 | `run` | Runs a command with `/bin/sh -c` (on Windows `cmd /C`) in the tab's folder. It gets `BOO_MATCH_0` to `BOO_MATCH_9`, `BOO_RULE_ID` and `BOO_TAB_ID`. Boo stops it after 30 seconds. Its output goes to Boo's log, prefixed `boo: [Rules]` |
 | `sendText` | Types text into the tab |
-| `openLink` | Opens a link |
+| `openLink` | Opens the first link in its text: an `http`, `https` or `file` URL, an absolute path or a `~/` path |
 
 `run`, `sendText` and `openLink` need a non-empty string. Text in actions can use `$0` (the whole match) to `$9` (capture groups).
 
 An **output** rule fires on a matching line, then waits `cooldown` seconds. `sendText` fires at most once per command.
 
 ### Safety
+
+An output line passes these checks before a rule types into the terminal:
+
+```yuhwa
+direction: down
+
+.check [diamond, #f59e0b]
+
+line "Output line" [pill, #3b82f6]
+match "Matches, cooldown over?" .check
+guard "Over 10 runs in 10 s?" .check
+paused "Rule paused" [pill, #f43f5e]
+actions "Run the actions" [#10b981]
+prompt "Password prompt?" .check
+approved "Approved before?" .check
+type "Type the text" [pill, #10b981]
+ask "Ask: Allow" [pill, #8b5cf6]
+
+line -> match
+match -> guard: yes
+guard -> paused: yes
+guard -> actions: no
+actions -> prompt: sendText
+prompt -> approved: no
+approved -> type: yes
+approved -> ask: no
+```
 
 - **`sendText` asks first.** The first time a `sendText` rule fires, Boo asks "Rule “…” wants to type into this terminal" with an **Allow** button. Boo keeps approvals in `~/.boo/rule-approvals.json`. **Reset Approvals** in Settings › Rules forgets them all.
 - **`sendText` never types into password prompts.** It skips `sudo`, `su`, `doas`, `ssh`, `gpg`, `passwd` and `pinentry`, and any prompt with hidden input.

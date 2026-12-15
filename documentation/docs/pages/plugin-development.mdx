@@ -87,9 +87,9 @@ The workspace in `Cargo.toml` already includes every crate under `crates/plugins
 | --- | --- |
 | `manifest()` | Id, name, icon, description, sidebar order and settings |
 | `is_available(&TerminalContext)` | Whether the panel shows for the focused terminal. Default `true` |
-| `activate(cx)` / `deactivate()` | The user turned the plugin on or off |
+| `activate(cx)` / `deactivate()` | The plugin was turned on (also at launch when it is on) or off |
 | `on_event(event, cx)` | A terminal or app event (see below) |
-| `update(cx)` | Runs every frame, even while the panel is hidden. Keep it cheap |
+| `update(cx)` | Runs every frame before drawing while the plugin is on, even while its panel is hidden. Keep it cheap |
 | `sidebar_header(ui, cx)` | A fixed header above the panel |
 | `sidebar(ui, cx)` | The panel body, drawn into a scroll area |
 | `sidebar_title(cx)` | A dynamic panel title, such as the current branch |
@@ -97,6 +97,7 @@ The workspace in `Cargo.toml` already includes every crate under `crates/plugins
 | `status(cx)` | Status bar items |
 | `status_popover(key, ui, cx)` | The popover of a status item |
 | `commands()` / `run_command(id, cx)` | Palette and menu commands |
+| `settings_ui(ui, cx)` | Extra settings UI, drawn below the declared settings fields |
 
 ### Manifest
 
@@ -214,14 +215,14 @@ Every hook that can act gets a `PluginContext`:
 
 | Field or method | What it is |
 | --- | --- |
-| `cx.terminal` | The focused terminal: `cwd`, `remote_cwd`, `git_root`, `process`, `title`, `remote`, `last_exit_code`, workspace folder and name |
+| `cx.terminal` | The focused terminal: `tab`, `pane`, `cwd`, `local_cwd`, `remote_cwd`, `git_root`, `process`, `title`, `remote`, `last_exit_code`, workspace id, folder and name |
 | `cx.theme` | The theme colors (see [Theme Colors](#theme-colors)) |
 | `cx.host` | Everything the plugin may do to the app |
 | `cx.plugin_id` | The plugin's own id |
 | `cx.setting_bool(key, default)` | Read a plugin setting. Also `setting_string`, `setting_f64`, `setting` |
 | `cx.set_setting(key, value)` | Write a plugin setting |
 
-`cx.terminal.is_remote()` is true inside an SSH, Docker or kubectl session. A plugin that reads the local disk should return `false` from `is_available` then.
+`cx.terminal.is_remote()` is true inside a remote session: SSH, mosh or a container shell. During such a session, `cwd` is the remote folder once Boo knows it, and `local_cwd` the local one. A plugin that reads the local disk should return `false` from `is_available` then.
 
 ## Talking to the App
 
@@ -236,17 +237,35 @@ A plugin never touches app state directly. It calls the `Host` trait on `cx.host
 | `confirm(…)`, `pick_path(…)` | Dialogs |
 | `open_window(id)`, `open_island(id, direction)`, `run_command(id)` | Windows, islands and other plugins' commands |
 | `app_setting(key)`, `set_app_setting(key, value)` | Global settings from `settings.json` |
-| `control(cmd, args)` | Any command of the [control protocol](/ipc-socket), as the socket serves it |
-| `waker()` | A waker for background work started outside `sidebar()` |
+| `control(cmd, args)` | Any command of the [control protocol](/ipc-socket), as the socket serves it. The plugin host also answers `list_fonts`, `search_themes` and `import_theme`, which the socket does not offer |
+| `waker()` | A waker for background work started outside `sidebar()`. `None` in tests |
 
 ## Background Work
 
 The UI thread draws every frame. Never block it on a process, the network or the disk. `boo_plugin::poll` has two helpers:
 
 - `Task::spawn(waker, job)` runs one job on a thread. Call `task.take()` each frame to get the result once.
-- `Poller::new(interval)` reruns a fetch for a key, usually the folder. Call `poller.poll(key, waker, fetch)` every frame. It fetches at once when the key changes, again after `interval`, and after `poller.refresh()`. `poller.value()` keeps the last result while a new fetch runs.
+- `Poller::new(interval)` reruns a fetch for a key, usually the folder. Call `poller.poll(key, waker, fetch)` every frame. It fetches when the key changes, after `interval` and after `poller.refresh()`, but never while a fetch runs. A new key clears `poller.value()`. A timed or forced refresh keeps the last result until the new one arrives, and a result for an old key is dropped.
 
 Pass a waker so the window repaints when the result arrives. In `update()` or `on_event()` use `cx.host.waker()`. In `sidebar()` use `poll::waker(ui.ctx())`.
+
+Each frame, Boo calls the plugins in this order. A fetch result shows on the frame after it arrives:
+
+```yuhwa
+sequence frame "One frame" {
+  participant boo "Boo" [#3b82f6], plugin "Your plugin" [#10b981], worker "Background thread" [#64748b]
+  note boo: diffs the focused terminal into events
+  boo -> plugin: activate / deactivate, if toggled
+  boo -> plugin: on_event
+  boo -> plugin: update
+  plugin -> worker: Poller / Task starts a fetch
+  boo -> plugin: sidebar, status
+  --- next frame ---
+  worker --> boo: waker requests a repaint
+  boo -> plugin: update, sidebar
+  note plugin: poll() takes the result
+}
+```
 
 ## Events
 
@@ -337,7 +356,7 @@ A `Window` draws a separate window. Boo adds a command `window.<id>` for each wi
 | `text` | Primary text |
 | `text_secondary` | Labels and metadata |
 | `text_tertiary` | Placeholders and disabled text |
-| `muted` | Icons and other non-text marks |
+| `muted` | Secondary text, icons and other quiet marks |
 | `surface`, `raised`, `backdrop` | Panel, card and window backgrounds |
 | `border`, `separator`, `border_pane` | Lines |
 | `hover_fill`, `row_hover`, `subtle_fill`, `control_fill` | Fills for hover, rows and controls |

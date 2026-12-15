@@ -23,7 +23,7 @@ Almost every feature beyond the terminal is a plugin. Plugins fill the sidebar, 
 | Plugin | ID | What it does | Notes |
 | --- | --- | --- | --- |
 | Files | `file-tree-local` | Browse and open the files of the terminal's folder | Local terminals |
-| Files (Remote) | `file-tree-remote` | File explorer for remote sessions | SSH, Docker and kubectl sessions |
+| Files (Remote) | `file-tree-remote` | File explorer for remote sessions | Remote sessions: SSH, mosh and containers |
 | Git | `git-panel` | Branch, status and changed files | The folder is in a git work tree, locally |
 | Docker | `docker` | Running Docker containers | Local terminals |
 | Kubernetes | `kube` | Pods, workloads, jobs, services and ingresses of the current kube context | Starts disabled |
@@ -73,7 +73,7 @@ Plugins draw every frame, but they do not fetch data every frame. Each plugin re
 | Event | When |
 | --- | --- |
 | `CwdChanged` | The terminal's folder changes |
-| `RemoteSessionChanged` | An SSH, Docker or kubectl session starts or ends |
+| `RemoteSessionChanged` | A remote session (SSH, mosh or a container shell) starts or ends |
 | `ProcessChanged` | The foreground process changes |
 | `TerminalCreated` / `TerminalClosed` | A terminal opens or closes |
 | `FocusChanged` | Another tab gets focus |
@@ -88,7 +88,7 @@ Plugins are Rust crates compiled into Boo. Boo does not load plugins at runtime:
 
 You can still extend Boo without a plugin:
 
-- **Hook scripts.** An executable file `~/.boo/hooks/<event>` runs when Boo emits that event. Files in `~/.boo/hooks/<event>.d/` run too, and `any` or `any.d/` match every event. The script gets the event as JSON on stdin and its name in `BOO_EVENT`. Hooks run detached and are killed after 30 seconds.
+- **Hook scripts.** An executable file `~/.boo/hooks/<event>` runs when Boo emits that event. Files in `~/.boo/hooks/<event>.d/` run too, and `any` or `any.d/` match every event. The script gets the event as JSON on stdin and its name in `BOO_EVENT`. Hooks run detached and are killed after 30 seconds. If a hook still runs when its event fires again, Boo skips the new run.
 - **The control socket.** Scripts and tools drive Boo with the `boo` CLI or the JSON socket. See [IPC Socket](/ipc-socket).
 - **MCP.** Coding agents drive Boo through `boo-mcp`. See [Agents](/agents).
 

@@ -44,6 +44,34 @@ Boo recognizes `claude`, `codex`, `opencode`, `copilot`, `pi` and `hermes` as ag
 - `boo status` and the `agent_event` socket command (see [IPC Socket](/ipc-socket#agent-inbox)).
 - Boo's [agent hooks](#agent-hooks-and-shell-integration). They report agents that you start by hand.
 
+All sources feed the one inbox, and every view reads from it:
+
+```yuhwa
+direction: right
+
+.src [#64748b]
+.out [pill, #3b82f6]
+
+started "Boo starts it" .src [sub: "task, boo run, MCP"]
+osc "OSC 7501" .src [sub: "program prints it"]
+status "boo status" .src [sub: "or agent_event"]
+hook "Agent hook" .src [sub: "agent you started"]
+inbox "Agent inbox" [#10b981, sub: "one row per agent"]
+sidebar "Agents sidebar" .out
+bar "Status bar" .out
+notify "Notifications" .out
+badge "Crew badge" .out
+
+started -> inbox
+osc -> inbox
+status -> inbox
+hook -> inbox
+inbox -> sidebar
+inbox -> bar
+inbox -> notify
+inbox -> badge
+```
+
 ### Agent hooks and shell integration
 
 While agents are on, Boo sets up the agents it finds on your machine at every launch. It skips an agent that has no config folder, and it keeps your own entries:
@@ -102,17 +130,17 @@ Boo sends a system notification when an agent needs input, finishes or fails. Th
 
 ## Agent Tasks
 
-**File → Agents: New Agent Task…** opens a window with three fields: **Task name**, **First message** (optional) and **Agent**. **Start** opens the agent in a pane beside the current terminal, in the same folder, and sends it your message. Boo does not create branches or worktrees. That stays with you.
+**File → New Agent Task…** (palette: **Agents: New Agent Task…**) opens a window with three fields: **Task name**, **First message** (optional) and **Agent**. **Start** opens the agent in a pane beside the current terminal, in the same folder, and sends it your message. Boo does not create branches or worktrees. That stays with you.
 
 ## Reviewing Changes
 
-**File → Agents: Review Changes…** opens the review window. It lists the tasks and the files each one changed. For an agent on a linked git worktree, it compares with the branch the agent started from. Otherwise it compares with `HEAD`.
+**File → Review Changes…** (palette: **Agents: Review Changes…**) opens the review window. It lists the tasks and the files each one changed. For an agent on a linked git worktree, it compares with the branch the agent started from. Otherwise it compares with `HEAD`.
 
 The diff is colored and unified. **Refresh** reloads it and **Wrap lines** wraps long lines. Click a line to add a comment, write an optional note, then press **Send to Agent**. Boo sends the comments to the agent as one message. Committing and merging stay with you.
 
 ## Sending Context to an Agent
 
-**Terminal → Send to Agent** (⌘⌥↩ on macOS, Ctrl+Alt+Enter elsewhere) sends the selection, or else the last command's output, to the prompt of the nearest coding agent. A toast confirms "Sent to …". With nothing selected and no finished command, it says "Nothing to send: select text or run a command first". Last-command output needs shell integration.
+**Pane → Send to Agent** (⌘⌥↩ on macOS, Ctrl+Shift+Alt+Enter elsewhere) sends the selection, or else the last command's output, to the prompt of the nearest coding agent. A toast confirms "Sent to …". With nothing selected and no finished command, it says "Nothing to send: select text or run a command first". Last-command output needs shell integration.
 
 When a command fails, its block shows an **Ask agent** pill. It offers the open agents and **Fix with New Claude Code Agent**. Turn the pill off with **Offer an agent when a command fails** in Settings.
 
@@ -209,6 +237,9 @@ When a helper finishes, asks a question or exits, Boo types its report into the 
 ```
 
 Messages from `boo send` arrive the same way. Boo types a message only while the receiver waits at its prompt with nothing typed. Until then the message waits. Boo stops a message loop: two agents may send each other at most 8 messages in 10 minutes.
+
+The path of a report, from the end of the helper's turn to the lead's prompt:
+
 ```yuhwa
 sequence delivery "How a report reaches the lead" {
   participant helper "Helper", boo "Boo", lead "Lead agent"

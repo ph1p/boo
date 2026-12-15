@@ -8,11 +8,11 @@ See [Installation](/installation) to download or build Boo.
 
 ## Keys on each system
 
-Most shortcuts use **Cmd** on macOS and **Ctrl+Shift** on Linux and Windows. Plain **Ctrl** stays with the shell. This page lists both, as macOS / Linux & Windows. See [Keyboard Shortcuts](/keyboard-shortcuts) for the full list.
+Most shortcuts use **Cmd** on macOS and **Ctrl+Shift** on Linux and Windows. Plain **Ctrl** stays with the shell. This page lists both: macOS / Linux and Windows. See [Keyboard Shortcuts](/keyboard-shortcuts) for the full list.
 
 ## First Launch
 
-1. Start Boo (`boo-gui`). On the first launch, a welcome card greets you and a short tour points at the sidebar, the tab bar and the panes. Replay it with **Show Welcome Tour** from the command palette, or **Help → Show Welcome Tour** on macOS and Windows.
+1. Start Boo (`boo-gui`). On the first launch, a welcome card opens and a short tour points at the sidebar, the tab bar and the panes. Replay it with **Show Welcome Tour** from the command palette, or **Help → Show Welcome Tour** on macOS and Windows.
 2. **Cmd+Shift+O** / **Ctrl+Shift+O** opens a folder as a workspace.
 3. **Cmd+B** / **Ctrl+Shift+B** shows or hides the sidebar.
 4. **Cmd+D** / **Ctrl+Shift+D** splits the pane to the right. **Cmd+Shift+D** / **Ctrl+Shift+E** splits it down.
@@ -36,11 +36,12 @@ On macOS and Windows, Boo has a menu bar. Linux has no menu bar, so use the comm
 Boo runs coding agents such as Claude Code and Codex in its terminals and tracks their state. From a terminal in Boo:
 
 ```sh
-boo run "fix the failing test"   # an agent on its own git worktree and branch
-boo agents                       # every agent and its state
-boo diff t1                      # review what it changed
-boo merge t1                     # merge it, after you approve
+boo run "fix the failing test"   # a helper agent in a tab next to this one
+boo agents                       # every agent, its handle (t1, t2, ...) and its state
+boo wait t2                      # wait for its answer
 ```
+
+Boo does not create branches or worktrees. Git stays with you.
 
 See [Agents](/agents).
 
@@ -48,5 +49,5 @@ See [Agents](/agents).
 
 - [Features](/features): everything Boo does, in short
 - [Windows & Splits](/windows-and-splits): windows, splits, floating and detached panes, session restore
-- [Agents](/agents): agent inbox, worktree tasks, review, timeline, MCP server
+- [Agents](/agents): agent inbox, helper agents, review, timeline, MCP server
 - [Keyboard Shortcuts](/keyboard-shortcuts): every shortcut on every system

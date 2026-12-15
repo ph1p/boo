@@ -68,7 +68,9 @@ From the repository root, `make` has shortcuts:
 | `make lint` | `cargo fmt --all --check` and `cargo clippy --all-targets -- -D warnings` |
 | `make format` | `cargo fmt --all` |
 | `make dist` | A release build, packed into `dist/` (`RUST_TARGET` picks the target) |
-| `make linux-packages` | `.deb`, `.rpm` and AppImage of a glibc build. Needs `dpkg-deb`, `rpmbuild` and `appimagetool` |
+| `make clean` | `cargo clean`, and removes `dist/` |
+| `make app` | A release build, packed as `dist/Boo.app` (macOS) |
+| `make linux-packages` | `.deb`, `.rpm` and AppImage of a glibc build. Uses `dpkg-deb`, `rpmbuild` and `appimagetool`, and skips a format whose tool is missing |
 
 Static musl builds (`RUST_TARGET=x86_64-unknown-linux-musl make dist`) leave out `boo-gui`. Linux targets link with `zig cc` through `scripts/zig-cc`.
 
@@ -122,9 +124,28 @@ The `profiling` profile is a release build with symbols, for profilers like Inst
 
 1. Create a branch.
 2. Make the change, with tests.
-3. Run `cargo fmt --all`, then `make lint` and `make test` from the repository root.
+3. Run `make format`, `make lint` and `make test` from the repository root.
 4. Commit in conventional style: `type(scope): subject`, for example `fix(term): keep the cursor on resize`. Sign off with `git commit -s`.
 5. Open a pull request.
+
+A failed check or CI run sends you back to the fix and the checks:
+
+```yuhwa
+direction: right
+
+change "Change + tests" [#8b5cf6]
+checks "make format\nmake lint\nmake test" [#10b981]
+commit "Commit, open a PR" [#3b82f6, sub: "type(scope): subject"]
+ci "CI" [#10b981, sub: "Linux, macOS, Windows"]
+fix "Fix the cause" [#f43f5e]
+
+change -> checks
+checks -> commit: clean
+commit -> ci
+checks --> fix: fails
+ci --> fix: fails
+fix --> checks
+```
 
 ### Adding a plugin
 

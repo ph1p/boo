@@ -14,9 +14,9 @@ These files are readable and writable only by you (mode `0600`):
 
 - `~/.boo/session.json`, the saved windows, tabs and agents
 - the program resume records in `~/.boo/run/`
-- the control socket and, on macOS and Linux, the socket of the terminal daemon `boo-server`
+- on macOS and Linux, the control socket and `~/.boo/server.sock`, the socket of the terminal daemon `boo-server`
 
-The folder that holds the daemon's socket is owner-only (`0700`). So is `~/.boo/run/remote/`, which holds the sockets of [remote Boo terminals](/remote-sessions).
+Boo creates the daemon's socket in a new owner-only (`0700`) folder and then moves it into place. So no other user can connect to it, not even for a moment. `boo-server` also checks that each client runs as your user. `~/.boo/run/remote/`, which holds the sockets of [remote Boo terminals](/remote-sessions), is owner-only (`0700`) too.
 
 Boo installs [Boo Server](/remote-sessions#installing-it-on-a-host) on an SSH host only after you agree. It downloads the binary on your machine from the GitHub release of your Boo version, checks its SHA-256 sum against the release, and copies it over your own SSH login to `~/.local/bin/boo-server`. It needs no root and opens no port on the host.
 
@@ -25,6 +25,30 @@ Boo installs [Boo Server](/remote-sessions#installing-it-on-a-host) on an SSH ho
 ## Control Socket
 
 Any program that can reach the [control socket](/ipc-socket) can type into your terminals. On macOS and Linux the socket is owner-only and Boo checks that each client runs as your user. On Windows the named pipe accepts only your user. The `BOO_TOKEN` in each terminal identifies its tab but does not limit what a program of your user can do.
+
+Two ways lead into your terminals from outside the window:
+
+```yuhwa
+direction: right
+
+.you [#8b5cf6]
+.app [#3b82f6]
+.warn [#f59e0b]
+.bad [#f43f5e]
+
+mine "your programs" .you [pill, sub: "boo, boo-mcp, scripts"]
+others "other users" .bad [pill]
+phone "browser on the LAN" .warn [pill]
+socket "control socket" .app [sub: "0600, user check"]
+remote "Remote Control" .warn [sub: "token, 8 commands"]
+boo "Boo" .app
+
+mine -> socket
+others -> socket: refused [#f43f5e, style: dashed]
+phone -> remote: HTTP
+socket -> boo
+remote -> boo
+```
 
 ## Secure Keyboard Entry
 
@@ -48,7 +72,7 @@ On macOS, Settings › Permissions shows the app's code signature and whether Bo
 
 ## Remote Control
 
-The [Remote Control](/remote-control) server is off until you start it. While it runs, the status bar shows **◉ Remote**. It stops after 30 minutes without a request. It uses plain HTTP, so use it only on a network you trust. On Windows its token is weaker; see [Remote Control security](/remote-control#security).
+The [Remote Control](/remote-control) server is off until you start it. While it runs, the status bar shows **◉ Remote**. It stops after 30 minutes without a request. It uses plain HTTP, so use it only on a network you trust. Each start makes a new token. The browser can run only 8 commands: `get_state`, `get_view`, `get_screen`, `send_text`, `send_key`, `agent_inbox`, `agent_respond` and `agent_jump`. On Windows its token is weaker; see [Remote Control security](/remote-control#security).
 
 ## Rules
 

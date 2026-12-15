@@ -10,18 +10,20 @@ Boo records every command that ends in one of its terminals, and lets you search
 
 When a command ends, Boo appends it to `~/.boo/command-history.jsonl` with:
 
-- the command line (up to 4096 bytes)
+- the command line
 - the folder it ran in
 - its exit code
 - the time it ended
 
-When the file grows past 10,000 commands, Boo cuts it back to the newest 5,000. Recording needs [shell integration](/terminal-engine), because Boo learns about commands from it.
+Boo skips blank commands, commands that start with a space and commands longer than 4,096 bytes. Start a command with a space to keep it out of the file.
+
+The search window reads at most the newest 5,000 commands. When it finds 10,000 or more in the file, it cuts the file back to the newest 5,000. Recording needs [shell integration](/terminal-engine), because Boo learns about commands from it.
 
 `command-history.jsonl` can hold secrets that you typed on a command line. It is created with your default file permissions. See [Security](/security).
 
 ## Searching History
 
-**Edit → Search Command History** opens the search window. It has no default shortcut.
+**Edit → Search Command History**, or **Search Command History** in the command palette, opens the search window. The menu shows no shortcut.
 
 The window merges Boo's records with your shell history files:
 
@@ -37,6 +39,12 @@ Each command appears once, newest first. Commands from the current folder come f
 | Enter                                    | Type the command at the prompt           |
 | ⌘Enter (macOS), Ctrl+Enter (elsewhere)   | Run the command                          |
 | Tab                                      | Show the command in full, with details   |
+| Ctrl+R                                   | Move to an older command                 |
+| Ctrl+S                                   | Move to a newer command                  |
+
+## Settings
+
+**Settings → Terminal → Command History** holds **Record commands**, **⌃R opens history search**, **Ignore pattern** and **Keep history for** (365 days by default). This version of Boo does not read them yet. Boo records commands whether or not they are on.
 
 ## Settings Sync
 

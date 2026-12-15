@@ -23,7 +23,7 @@ For other systems and architectures, [build from source](#build-from-source).
 
 ### Archives
 
-The `.tar.gz` and `.zip` archives hold these programs, plus `LICENSE` and `README.txt`:
+The Linux `.tar.gz` and Windows `.zip` archives hold these programs, plus `LICENSE` and `README.txt`:
 
 | Program | What it does |
 | --- | --- |
@@ -154,11 +154,18 @@ On macOS, programs you run in a Boo terminal ask for privacy permissions in Boo'
 
 Boo keeps settings, the session and its other files in `~/.boo/`. On Windows, that is `.boo` in your user folder (`%USERPROFILE%`).
 
-| File | Content |
+| File or folder | Content |
 | --- | --- |
 | `settings.json` | Settings |
 | `session.json` | Windows, workspaces, panes and tabs |
 | `profiles.json` | Terminal profiles |
+| `rules.json` | [Rules](/rules-and-profiles) |
+| `command-history.jsonl` | [Command history](/history-and-sync) |
+| `recipes/`, `layouts/` | Saved workspace layouts, and the layouts new workspaces open with |
+| `recordings/` | Session recordings, unless a setting names another folder |
+| `hooks/` | Your scripts that run on events |
+| `logs/crash.log` | Crash reports |
+| `run/` | Runtime files, such as the sockets for [remote hosts](/remote-sessions#how-boo-connects) |
 | `boo.sock` | The socket for `boo` and `boo-mcp`. On Windows, a named pipe. |
 
 ## Uninstall

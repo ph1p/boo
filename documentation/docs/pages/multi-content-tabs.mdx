@@ -43,7 +43,7 @@ On macOS and Windows, the browser tab embeds a web view: WebKit on macOS, WebVie
 - The toolbar also has **Copy URL** and **Open in system browser**.
 - **Settings → Browser** sets the home page and whether website data is kept.
 
-Coding agents can drive browser tabs through the socket and the MCP server. See [IPC Socket](/ipc-socket).
+Coding agents cannot drive browser tabs yet. The socket and the MCP server refuse the browser commands. See [Agents](/agents#mcp-server).
 
 ## Editor
 
@@ -139,11 +139,41 @@ Boo picks the tab type in this order:
 
 1. PDF: the PDF viewer, or an external app when **Open PDF in Boo** is off.
 2. HTML: a browser tab, when **Open HTML in the browser** is on.
-3. Images, including `.svg` and `.svgz`: the image viewer.
-4. Markdown: the markdown preview.
+3. Images, including `.svg` and `.svgz`: the image viewer, or what **Open images in** picks.
+4. Markdown: the markdown preview, or what **Open Markdown in** picks.
 5. Video and `.cast` files: their viewers.
-6. Text: a file that matches a built-in or your own pattern, or a file whose first 8 KB are valid UTF-8 without NUL bytes, unless its extension marks it as binary.
+6. Text: a file that matches a built-in or your own pattern, or a file whose first 8 KB are valid UTF-8 without NUL bytes, unless its extension marks it as binary. **Open text files in** picks where it opens.
 7. Anything else opens in an external app.
+
+The same order as a flow:
+
+```yuhwa
+direction: down
+
+.q [diamond, #f59e0b]
+.tab [#3b82f6]
+
+file "Open a file" [pill, #8b5cf6]
+pdf "PDF?" .q
+html "HTML and\nbrowser on?" .q
+media "Image, Markdown,\nvideo or .cast?" .q
+text "Text?" .q
+pdfv "PDF viewer" .tab [sub: "or external app"]
+browser "Browser tab" .tab
+viewer "Its viewer" .tab
+editor "Text file setting" .tab [sub: "editor by default"]
+ext "External app" [#64748b]
+
+file -> pdf
+pdf -> pdfv: yes
+pdf -> html: no
+html -> browser: yes
+html -> media: no
+media -> viewer: yes
+media -> text: no
+text -> editor: yes
+text -> ext: no
+```
 
 ## Plugin API
 

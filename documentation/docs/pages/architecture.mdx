@@ -34,25 +34,38 @@ Boo is a Rust cargo workspace at the repository root. It runs on macOS, Linux an
 
 ### Dependency graph
 
+The crates behind the window depend on each other like this:
+
+```yuhwa
+direction: down
+merge: in
+subtitle: Each arrow points at a dependency.
+
+.app [#3b82f6]
+.lib [#64748b]
+
+gui "boo-gui" .app [sub: "the window"]
+plugins "plugin crates" .app [style: dashed]
+app "boo-app" .app
+plugin "boo-plugin" .app [rank: term]
+term "boo-term" .lib
+core "boo-core" .lib
+ipc "boo-ipc" .lib
+server "boo-server" .lib
+update "boo-update" .lib [rank: server]
+
+gui -> plugins: features
+gui -> app, plugin, term
+plugins -> plugin
+app -> core, ipc, term, server, update
+plugin -> core, ipc
+term -> server
 ```
-boo-gui ──┬── boo-app ──┬── boo-core
-          │             ├── boo-ipc
-          │             ├── boo-term ── boo-server
-          │             └── boo-server
-          ├── boo-plugin ──┬── boo-core
-          │                └── boo-ipc
-          ├── boo-term
-          └── plugin crates (optional features) ── boo-plugin
 
-boo-cli ──┬── boo-ipc
-          └── boo-core
-
-boo-mcp ── boo-ipc
-```
-
-- `boo-core`, `boo-ipc` and `boo-server` depend on no other Boo crate.
+- `boo-core`, `boo-ipc`, `boo-server` and `boo-update` depend on no other Boo crate.
+- `boo-cli` uses `boo-ipc` and `boo-core`. `boo-mcp` uses only `boo-ipc`.
 - Every plugin crate depends on `boo-plugin`. Some also use `boo-core`. The media viewer uses `boo-term` and the updater uses `boo-update`.
-- `boo-gui` turns each plugin on with a cargo feature. `all-plugins` turns on all of them.
+- `boo-gui` turns each plugin on with a cargo feature. `all-plugins` turns on all of them and is on by default.
 
 ## Binaries
 
@@ -62,7 +75,7 @@ boo-mcp ── boo-ipc
 | `boo` | `boo-cli` | Runs one command against the control socket and exits |
 | `boo-mcp` | `boo-mcp` | MCP server over stdio. Forwards each tool call to the socket |
 | `boo-server` | `boo-server` | The PTY server. Unix only. The app starts it when it needs it |
-| `boo-headless` | `boo-app` | The app model and the socket, with no window and no real terminals |
+| `boo-headless` | `boo-app` | The app model and the socket, with no window. Tabs keep text buffers; `--pty` runs real shells |
 
 `boo-gui` takes these options:
 
@@ -86,26 +99,42 @@ Settings are global and live in `AppSettings`. When you add state, decide first 
 
 ## Data Flow
 
-`GuiCore` (`boo-gui/src/core.rs`) is the app behind the window. It is a `boo_app::AppHandler` that serves the control socket with real terminals. The window draws from it and sends its own actions through it. So the socket and the window always see one model.
+`GuiCore` (`boo-gui/src/core.rs`) is the app behind the window. It holds the `boo_app::AppHandler` that serves the control socket with real terminals. The window draws from it and sends its own actions through it. So the socket and the window always see one model.
 
-```
-keyboard, mouse ──► boo-gui ──► AppHandler ──► AppState (boo-app, boo-core)
-socket, boo, boo-mcp ───────────►     │
-                                      ▼
-                                 Frontend (PTYs) ──► boo-term Session
-                                                       │
-                     PTY output ◄── shell or agent ◄───┘
-                         │
-                         ▼
-               Terminal (ghostty or alacritty) ──► term_view draws cells with egui
-                         │
-                         ▼
-         events: folder, process, command start/end ──► plugin host ──► plugins
-                                                     ──► socket subscribers, hooks
+The window and the socket meet in one handler:
+
+```yuhwa
+direction: down
+
+.you [#8b5cf6]
+.app [#3b82f6]
+.lib [#64748b]
+.out [#10b981]
+
+input "boo-gui window" .you [pill]
+socket "socket, boo, boo-mcp" .you [pill, rank: input]
+handler "AppHandler" .app [sub: "boo-app"]
+state "AppState" .app
+session "Session" .lib [sub: "PTY + Terminal"]
+shell "shell or agent" .lib [pill]
+draw "term_view" .app [sub: "draws with egui"]
+events "events" .out [sub: "folder, process, commands"]
+plugins "plugins" .out [pill]
+subs "subscribers, hooks" .out [pill, rank: plugins]
+
+input -> handler: actions
+input -> session: keys
+socket -> handler
+handler -> state
+handler -> session: Frontend
+session <-> shell
+session -> draw
+session -> events
+events -> plugins, subs
 ```
 
 1. **Input.** Keys and mouse events go to the focused terminal or to the chrome part that holds focus. App actions (split, new tab, close) go through the handler, the same path a socket command takes.
-2. **Terminals.** Each terminal tab is a `boo-term` `Session`: a PTY plus a `Terminal`. A thread feeds PTY output into the terminal and writes query replies back. With **Keep terminals running in the background** (`persistentTerminals`, on by default on Unix) the PTY lives in `boo-server` instead, so shells and agents outlive the app. A `boo-server` on an SSH host runs [remote Boo terminals](/remote-sessions) the same way, through an ssh tunnel.
+2. **Terminals.** Each terminal tab is a `boo-term` `Session`: a PTY plus a `Terminal`. A thread feeds PTY output into the terminal and writes query replies back. **Keep terminals running in the background** (`persistentTerminals`) is on by default on Unix. With it, the PTY lives in `boo-server`, so shells and agents outlive the app. A `boo-server` on an SSH host runs [remote Boo terminals](/remote-sessions) the same way, through an ssh tunnel.
 3. **Drawing.** `term_view` reads the visible cells. `render.rs` turns each row into background spans, text runs and lines, and egui's painter draws them. The window repaints when a terminal has new output.
 4. **Events.** Shell integration and the PTY report the folder, the foreground process and command starts and ends. `AppState` records them. The socket sends them to subscribers, and hooks in `~/.boo/hooks/` run for them.
 5. **Plugins.** Each frame, the plugin host builds a `TerminalContext` for the focused terminal and hands new events to the plugins. Plugins draw the sidebar, status items and content viewers, and act on the app only through `Host`. Most `Host` methods are thin wrappers over control commands.
@@ -123,10 +152,14 @@ Boo keeps its files under `~/.boo/`:
 | `settings.json` | Global settings and plugin settings (`pluginSettings`) |
 | `session.json` | Windows, workspaces, panes and tabs |
 | `profiles.json`, `rules.json` | [Profiles and rules](/rules-and-profiles) |
+| `recent-workspaces.json` | The workspaces under Open Recent |
 | `boo.sock` | The control socket |
+| `server.sock` | The `boo-server` socket (Unix) |
 | `run/` | Runtime files |
+| `logs/` | `crash.log` |
 | `hooks/` | Scripts that run on events |
-| `recipes/`, `layouts/` | Saved workspace layouts |
+| `recipes/` | Saved workspace layouts |
+| `layouts/` | The layouts new workspaces open with: one per folder, plus `default.json` |
 | `recordings/` | Session recordings (`*.cast`) |
 | `AGENTS.md` | Notes for coding agents on how to change Boo's configuration |
 

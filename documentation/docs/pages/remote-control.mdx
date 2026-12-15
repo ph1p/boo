@@ -16,11 +16,11 @@ The URL looks like this:
 http://192.168.1.20:8899/#3f9c…
 ```
 
-The part after `#` is the access token. Boo makes a new token each time the server starts.
+The part after `#` is the access token. Boo makes a new token each time the server starts. The browser does not send this part with the page request. The page sends the token in an `Authorization` header instead.
 
-The server listens on port 8899 on all network interfaces. Change the port with **Remote control port** in Settings › General › Advanced (1024–65535). The change applies after a restart. If the port is in use, Boo shows the error in a toast.
+The server listens on port 8899 on all network interfaces. Change the port with **Remote control port** in Settings › General › Advanced (1024–65535). The new port applies the next time the server starts. If the port is in use, Boo shows the error in a toast.
 
-The server stops on its own after 30 minutes without a request.
+The server stops on its own after 30 minutes without a request that carries the token.
 
 ## What You Can Do
 
@@ -28,10 +28,10 @@ The page lists your agents and terminals. Open one to see its screen. Boo draws 
 
 - **Fit** fits the screen to the width of your device.
 - **Aa** changes the font size (9 to 18).
-- The key bar sends Esc, Tab, Ctrl+C, Ctrl+D, the arrow keys and Return.
+- The key bar sends Esc, Tab, Ctrl+C, Ctrl+D, `y`, `n`, `/`, the arrow keys and Return.
 - Type in **Message or command** and press **Send**. Turn on **No Enter** to send the text without pressing Return.
 
-The page asks Boo for updates several times per second while things change, and less often when they do not. It cannot resize the terminal.
+The page asks Boo for updates several times per second right after you type, and less often otherwise. It stops asking while the page is hidden. It cannot resize the terminal.
 
 ## Answering Agents
 
@@ -49,10 +49,29 @@ The page has app icons. Add it to your home screen to open it like an app.
 The page uses plain HTTP. Anyone on the same network who can read your traffic can see the token and the screen. Use Remote Control only on a network you trust, and stop the server when you are done.
 :::
 
-- Every request must carry the token. Boo compares it in constant time.
+Each request passes two checks before it reaches your panes and agents:
+
+```yuhwa
+direction: right
+
+phone "Phone browser" [shape: circle, #8b5cf6, sub: "token after #"]
+group boo "Boo" [#3b82f6] {
+  server "Remote Control server" [sub: "port 8899"]
+  check "Token valid, command allowed?" [diamond, #f59e0b]
+  app "Panes and agents"
+}
+reject "401 or 403 error" [#f43f5e]
+
+phone -> server: "POST /api/cmd, Bearer token"
+server -> check
+check -> app: yes
+check -> reject: no
+```
+
+- Every command request must carry the token. Boo compares it in constant time.
 - The page can only read state and screens, send text and keys, and answer or jump to agents. It cannot run other socket commands.
 - At most 32 devices can be connected at once. A request body may be up to 64 KiB.
-- The address in the URL is your first non-loopback IPv4 address.
+- The address in the URL is the IPv4 address of `en0`. Without one, Boo uses your first non-loopback IPv4 address.
 
 :::note
 On Windows the URL shows `127.0.0.1`, although the server listens on all interfaces. Replace it with your machine's address. Windows also lacks the random source Boo uses on macOS and Linux, so the token there is weaker. Do not use Remote Control on Windows on a network you do not trust.

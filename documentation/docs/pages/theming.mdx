@@ -8,22 +8,23 @@ description: How Boo themes work. A theme is a terminal palette, and Boo generat
 
 Open **Settings → Appearance → Theme**.
 
-- **Appearance Mode**: turn on **Match system dark/light mode** to switch between a dark and a light theme with the system. Pick the two themes under **Dark Themes** and **Light Themes**.
-- **Window**: interface contrast, interface size, window material and translucent terminals.
-- **Custom Themes**: search the Ghostty themes by name and add one, create a new theme, or import a theme file.
+- **Appearance Mode**: turn on **Match system dark/light mode** to switch between a dark and a light theme with the system. Then pick one theme under **Dark Appearance** and one under **Light Appearance**. With the switch off, the theme lists are **Dark Themes** and **Light Themes**, and a pick sets the one theme.
+- **Window**: interface contrast, interface size, window material and translucent terminals. Below them, **App icon** sets the icon style.
+- **Custom Themes**: search the Ghostty themes by name and **Add** one, create one with **New Theme…**, or **Import…** a theme file.
 
 Every change applies at once. You do not need to restart Boo, except for the window material.
 
 | Setting | Key in `settings.json` | Default |
 | --- | --- | --- |
 | Theme | `themeName` | `Boo Dark` |
-| Match system dark/light mode | `autoTheme` | on |
+| Match system dark/light mode | `autoTheme` | on for a new install. Picking a theme turns it off |
 | Dark theme | `darkThemeName` | `Boo Dark` |
 | Light theme | `lightThemeName` | `Boo Light` |
 | Interface contrast | `chromeContrast` | `1` (Balanced) |
 | Interface size | `interfaceSize` | medium |
 | Window material | `windowMaterial` | `0` (Solid) |
 | Translucent terminals | `translucentTerminals` | off |
+| App icon | `appIcon` | `dark` (also `light`, `orange`, `yellow`, `blue`) |
 | Custom themes | `customThemesV2` | empty |
 
 The settings file is `~/.boo/settings.json`.
@@ -77,14 +78,14 @@ Click **Import…** under **Custom Themes**. Boo reads two formats:
 | iTerm2 `.itermcolors` (a property list) | `Ansi 0 Color` to `Ansi 15 Color`, `Background Color`, `Foreground Color`, `Cursor Color`, `Selection Color`, each with `Red Component`, `Green Component`, `Blue Component` |
 | Ghostty theme file | `palette = N=#rrggbb`, `background`, `foreground`, `cursor-color`, `selection-background` |
 
-The file name, without its extension, becomes the theme name. A file must set the background and the foreground. Boo fills the rest:
+The file name, without its extension, becomes the theme name. When a built-in or custom theme already has that name, Boo adds a number, as in `Nord 2`. A file must set the background and the foreground. Boo fills the rest:
 
 - A missing ANSI color comes from Boo Dark.
 - A missing cursor color uses the foreground.
-- A missing selection color is a mix of foreground and background.
+- A missing selection color mixes 30% foreground into the background.
 - An imported theme has no accent, so Boo generates one.
 
-An agent or script can import through the [control socket](/ipc-socket) with the `import_theme` command. It takes a file path or the name of a Ghostty theme. `search_themes` searches the Ghostty themes by name.
+Plugins can import through `cx.host.control` with the `import_theme` command. It takes a file `path` or the `name` of a Ghostty theme, and returns the theme without saving it. `search_themes` returns up to 40 Ghostty theme names for a `query`. The plugin host answers both commands. The [control socket](/ipc-socket) does not offer them.
 
 ## Built-in Themes
 
@@ -133,7 +134,36 @@ Boo resolves a saved theme name in this order:
 
 ## Generated Interface Colors
 
-Boo computes the interface colors once per theme (`ChromeColors::generate` in `crates/boo-app/src/themes/chrome.rs`). It works in the OKLab color space and keeps the hue of the terminal background:
+Boo computes the interface colors once per theme (`ChromeColors::generate` in `crates/boo-app/src/themes/chrome.rs`). It works in the OKLab color space and keeps the hue of the terminal background.
+
+Each part of the palette feeds one group of tokens:
+
+```yuhwa
+direction: right
+subtitle: Interface contrast scales the steps, the borders and the muted contrast.
+
+.input [#8b5cf6]
+.token [#3b82f6]
+
+bg "background" .input
+fg "foreground" .input
+cur "cursor, ANSI blues" .input
+ansi "ANSI 1-4" .input
+
+surfaces "Surfaces" .token [sub: "chrome, backdrop, raised"]
+text "Text" .token [sub: "at least 7:1"]
+muted "Muted text" .token
+lines "Borders and fills" .token
+accent "Accent" .token [sub: "at least 3:1"]
+status "Status colors" .token [#10b981]
+
+bg -> surfaces: OKLab steps
+fg -> text -> muted -> lines
+cur -> accent: first saturated
+ansi -> status
+```
+
+The steps in detail:
 
 1. **Surfaces form a lightness ladder.** The pane is the terminal background. The chrome surface sits one step darker, and the backdrop one more step below it. When the background is too dark to step below, the chrome is lifted instead. Raised cards step away from the chrome surface, toward the foreground.
 2. **Text** is the theme foreground, pushed until it has at least 7:1 contrast on the chrome surface.
