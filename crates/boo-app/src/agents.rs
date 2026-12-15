@@ -137,13 +137,8 @@ impl AgentRuntime {
         }
         let mut host = Host { state: &mut *state, frontend: &mut *frontend, events };
         let caller = host.caller(&json);
-        if let Some(reference) = json.str("tab_id").map(str::to_string) {
-            if reference.parse::<Id>().is_err() {
-                let Some(tab) = self.agents.crew.resolve(&reference, caller) else {
-                    return Some(error_reply(format!("no agent {reference} (list_agents shows handles)")));
-                };
-                json.insert("tab_id".into(), json!(tab.to_string()));
-            }
+        if let Err(reply) = self.resolve_tab_id(&mut json, caller) {
+            return Some(reply);
         }
         let reply = self.agents.handle_socket_command(cmd, &json, caller, &mut host)?;
         Some(match reply {
@@ -154,6 +149,43 @@ impl AgentRuntime {
                 map
             }
         })
+    }
+
+    /// Replaces a handle like `t3` or `parent` in `json`'s `tab_id` with
+    /// the tab id; the error reply names a handle no agent has.
+    fn resolve_tab_id(&self, json: &mut Message, caller: Option<Id>) -> Result<(), Message> {
+        let Some(reference) = json.str("tab_id").map(str::to_string) else {
+            return Ok(());
+        };
+        if reference.parse::<Id>().is_ok() {
+            return Ok(());
+        }
+        let Some(tab) = self.agents.crew.resolve(&reference, caller) else {
+            return Err(error_reply(format!("no agent {reference} (list_agents shows handles)")));
+        };
+        json.insert("tab_id".into(), json!(tab.to_string()));
+        Ok(())
+    }
+
+    /// `message` with a handle in `tab_id` resolved, for a command outside
+    /// the agent ones that takes a tab (`get_screen`). `Ok(None)`: nothing
+    /// to resolve.
+    pub fn with_tab_resolved(
+        &self,
+        state: &mut AppState,
+        frontend: &mut dyn Frontend,
+        events: &Events,
+        message: &Message,
+    ) -> Result<Option<Message>, Message> {
+        match message.str("tab_id") {
+            Some(reference) if reference.parse::<Id>().is_err() => {}
+            _ => return Ok(None),
+        }
+        let host = Host { state, frontend, events };
+        let caller = host.caller(message);
+        let mut json = message.clone();
+        self.resolve_tab_id(&mut json, caller)?;
+        Ok(Some(json))
     }
 
     /// `agent_handoff_targets {tab_id?}`: the agents `agent_handoff` can send
@@ -619,9 +651,39 @@ fn program_report(status: &boo_term::ProgramStatus) -> ProgramReport<'_> {
         boo_term::ProgramState::Error => ProgramState::Error,
         boo_term::ProgramState::Blocked => ProgramState::Blocked,
     };
+    let message = status.msg.as_deref().or(status.title.as_deref()).or(waits_for);
+    // Claude reports its folder trust dialog as a permission, but Return there picks "No, exit".
+    let trust = message.is_some_and(|m| m.to_lowercase().contains("trust"));
     ProgramReport {
         state,
         app: status.app.as_deref(),
-        message: status.msg.as_deref().or(status.title.as_deref()).or(waits_for),
+        message,
+        question: status.kind == Some(boo_term::BlockedKind::Question) || trust,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocked(kind: Option<boo_term::BlockedKind>, msg: &str) -> boo_term::ProgramStatus {
+        boo_term::ProgramStatus {
+            state: boo_term::ProgramState::Blocked,
+            kind,
+            progress: None,
+            app: Some("claude".into()),
+            title: None,
+            msg: Some(msg.into()),
+        }
+    }
+
+    #[test]
+    fn questions_and_trust_dialogs_are_answered_in_the_tab() {
+        let permission = blocked(Some(boo_term::BlockedKind::Permission), "Allow Bash?");
+        assert!(!program_report(&permission).question);
+        let question = blocked(Some(boo_term::BlockedKind::Question), "Which DB?");
+        assert!(program_report(&question).question);
+        let trust = blocked(Some(boo_term::BlockedKind::Permission), "trust this folder");
+        assert!(program_report(&trust).question, "Return picks No in Claude's trust dialog");
     }
 }

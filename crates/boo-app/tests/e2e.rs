@@ -674,6 +674,13 @@ fn helper_agents_open_beside_their_caller() {
     assert_eq!(active_tab(&app, FIXTURE_PANE_A), shown, "the caller's tab stays in front");
     let screen = app.control("get_screen", json!({"tab_id": helper.str("tab_id").unwrap()}));
     assert!(screen.str("text").unwrap().contains("'review the diff'"), "{screen:?}");
+    let handle = helper.str("handle").expect("new_agent_task returns the handle");
+    let by_handle = app.control("get_screen", json!({"tab_id": handle, "lines": 20}));
+    assert!(by_handle.str("text").unwrap().contains("'review the diff'"), "a handle reads its tab: {by_handle:?}");
+    assert_eq!(
+        error(&app.control("get_screen", json!({"tab_id": "t99", "lines": 20}))),
+        "no agent t99 (list_agents shows handles)"
+    );
 
     let split = app.control("new_agent_task", json!({"prompt": "run tests"}));
     assert!(ok(&split), "{split:?}");

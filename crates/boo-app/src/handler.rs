@@ -56,6 +56,16 @@ impl Core {
         // which may name another tab now; the token is the terminal id and stays true.
         let by_token = if cmd == "agent_event" { self.tab_by_token(message) } else { None };
         let message = by_token.as_ref().unwrap_or(message);
+        // `boo read t3`: a handle, not a tab id; unresolved it would read the caller's pane.
+        let resolved = if cmd == "get_screen" {
+            match self.agents.with_tab_resolved(&mut self.state, self.frontend.as_mut(), events, message) {
+                Ok(resolved) => resolved,
+                Err(reply) => return reply,
+            }
+        } else {
+            None
+        };
+        let message = resolved.as_ref().unwrap_or(message);
         let frontend = self.frontend.as_mut();
         let reply = match self.agents.dispatch(&mut self.state, frontend, events, cmd, message) {
             Some(reply) => reply,

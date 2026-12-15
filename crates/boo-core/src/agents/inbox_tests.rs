@@ -684,7 +684,7 @@ fn preview_keeps_the_end_without_trailing_blanks() {
 }
 
 fn report<'a>(state: ProgramState, app: Option<&'a str>, message: Option<&'a str>) -> Option<ProgramReport<'a>> {
-    Some(ProgramReport { state, app, message })
+    Some(ProgramReport { state, app, message, question: false })
 }
 
 #[test]
@@ -736,4 +736,23 @@ fn program_status_without_app_or_row_is_a_generic_agent() {
     inbox.handle_program_status(tab, report(ProgramState::Idle, None, None), &mut host);
     assert_eq!(inbox.items[&tab].agent, "agent");
     assert!(!inbox.items[&tab].needs_attention());
+}
+
+#[test]
+fn a_blocked_question_is_answered_in_its_tab() {
+    let mut host = FakeHost::new();
+    let mut inbox = AgentInbox::new();
+    let tab = host.tab();
+    let blocked = Some(ProgramReport {
+        state: ProgramState::Blocked,
+        app: Some("claude"),
+        message: Some("trust this folder"),
+        question: true,
+    });
+    inbox.handle_program_status(tab, blocked, &mut host);
+    assert_eq!(state(&inbox, tab), Some(State::NeedsInput));
+    assert!(inbox.items[&tab].asks_question);
+    let reply = inbox.respond(&object(json!({ "tab_id": tab.to_string(), "response": "approve" })), "r", &mut host);
+    assert_eq!(reply["ok"], json!(false), "{reply}");
+    assert!(host.responses.is_empty(), "no key reaches the dialog");
 }

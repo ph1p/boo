@@ -184,6 +184,9 @@ pub struct ProgramReport<'a> {
     pub state: ProgramState,
     pub app: Option<&'a str>,
     pub message: Option<&'a str>,
+    /// Blocked on something only the user can answer in the tab (a
+    /// question, a trust dialog whose default is No): approve refuses.
+    pub question: bool,
 }
 
 /// A hook event: `name` is `start`, `prompt`, `tool`, `working`,

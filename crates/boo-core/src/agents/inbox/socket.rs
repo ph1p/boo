@@ -45,12 +45,13 @@ impl AgentInbox {
         if !host.agents_enabled() {
             return;
         }
-        let Some(ProgramReport { state, app, message }) = report else {
+        let Some(ProgramReport { state, app, message, question }) = report else {
             self.remove(tab);
             return;
         };
         let (name, idle) = match state {
             ProgramState::Working => ("working", false),
+            ProgramState::Blocked if question => ("question", false),
             ProgramState::Blocked => ("needs-input", false),
             ProgramState::Done => ("done", false),
             ProgramState::Error => ("error", false),
