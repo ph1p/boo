@@ -108,7 +108,9 @@ int_enum!(TabOverflowMode { Scroll = 0, Wrap = 1, Vertical = 2 });
 int_enum!(VerticalTabSide { Left = 0, Right = 1 });
 int_enum!(PaneControlsVisibility { Hover = 0, Focused = 1, Never = 2 });
 int_enum!(RecordingStopAction { Toast = 0, Reveal = 1, Nothing = 2 });
-int_enum!(NewTabCwdMode { SamePath = 0, DefaultFolder = 1 });
+// Where a new tab or pane opens when nothing names its folder: the
+// focused tab's folder, or the workspace's base folder.
+int_enum!(NewTabCwdMode { SamePath = 0, WorkspaceFolder = 1 });
 int_enum!(ChromeContrast { Subtle = 0, Balanced = 1, Strong = 2 });
 int_enum!(WindowMaterial { Off = 0, Vibrancy = 1 });
 

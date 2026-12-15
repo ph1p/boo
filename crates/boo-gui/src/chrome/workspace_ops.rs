@@ -79,6 +79,12 @@ pub enum WorkspaceOp {
         workspace: Id,
         settings: Box<WorkspaceSettings>,
     },
+    /// A workspace's base folder; `~` stands for home. Ignored unless it
+    /// is a folder.
+    SetFolder {
+        workspace: Id,
+        folder: String,
+    },
     /// Collapse or expand a group.
     ToggleGroup(String),
     /// Keep the workspaces, drop the group.
@@ -88,8 +94,12 @@ pub enum WorkspaceOp {
 /// Runs `op`; returns whether anything changed.
 pub fn apply(core: &GuiCore, op: WorkspaceOp) -> bool {
     core.handler().update(|state, _, _| {
-        if let WorkspaceOp::SetSettings { workspace, settings } = op {
-            return state.set_workspace_settings(workspace, *settings);
+        match op {
+            WorkspaceOp::SetSettings { workspace, settings } => {
+                return state.set_workspace_settings(workspace, *settings)
+            }
+            WorkspaceOp::SetFolder { workspace, folder } => return state.set_workspace_folder(workspace, &folder),
+            _ => {}
         }
         let mut list = state.settings.workspace_groups();
         let before = list.clone();
@@ -136,6 +146,6 @@ fn run(window: &mut boo_app::Window, list: &mut Vec<WorkspaceGroup>, op: Workspa
             changed
         }
         // Run by `apply`, which has the whole state.
-        WorkspaceOp::SetSettings { .. } => false,
+        WorkspaceOp::SetSettings { .. } | WorkspaceOp::SetFolder { .. } => false,
     }
 }

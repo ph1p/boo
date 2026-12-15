@@ -17,7 +17,13 @@ pub(super) const TERMINAL: &[Group] = &[
     Group {
         title: "Sessions",
         fields: &[
-            int_choice("newTabCwdMode", "New tabs and panes open in", 0, &[(0, "Same folder"), (1, "Default folder")]),
+            int_choice(
+                "newTabCwdMode",
+                "New tabs and panes open in",
+                1,
+                &[(1, "Workspace folder"), (0, "Current tab's folder")],
+            )
+            .help("The workspace folder is set in Edit Workspace. A workspace can override this."),
             b("restoreScrollback", "Restore scrollback", true),
             // Unix only: the background server listens on a unix socket.
             #[cfg(unix)]

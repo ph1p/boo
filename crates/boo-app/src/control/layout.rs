@@ -75,11 +75,20 @@ impl Control<'_> {
     pub(super) fn split_pane(&mut self, message: &Message) -> Reply {
         let (index, target) = self.target_pane(message)?;
         let edge = self.split_edge(message, index, target)?;
+        if self.workspace_mut(index).tmux_window_id.is_some() {
+            // tmux splits its own panes; the new one arrives with its layout.
+            if !crate::tmux::split(target, edge) {
+                return Err(fail("no tmux pane"));
+            }
+            let mut reply = ok_reply();
+            reply.insert("started".into(), json!(true));
+            return Ok(reply);
+        }
         let command = launch_command(message);
         let home = self.home();
         let cwd = message.str("cwd").map(|cwd| expanding_tilde(cwd, &home));
         let focus = message.bool("focus").unwrap_or(true);
-        let inherit = self.inherit_cwd();
+        let inherit = self.inherit_cwd(index);
         let new_id = self
             .workspace_mut(index)
             .split_pane_toward(target, edge, false, cwd.as_deref(), inherit)

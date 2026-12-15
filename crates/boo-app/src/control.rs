@@ -181,7 +181,8 @@ pub fn sync_terminals(state: &mut AppState, frontend: &mut dyn Frontend) {
     let mut start = Vec::new();
     for window in &state.windows {
         for (index, workspace) in window.workspaces.iter().enumerate() {
-            let shown = window.active_workspace == Some(index);
+            // A tmux window's terminals come from its client (see [`crate::tmux`]).
+            let shown = window.active_workspace == Some(index) && workspace.tmux_window_id.is_none();
             for pane in workspace.panes().values() {
                 for tab in pane.tabs() {
                     live.insert(tab.id);
@@ -444,8 +445,11 @@ impl Control<'_> {
         self.state.paths.home().to_string_lossy().into_owned()
     }
 
-    fn inherit_cwd(&self) -> bool {
-        self.state.settings.new_tab_cwd_mode() == NewTabCwdMode::SamePath
+    /// Whether new panes of workspace `index` open in the focused tab's
+    /// folder rather than the workspace folder.
+    fn inherit_cwd(&self, index: usize) -> bool {
+        let settings = &self.workspace(index).settings;
+        self.state.settings.effective_new_tab_cwd_mode(Some(settings)) == NewTabCwdMode::SamePath
     }
 }
 

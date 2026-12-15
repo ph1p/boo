@@ -35,8 +35,12 @@ impl BooApp {
                 }
             }
             Action::NewTab => {
-                let cwd = self.model.next_cwd();
-                self.control("new_tab", json!({ "cwd": cwd }));
+                // No folder: the core opens it in the workspace folder.
+                let message = match self.follow_cwd() {
+                    Some(cwd) => json!({ "cwd": cwd }),
+                    None => json!({}),
+                };
+                self.control("new_tab", message);
             }
             Action::CloseTab => {
                 if let Some(tab) = self.model.focused_tab() {
@@ -45,8 +49,11 @@ impl BooApp {
             }
             Action::SplitRight | Action::SplitDown => {
                 let direction = if action == Action::SplitRight { "right" } else { "down" };
-                let cwd = self.model.next_cwd();
-                self.control("split_pane", json!({ "direction": direction, "cwd": cwd }));
+                let message = match self.follow_cwd() {
+                    Some(cwd) => json!({ "direction": direction, "cwd": cwd }),
+                    None => json!({ "direction": direction }),
+                };
+                self.control("split_pane", message);
             }
             Action::Paste => ctx.send_viewport_cmd(ViewportCommand::RequestPaste),
             Action::NextTab | Action::PreviousTab => {
@@ -204,5 +211,14 @@ impl BooApp {
                 }
             }
         }
+    }
+
+    /// The focused tab's folder when new tabs and panes of this workspace
+    /// follow it; `None` when they open in the workspace folder.
+    fn follow_cwd(&self) -> Option<String> {
+        use boo_core::settings::NewTabCwdMode;
+        let settings = &self.model.ws.settings;
+        let mode = self.core.handler().with_state(|state| state.settings.effective_new_tab_cwd_mode(Some(settings)));
+        (mode == NewTabCwdMode::SamePath).then(|| self.model.next_cwd())
     }
 }

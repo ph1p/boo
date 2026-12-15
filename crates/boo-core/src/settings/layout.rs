@@ -30,7 +30,7 @@ impl<S: SettingsStore> AppSettings<S> {
         workspace_bar_position / set_workspace_bar_position: WorkspaceBarPosition = "workspaceBarPosition", Top;
         tab_overflow_mode / set_tab_overflow_mode: TabOverflowMode = "tabOverflowMode", Scroll;
         vertical_tab_side / set_vertical_tab_side: VerticalTabSide = "verticalTabSide", Left;
-        new_tab_cwd_mode / set_new_tab_cwd_mode: NewTabCwdMode = "newTabCwdMode", SamePath;
+        new_tab_cwd_mode / set_new_tab_cwd_mode: NewTabCwdMode = "newTabCwdMode", WorkspaceFolder;
         pane_controls_visibility / set_pane_controls_visibility: PaneControlsVisibility = "paneControlsVisibility", Hover;
     }
 
@@ -85,6 +85,15 @@ impl<S: SettingsStore> AppSettings<S> {
         workspace: Option<&WorkspaceSettings>,
     ) -> EffectiveSettings<SidebarPosition, TabOverflowMode> {
         EffectiveSettings::resolve(workspace, self.sidebar_position(), self.tab_overflow_mode())
+    }
+
+    /// Where new tabs and panes open: the workspace's own choice, else the
+    /// global one.
+    pub fn effective_new_tab_cwd_mode(&self, workspace: Option<&WorkspaceSettings>) -> NewTabCwdMode {
+        workspace
+            .and_then(|w| w.new_tab_cwd_mode)
+            .and_then(|raw| NewTabCwdMode::try_from(raw).ok())
+            .unwrap_or_else(|| self.new_tab_cwd_mode())
     }
 
     /// The side vertical tabs sit on: the workspace's own, else the global one.

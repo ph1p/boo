@@ -46,4 +46,24 @@ impl AppState {
         }
         true
     }
+
+    /// Makes `folder` workspace `id`'s base folder: new tabs without a
+    /// folder of their own, its name when it has none, and its branch
+    /// follow it. `~` stands for home. False when `folder` is no folder or
+    /// nothing changed.
+    pub fn set_workspace_folder(&mut self, id: Id, folder: &str) -> bool {
+        let home = self.paths.home().to_string_lossy().into_owned();
+        let folder = boo_core::path::expanding_tilde(folder.trim(), &home);
+        if folder.is_empty() || !std::path::Path::new(&folder).is_dir() {
+            return false;
+        }
+        let Some(ws) = self.windows.iter_mut().flat_map(|w| w.workspaces.iter_mut()).find(|ws| ws.id == id) else {
+            return false;
+        };
+        if ws.folder_path == folder {
+            return false;
+        }
+        ws.folder_path = folder;
+        true
+    }
 }

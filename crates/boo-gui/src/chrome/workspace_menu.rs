@@ -85,7 +85,13 @@ fn op(op: WorkspaceOp) -> Choice {
 /// The editor for workspace `ws`: name, colour and settings (read from the
 /// core when it opens).
 pub fn edit_workspace(ws: &WorkspaceInfo) -> EditTarget {
-    EditTarget::Workspace { id: ws.id, name: ws.name.clone(), tint: Tint::of(ws.color), settings: Box::default() }
+    EditTarget::Workspace {
+        id: ws.id,
+        name: ws.name.clone(),
+        tint: Tint::of(ws.color),
+        folder: ws.folder.clone(),
+        settings: Box::default(),
+    }
 }
 
 /// `group`'s colour: its custom one, else its preset.

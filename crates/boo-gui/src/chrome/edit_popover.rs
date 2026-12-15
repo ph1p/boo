@@ -7,12 +7,13 @@
 //! app action goes on to the app, an edit opens here.
 
 use boo_core::pane::WorkspaceColor;
-use boo_core::settings::{SidebarPosition, TabOverflowMode, VerticalTabSide};
+use boo_core::settings::{NewTabCwdMode, SidebarPosition, TabOverflowMode, VerticalTabSide};
 use boo_core::workspace::{Rgb, WorkspaceSettings};
 use boo_core::Id;
-use boo_plugin::style::{Select, Size, Space, Type};
+use boo_plugin::style::{Button, Select, Size, Space, Type};
 use boo_plugin::theme::Theme;
 use boo_plugin::ui::{form, swatch, Dialog, Outcome, DIALOG_WIDTH, SWATCH};
+use boo_plugin::FilePick;
 use eframe::egui::{self, vec2, Color32, Stroke};
 
 use super::tab_ops::TabOp;
@@ -61,11 +62,13 @@ fn parse_hex(hex: &str) -> Option<[u8; 3]> {
 /// What the dialog edits, and the values it starts from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditTarget {
-    /// `settings` are read from the core when the dialog opens.
+    /// `folder` and `settings` are read from the core when the dialog
+    /// opens; `folder` writes home as `~`.
     Workspace {
         id: Id,
         name: String,
         tint: Tint,
+        folder: String,
         settings: Box<WorkspaceSettings>,
     },
     WorkspaceGroup {
@@ -119,6 +122,13 @@ impl EditTarget {
         }
     }
 
+    fn folder(&self) -> Option<&str> {
+        match self {
+            EditTarget::Workspace { folder, .. } => Some(folder),
+            _ => None,
+        }
+    }
+
     fn settings(&self) -> Option<&WorkspaceSettings> {
         match self {
             EditTarget::Workspace { settings, .. } => Some(settings),
@@ -147,17 +157,24 @@ impl EditTarget {
 pub struct Draft {
     pub name: String,
     pub tint: Option<Tint>,
+    /// Present for a workspace.
+    pub folder: Option<String>,
     pub settings: Option<WorkspaceSettings>,
 }
 
 impl Draft {
     fn of(target: &EditTarget) -> Self {
-        Draft { name: target.name().to_string(), tint: target.tint(), settings: target.settings().cloned() }
+        Draft {
+            name: target.name().to_string(),
+            tint: target.tint(),
+            folder: target.folder().map(str::to_string),
+            settings: target.settings().cloned(),
+        }
     }
 }
 
 /// What saving `draft` for `target` asks the app to do: only what changed.
-/// An empty name keeps the old one.
+/// An empty name or folder keeps the old one.
 pub fn commit(target: &EditTarget, draft: &Draft) -> Vec<ChromeAction> {
     let name = draft.name.trim();
     let renamed = (!name.is_empty() && name != target.name()).then(|| name.to_string());
@@ -165,8 +182,10 @@ pub fn commit(target: &EditTarget, draft: &Draft) -> Vec<ChromeAction> {
     let mut out = Vec::new();
     let ws = |op| ChromeAction::Workspace(op);
     match target {
-        EditTarget::Workspace { id, settings, .. } => {
+        EditTarget::Workspace { id, folder: old, settings, .. } => {
             let workspace = *id;
+            let folder = draft.folder.as_deref().map(str::trim).filter(|f| !f.is_empty() && f != old);
+            out.extend(folder.map(|folder| ws(WorkspaceOp::SetFolder { workspace, folder: folder.to_string() })));
             out.extend(renamed.map(|name| ChromeAction::Rename(workspace, name)));
             out.extend(tint.map(|tint| match tint {
                 Tint::Preset(color) => ws(WorkspaceOp::SetColor { workspace, color }),
@@ -216,6 +235,7 @@ struct Choices {
     sidebar: SidebarPosition,
     overflow: TabOverflowMode,
     tab_side: VerticalTabSide,
+    new_tab: NewTabCwdMode,
 }
 
 impl Choices {
@@ -237,16 +257,22 @@ impl Choices {
                 sidebar: s.sidebar_position(),
                 overflow: s.tab_overflow_mode(),
                 tab_side: s.vertical_tab_side(),
+                new_tab: s.new_tab_cwd_mode(),
             }
         })
     }
 }
 
-/// The settings of workspace `id` as the core has them now.
-fn settings_of(cx: &Cx, id: Id) -> Option<WorkspaceSettings> {
+/// The home folder, then the folder (home as `~`) and settings of workspace
+/// `id` as the core has them now.
+fn current_of(cx: &Cx, id: Id) -> (String, Option<(String, WorkspaceSettings)>) {
     cx.core.handler().with_state(|state| {
+        let home = state.paths.home().to_string_lossy().into_owned();
         let mut all = state.windows.iter().flat_map(|w| &w.workspaces);
-        all.find(|ws| ws.id == id).map(|ws| ws.settings.clone())
+        let current = all
+            .find(|ws| ws.id == id)
+            .map(|ws| (boo_core::worktree::abbreviate(&ws.folder_path, Some(&home)), ws.settings.clone()));
+        (home, current)
     })
 }
 
@@ -261,6 +287,8 @@ struct Editing {
     hex: String,
     /// Present for a workspace.
     choices: Option<Choices>,
+    /// The home folder `~` stands for in the folder field.
+    home: String,
     /// The name field still needs the focus.
     focus: bool,
 }
@@ -282,8 +310,12 @@ impl EditPopover {
     /// pickers' options are read from the core now.
     pub fn open(&mut self, mut target: EditTarget, cx: &Cx) {
         let mut choices = None;
-        if let EditTarget::Workspace { id, settings, .. } = &mut target {
-            if let Some(current) = settings_of(cx, *id) {
+        let mut home = String::new();
+        if let EditTarget::Workspace { id, folder, settings, .. } = &mut target {
+            let (own_home, current) = current_of(cx, *id);
+            home = own_home;
+            if let Some((current_folder, current)) = current {
+                *folder = current_folder;
                 **settings = current;
             }
             choices = Some(Choices::read(cx));
@@ -291,7 +323,7 @@ impl EditPopover {
         let draft = Draft::of(&target);
         let custom = draft.tint.and_then(Tint::rgb).unwrap_or(FIRST_CUSTOM);
         let hex = hex_of(custom);
-        self.editing = Some(Editing { target, draft, custom, hex, choices, focus: true });
+        self.editing = Some(Editing { target, draft, custom, hex, choices, home, focus: true });
     }
 
     pub fn is_open(&self) -> bool {
@@ -354,6 +386,9 @@ impl Part for EditPopover {
                     field.request_focus();
                     editing.focus = false;
                 }
+                if let Some(folder) = editing.draft.folder.as_mut() {
+                    labeled(group, "Folder", |ui| folder_row(ui, folder, &editing.home));
+                }
                 if !editing.target.palette().is_empty() {
                     labeled(group, "Colour", |ui| color_row(ui, theme, editing, |color| tokens.group_color(color)));
                     if matches!(editing.draft.tint, Some(Tint::Custom(_))) {
@@ -401,6 +436,28 @@ fn labeled<R>(group: &mut form::Group, label: &str, add: impl FnOnce(&mut egui::
         })
         .inner
     })
+}
+
+/// The base folder: its path, and Choose… for the system's folder panel.
+fn folder_row(ui: &mut egui::Ui, folder: &mut String, home: &str) {
+    ui.spacing_mut().item_spacing.x = Space::SM;
+    let choose = Button::secondary("Choose…");
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.add(choose).clicked() {
+            let mut pick = FilePick::folder("Workspace Folder");
+            let shown = std::path::PathBuf::from(boo_core::path::expanding_tilde(folder.trim(), home));
+            pick.directory = shown.is_dir().then_some(shown);
+            if let Some(path) = crate::file_dialog::pick(&pick) {
+                *folder = boo_core::worktree::abbreviate(&path.to_string_lossy(), Some(home));
+            }
+        }
+        ui.add(
+            egui::TextEdit::singleline(folder)
+                .font(Type::MonoBody.font())
+                .desired_width(ui.available_width())
+                .margin(vec2(Space::MD, Space::XS)),
+        );
+    });
 }
 
 /// The preset swatches, then the custom colour well.
@@ -515,6 +572,21 @@ fn settings_groups(ui: &mut egui::Ui, theme: &Theme, choices: &Choices, settings
         group.row("Profile", "", |ui| {
             name_select(ui, "profile", &mut settings.default_profile, &profile_inherit, &choices.profiles);
         });
+        let place = |mode: NewTabCwdMode| match mode {
+            NewTabCwdMode::WorkspaceFolder => "Workspace folder",
+            NewTabCwdMode::SamePath => "Current tab's folder",
+        };
+        let places = [
+            (None, inherit(place(choices.new_tab))),
+            (Some(NewTabCwdMode::WorkspaceFolder.raw()), place(NewTabCwdMode::WorkspaceFolder).to_string()),
+            (Some(NewTabCwdMode::SamePath.raw()), place(NewTabCwdMode::SamePath).to_string()),
+        ];
+        group.row("New tabs in", "", |ui| {
+            let width = ui.available_width();
+            ui.add(
+                Select::new("boo.edit_popover.new_tab", &mut settings.new_tab_cwd_mode).options(places).width(width),
+            );
+        });
         let side = |left: bool| if left { "Left" } else { "Right" };
         let sidebar = [
             (None, inherit(side(choices.sidebar == SidebarPosition::Left))),
@@ -578,6 +650,7 @@ mod tests {
             id: Id::new(),
             name: "api".into(),
             tint: Tint::Preset(WorkspaceColor::Blue),
+            folder: "~/api".into(),
             settings: Box::default(),
         }
     }
@@ -626,6 +699,18 @@ mod tests {
             EditTarget::WorkspaceGroup { id: "g".into(), name: "g".into(), tint: Tint::Preset(WorkspaceColor::None) };
         let out = commit(&group, &draft(&group, |d| d.tint = Some(Tint::Custom([1, 2, 3]))));
         assert!(matches!(out.as_slice(), [ChromeAction::Workspace(WorkspaceOp::SetGroupCustomColor { .. })]));
+    }
+
+    #[test]
+    fn a_new_folder_is_saved_trimmed_and_an_empty_one_keeps_the_old() {
+        let target = workspace();
+        let out = commit(&target, &draft(&target, |d| d.folder = Some(" ~/web ".into())));
+        let [ChromeAction::Workspace(WorkspaceOp::SetFolder { folder, .. })] = out.as_slice() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(folder, "~/web");
+        assert!(commit(&target, &draft(&target, |d| d.folder = Some(" ".into()))).is_empty());
+        assert!(commit(&target, &draft(&target, |d| d.folder = Some("~/api ".into()))).is_empty());
     }
 
     #[test]

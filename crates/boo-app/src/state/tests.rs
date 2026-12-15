@@ -270,3 +270,17 @@ fn a_workspace_default_profile_reaches_its_default_tabs() {
     assert_eq!(tabs[0].state.profile.as_deref(), Some("work"));
     assert_eq!(tabs[1].state.profile.as_deref(), Some("mine"));
 }
+
+#[test]
+fn a_workspace_takes_a_base_folder_only_when_it_is_one() {
+    let home = std::env::temp_dir();
+    let mut state = AppState::new(BooPaths::new(home.clone()));
+    let workspace = Workspace::new("/", SidebarWorkspaceState::default());
+    let id = workspace.id;
+    state.windows.push(Window::new(vec![workspace], Some(0)));
+    assert!(!state.set_workspace_folder(id, "~/boo-no-such-folder"));
+    assert!(!state.set_workspace_folder(id, "  "));
+    assert!(state.set_workspace_folder(id, "~"));
+    assert_eq!(state.windows[0].workspaces[0].folder_path, home.to_string_lossy());
+    assert!(!state.set_workspace_folder(id, "~"));
+}

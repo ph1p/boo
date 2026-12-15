@@ -816,3 +816,15 @@ fn closed_items_live_ten_minutes_unless_set() {
     s.put("keepClosedMinutes", json!(500));
     assert_eq!(s.closed_items_lifetime(), Some(3_600));
 }
+
+#[test]
+fn new_tabs_open_in_the_workspace_folder_unless_told_to_follow_the_tab() {
+    let mut s = memory();
+    assert_eq!(s.effective_new_tab_cwd_mode(None), NewTabCwdMode::WorkspaceFolder);
+    let follow = WorkspaceSettings { new_tab_cwd_mode: Some(NewTabCwdMode::SamePath.raw()), ..Default::default() };
+    assert_eq!(s.effective_new_tab_cwd_mode(Some(&follow)), NewTabCwdMode::SamePath);
+    s.set_new_tab_cwd_mode(NewTabCwdMode::SamePath);
+    assert_eq!(s.effective_new_tab_cwd_mode(Some(&WorkspaceSettings::default())), NewTabCwdMode::SamePath);
+    let own = WorkspaceSettings { new_tab_cwd_mode: Some(NewTabCwdMode::WorkspaceFolder.raw()), ..Default::default() };
+    assert_eq!(s.effective_new_tab_cwd_mode(Some(&own)), NewTabCwdMode::WorkspaceFolder);
+}
