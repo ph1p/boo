@@ -48,6 +48,8 @@ const STRIP_PAD: f32 = Space::XS;
 const PILL_GAP: f32 = Space::XXS;
 /// The new-tab, overflow and pane buttons.
 const BUTTON: f32 = Size::CONTROL_SM;
+/// Space between two buttons side by side, as in panel headers.
+const BUTTON_GAP: f32 = boo_plugin::ui::ACTION_GAP;
 
 /// What a tab shows: its process icon, title and agent state. Tabs and the
 /// ghost of a dragged tab paint it the same way ([`paint_face`]).
@@ -140,8 +142,8 @@ impl Default for HorizontalTabBar {
 /// centred on `mid`: split right, split down, more.
 fn pane_button_rects(right: f32, mid: f32) -> PaneButtons {
     let more = egui::Rect::from_center_size(pos2(right - STRIP_PAD - BUTTON / 2.0, mid), Vec2::splat(BUTTON));
-    let down = more.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
-    let split = down.translate(vec2(-(BUTTON + PILL_GAP), 0.0));
+    let down = more.translate(vec2(-(BUTTON + BUTTON_GAP), 0.0));
+    let split = down.translate(vec2(-(BUTTON + BUTTON_GAP), 0.0));
     PaneButtons { right: split, down, more }
 }
 

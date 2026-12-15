@@ -101,9 +101,12 @@ impl PluginHost {
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER.min(rect.height())));
         let painter = ui.painter_at(rect);
         let response = ui.interact(head, egui::Id::unique(("island-head", salt)), Sense::click());
-        let size = 20.0;
-        let close =
-            Rect::from_center_size(pos2(head.right() - Space::SM - size / 2.0, head.center().y), vec2(size, size));
+        // The close glyph ends Space::MD from the edge, as the title starts
+        // Space::MD from the other one.
+        let close = Rect::from_center_size(
+            pos2(head.right() - Space::MD - IconSize::INLINE / 2.0, head.center().y),
+            Vec2::splat(Size::CONTROL_SM),
+        );
         // Without a tip, no close button: its room goes to the row.
         let close = if close_tip.is_some() {
             close
@@ -111,15 +114,10 @@ impl PluginHost {
             Rect::from_x_y_ranges(close.right()..=close.right(), close.y_range())
         };
         let closer = close_tip.map(|tip| {
-            let closer = ui
-                .interact(close, egui::Id::unique(("island-close", salt)), Sense::click())
-                .on_hover_text(Type::Body.rich(tip));
-            if closer.hovered() {
-                painter.rect_filled(close, Radius::CONTROL, self.theme.hover_fill);
-            }
-            let close_color = if closer.hovered() { self.theme.text } else { self.theme.text_tertiary };
-            paint_icon(&painter, close.center(), Icon::X, IconSize::INLINE, close_color);
-            closer
+            // The same button as the actions beside it: their size and colour.
+            let button =
+                boo_plugin::style::Button::icon_only(Icon::X).square(Size::CONTROL_SM, IconSize::INLINE).tooltip(tip);
+            ui.put(close, button)
         });
         let title_x = head.left() + Space::MD;
         let title_clip = Rect::from_x_y_ranges(title_x..=close.left() - Space::XS, head.y_range());
@@ -134,7 +132,7 @@ impl PluginHost {
         let row_left = (title.right() + Space::SM).min(close.left());
         // Without a close button the row runs to the list's own inset, so a
         // "+" at its end lines up with the rows' hover below.
-        let end = if closer.is_some() { close.left() - Space::XXS } else { close.left() };
+        let end = if closer.is_some() { close.left() - boo_plugin::ui::ACTION_GAP } else { close.left() };
         let row = Rect::from_x_y_ranges(row_left.min(end)..=end, head.y_range());
         let body = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
         IslandHead { response, closed: closer.is_some_and(|c| c.clicked()), row, body }

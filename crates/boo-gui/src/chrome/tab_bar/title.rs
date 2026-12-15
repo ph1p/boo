@@ -18,7 +18,7 @@ pub(crate) fn show(ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: boo
     let mid = bar.center().y;
     let mut actions = Vec::new();
     let buttons = pane_button_rects(bar.right(), mid);
-    let end = buttons.right.left() - PILL_GAP - BUTTON - PILL_GAP;
+    let end = buttons.right.left() - BUTTON_GAP - BUTTON - PILL_GAP;
     pane_buttons(ui, buttons, pane, focused, cx, &mut actions);
 
     let tab = &pane.tabs()[0];

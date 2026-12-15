@@ -170,7 +170,7 @@ impl HorizontalTabBar {
         let plus = egui::Rect::from_min_size(pos2(left + x + PILL_GAP, mid - BUTTON / 2.0), Vec2::splat(BUTTON));
         new_tab_button(ui, plus, pane, focused, cx, &mut actions);
         if layout.overflow {
-            overflow_menu(ui, plus.translate(vec2(BUTTON + PILL_GAP, 0.0)), pane, &mut actions);
+            overflow_menu(ui, plus.translate(vec2(BUTTON + BUTTON_GAP, 0.0)), pane, &mut actions);
         }
         #[cfg(feature = "tab-drag")]
         crate::chrome::tab_drag::record(&ctx, pane, bar, slots, false);

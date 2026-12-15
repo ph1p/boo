@@ -11,6 +11,10 @@ pub const HEADER_HEIGHT: f32 = Size::ROW;
 /// The gap between an action box's edge and its icon glyph.
 const ACTION_INSET: f32 = (Size::CONTROL_SM - IconSize::INLINE) / 2.0;
 
+/// The space between two action buttons side by side: their icons sit
+/// clearly apart, not in one clump.
+pub const ACTION_GAP: f32 = Space::XS;
+
 /// The most actions a header shows; more go behind a "More" menu.
 pub const HEADER_MAX_ACTIONS: usize = 4;
 
@@ -39,7 +43,7 @@ pub const HEADER_MAX_ACTIONS: usize = 4;
 ///   between the context and the actions. Spell out what runs ("Pushing"),
 ///   never a bare spinner.
 /// - **Actions.** Icon only, right-aligned, [`Size::CONTROL_SM`] boxes with
-///   [`IconSize::INLINE`] icons, [`Space::XXS`] apart, each with a tooltip.
+///   [`IconSize::INLINE`] icons, [`ACTION_GAP`] apart, each with a tooltip.
 ///   At most [`HEADER_MAX_ACTIONS`]; put the rest behind a "More"
 ///   ([`Icon::Ellipsis`]) menu. They are added from the right: the first one
 ///   added sits rightmost. From the right: the "More" menu, Refresh, then
@@ -109,7 +113,7 @@ impl<'a> Header<'a> {
                 egui::UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)).id_salt("header-row"),
             );
             ui.set_clip_rect(row);
-            ui.spacing_mut().item_spacing.x = Space::XXS;
+            ui.spacing_mut().item_spacing.x = ACTION_GAP;
             let inner = actions(&mut HeaderActions { ui: &mut ui, count: 0 });
             self.status_label(&mut ui, theme);
             ui.add_space(Space::SM);
@@ -130,7 +134,7 @@ impl<'a> Header<'a> {
         let size = vec2(ui.available_width() + ACTION_INSET, HEADER_HEIGHT);
         let out = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
             ui.set_min_size(size);
-            ui.spacing_mut().item_spacing.x = Space::XXS;
+            ui.spacing_mut().item_spacing.x = ACTION_GAP;
             let inner = actions(&mut HeaderActions { ui, count: 0 });
             self.status_label(ui, theme);
             ui.add_space(Space::SM);
@@ -229,13 +233,13 @@ impl HeaderActions<'_> {
 }
 
 /// A second row under a [`Header`] (navigation, filters): [`HEADER_HEIGHT`]
-/// tall, left to right, its buttons [`Space::XXS`] apart.
+/// tall, left to right, its buttons [`ACTION_GAP`] apart.
 pub fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let size = vec2(ui.available_width(), HEADER_HEIGHT);
     let inner = ui
         .allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_size(size);
-            ui.spacing_mut().item_spacing.x = Space::XXS;
+            ui.spacing_mut().item_spacing.x = ACTION_GAP;
             add(ui)
         })
         .inner;

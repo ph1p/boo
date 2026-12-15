@@ -258,7 +258,7 @@ impl TabBar for HorizontalTabBar {
             .position(|item| *item == StripItem::Tab(pane.active_tab_index().unwrap_or(usize::MAX)))
             .map(|slot| (slot, trailing(true) - trailing(false)));
         let layout = strip_layout(available, chips, &natural, self.min, self.preferred, BUTTON + PILL_GAP, active);
-        let view_right = if layout.overflow { left + available - BUTTON - PILL_GAP } else { left + available };
+        let view_right = if layout.overflow { left + available - BUTTON - BUTTON_GAP } else { left + available };
         let view = egui::Rect::from_min_max(pos2(left, bar.top()), pos2(view_right.max(left), bar.bottom()));
 
         #[cfg(feature = "tab-drag")]
@@ -423,7 +423,7 @@ impl TabBar for HorizontalTabBar {
         let plus = egui::Rect::from_min_size(pos2(after, mid - BUTTON / 2.0), Vec2::splat(BUTTON));
         new_tab_button(ui, plus, pane, focused, cx, &mut actions);
         if layout.overflow {
-            let chevron = plus.translate(vec2(BUTTON + PILL_GAP, 0.0));
+            let chevron = plus.translate(vec2(BUTTON + BUTTON_GAP, 0.0));
             overflow_menu(ui, chevron, pane, &mut actions);
         }
         #[cfg(feature = "tab-drag")]
