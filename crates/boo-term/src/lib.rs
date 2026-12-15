@@ -16,7 +16,9 @@ pub use backend::{connect_or_start, DaemonClient};
 pub use control_mode::{ControlScanner, Scanned};
 pub use program_status::{BlockedKind, ProgramState, ProgramStatus};
 pub use pty::{default_shell, login_flag, ExitStatus, Pty, PtyEvent, SpawnOptions};
-pub use session::{paste_bytes, ControlEvent, ControlSink, OutputTap, Session, Tap, TapEvent, VirtualFeed};
+pub use session::{
+    paste_bytes, ControlEvent, ControlSink, Milestone, MilestoneSink, OutputTap, Session, Tap, TapEvent, VirtualFeed,
+};
 pub use terminal::{
     CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, KeyMods, Modes, PromptEdit, Rgb,
     SelectionKind, Side, TermEvent, TermKey, Terminal, WIDE_SPACER,

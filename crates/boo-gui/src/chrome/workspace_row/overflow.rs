@@ -232,8 +232,8 @@ impl Row {
                         // scroll offset (and the reveal of the open workspace)
                         // never sees a shrunken viewport.
                         let unroll = if live { t } else { 1.0 };
-                        let height_id = egui::Id::unique(("boo.workspace_row.group_list_height", g));
-                        let full = ctx.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(0.0);
+                        let rows = members[g].len() as f32 * HEIGHT + Space::SM;
+                        let full = rows.min(list_room(ui, Space::SM));
                         let (shown, _) = ui.allocate_exact_size(vec2(width, full * unroll), Sense::hover());
                         let room = Rect::from_min_max(shown.min, pos2(shown.right(), ctx.content_rect().bottom()));
                         let mut list = ui.new_child(egui::UiBuilder::new().max_rect(room));
@@ -253,8 +253,6 @@ impl Row {
                             ui.add_space(Space::SM);
                             edge_scroll(ui, live, tokens);
                         });
-                        let height = ui.min_rect().height();
-                        ctx.data_mut(|d| d.insert_temp(height_id, height));
                     });
             });
         if !live {
@@ -664,9 +662,14 @@ fn footer(ui: &mut egui::Ui, width: f32, mac: bool, tokens: &Tokens) -> bool {
 /// edge, less `below` (what the popover still draws under the list) and a
 /// margin. It scrolls only when even that is too short; the scroll state is
 /// its own per `salt`, so one list never opens at another's offset.
-fn list_scroll(ui: &egui::Ui, below: f32, salt: impl std::hash::Hash + std::fmt::Debug) -> egui::ScrollArea {
+/// The height a list may take from the cursor down before it scrolls.
+fn list_room(ui: &egui::Ui, below: f32) -> f32 {
     let bottom = ui.ctx().content_rect().bottom() - Space::SM - below - Space::SM;
-    let max = (bottom - ui.cursor().top()).max(3.0 * HEIGHT);
+    (bottom - ui.cursor().top()).max(3.0 * HEIGHT)
+}
+
+fn list_scroll(ui: &egui::Ui, below: f32, salt: impl std::hash::Hash + std::fmt::Debug) -> egui::ScrollArea {
+    let max = list_room(ui, below);
     // Without the minimum a long list settles at egui's default of a
     // couple of rows instead of taking the room it has.
     egui::ScrollArea::vertical()

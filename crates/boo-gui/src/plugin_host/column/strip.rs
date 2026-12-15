@@ -32,8 +32,7 @@ impl PluginHost {
         let pad = if stacks.is_some() { 0.0 } else { Space::XS };
         let grip = grip_rect(strip, vertical, ctx.content_rect(), pad);
         let source = strip.union(grip);
-        let mut look =
-            SwitcherLook { card: strip.expand(pad), style: card, strip, grip, vertical, cells: Vec::new(), more: None };
+        let mut look = SwitcherLook { pad, style: card, strip, grip, vertical, cells: Vec::new(), more: None };
         switcher_drag().arm(&with_rect(&background, source), ());
         crate::chrome::drag::grab_on_hover(&background);
         let moving = switcher_drag().dragged(&ctx).is_some() || switcher_drag().returning(&ctx);
@@ -373,7 +372,7 @@ impl PluginHost {
     fn paint_switcher_ghost(&self, ctx: &egui::Context, look: &SwitcherLook, ghost: Rect) {
         // The drag moves the cells and grip together.
         let to = ghost.min - look.strip.union(look.grip).min;
-        let card = look.card.translate(to);
+        let card = look.card().translate(to);
         let radius = look.style.radius;
         paint_ghost(ctx, "sidebar-switcher", card, radius, |painter| {
             // The card may be translucent over the window: an opaque base
@@ -477,8 +476,8 @@ enum More {
 /// The switcher as drawn this frame, for its ghost.
 #[derive(Clone)]
 struct SwitcherLook {
-    /// The card around the cells, and how the sidebar paints it.
-    card: Rect,
+    /// The card's margin around `strip`, and how the sidebar paints it.
+    pad: f32,
     style: IslandStyle,
     /// The cells' band inside the card, and the grip beside it.
     strip: Rect,
@@ -488,4 +487,11 @@ struct SwitcherLook {
     cells: Vec<(Rect, Icon, bool)>,
     /// "…" at the far end, and whether a hairline sets it apart from tabs.
     more: Option<(Rect, bool)>,
+}
+
+impl SwitcherLook {
+    /// The card around the cells.
+    fn card(&self) -> Rect {
+        self.strip.expand(self.pad)
+    }
 }

@@ -6,7 +6,7 @@
 //! are not formatted while logging is off.
 
 use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -18,12 +18,14 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Entries sit in the buffer, not yet in the file.
+static PENDING: AtomicBool = AtomicBool::new(false);
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
 struct Sink {
     path: PathBuf,
-    file: Option<File>,
+    file: Option<BufWriter<File>>,
     written: u64,
 }
 
@@ -34,17 +36,34 @@ pub fn init(path: PathBuf) {
     *lock(&SINK) = Some(Sink { path, file: None, written: 0 });
 }
 
-/// Turns logging on or off; cheap to call every frame.
+/// Turns logging on or off; cheap to call every frame. Each call also
+/// writes out the entries buffered since the last one.
 pub fn set_enabled(on: bool) {
     let was = ENABLED.swap(on, Ordering::Relaxed);
+    if on && was {
+        flush();
+    }
     if on && !was {
         write("log", &format!("debug logging on (boo {})", env!("CARGO_PKG_VERSION")));
     }
     if !on && was {
-        // Close the file so it can be read, moved or deleted.
+        // Close the file (dropping it flushes) so it can be read, moved
+        // or deleted.
         if let Some(sink) = lock(&SINK).as_mut() {
             sink.file = None;
         }
+        PENDING.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Writes buffered entries to the file. Entries are also flushed by every
+/// `set_enabled` call (each frame) and when the buffer fills.
+pub fn flush() {
+    if !PENDING.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    if let Some(file) = lock(&SINK).as_mut().and_then(|sink| sink.file.as_mut()) {
+        let _ = file.flush();
     }
 }
 
@@ -77,6 +96,7 @@ pub fn write(area: &str, message: &str) {
     if let Some(file) = sink.file.as_mut() {
         if file.write_all(line.as_bytes()).is_ok() {
             sink.written += line.len() as u64;
+            PENDING.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -86,8 +106,9 @@ impl Sink {
         if let Some(dir) = self.path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        self.file = OpenOptions::new().create(true).append(true).open(&self.path).ok();
-        self.written = self.file.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |meta| meta.len());
+        let file = OpenOptions::new().create(true).append(true).open(&self.path).ok();
+        self.written = file.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |meta| meta.len());
+        self.file = file.map(BufWriter::new);
     }
 
     fn roll(&mut self) {

@@ -431,7 +431,7 @@ impl PtyFrontend {
         })));
         self.lost.remove(&tab);
         if boo_core::log::enabled() {
-            log_readiness(tab, Arc::clone(&session));
+            log_readiness(tab, &session);
         }
         let writer = writes::Writer::new(Arc::clone(&session));
         if let Some(command) = launch {
@@ -825,36 +825,11 @@ impl Frontend for PtyFrontend {
     }
 }
 
-/// Debug log: when `tab` first shows output and when its shell's line
-/// editor is up (bracketed paste on), the moment typing works.
-fn log_readiness(tab: Id, session: Arc<Session>) {
-    let registered = std::time::Instant::now();
-    let _ = std::thread::Builder::new().name("boo-ready".to_string()).spawn(move || {
-        let deadline = registered + Duration::from_secs(30);
-        let mut output = false;
-        let mut replayed = !session.is_replaying();
-        let note = |what: &str| {
-            boo_core::debug_log!(
-                "terminal",
-                "tab {tab} {what} after {}ms (at {}ms since start)",
-                registered.elapsed().as_millis(),
-                boo_core::log::since_start()
-            );
-        };
-        while std::time::Instant::now() < deadline && session.exit_status().is_none() {
-            if !output && !session.read_text().trim().is_empty() {
-                output = true;
-                note("first output");
-            }
-            if !replayed && !session.is_replaying() {
-                replayed = true;
-                note("replay rebuilt");
-            }
-            if replayed && session.bracketed_paste() {
-                note("line editor ready");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+/// Debug log: when `tab` rebuilt its replay, first showed output and got its
+/// shell's line editor (the moment typing works), timed from Boo's start.
+fn log_readiness(tab: Id, session: &Session) {
+    session.on_milestone(move |milestone, at| {
+        let ms = boo_core::log::since_start().saturating_sub(at.elapsed().as_millis());
+        boo_core::debug_log!("terminal", "tab {tab} {} at {ms}ms since start", milestone.label());
     });
 }

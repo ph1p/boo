@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread;
@@ -37,6 +37,42 @@ pub type Tap = Box<dyn FnMut(TapEvent<'_>) + Send>;
 /// A callback that sees the raw output bytes; see [`Session::set_output_tap`].
 pub type OutputTap = Box<dyn FnMut(&[u8]) + Send>;
 
+/// A step in a terminal's start, for timing how soon it responds (see
+/// [`Session::on_milestone`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Milestone {
+    /// A reattach rebuilt the old screen from the daemon's replay.
+    Replayed,
+    /// The program wrote its first live output.
+    FirstOutput,
+    /// The shell's line editor is up (bracketed paste on): typing works.
+    LineEditor,
+}
+
+impl Milestone {
+    pub fn label(self) -> &'static str {
+        match self {
+            Milestone::Replayed => "replay rebuilt",
+            Milestone::FirstOutput => "first output",
+            Milestone::LineEditor => "line editor ready",
+        }
+    }
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// A callback that sees each [`Milestone`] once, with when it was reached.
+pub type MilestoneSink = Box<dyn Fn(Milestone, Instant) + Send>;
+
+/// The milestones reached so far, and who hears of the next ones.
+#[derive(Default)]
+struct Milestones {
+    seen: Vec<(Milestone, Instant)>,
+    sink: Option<MilestoneSink>,
+}
+
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
@@ -63,6 +99,9 @@ struct Shared {
     control: Mutex<Option<Arc<dyn ControlSink>>>,
     /// The output is a control-mode stream right now.
     controlling: AtomicBool,
+    /// [`Milestone::bit`]s reached: a reached one costs one atomic load.
+    reached: AtomicU8,
+    milestones: Mutex<Milestones>,
 }
 
 /// What a [`ControlSink`] hears about a `tmux -CC` control-mode stream.
@@ -115,6 +154,23 @@ impl Shared {
     fn should_wake(&self, has_events: bool) -> bool {
         let first = !self.asleep.swap(true, Ordering::AcqRel);
         first || has_events
+    }
+
+    /// Records `milestone` the first time only, and tells the sink.
+    fn reach(&self, milestone: Milestone) {
+        if self.reached.fetch_or(milestone.bit(), Ordering::AcqRel) & milestone.bit() != 0 {
+            return;
+        }
+        let at = Instant::now();
+        let mut milestones = self.milestones.lock().unwrap_or_else(|e| e.into_inner());
+        milestones.seen.push((milestone, at));
+        if let Some(sink) = &milestones.sink {
+            sink(milestone, at);
+        }
+    }
+
+    fn reached(&self, milestone: Milestone) -> bool {
+        self.reached.load(Ordering::Acquire) & milestone.bit() != 0
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -267,6 +323,8 @@ impl Session {
                 if let Some(tap) = state.output_tap.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     tap(bytes);
                 }
+                state.reach(Milestone::FirstOutput);
+                let mut editor = false;
                 let events = {
                     let mut term = term.lock().unwrap_or_else(|e| e.into_inner());
                     // No replay came first (the ring was empty): nothing to reflow, just resize.
@@ -276,8 +334,14 @@ impl Session {
                         }
                     }
                     term.feed(bytes);
+                    if !state.reached(Milestone::LineEditor) {
+                        editor = term.modes().bracketed_paste;
+                    }
                     term.drain_events()
                 };
+                if editor {
+                    state.reach(Milestone::LineEditor);
+                }
                 let mut rest = Vec::with_capacity(events.len());
                 for event in events {
                     match event {
@@ -358,6 +422,7 @@ impl Session {
                             .into_iter()
                             .filter(|e| matches!(e, TermEvent::Title(_) | TermEvent::Cwd(_)))
                             .collect();
+                        state.reach(Milestone::Replayed);
                         state.lock().events.extend(kept);
                         state.changed.notify_all();
                         if state.should_wake(true) {
@@ -458,9 +523,14 @@ impl Session {
         self.backend.terminal_id()
     }
 
-    /// True while a reattach still rebuilds the screen from the daemon replay.
-    pub fn is_replaying(&self) -> bool {
-        self.shared.replaying.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    /// Calls `sink` for each [`Milestone`] of this terminal's start: at once
+    /// for those already reached, then as the rest are.
+    pub fn on_milestone(&self, sink: impl Fn(Milestone, Instant) + Send + 'static) {
+        let mut milestones = self.shared.milestones.lock().unwrap_or_else(|e| e.into_inner());
+        for &(milestone, at) in &milestones.seen {
+            sink(milestone, at);
+        }
+        milestones.sink = Some(Box::new(sink));
     }
 
     /// Call before reading the screen to draw it: the next output runs the
@@ -855,6 +925,18 @@ mod tests {
         let status = session.wait_exit(WAIT).expect("exit reported");
         assert!(status.success(), "{status:?}");
         assert_eq!(session.read_text(), "hi");
+    }
+
+    /// The start milestones reach a sink set late, once each, in order.
+    #[test]
+    fn milestones_report_output_and_line_editor() {
+        let session = Session::spawn(sh("printf hi; printf '\\033[?2004h'; sleep 0.2"), 100).unwrap();
+        assert!(session.wait_for_text(WAIT, |t| t.contains("hi")));
+        session.wait_exit(WAIT).expect("exit reported");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&heard);
+        session.on_milestone(move |milestone, _| sink.lock().unwrap().push(milestone));
+        assert_eq!(*heard.lock().unwrap(), [Milestone::FirstOutput, Milestone::LineEditor]);
     }
 
     #[test]
