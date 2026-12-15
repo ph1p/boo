@@ -355,6 +355,19 @@ fn plugin_enablement() {
 }
 
 #[test]
+fn hiding_a_panel_keeps_its_plugin_on() {
+    let mut s = memory();
+    s.set_sidebar_panel_hidden("git", true);
+    s.set_sidebar_panel_hidden("git", true);
+    s.set_sidebar_panel_hidden("notes", true);
+    assert_eq!(s.hidden_sidebar_panels(), ["git", "notes"]);
+    assert!(s.is_plugin_enabled("git"), "hiding is not disabling");
+    s.set_sidebar_panel_hidden("git", false);
+    assert_eq!(s.hidden_sidebar_panels(), ["notes"]);
+    assert!(!s.is_sidebar_panel_hidden("git"));
+}
+
+#[test]
 fn plugin_settings_reads_like_swift_casts() {
     let mut s = memory();
     s.put(keys::PLUGIN_SETTINGS, json!({"a": {"flag": 1, "n": 2.5, "s": "x"}}));

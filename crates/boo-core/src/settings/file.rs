@@ -56,6 +56,7 @@ impl<S: SettingsStore> AppSettings<S> {
             ("linkOpenMode", Value::from(self.link_open_mode().raw())),
             ("disabledPluginIDs", strings(self.disabled_plugin_ids())),
             ("sidebarPluginOrder", strings(self.sidebar_tab_order())),
+            ("sidebarHiddenPanels", strings(self.hidden_sidebar_panels())),
             ("pluginSettings", Value::Object(self.plugin_settings())),
             ("sidebarFontSize", json::num(self.sidebar_font_size())),
             ("sidebarFontName", s(self.sidebar_font_name())),

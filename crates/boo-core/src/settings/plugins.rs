@@ -21,14 +21,33 @@ impl<S: SettingsStore> AppSettings<S> {
     }
 
     pub fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
-        if enabled == self.is_plugin_enabled(id) {
+        self.set_listed(keys::DISABLED_PLUGIN_IDS, id, !enabled);
+    }
+
+    /// Adds `id` to the id list under `key`, or removes it.
+    fn set_listed(&mut self, key: &str, id: &str, listed: bool) {
+        let mut ids = self.strings(key);
+        if listed == ids.iter().any(|i| i == id) {
             return;
         }
-        let mut ids: Vec<String> = self.disabled_plugin_ids().into_iter().filter(|d| d != id).collect();
-        if !enabled {
+        ids.retain(|i| i != id);
+        if listed {
             ids.push(id.to_string());
         }
-        self.set_disabled_plugin_ids(&ids);
+        self.put(key, Value::from(ids));
+    }
+
+    /// Takes `old` out of the id list under `key`, putting `new` (once) in
+    /// its place when given, without saving. Whether the list changed.
+    fn move_listed(&mut self, key: &str, old: &str, new: Option<&str>) -> bool {
+        let mut ids = self.strings(key);
+        if !ids.iter().any(|i| i == old) {
+            return false;
+        }
+        ids.retain(|i| i != old && Some(i.as_str()) != new);
+        ids.extend(new.map(str::to_string));
+        self.put_quietly(key, Value::from(ids));
+        true
     }
 
     pub fn agents_enabled(&self) -> bool {
@@ -46,6 +65,20 @@ impl<S: SettingsStore> AppSettings<S> {
 
     pub fn set_sidebar_tab_order(&mut self, ids: &[String]) {
         self.put(keys::SIDEBAR_PLUGIN_ORDER, Value::from(ids.to_vec()));
+    }
+
+    /// Panel ids left out of the sidebar switcher (`sidebarHiddenPanels`).
+    /// Their plugins stay on: only the switcher cell goes.
+    pub fn hidden_sidebar_panels(&self) -> Vec<String> {
+        self.strings(keys::SIDEBAR_HIDDEN_PANELS)
+    }
+
+    pub fn is_sidebar_panel_hidden(&self, id: &str) -> bool {
+        self.hidden_sidebar_panels().iter().any(|h| h == id)
+    }
+
+    pub fn set_sidebar_panel_hidden(&mut self, id: &str, hidden: bool) {
+        self.set_listed(keys::SIDEBAR_HIDDEN_PANELS, id, hidden);
     }
 
     /// Every plugin's settings by plugin id, each an object. Read as Swift's
@@ -257,13 +290,8 @@ impl<S: SettingsStore> AppSettings<S> {
             self.put_quietly(keys::SIDEBAR_PLUGIN_ORDER, Value::from(deduped));
             changed = true;
         }
-        let mut disabled = self.disabled_plugin_ids();
-        if disabled.iter().any(|id| id == old_id) {
-            disabled.retain(|id| id != old_id && id != new_id);
-            disabled.push(new_id.into());
-            self.put_quietly(keys::DISABLED_PLUGIN_IDS, Value::from(disabled));
-            changed = true;
-        }
+        changed |= self.move_listed(keys::DISABLED_PLUGIN_IDS, old_id, Some(new_id));
+        changed |= self.move_listed(keys::SIDEBAR_HIDDEN_PANELS, old_id, Some(new_id));
         if changed {
             let _ = self.save_to_file();
         }
@@ -308,12 +336,8 @@ impl<S: SettingsStore> AppSettings<S> {
             self.put_quietly(keys::SIDEBAR_PLUGIN_ORDER, Value::from(migrated));
             changed = true;
         }
-        let mut disabled = self.disabled_plugin_ids();
-        if disabled.iter().any(|id| id == old_id) {
-            disabled.retain(|id| id != old_id);
-            self.put_quietly(keys::DISABLED_PLUGIN_IDS, Value::from(disabled));
-            changed = true;
-        }
+        changed |= self.move_listed(keys::DISABLED_PLUGIN_IDS, old_id, None);
+        changed |= self.move_listed(keys::SIDEBAR_HIDDEN_PANELS, old_id, None);
         if changed {
             let _ = self.save_to_file();
         }

@@ -94,7 +94,8 @@ impl PluginHost {
         // an island from its own context menu), in one native menu.
         let more = egui::Id::unique("boo.sidebar.more");
         let addable = self.addable(layout, tabs);
-        if lay.overflow || !addable.is_empty() {
+        let hidden = self.hidden(core);
+        if lay.overflow || !addable.is_empty() || !hidden.is_empty() {
             // At the far end of the strip, whatever room the tabs leave.
             let cell = lay.cell.max(TAB_CELL_MIN);
             let r = if vertical {
@@ -112,7 +113,7 @@ impl PluginHost {
                     painter.vline(r.left(), r.y_range().shrink(inset), stroke);
                 }
             }
-            let tip = if lay.overflow { "More Panels" } else { "Add Island" };
+            let tip = if lay.overflow || addable.is_empty() { "More Panels" } else { "Add Island" };
             if self.strip_button(ui, r, more, Icon::Ellipsis, tip).clicked() {
                 let mut menu = ActionMenu::new();
                 for (index, (id, name, icon)) in tabs.iter().enumerate() {
@@ -132,6 +133,14 @@ impl PluginHost {
                         menu.add(MenuItem::new("", name).icon(icon), More::Add(id));
                     }
                 }
+                if !hidden.is_empty() {
+                    menu.separator();
+                    menu.submenu("Show in Switcher", |menu| {
+                        for (id, name, icon) in hidden {
+                            menu.add(MenuItem::new("", name).icon(icon), More::Unhide(id));
+                        }
+                    });
+                }
                 menu.show(&ctx, more);
             }
         }
@@ -140,6 +149,10 @@ impl PluginHost {
             Some(More::Add(id)) => self.edit_layout(core, |l| {
                 l.insert(&id, None);
             }),
+            Some(More::Unhide(id)) => {
+                core.write_settings(|s| s.set_sidebar_panel_hidden(&id, false));
+                self.selected = Some(id);
+            }
             None => {}
         }
 
@@ -433,4 +446,6 @@ enum More {
     Show(String),
     /// Keeps a panel or island open in the column.
     Add(String),
+    /// Puts a hidden panel back in the switcher.
+    Unhide(String),
 }

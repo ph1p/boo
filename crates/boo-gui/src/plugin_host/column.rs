@@ -187,15 +187,13 @@ impl PluginHost {
                 .any(|tab| tab.state.content_state.panel().is_some_and(|panel| panel == id))
         };
         let in_column = |id: &str| layout.islands().any(|island| island == id);
-        let mut seen = std::collections::HashSet::new();
+        // Hidden from the switcher only: the plugin stays on.
+        let (hidden, saved) = core.read_settings(|s| (s.hidden_sidebar_panels(), s.sidebar_tab_order()));
         let mut tabs: Vec<Tab> = self
-            .builtin
-            .iter()
-            .map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon)))
-            .chain(self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))))
-            .filter(|(id, _, _)| !in_column(id) && !in_pane(id) && seen.insert(id.clone()))
+            .panel_tabs()
+            .into_iter()
+            .filter(|(id, _, _)| !in_column(id) && !in_pane(id) && !hidden.contains(id))
             .collect();
-        let saved = core.read_settings(|s| s.sidebar_tab_order());
         sidebar_strip::sort_by_saved(&mut tabs, |t| t.0.as_str(), &saved);
         // Nothing picked yet: the first panel that is not the agents list
         // (an agent starting must not take the sidebar over).
@@ -273,6 +271,26 @@ impl PluginHost {
     /// Whether `id` is one of the app's own panels, drawn by the app.
     fn is_builtin(&self, id: &str) -> bool {
         self.builtin.iter().any(|(builtin, _, _)| *builtin == id)
+    }
+
+    /// Every panel a switcher cell can show, the app's own first, each once.
+    fn panel_tabs(&self) -> Vec<Tab> {
+        let mut seen = std::collections::HashSet::new();
+        self.builtin
+            .iter()
+            .map(|(id, name, icon)| (id.to_string(), name.to_string(), icons::icon(icon)))
+            .chain(self.panels.iter().map(|m| (m.id.to_string(), m.name.to_string(), icons::icon(m.icon))))
+            .filter(|(id, _, _)| seen.insert(id.clone()))
+            .collect()
+    }
+
+    /// The panels left out of the switcher, which the "…" menu shows again.
+    fn hidden(&self, core: &GuiCore) -> Vec<Tab> {
+        let hidden = core.read_settings(|s| s.hidden_sidebar_panels());
+        if hidden.is_empty() {
+            return Vec::new();
+        }
+        self.panel_tabs().into_iter().filter(|(id, _, _)| hidden.contains(id)).collect()
     }
 
     /// The panels and islands "…" can add to the column: those neither in

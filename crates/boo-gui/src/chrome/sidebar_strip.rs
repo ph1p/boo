@@ -1,9 +1,10 @@
 //! The sidebar's panel strip: drag a panel icon to reorder the strip, and
-//! right-click one to open it as an island or hide its plugin.
+//! right-click one to open it as an island or hide it from the strip.
 //!
-//! The order is the `sidebarPluginOrder` setting and hiding writes the same
-//! `disabledPluginIDs` the Settings plugins page does; turning a plugin back
-//! on stays in Settings. The plugin host draws the cells and calls in here.
+//! The order is the `sidebarPluginOrder` setting and hiding writes
+//! `sidebarHiddenPanels`: the plugin stays on, only its cell goes. The
+//! strip's "…" menu shows a hidden panel again. The plugin host draws the
+//! cells and calls in here.
 
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{Icon, Radius};
@@ -19,7 +20,7 @@ pub enum StripChoice {
     Island(String),
     /// Keep the panel open as an island of the sidebar column.
     Pin(String),
-    /// Turn the panel's plugin off.
+    /// Leave the panel out of the strip; its plugin stays on.
     Hide(String),
 }
 
@@ -87,13 +88,12 @@ pub fn context_menu(ctx: &egui::Context, response: &egui::Response, id: &str, na
     menu.show(ctx, menu_owner());
 }
 
-/// Hides the plugin chosen in the menu. Call every frame.
 /// Applies a hide picked in the strip menu; an island pick is returned for
 /// the host, which knows the panel's name and icon.
 pub fn take_choice(ctx: &egui::Context, core: &GuiCore) -> Option<String> {
     match ActionMenu::<StripChoice>::take(ctx, menu_owner())? {
         StripChoice::Hide(id) => {
-            core.write_settings(|s| s.set_plugin_enabled(&id, false));
+            core.write_settings(|s| s.set_sidebar_panel_hidden(&id, true));
             None
         }
         StripChoice::Pin(id) => {

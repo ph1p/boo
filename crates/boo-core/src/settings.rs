@@ -73,6 +73,7 @@ pub const SYNCED_KEYS: &[&str] = &[
     "linkOpenMode",
     "disabledPluginIDs",
     "sidebarPluginOrder",
+    "sidebarHiddenPanels",
     "pluginSettings",
     "sidebarFontSize",
     "sidebarFontName",

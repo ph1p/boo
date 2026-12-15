@@ -8,6 +8,7 @@ pub const DEFAULT_OFF_PLUGINS_APPLIED: &str = "defaultOffPluginsApplied";
 pub const PLUGIN_SETTINGS: &str = "pluginSettings";
 pub const DISABLED_PLUGIN_IDS: &str = "disabledPluginIDs";
 pub const SIDEBAR_PLUGIN_ORDER: &str = "sidebarPluginOrder";
+pub const SIDEBAR_HIDDEN_PANELS: &str = "sidebarHiddenPanels";
 pub const WORKSPACE_GROUPS: &str = "workspaceGroups";
 pub const STATUS_BAR_SHOW_GIT_BRANCH: &str = "statusBarShowGitBranch";
 pub const SHOW_HIDDEN_FILES: &str = "showHiddenFiles";
