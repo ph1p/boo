@@ -501,11 +501,12 @@ fn crew_rows_count_members_and_warn_about_missing_files() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let rows = crew_rows(&Catalog::load(&project, Some(&global)));
+    let rows = crew_rows(&Catalog::load(&project, Some(&global)), None);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].name, "app");
     assert_eq!(rows[0].detail, "project \u{b7} 2 members");
-    assert_eq!(rows[0].hover, "Ships features\nLead: po\nMembers: dev, qa\nNo agent file: qa");
+    let path = project.join(".boo/crews/app.md").display().to_string();
+    assert_eq!(rows[0].hover, format!("Ships features\nLead: po\nMembers: dev, qa\nNo agent file: qa\n{path}"));
     assert!(rows[0].warn);
     let files: Vec<&str> = rows[0].files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(files, ["po", "dev"]);

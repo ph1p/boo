@@ -224,7 +224,7 @@ Other fields: `message`, `tool`, `session_id`, `cwd`, `tab_id` or `pane_id`, `ag
 
 `card` works on the caller's crew board, with `op` one of `add`, `list`, `show`, `take`, `done`, `block`, `reopen`, `limit` and `clear`. See [Crew Boards](/crew-boards).
 
-`crews` lists the crew and agent files of `cwd`, or of the caller's folder: `.boo/crews` and the agent folders (`.boo/agents`, `.claude/agents`, `.opencode/agents`, `.opencode/agent`), then `~/.boo/crews` and `~/.boo/agents`. A project file hides a global one with the same name; the reply lists it under `shadowed`. Files that do not parse are listed under `problems`.
+`crews` lists the crew and agent files of the project root of `cwd`, of the caller's folder or of the active workspace: `.boo/crews` and the agent folders (`.boo/agents`, `.claude/agents`, `.opencode/agents`, `.opencode/agent`), then `~/.boo/crews` and `~/.boo/agents`. A project file hides a global one with the same name; the reply lists it under `shadowed`. Files that do not parse are listed under `problems`.
 
 ## Agent Tasks
 

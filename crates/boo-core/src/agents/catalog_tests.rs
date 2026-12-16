@@ -182,3 +182,14 @@ fn a_lead_without_an_agent_file_is_an_error() {
     let error = catalog.lead_prompt(catalog.crew("app").unwrap(), 3, None).unwrap_err();
     assert_eq!(error, "crew app: the lead po has no agent file (add .boo/agents/po.md)");
 }
+
+#[test]
+fn the_project_root_is_the_nearest_folder_with_a_marker() {
+    let dirs = Dirs::new("root");
+    let project = dirs.project();
+    dirs.write(project.join("CLAUDE.md"), "x");
+    std::fs::create_dir_all(project.join("src/deep")).unwrap();
+    let root = project.to_string_lossy().into_owned();
+    assert_eq!(project_root(&project.join("src/deep").to_string_lossy()), root);
+    assert_eq!(project_root(&root), root);
+}

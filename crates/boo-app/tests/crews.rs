@@ -43,8 +43,10 @@ fn crews_lists_project_and_global_files() {
     assert_eq!(agents, [(json!("po"), json!("project")), (json!("backend"), json!("global"))]);
     assert_eq!(reply["shadowed"][0]["name"], "app");
 
+    // No caller and no cwd: the folder of the active workspace.
     let without = handler.control("crews", &Message::new());
-    assert_eq!(without.bool("ok"), Some(false), "no caller and no cwd: {without:?}");
+    assert_eq!(without.bool("ok"), Some(true), "{without:?}");
+    assert_eq!(without["folder"], json!(home.display().to_string()));
     fs::remove_dir_all(&home).ok();
 }
 

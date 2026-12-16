@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use boo_core::agents::catalog::Catalog;
+use boo_core::agents::catalog::{project_root, Catalog};
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
 use boo_plugin::serde_json::{json, Value};
@@ -17,7 +17,6 @@ use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, Window};
 
 use crate::model::reply_error;
-use crate::scan::project_root;
 use crate::state::Shared;
 
 pub const TITLE: &str = "New Agent Task";
@@ -145,7 +144,7 @@ impl Window for NewTaskWindow {
         let folder =
             if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
         let crew_folder = project_root(&folder);
-        let boo_dir = crate::fetch::home().map(|home| Path::new(&home).join(".boo"));
+        let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
         let crews = Catalog::load(Path::new(&crew_folder), boo_dir.as_deref()).crews;
         self.form = Form {
             folder,
@@ -183,7 +182,7 @@ impl Window for NewTaskWindow {
             }
             return;
         }
-        let home = std::env::var("HOME").ok();
+        let home = crate::fetch::home();
         let message = match &form.crew {
             Some(crew) => crew_message(crew, &form.crew_folder, home.as_deref()),
             None => message(&form.folder, home.as_deref()),

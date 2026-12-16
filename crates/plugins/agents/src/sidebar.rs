@@ -17,7 +17,7 @@ use boo_plugin::poll::{waker, Poller};
 use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::{by_workspace, crew_rows, crew_summary, AgentRow, AgentState, CrewBoard, CrewRow};
+use crate::model::{by_workspace, crew_summary, AgentRow, AgentState, CrewBoard, CrewRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row, empty_state, row_fill, tone_color, RowFills};
@@ -150,7 +150,7 @@ impl Sidebar {
                 None => {}
                 Some(scan) => {
                     if shows(Part::Crews) {
-                        let rows = crew_rows(&scan.crews);
+                        let rows = &scan.crews;
                         let open = match only {
                             Some(_) => true,
                             None => {
@@ -162,7 +162,7 @@ impl Sidebar {
                             ui::empty(ui, theme, "No crews: add .boo/crews/<name>.md");
                         }
                         if open {
-                            crew_file_rows(ui, cx, &rows, home.as_deref(), &mut intent);
+                            crew_file_rows(ui, cx, rows, &mut intent);
                         }
                     }
                     if shows(Part::Worktrees) {
@@ -339,14 +339,14 @@ fn answer_buttons(ui: &mut Ui) -> Option<bool> {
 /// The crew files of the terminal's project and `~/.boo/crews`. A click
 /// opens New Task with the crew picked; a warning icon marks a crew with a
 /// missing agent file or one that hides a global crew.
-fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], home: Option<&str>, intent: &mut Option<Intent>) {
+fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mut Option<Intent>) {
     let theme = cx.theme;
     ui::rows(ui, |ui| {
         for row in rows {
             let (icon, color) =
                 if row.warn { (Icon::TriangleAlert, theme.warning) } else { (Icon::Users, theme.muted) };
-            let hover = format!("{}\n{}", row.hover, tilde(&row.path, home));
-            let response = ui::row_colored(ui, theme, icon, color, &row.name, &row.detail, false).on_hover_text(hover);
+            let response =
+                ui::row_colored(ui, theme, icon, color, &row.name, &row.detail, false).on_hover_text(&row.hover);
             if response.clicked() {
                 *intent = Some(Intent::StartCrew(row.name.clone()));
             }

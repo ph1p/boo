@@ -54,6 +54,24 @@ When every card is done, Boo closes the members. End with a short summary for th
 pub const AGENT_DIRS: &[&str] = &[".boo/agents", ".claude/agents", ".opencode/agents", ".opencode/agent"];
 /// The project folder for crew files.
 pub const CREW_DIR: &str = ".boo/crews";
+/// Files that mark a project's root.
+const PROJECT_MARKERS: [&str; 4] = [".git", ".claude", "AGENTS.md", "CLAUDE.md"];
+/// How many parents the root search climbs.
+const ROOT_DEPTH: usize = 20;
+
+/// The project folder of `folder`: the nearest folder up with a marker like
+/// `.git`, else `folder` itself. Crews are read, and started, there.
+pub fn project_root(folder: &str) -> String {
+    let mut dir = Path::new(folder);
+    for _ in 0..ROOT_DEPTH {
+        if PROJECT_MARKERS.iter().any(|marker| dir.join(marker).exists()) {
+            return dir.to_string_lossy().into_owned();
+        }
+        let Some(parent) = dir.parent() else { break };
+        dir = parent;
+    }
+    folder.to_string()
+}
 
 /// Where a file was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +103,18 @@ pub struct CrewDef {
     pub body: String,
     pub path: PathBuf,
     pub scope: Scope,
+}
+
+impl CrewDef {
+    /// The lead, then the members.
+    pub fn roster(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.lead).chain(&self.members)
+    }
+
+    /// How many members run at once: `max_members`, else the board's default.
+    pub fn max_members(&self) -> usize {
+        self.max_members.map_or(super::board::Board::DEFAULT_MAX_MEMBERS, |max| max as usize)
+    }
 }
 
 /// An agent file: one role.
@@ -183,18 +213,26 @@ impl Catalog {
         self.agents.iter().find(|agent| agent.name == name)
     }
 
+    /// The agent file of `crew`'s lead.
+    pub fn lead(&self, crew: &CrewDef) -> Result<&AgentDef, String> {
+        self.agent(&crew.lead).ok_or_else(|| {
+            format!(
+                "crew {}: the lead {} has no agent file (add {}/{}.md)",
+                crew.name, crew.lead, AGENT_DIRS[0], crew.lead
+            )
+        })
+    }
+
     /// The lead and members of `crew` that have no agent file.
     pub fn missing(&self, crew: &CrewDef) -> Vec<String> {
-        std::iter::once(&crew.lead).chain(&crew.members).filter(|name| self.agent(name).is_none()).cloned().collect()
+        crew.roster().filter(|name| self.agent(name).is_none()).cloned().collect()
     }
 
     /// The first prompt of `crew`'s lead, the same for every harness: the
     /// lead's role, the crew's rules, the members, how the board works and
     /// the goal. An error when the lead has no agent file.
     pub fn lead_prompt(&self, crew: &CrewDef, max_members: usize, goal: Option<&str>) -> Result<String, String> {
-        let lead = self.agent(&crew.lead).ok_or_else(|| {
-            format!("crew {}: the lead {} has no agent file (add .boo/agents/{}.md)", crew.name, crew.lead, crew.lead)
-        })?;
+        let lead = self.lead(crew)?;
         let mut text = format!("You lead the crew {} in Boo, a terminal app for coding agents.", crew.name);
         if !crew.description.is_empty() {
             let _ = write!(text, " {}", crew.description);

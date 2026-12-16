@@ -8,15 +8,12 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use boo_core::agents::catalog::Catalog;
+use boo_core::agents::catalog::{project_root, Catalog};
 use boo_core::agents::AgentKind;
 use boo_core::worktree;
 use boo_plugin::style::Icon;
 
-/// Markers of a project's root, walked up from the folder.
-const PROJECT_MARKERS: [&str; 4] = [".git", ".claude", "AGENTS.md", "CLAUDE.md"];
-/// How many parents the root search climbs.
-const ROOT_DEPTH: usize = 20;
+use crate::model::{crew_rows, CrewRow};
 
 /// Where a config file lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,20 +112,8 @@ pub struct Scan {
     pub worktrees: Vec<Worktree>,
     /// The agent CLIs on `PATH`.
     pub installed: Vec<AgentKind>,
-    /// The crew and agent files of `root`, with the global ones of `~/.boo`.
-    pub crews: Catalog,
-}
-
-/// The first folder at or above `start` holding a project marker.
-pub fn find_project_root(start: &str, markers: &[&str]) -> Option<String> {
-    let mut dir = Path::new(start);
-    for _ in 0..ROOT_DEPTH {
-        if markers.iter().any(|marker| dir.join(marker).exists()) {
-            return Some(dir.to_string_lossy().into_owned());
-        }
-        dir = dir.parent()?;
-    }
-    None
+    /// The crews of `root` and of `~/.boo`, ready to draw.
+    pub crews: Vec<CrewRow>,
 }
 
 /// The config files that exist under `root` and `home`, each path once.
@@ -210,20 +195,18 @@ pub fn installed_in(path: &std::ffi::OsStr) -> Vec<AgentKind> {
         .collect()
 }
 
-/// Reads config, worktrees and installed CLIs for `cwd`. Blocks.
-/// The project folder of `cwd`: the nearest folder up with a marker like
-/// `.git`, else `cwd`. Crew files are read, and crews started, there.
-pub fn project_root(cwd: &str) -> String {
-    find_project_root(cwd, &PROJECT_MARKERS).unwrap_or_else(|| cwd.to_string())
-}
-
+/// Reads config, worktrees, installed CLIs and crews for the project of
+/// `cwd`. Blocks.
 pub fn scan(cwd: &str, home: Option<&str>) -> Scan {
     let root = project_root(cwd);
     Scan {
         config: detect_config(&root, home),
         worktrees: detect_worktrees(&root),
         installed: std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default(),
-        crews: Catalog::load(Path::new(&root), home.map(|home| Path::new(home).join(".boo")).as_deref()),
+        crews: crew_rows(
+            &Catalog::load(Path::new(&root), home.map(|home| Path::new(home).join(".boo")).as_deref()),
+            home,
+        ),
         root,
     }
 }
@@ -295,17 +278,6 @@ mod tests {
     fn worktree_without_head_is_named_by_folder() {
         let found = parse_worktrees("worktree /wt/odd\n", "/repo");
         assert_eq!(found[0].branch, "odd");
-    }
-
-    #[test]
-    fn project_root_walks_up_to_a_marker() {
-        let dir = temp("root");
-        std::fs::create_dir_all(dir.join("a/b")).unwrap();
-        std::fs::write(dir.join("CLAUDE.md"), "x").unwrap();
-        let start = dir.join("a/b");
-        assert_eq!(find_project_root(start.to_str().unwrap(), &["CLAUDE.md"]), Some(dir.to_string_lossy().into()));
-        assert_eq!(find_project_root(start.to_str().unwrap(), &["no-such-marker-boo"]), None);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

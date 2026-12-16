@@ -9,8 +9,9 @@ use crate::agents::{event_data, AgentRuntime, Host};
 use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::AppState;
+use boo_core::agents::catalog::project_root;
 use boo_core::agents::kind::ShellSyntax;
-use boo_core::agents::{AgentCrew, AgentKind, Board, CardStart, Catalog};
+use boo_core::agents::{AgentCrew, AgentKind, CardStart, Catalog};
 use boo_core::orchestrator_events::wait_arguments;
 use boo_core::path::expanding_tilde;
 use boo_core::recipe::{self, PlanTab};
@@ -175,14 +176,8 @@ impl Tasks<'_> {
     /// the crew; the request's prompt is the goal.
     fn start_crew(&mut self, message: &Message, name: &str) -> Reply {
         let caller = self.caller(message);
-        let folder = match message.str("cwd").filter(|cwd| !cwd.is_empty()) {
-            Some(cwd) => expanding_tilde(cwd, &self.home()),
-            None => caller
-                .and_then(|tab| self.state.tab_folder(tab))
-                .or_else(|| self.state.window().and_then(|window| window.active()).map(|w| w.folder_path.clone()))
-                .ok_or_else(|| fail("no folder: pass cwd"))?,
-        };
-        let catalog = Catalog::load(Path::new(&folder), Some(&self.state.paths.config_dir()));
+        let folder = self.crew_folder(message)?;
+        let catalog = self.catalog(&folder);
         let Some(crew) = catalog.crew(name) else {
             let known: Vec<&str> = catalog.crews.iter().map(|crew| crew.name.as_str()).collect();
             return Err(fail(if known.is_empty() {
@@ -191,9 +186,9 @@ impl Tasks<'_> {
                 format!("no crew {name}; the crews are {}", known.join(", "))
             }));
         };
-        let max_members = crew.max_members.map_or(Board::DEFAULT_MAX_MEMBERS, |max| max as usize);
+        let max_members = crew.max_members();
+        let lead = catalog.lead(crew).map_err(fail)?;
         let prompt = catalog.lead_prompt(crew, max_members, message.str("prompt")).map_err(fail)?;
-        let lead = catalog.agent(&crew.lead).ok_or_else(|| fail("no lead"))?;
         let agent = message.str("agent").or(lead.agent.as_deref()).unwrap_or("claude");
         let kind = AgentKind::infer(agent, Some(agent))
             .ok_or_else(|| fail(format!("agent must be one of {}", AgentKind::ipc_name_list())))?;
@@ -282,7 +277,8 @@ impl Tasks<'_> {
     /// Opens a member for a card: the card's agent, else its lead's,
     /// told to read its agent file when the lead's folder has one.
     fn start_card_member(&mut self, start: &CardStart) -> Result<Id, String> {
-        let member = self.state.tab_folder(start.lead).and_then(|folder| self.member_file(&folder, &start.owner));
+        let root = self.state.tab_folder(start.lead).map(|folder| project_root(&folder));
+        let member = root.as_deref().and_then(|root| self.catalog(root).agent(&start.owner).cloned());
         let lead_agent = self.runtime.agents.inbox.items.get(&start.lead).map(|item| item.agent.clone());
         // A card's --agent and --model win over the member's file.
         let name = start
@@ -295,8 +291,9 @@ impl Tasks<'_> {
         let kind = AgentKind::infer(&name, Some(&name))
             .ok_or_else(|| format!("agent must be one of {}", AgentKind::ipc_name_list()))?;
         let mut prompt = start.prompt.clone();
-        if let Some(member) = &member {
-            let mut role = format!("You are {}: read {} and follow it.", start.owner, member.file);
+        if let (Some(member), Some(root)) = (&member, &root) {
+            let file = member.path.strip_prefix(root).unwrap_or(&member.path).display();
+            let mut role = format!("You are {}: read {file} and follow it.", start.owner);
             if !member.writes.is_empty() {
                 role.push_str(&format!(" Edit only: {}.", member.writes.join(", ")));
             }
@@ -313,18 +310,23 @@ impl Tasks<'_> {
         }
     }
 
-    /// The agent file for a member named `owner`, from the crew catalog of
-    /// `folder`.
-    fn member_file(&self, folder: &str, owner: &str) -> Option<MemberFile> {
-        let folder = Path::new(folder);
-        let catalog = Catalog::load(folder, Some(&self.state.paths.config_dir()));
-        let def = catalog.agent(owner)?;
-        Some(MemberFile {
-            file: def.path.strip_prefix(folder).unwrap_or(&def.path).display().to_string(),
-            agent: def.agent.clone(),
-            model: def.model.clone(),
-            writes: def.writes.clone(),
-        })
+    /// The project folder of a crew request: `cwd`, else the caller's folder,
+    /// else the active workspace's, walked up to its [`project_root`].
+    fn crew_folder(&self, message: &Message) -> Result<String, Message> {
+        let folder = match message.str("cwd").filter(|cwd| !cwd.is_empty()) {
+            Some(cwd) => expanding_tilde(cwd, &self.home()),
+            None => self
+                .caller(message)
+                .and_then(|tab| self.state.tab_folder(tab))
+                .or_else(|| self.state.window().and_then(|window| window.active()).map(|w| w.folder_path.clone()))
+                .ok_or_else(|| fail("no folder: pass cwd"))?,
+        };
+        Ok(project_root(&folder))
+    }
+
+    /// The crew and agent files of `folder` and of `~/.boo`.
+    fn catalog(&self, folder: &str) -> Catalog {
+        Catalog::load(Path::new(folder), Some(&self.state.paths.config_dir()))
     }
 
     fn push_workspace(&mut self, workspace: Workspace) {
@@ -370,14 +372,8 @@ impl Tasks<'_> {
     /// The crews and agent files of `cwd`, else of the caller's folder,
     /// with the global ones of `~/.boo`.
     fn crews(&self, message: &Message) -> Reply {
-        let folder = match message.str("cwd").filter(|cwd| !cwd.is_empty()) {
-            Some(cwd) => expanding_tilde(cwd, &self.home()),
-            None => self
-                .caller(message)
-                .and_then(|tab| self.state.tab_folder(tab))
-                .ok_or_else(|| fail("no folder: pass cwd"))?,
-        };
-        let catalog = Catalog::load(Path::new(&folder), Some(&self.state.paths.config_dir()));
+        let folder = self.crew_folder(message)?;
+        let catalog = self.catalog(&folder);
         let mut reply = ok_reply();
         reply.insert("folder".into(), json!(folder));
         if let Value::Object(map) = catalog.to_json() {
@@ -510,15 +506,6 @@ enum Place {
     Helper,
     /// A tab of its own in the anchor pane, shown.
     Tab,
-}
-
-/// What a crew member's agent file sets for its cards: the file (relative to
-/// the project), harness, model and the areas it may edit.
-struct MemberFile {
-    file: String,
-    agent: Option<String>,
-    model: Option<String>,
-    writes: Vec<String>,
 }
 
 /// A new shown tab in `pane_id`; falls back to a split when the pane is gone.

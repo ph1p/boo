@@ -1071,7 +1071,8 @@ pub struct CrewRow {
     pub name: String,
     /// "project · 3 members".
     pub detail: String,
-    /// The description, lead, members and what is wrong, one per line.
+    /// The description, lead, members, what is wrong and the path, one per
+    /// line.
     pub hover: String,
     /// A member has no agent file, or the crew hides another file.
     pub warn: bool,
@@ -1081,7 +1082,7 @@ pub struct CrewRow {
 }
 
 /// The rows of the Crews section, in the catalog's order.
-pub fn crew_rows(catalog: &Catalog) -> Vec<CrewRow> {
+pub fn crew_rows(catalog: &Catalog, home: Option<&str>) -> Vec<CrewRow> {
     catalog
         .crews
         .iter()
@@ -1104,8 +1105,10 @@ pub fn crew_rows(catalog: &Catalog) -> Vec<CrewRow> {
             if let Some(shadow) = hides {
                 hover.push(format!("Hides {}", shadow.hidden.display()));
             }
-            let files = std::iter::once(&crew.lead)
-                .chain(&crew.members)
+            let path = crew.path.display().to_string();
+            hover.push(boo_core::worktree::abbreviate(&path, home));
+            let files = crew
+                .roster()
                 .filter_map(|name| catalog.agent(name).map(|def| (name.clone(), def.path.display().to_string())))
                 .collect();
             CrewRow {
@@ -1113,7 +1116,7 @@ pub fn crew_rows(catalog: &Catalog) -> Vec<CrewRow> {
                 detail,
                 hover: hover.join("\n"),
                 warn: !missing.is_empty() || hides.is_some(),
-                path: crew.path.display().to_string(),
+                path,
                 files,
             }
         })
