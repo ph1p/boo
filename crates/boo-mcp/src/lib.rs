@@ -246,11 +246,7 @@ impl Server {
             "card" => {
                 let mut message = cmd("card");
                 message.insert("op".into(), args.str("op").unwrap_or("list").into());
-                copy(
-                    args,
-                    &mut message,
-                    &["id", "title", "owner", "after", "criteria", "accept", "agent", "model", "note", "max_members"],
-                );
+                copy(args, &mut message, tools::CARD_KEYS);
                 let reply = self.boo(message, own, send)?;
                 Ok(pretty(&Value::Object(reply)))
             }

@@ -15,6 +15,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 /// Where a card stands.
@@ -305,11 +306,11 @@ impl Board {
         let card = self.card(id)?;
         let mut text = format!("Card #{id} of your crew's board: {}", card.title);
         if let Some(criteria) = &card.criteria {
-            text.push_str(&format!("\nDone when: {criteria}"));
+            let _ = write!(text, "\nDone when: {criteria}");
         }
         // A reopened card carries its last note (or the new one), so the next member sees why.
         if let Some(note) = &card.note {
-            text.push_str(&format!("\nNote on this card: {note}"));
+            let _ = write!(text, "\nNote on this card: {note}");
         }
         let notes: Vec<String> = card
             .after
@@ -321,9 +322,10 @@ impl Board {
             text.push_str("\nThe cards before it reported:\n");
             text.push_str(&notes.join("\n"));
         }
-        text.push_str(&format!(
+        let _ = write!(
+            text,
             "\nEnd your final reply with one line: DONE #{id}, BLOCKED #{id} <reason> or QUESTION #{id} <question>."
-        ));
+        );
         Some(text)
     }
 

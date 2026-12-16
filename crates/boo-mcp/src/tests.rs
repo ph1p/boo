@@ -326,6 +326,22 @@ fn card_sends_its_op_from_this_agent() {
 }
 
 #[test]
+fn card_passes_on_every_schema_property() {
+    let tool = tools::tools(false).into_iter().find(|tool| tool["name"] == "card").expect("card tool");
+    let mut schema: Vec<&str> = tool["inputSchema"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|key| *key != "op")
+        .collect();
+    let mut keys = tools::CARD_KEYS.to_vec();
+    schema.sort_unstable();
+    keys.sort_unstable();
+    assert_eq!(schema, keys);
+}
+
+#[test]
 fn send_message_reports_queued_or_delivered() {
     let status = Arc::new(Mutex::new("queued"));
     let shared = status.clone();

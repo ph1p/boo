@@ -65,6 +65,11 @@ pub const OUTSIDE_INSTRUCTIONS: &str =
 (panes, agents, browser) are unavailable here. Do not try to use the Boo browser or \
 Boo panes; use your own tools instead.";
 
+/// The `card` arguments passed on to Boo besides `op`; a test keeps them equal
+/// to the `card` schema properties.
+pub const CARD_KEYS: &[&str] =
+    &["id", "title", "owner", "after", "criteria", "accept", "agent", "model", "note", "max_members"];
+
 /// Every tool, the browser ones only when `browser` is on.
 pub fn tools(browser: bool) -> Vec<Value> {
     let mut all = core_tools();
