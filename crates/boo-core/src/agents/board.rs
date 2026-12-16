@@ -9,7 +9,7 @@
 //! A card waits (`after`) only for cards that exist when it is added, so the
 //! cards form no cycle.
 
-use super::crew::{Gate, ReportGate};
+use super::crew::{is_handle, Gate, ReportGate};
 use crate::Id;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,10 @@ pub struct Board {
     /// The crew file the lead was started from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew: Option<String>,
+    /// The crew's member names: a card's owner must be one, or a handle.
+    /// Empty: any owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
     #[serde(default = "Board::default_max_members")]
     pub max_members: usize,
     /// The last card number issued.
@@ -111,7 +115,14 @@ impl Board {
     }
 
     pub fn new(lead: Id) -> Self {
-        Board { lead, crew: None, max_members: Self::DEFAULT_MAX_MEMBERS, issued: 0, cards: Vec::new() }
+        Board {
+            lead,
+            crew: None,
+            members: Vec::new(),
+            max_members: Self::DEFAULT_MAX_MEMBERS,
+            issued: 0,
+            cards: Vec::new(),
+        }
     }
 
     pub fn card(&self, id: u32) -> Option<&Card> {
@@ -130,6 +141,12 @@ impl Board {
         }
         if let Some(missing) = new.after.iter().find(|id| self.card(**id).is_none()) {
             return Err(format!("no card #{missing} to wait for"));
+        }
+        if let Some(owner) = new.owner.as_deref().map(str::trim).filter(|owner| !owner.is_empty()) {
+            if !self.members.is_empty() && !is_handle(owner) && !self.members.iter().any(|member| member == owner) {
+                let crew = self.crew.as_deref().unwrap_or_default();
+                return Err(format!("{owner} is not in crew {crew}; the members are {}", self.members.join(", ")));
+            }
         }
         self.issued += 1;
         let mut after = new.after;
@@ -462,9 +479,10 @@ impl Boards {
     }
 
     /// Changes the board of `lead`, counted for the session save.
-    /// An empty board for a lead started from `crew`, replacing any it had.
-    pub fn open(&mut self, lead: Id, crew: &str, max_members: usize) {
-        let board = Board { crew: Some(crew.into()), max_members: max_members.max(1), ..Board::new(lead) };
+    /// An empty board for a lead started from `crew`, whose cards go to
+    /// `members`; replaces any board it had.
+    pub fn open(&mut self, lead: Id, crew: &str, members: Vec<String>, max_members: usize) {
+        let board = Board { crew: Some(crew.into()), members, max_members: max_members.max(1), ..Board::new(lead) };
         self.boards.insert(lead, board);
         self.revision += 1;
     }

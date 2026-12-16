@@ -209,15 +209,12 @@ impl Catalog {
         for name in &crew.members {
             let _ = match self.agent(name) {
                 Some(member) => {
-                    let mut flags = String::new();
-                    if let Some(agent) = &member.agent {
-                        let _ = write!(flags, " --agent {agent}");
-                    }
-                    if let Some(model) = &member.model {
-                        let _ = write!(flags, " --model {model}");
-                    }
+                    // Boo starts a member with the harness and model of its
+                    // file, so the card needs only the owner.
+                    let runs: Vec<&str> = member.agent.iter().chain(&member.model).map(String::as_str).collect();
+                    let runs = if runs.is_empty() { String::new() } else { format!(" Runs on {}.", runs.join(", ")) };
                     let about = if member.description.is_empty() { "no description" } else { &member.description };
-                    write!(text, "\n- {name}: {about} Cards: `--owner {name}{flags}`.")
+                    write!(text, "\n- {name}: {about}{runs} Cards: `--owner {name}`.")
                 }
                 None => write!(text, "\n- {name}: has no agent file yet; give it no cards."),
             };

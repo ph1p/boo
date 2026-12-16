@@ -246,10 +246,7 @@ impl AgentCrew {
     /// the name it was started with (`developer`), the newest first.
     pub fn member_named(&self, lead: Id, owner: &str) -> Option<Id> {
         let owner = owner.trim();
-        let is_handle = owner
-            .strip_prefix(['t', 'T'])
-            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()));
-        if is_handle {
+        if is_handle(owner) {
             return self.resolve(owner, None);
         }
         self.children(lead).into_iter().rev().find(|child| self.links.get(child).is_some_and(|link| link.name == owner))
@@ -803,6 +800,14 @@ fn is_punctuation(character: char) -> bool {
         character,
         '¡' | '§' | '«' | '¶' | '·' | '»' | '¿' | '‐'..='‧' | '‰'..='‾' | '、' | '。' | '「' | '」' | '『' | '』'
     )
+}
+
+/// Whether `owner` is an agent handle like `t4` rather than a member name.
+pub fn is_handle(owner: &str) -> bool {
+    owner
+        .trim()
+        .strip_prefix(['t', 'T'])
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 #[cfg(test)]

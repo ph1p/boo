@@ -48,6 +48,22 @@ fn adding_refuses_a_missing_card_or_title() {
 }
 
 #[test]
+fn a_crew_board_takes_only_its_members_or_handles_as_owners() {
+    let lead = Id::new();
+    let mut boards = Boards::default();
+    boards.open(lead, "app", vec!["backend".into(), "qa".into()], 2);
+    let board = boards.boards.get_mut(&lead).unwrap();
+    let owned = |owner: &str| NewCard { owner: Some(owner.into()), ..card("api") };
+    assert_eq!(board.add(owned("designer")), Err("designer is not in crew app; the members are backend, qa".into()));
+    assert_eq!(board.add(owned("backend")), Ok(1));
+    assert_eq!(board.add(owned("t7")), Ok(2), "a handle names a running agent");
+    assert_eq!(board.add(card("unowned")), Ok(3));
+
+    let mut free = Board::new(lead);
+    assert_eq!(free.add(owned("designer")), Ok(1), "a board without a crew takes any owner");
+}
+
+#[test]
 fn a_member_sends_an_accept_card_to_review() {
     let (lead, member) = (Id::new(), Id::new());
     let mut board = Board::new(lead);

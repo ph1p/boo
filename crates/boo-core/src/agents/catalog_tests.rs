@@ -165,9 +165,7 @@ fn the_lead_prompt_holds_role_rules_members_and_goal() {
     assert!(prompt.starts_with("You lead the crew app in Boo"), "{prompt}");
     assert!(prompt.contains("## Your role (po)\n\nYou are the product owner."), "{prompt}");
     assert!(prompt.contains("## The crew\n\nOne checkout, no branches."), "{prompt}");
-    assert!(
-        prompt.contains("- developer: Builds the feature. Cards: `--owner developer --agent claude --model sonnet`.")
-    );
+    assert!(prompt.contains("- developer: Builds the feature. Runs on claude, sonnet. Cards: `--owner developer`."));
     assert!(prompt.contains("- designer: has no agent file yet"), "{prompt}");
     assert!(prompt.contains("at most 3 at a time"), "{prompt}");
     assert!(prompt.ends_with("## Goal\n\nAdd a priority filter"), "{prompt}");

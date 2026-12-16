@@ -18,12 +18,12 @@ boo card add "Use /users in the client" --owner backend --after 1 --accept
 
 | Option | Meaning |
 | --- | --- |
-| `--owner <name>` | The helper that works on the card. Cards with the same owner go to the same helper. A handle like `t4` names an agent that already runs. Without an owner, the card is the lead's own work and Boo starts nothing. |
+| `--owner <name>` | The helper that works on the card. Cards with the same owner go to the same helper. A handle like `t4` names an agent that already runs. Without an owner, the card is the lead's own work and Boo starts nothing. On the board of a crew, the owner must be a member of the crew or a handle; Boo refuses other names. |
 | `--after 1,2` | Cards that must be done first. Only earlier cards, so a board has no cycles. |
 | `--criteria <text>` | When the card is done. The helper sees it in its brief. |
 | `--accept` | A finished card waits in review until the lead marks it done. |
-| `--agent <name>` | The helper's agent: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the lead's. |
-| `--model <name>` | The helper's model. Default: its own. |
+| `--agent <name>` | The helper's agent: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the `boo.agent` of the owner's agent file, else the lead's. |
+| `--model <name>` | The helper's model. Default: the `model` of the owner's agent file, else the agent's own. |
 
 `boo card` (or `boo card list`) prints the board. `boo card show <n>` prints one card with its full report. `boo card list --json` prints the board as JSON.
 
@@ -37,7 +37,7 @@ A card is ready when it is still to do and every card in its `--after` list is d
 
 A board runs at most 4 helpers at once. `boo card limit <n>` changes that for the board.
 
-The card's brief holds its title, its criteria and the reports of the cards it waits for, so the documentation helper sees what the API helper wrote. If the lead's folder has `.boo/agents/<owner>.md` or `.claude/agents/<owner>.md`, the brief tells the helper to read it first.
+The card's brief holds its title, its criteria and the reports of the cards it waits for, so the documentation helper sees what the API helper wrote. If the lead's folder has `.boo/agents/<owner>.md` or `.claude/agents/<owner>.md`, the brief tells the helper to read it first. If the file lists `boo.writes`, the brief also names those areas ("Edit only: src/**"). Boo does not enforce them: the helper can still edit any file.
 
 ```yuhwa
 direction: right

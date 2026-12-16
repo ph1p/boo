@@ -85,3 +85,48 @@ fn a_crew_starts_its_lead_in_a_new_tab_with_a_board() {
     assert_eq!(unknown.str("error"), Some("no crew web; the crews are app"), "{unknown:?}");
     fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn a_member_starts_with_the_harness_and_model_of_its_agent_file() {
+    let home = std::env::temp_dir().join(format!("booapp-crewmember-{}-{}", std::process::id(), Id::new()));
+    let project = home.join("project");
+    write(&project.join(".boo/crews/app.md"), "---\nlead: po\nmembers: [backend, qa]\n---\nShip it.\n");
+    write(&project.join(".boo/agents/po.md"), "---\ndescription: plans\n---\nYou plan.\n");
+    write(&project.join(".boo/agents/qa.md"), "---\nmodel: gpt-5\nboo:\n  agent: codex\n---\nYou test.\n");
+    let backend = "---\ndescription: builds\nmodel: gpt-5\nboo:\n  agent: codex\n  writes: [src/**]\n---\nYou build.\n";
+    write(&project.join(".boo/agents/backend.md"), backend);
+    let state = AppState::load(BooPaths::new(&home), &LoadOptions { save: false, session_file: None });
+    let handler = AppHandler::new(state, Box::new(HeadlessFrontend::new()));
+    let start = json!({ "crew": "app", "prompt": "add a filter", "cwd": project.display().to_string() });
+    let reply = handler.control("new_agent_task", &message(start));
+    assert_eq!(reply.bool("ok"), Some(true), "{reply:?}");
+    let lead = reply.str("tab_id").unwrap().to_string();
+    let card = |args: Value| {
+        let mut args = args;
+        args["tab_id"] = json!(lead);
+        handler.control("card", &message(args))
+    };
+    let member_screen = |id: u32| {
+        handler.tick();
+        let shown = card(json!({ "op": "show", "id": id }));
+        let member = shown["card"]["member"].as_str().unwrap_or_else(|| panic!("no member: {shown:?}")).to_string();
+        let screen = handler.control("get_screen", &message(json!({ "tab_id": member })));
+        screen.str("text").unwrap_or_default().to_string()
+    };
+
+    let stranger = card(json!({ "op": "add", "title": "ui", "owner": "designer" }));
+    assert_eq!(stranger.str("error"), Some("designer is not in crew app; the members are backend, qa"), "{stranger:?}");
+
+    assert_eq!(card(json!({ "op": "add", "title": "api", "owner": "backend" })).bool("ok"), Some(true));
+    let screen = member_screen(1);
+    assert!(screen.starts_with("codex --model "), "the file's harness: {screen}");
+    assert!(screen.contains("gpt-5"), "the file's model: {screen}");
+    assert!(screen.contains("You are backend: read .boo/agents/backend.md"), "{screen}");
+    assert!(screen.contains("Edit only: src/**."), "{screen}");
+
+    let add = json!({ "op": "add", "title": "tests", "owner": "qa", "agent": "claude", "model": "haiku" });
+    assert_eq!(card(add).bool("ok"), Some(true));
+    let screen = member_screen(2);
+    assert!(screen.starts_with("claude --model ") && screen.contains("haiku"), "the card wins: {screen}");
+    fs::remove_dir_all(&home).ok();
+}

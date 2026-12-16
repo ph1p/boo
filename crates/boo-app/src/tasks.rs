@@ -206,7 +206,7 @@ impl Tasks<'_> {
         let title = message.str("name").filter(|name| !name.is_empty()).unwrap_or(&crew.lead);
         let mut reply = self.new_helper_agent(&launch, kind, title, &prompt, caller, Place::Tab)?;
         let tab = reply.str("tab_id").and_then(|id| id.parse::<Id>().ok()).ok_or_else(|| fail("no tab"))?;
-        self.runtime.agents.boards.open(tab, &crew.name, max_members);
+        self.runtime.agents.boards.open(tab, &crew.name, crew.members.clone(), max_members);
         reply.insert("crew".into(), json!(crew.name));
         Ok(reply)
     }
@@ -282,18 +282,29 @@ impl Tasks<'_> {
     /// Opens a member for a card: the card's agent, else its lead's,
     /// told to read its agent file when the lead's folder has one.
     fn start_card_member(&mut self, start: &CardStart) -> Result<Id, String> {
+        let member = self.state.tab_folder(start.lead).and_then(|folder| self.member_file(&folder, &start.owner));
         let lead_agent = self.runtime.agents.inbox.items.get(&start.lead).map(|item| item.agent.clone());
-        let name = start.agent.clone().or(lead_agent).unwrap_or_else(|| "claude".into());
+        // A card's --agent and --model win over the member's file.
+        let name = start
+            .agent
+            .clone()
+            .or_else(|| member.as_ref().and_then(|member| member.agent.clone()))
+            .or(lead_agent)
+            .unwrap_or_else(|| "claude".into());
+        let model = start.model.clone().or_else(|| member.as_ref().and_then(|member| member.model.clone()));
         let kind = AgentKind::infer(&name, Some(&name))
             .ok_or_else(|| format!("agent must be one of {}", AgentKind::ipc_name_list()))?;
         let mut prompt = start.prompt.clone();
-        if let Some(file) = self.state.tab_folder(start.lead).and_then(|folder| self.agent_file(&folder, &start.owner))
-        {
-            prompt = format!("You are {}: read {file} and follow it.\n{prompt}", start.owner);
+        if let Some(member) = &member {
+            let mut role = format!("You are {}: read {} and follow it.", start.owner, member.file);
+            if !member.writes.is_empty() {
+                role.push_str(&format!(" Edit only: {}.", member.writes.join(", ")));
+            }
+            prompt = format!("{role}\n{prompt}");
         }
         let mut message = Message::new();
         message.insert("agent".into(), json!(kind.ipc_name()));
-        if let Some(model) = &start.model {
+        if let Some(model) = &model {
             message.insert("model".into(), json!(model));
         }
         match self.new_helper_agent(&message, kind, &start.owner, &prompt, Some(start.lead), Place::Helper) {
@@ -303,12 +314,17 @@ impl Tasks<'_> {
     }
 
     /// The agent file for a member named `owner`, from the crew catalog of
-    /// `folder`: relative for a project file, absolute for a global one.
-    fn agent_file(&self, folder: &str, owner: &str) -> Option<String> {
+    /// `folder`.
+    fn member_file(&self, folder: &str, owner: &str) -> Option<MemberFile> {
         let folder = Path::new(folder);
         let catalog = Catalog::load(folder, Some(&self.state.paths.config_dir()));
-        let path = &catalog.agent(owner)?.path;
-        Some(path.strip_prefix(folder).unwrap_or(path).display().to_string())
+        let def = catalog.agent(owner)?;
+        Some(MemberFile {
+            file: def.path.strip_prefix(folder).unwrap_or(&def.path).display().to_string(),
+            agent: def.agent.clone(),
+            model: def.model.clone(),
+            writes: def.writes.clone(),
+        })
     }
 
     fn push_workspace(&mut self, workspace: Workspace) {
@@ -487,7 +503,6 @@ fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str
     }
 }
 
-/// A pane to the right of `anchor`, unfocused.
 /// Where a new agent's tab opens.
 #[derive(Clone, Copy)]
 enum Place {
@@ -495,6 +510,15 @@ enum Place {
     Helper,
     /// A tab of its own in the anchor pane, shown.
     Tab,
+}
+
+/// What a crew member's agent file sets for its cards: the file (relative to
+/// the project), harness, model and the areas it may edit.
+struct MemberFile {
+    file: String,
+    agent: Option<String>,
+    model: Option<String>,
+    writes: Vec<String>,
 }
 
 /// A new shown tab in `pane_id`; falls back to a split when the pane is gone.
@@ -508,6 +532,7 @@ fn open_tab(workspace: &mut Workspace, pane_id: Id, cwd: &str) -> Option<(Id, Id
     }
 }
 
+/// A pane to the right of `anchor`, unfocused.
 fn split_helper_pane(workspace: &mut Workspace, anchor: Id, cwd: &str) -> Option<(Id, Id)> {
     let pane = workspace.split_pane_toward(anchor, PaneDirection::Right, false, Some(cwd), false)?;
     let tab = workspace.pane(pane)?.active_tab()?.id;
