@@ -1,0 +1,385 @@
+//! Crew and agent files: the crews a user defined once, and the agent roles
+//! their members play.
+//!
+//! Crews live in `.boo/crews/*.md` in the project and in `~/.boo/crews/*.md`;
+//! the project wins on a name clash. Agent files are looked up in
+//! `.boo/agents`, `.claude/agents`, `.opencode/agents` and `.opencode/agent`
+//! in the project, then `~/.boo/agents`; the first file with a name wins and
+//! the ones it hides are listed in [`Catalog::shadowed`].
+//!
+//! Every file is markdown with a frontmatter block. Agent files keep the
+//! Claude Code subagent format; Boo's own fields sit in a `boo:` block that
+//! other tools ignore:
+//!
+//! ```text
+//! ---
+//! name: developer
+//! description: Builds the feature.
+//! model: sonnet
+//! boo:
+//!   agent: claude
+//!   writes: [src/**]
+//! ---
+//! The role prompt.
+//! ```
+//!
+//! A broken file is data, not an error: it is listed in [`Catalog::problems`].
+
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The project folders searched for agent files, in order.
+pub const AGENT_DIRS: &[&str] = &[".boo/agents", ".claude/agents", ".opencode/agents", ".opencode/agent"];
+/// The project folder for crew files.
+pub const CREW_DIR: &str = ".boo/crews";
+
+/// Where a file was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Project,
+    Global,
+}
+
+impl Scope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Scope::Project => "project",
+            Scope::Global => "global",
+        }
+    }
+}
+
+/// A crew file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrewDef {
+    pub name: String,
+    pub description: String,
+    /// The lead's agent name.
+    pub lead: String,
+    /// The members' agent names, without the lead.
+    pub members: Vec<String>,
+    pub max_members: Option<u32>,
+    /// The text after the frontmatter: house rules for the lead.
+    pub body: String,
+    pub path: PathBuf,
+    pub scope: Scope,
+}
+
+/// An agent file: one role.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentDef {
+    pub name: String,
+    pub description: String,
+    /// `boo.agent`: the harness that runs this role, as written.
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    /// `boo.writes`: the files this role may edit.
+    pub writes: Vec<String>,
+    /// The role prompt.
+    pub body: String,
+    pub path: PathBuf,
+    pub scope: Scope,
+}
+
+/// A file hidden by another one with the same name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shadow {
+    /// `crew` or `agent`.
+    pub kind: &'static str,
+    pub name: String,
+    pub hidden: PathBuf,
+    pub by: PathBuf,
+}
+
+/// Every crew and agent file one folder sees.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Catalog {
+    pub crews: Vec<CrewDef>,
+    pub agents: Vec<AgentDef>,
+    pub shadowed: Vec<Shadow>,
+    /// Files that could not be read: the path and why.
+    pub problems: Vec<(PathBuf, String)>,
+}
+
+impl Catalog {
+    /// The catalog for `folder`, with `boo_dir` (`~/.boo`) for the global files.
+    pub fn load(folder: &Path, boo_dir: Option<&Path>) -> Catalog {
+        let mut catalog = Catalog::default();
+        let mut crew_dirs = vec![(folder.join(CREW_DIR), Scope::Project)];
+        let mut agent_dirs: Vec<(PathBuf, Scope)> =
+            AGENT_DIRS.iter().map(|dir| (folder.join(dir), Scope::Project)).collect();
+        if let Some(boo) = boo_dir {
+            crew_dirs.push((boo.join("crews"), Scope::Global));
+            agent_dirs.push((boo.join("agents"), Scope::Global));
+        }
+        for (dir, scope) in crew_dirs {
+            for path in markdown_files(&dir) {
+                match read(&path).and_then(|(front, body)| crew_def(&path, scope, &front, body)) {
+                    Ok(crew) => catalog.add_crew(crew),
+                    Err(error) => catalog.problems.push((path, error)),
+                }
+            }
+        }
+        for (dir, scope) in agent_dirs {
+            for path in markdown_files(&dir) {
+                match read(&path).map(|(front, body)| agent_def(&path, scope, &front, body)) {
+                    Ok(agent) => catalog.add_agent(agent),
+                    Err(error) => catalog.problems.push((path, error)),
+                }
+            }
+        }
+        catalog.crews.sort_by(|a, b| a.name.cmp(&b.name));
+        catalog
+    }
+
+    fn add_crew(&mut self, crew: CrewDef) {
+        match self.crews.iter().find(|known| known.name == crew.name) {
+            Some(known) => {
+                self.shadowed.push(Shadow { kind: "crew", name: crew.name, hidden: crew.path, by: known.path.clone() })
+            }
+            None => self.crews.push(crew),
+        }
+    }
+
+    fn add_agent(&mut self, agent: AgentDef) {
+        match self.agents.iter().find(|known| known.name == agent.name) {
+            Some(known) => self.shadowed.push(Shadow {
+                kind: "agent",
+                name: agent.name,
+                hidden: agent.path,
+                by: known.path.clone(),
+            }),
+            None => self.agents.push(agent),
+        }
+    }
+
+    pub fn crew(&self, name: &str) -> Option<&CrewDef> {
+        self.crews.iter().find(|crew| crew.name == name)
+    }
+
+    pub fn agent(&self, name: &str) -> Option<&AgentDef> {
+        self.agents.iter().find(|agent| agent.name == name)
+    }
+
+    /// The lead and members of `crew` that have no agent file.
+    pub fn missing(&self, crew: &CrewDef) -> Vec<String> {
+        std::iter::once(&crew.lead).chain(&crew.members).filter(|name| self.agent(name).is_none()).cloned().collect()
+    }
+
+    /// The `crews` socket reply.
+    pub fn to_json(&self) -> Value {
+        let crews: Vec<Value> = self
+            .crews
+            .iter()
+            .map(|crew| {
+                json!({
+                    "name": crew.name,
+                    "description": crew.description,
+                    "lead": crew.lead,
+                    "members": crew.members,
+                    "max_members": crew.max_members,
+                    "path": crew.path.to_string_lossy(),
+                    "scope": crew.scope.label(),
+                    "missing": self.missing(crew),
+                })
+            })
+            .collect();
+        let agents: Vec<Value> = self
+            .agents
+            .iter()
+            .map(|agent| {
+                json!({
+                    "name": agent.name,
+                    "description": agent.description,
+                    "agent": agent.agent,
+                    "model": agent.model,
+                    "writes": agent.writes,
+                    "path": agent.path.to_string_lossy(),
+                    "scope": agent.scope.label(),
+                })
+            })
+            .collect();
+        let shadowed: Vec<Value> = self
+            .shadowed
+            .iter()
+            .map(|shadow| {
+                json!({
+                    "kind": shadow.kind,
+                    "name": shadow.name,
+                    "hidden": shadow.hidden.to_string_lossy(),
+                    "by": shadow.by.to_string_lossy(),
+                })
+            })
+            .collect();
+        let problems: Vec<Value> =
+            self.problems.iter().map(|(path, error)| json!({"path": path.to_string_lossy(), "error": error})).collect();
+        json!({"crews": crews, "agents": agents, "shadowed": shadowed, "problems": problems})
+    }
+}
+
+/// The `.md` files of `dir`, by name; none when it does not exist.
+fn markdown_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .collect();
+    files.sort();
+    files
+}
+
+fn read(path: &Path) -> Result<(Front, String), String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    split(&text)
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn crew_def(path: &Path, scope: Scope, front: &Front, body: String) -> Result<CrewDef, String> {
+    let lead = front.text("lead").ok_or("no lead: name the lead's agent")?;
+    let mut members = front.list("members");
+    members.retain(|member| *member != lead);
+    let max_members = match front.text("max_members") {
+        Some(raw) => Some(raw.parse().map_err(|_| format!("max_members is not a number: {raw}"))?),
+        None => None,
+    };
+    Ok(CrewDef {
+        name: front.text("name").unwrap_or_else(|| stem(path)),
+        description: front.text("description").unwrap_or_default(),
+        lead,
+        members,
+        max_members,
+        body,
+        path: path.to_path_buf(),
+        scope,
+    })
+}
+
+fn agent_def(path: &Path, scope: Scope, front: &Front, body: String) -> AgentDef {
+    AgentDef {
+        name: front.text("name").unwrap_or_else(|| stem(path)),
+        description: front.text("description").unwrap_or_default(),
+        agent: front.text("boo.agent"),
+        model: front.text("model"),
+        writes: front.list("boo.writes"),
+        body,
+        path: path.to_path_buf(),
+        scope,
+    }
+}
+
+/// A frontmatter value: a scalar or a list.
+#[derive(Debug, Clone, PartialEq)]
+enum Field {
+    Text(String),
+    List(Vec<String>),
+}
+
+/// The frontmatter keys, a nested block's keys joined with a dot (`boo.agent`).
+#[derive(Debug, Default, PartialEq)]
+struct Front(BTreeMap<String, Field>);
+
+impl Front {
+    fn text(&self, key: &str) -> Option<String> {
+        match self.0.get(key)? {
+            Field::Text(text) if !text.is_empty() => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// A list, or a scalar as a list of one.
+    fn list(&self, key: &str) -> Vec<String> {
+        match self.0.get(key) {
+            Some(Field::List(items)) => items.clone(),
+            Some(Field::Text(text)) if !text.is_empty() => vec![text.clone()],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Splits a file into its frontmatter and its body. Reads the YAML these
+/// files use: `key: value`, `key: [a, b]`, `- item` lists and one nested
+/// block level. Other YAML is skipped, not rejected.
+fn split(text: &str) -> Result<(Front, String), String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if lines.next().map(str::trim_end) != Some("---") {
+        return Err("no frontmatter: the file must start with ---".into());
+    }
+    let mut front = Front::default();
+    let mut block: Option<String> = None;
+    let mut last: Option<String> = None;
+    let mut closed = false;
+    for line in lines.by_ref() {
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let nested = line.starts_with(' ') || line.starts_with('\t');
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            if let Some(key) = &last {
+                if let Some(Field::List(items)) = front.0.get_mut(key) {
+                    items.push(unquote(item));
+                }
+            }
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if !nested {
+            block = None;
+        }
+        let full = match (&block, nested) {
+            (Some(block), true) => format!("{block}.{key}"),
+            (None, true) => continue,
+            (_, false) => key.to_string(),
+        };
+        if value.is_empty() {
+            // A nested block (`boo:`) or a list on the next lines.
+            if !nested {
+                block = Some(key.to_string());
+            }
+            front.0.insert(full.clone(), Field::List(Vec::new()));
+            last = Some(full);
+            continue;
+        }
+        last = None;
+        let field = match value.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            Some(inner) => Field::List(inner.split(',').map(unquote).filter(|item| !item.is_empty()).collect()),
+            None => Field::Text(unquote(value)),
+        };
+        front.0.insert(full, field);
+    }
+    if !closed {
+        return Err("the frontmatter has no closing ---".into());
+    }
+    let body: Vec<&str> = lines.collect();
+    Ok((front, body.join("\n").trim().to_string()))
+}
+
+fn unquote(raw: &str) -> String {
+    let raw = raw.trim();
+    let quoted = raw.len() >= 2
+        && ((raw.starts_with('"') && raw.ends_with('"')) || (raw.starts_with('\'') && raw.ends_with('\'')));
+    if quoted {
+        raw[1..raw.len() - 1].to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

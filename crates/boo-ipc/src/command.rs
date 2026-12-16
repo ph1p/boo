@@ -73,6 +73,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
     "review_changes",
     "run_recipe",
     "list_recipes",
+    "crews",
     "list_shortcuts",
 ];
 

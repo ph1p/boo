@@ -10,7 +10,7 @@ use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::AppState;
 use boo_core::agents::kind::ShellSyntax;
-use boo_core::agents::{AgentCrew, AgentKind, CardStart};
+use boo_core::agents::{AgentCrew, AgentKind, CardStart, Catalog};
 use boo_core::orchestrator_events::wait_arguments;
 use boo_core::path::expanding_tilde;
 use boo_core::recipe::{self, PlanTab};
@@ -43,7 +43,7 @@ pub(crate) fn start_card_members(
 
 /// The commands [`dispatch`] answers.
 pub const COMMANDS: &[&str] =
-    &["new_agent_task", "run_recipe", "list_recipes", "get_view", "agent_timeline", "wait_for_events"];
+    &["new_agent_task", "run_recipe", "list_recipes", "crews", "get_view", "agent_timeline", "wait_for_events"];
 
 type Reply = Result<Message, Message>;
 
@@ -89,6 +89,7 @@ impl Tasks<'_> {
                 Ok(event_data(self.runtime.log.response(since)))
             }
             "agent_timeline" => self.agent_timeline(message),
+            "crews" => self.crews(message),
             _ => {
                 if self.state.window().is_none() {
                     return Err(fail("no window"));
@@ -241,7 +242,8 @@ impl Tasks<'_> {
         let kind = AgentKind::infer(&name, Some(&name))
             .ok_or_else(|| format!("agent must be one of {}", AgentKind::ipc_name_list()))?;
         let mut prompt = start.prompt.clone();
-        if let Some(file) = self.lead_folder(start.lead).and_then(|folder| agent_file(&folder, &start.owner)) {
+        if let Some(file) = self.state.tab_folder(start.lead).and_then(|folder| self.agent_file(&folder, &start.owner))
+        {
             prompt = format!("You are {}: read {file} and follow it.\n{prompt}", start.owner);
         }
         let mut message = Message::new();
@@ -255,11 +257,13 @@ impl Tasks<'_> {
         }
     }
 
-    /// The folder of the lead's tab.
-    fn lead_folder(&self, lead: Id) -> Option<String> {
-        let location = self.state.locate_tab(lead)?;
-        let workspace = &self.state.windows[location.window].workspaces[location.workspace];
-        Some(workspace.pane(location.pane)?.tabs().get(location.tab_index)?.working_directory().to_string())
+    /// The agent file for a member named `owner`, from the crew catalog of
+    /// `folder`: relative for a project file, absolute for a global one.
+    fn agent_file(&self, folder: &str, owner: &str) -> Option<String> {
+        let folder = Path::new(folder);
+        let catalog = Catalog::load(folder, Some(&self.state.paths.config_dir()));
+        let path = &catalog.agent(owner)?.path;
+        Some(path.strip_prefix(folder).unwrap_or(path).display().to_string())
     }
 
     fn push_workspace(&mut self, workspace: Workspace) {
@@ -299,6 +303,25 @@ impl Tasks<'_> {
         let mut reply = ok_reply();
         reply.insert("workspace_id".into(), json!(id.to_string()));
         reply.insert("name".into(), json!(name));
+        Ok(reply)
+    }
+
+    /// The crews and agent files of `cwd`, else of the caller's folder,
+    /// with the global ones of `~/.boo`.
+    fn crews(&self, message: &Message) -> Reply {
+        let folder = match message.str("cwd").filter(|cwd| !cwd.is_empty()) {
+            Some(cwd) => expanding_tilde(cwd, &self.home()),
+            None => self
+                .caller(message)
+                .and_then(|tab| self.state.tab_folder(tab))
+                .ok_or_else(|| fail("no folder: pass cwd"))?,
+        };
+        let catalog = Catalog::load(Path::new(&folder), Some(&self.state.paths.config_dir()));
+        let mut reply = ok_reply();
+        reply.insert("folder".into(), json!(folder));
+        if let Value::Object(map) = catalog.to_json() {
+            reply.extend(map);
+        }
         Ok(reply)
     }
 
@@ -407,19 +430,6 @@ pub fn remote_agents(
 ) -> Value {
     let host = Host { state, frontend, events };
     json!(runtime.agents.inbox.remote_items(&host))
-}
-
-/// The agent file for a member named `owner` in `folder`, relative to it:
-/// Boo's own `.boo/agents` first, then `.claude/agents`.
-fn agent_file(folder: &str, owner: &str) -> Option<String> {
-    let plain = !owner.is_empty() && owner.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-    if !plain {
-        return None;
-    }
-    [".boo/agents", ".claude/agents"]
-        .iter()
-        .map(|dir| format!("{dir}/{owner}.md"))
-        .find(|path| Path::new(folder).join(path).is_file())
 }
 
 /// A helper tab in `pane`, nested in `caller`'s tab (its crew); the shown

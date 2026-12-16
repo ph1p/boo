@@ -9,6 +9,7 @@
 //! [`Workspace`]s with [`TabLocation::find`].
 
 pub mod board;
+pub mod catalog;
 pub mod crew;
 pub mod handoff;
 pub mod inbox;
@@ -19,6 +20,7 @@ pub mod timeline;
 mod fake;
 
 pub use board::{Board, Boards, Card, CardLine, CardState, LineKind, NewCard, Next};
+pub use catalog::{AgentDef, Catalog, CrewDef, Scope};
 pub use crew::{AgentCrew, Delivery, Gate, Link, Message, ReportGate};
 pub use handoff::Source;
 pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};

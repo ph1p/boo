@@ -489,6 +489,13 @@ impl AppState {
         self.window_mut().and_then(Window::active_mut)
     }
 
+    /// The working folder of the tab `id`, in any window.
+    pub fn tab_folder(&self, id: Id) -> Option<String> {
+        let location = self.locate_tab(id)?;
+        let workspace = &self.windows[location.window].workspaces[location.workspace];
+        Some(workspace.pane(location.pane)?.tabs().get(location.tab_index)?.working_directory().to_string())
+    }
+
     /// The tab `id` in any window.
     pub fn locate_tab(&self, id: Id) -> Option<TabLocation> {
         for (window_index, window) in self.windows.iter().enumerate() {
