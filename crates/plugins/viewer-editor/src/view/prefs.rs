@@ -73,39 +73,47 @@ impl Default for Prefs {
 }
 
 impl Prefs {
+    /// The editor settings are app settings (the Settings window writes them
+    /// there), not settings scoped to the editor plugin.
     pub(super) fn read(cx: &PluginContext) -> Self {
         let d = Self::default();
-        let int = |key, default: usize| cx.setting_f64(key, default as f64).max(0.0) as usize;
+        let get = |key: &str| cx.host.app_setting(key);
+        let bool = |key: &str, default: bool| get(key).and_then(|v| v.as_bool()).unwrap_or(default);
+        let num = |key: &str, default: f64| get(key).and_then(|v| v.as_f64()).unwrap_or(default);
+        let string = |key: &str, default: &str| {
+            get(key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| default.to_string())
+        };
+        let int = |key, default: usize| num(key, default as f64).max(0.0) as usize;
         Self {
             tab_size: int("editorTabSize", d.tab_size).clamp(1, 16),
-            insert_spaces: cx.setting_bool("editorInsertSpaces", d.insert_spaces),
-            detect_indent: cx.setting_bool("editorDetectIndentation", d.detect_indent),
-            word_wrap: cx.setting_bool("editorWordWrap", d.word_wrap),
-            line_numbers: cx.setting_bool("editorLineNumbers", d.line_numbers),
-            whitespace: match cx.setting_string("editorRenderWhitespace", "selection").as_str() {
+            insert_spaces: bool("editorInsertSpaces", d.insert_spaces),
+            detect_indent: bool("editorDetectIndentation", d.detect_indent),
+            word_wrap: bool("editorWordWrap", d.word_wrap),
+            line_numbers: bool("editorLineNumbers", d.line_numbers),
+            whitespace: match string("editorRenderWhitespace", "selection").as_str() {
                 "none" => Whitespace::None,
                 "boundary" => Whitespace::Boundary,
                 "trailing" => Whitespace::Trailing,
                 "all" => Whitespace::All,
                 _ => Whitespace::Selection,
             },
-            bracket_colors: cx.setting_bool("editorBracketPairColors", d.bracket_colors),
-            status_strip: cx.setting_bool("editorShowStatusStrip", d.status_strip),
+            bracket_colors: bool("editorBracketPairColors", d.bracket_colors),
+            status_strip: bool("editorShowStatusStrip", d.status_strip),
             ruler: int("editorRulerColumn", 0).min(LINE_CLIP),
-            cursor: match cx.setting_string("editorCursorStyle", "line").as_str() {
+            cursor: match string("editorCursorStyle", "line").as_str() {
                 "block" => CursorStyle::Block,
                 "underline" => CursorStyle::Underline,
                 _ => CursorStyle::Line,
             },
-            blink: cx.setting_bool("editorCursorBlinking", d.blink),
-            autosave: match cx.setting_string("editorAutosave", "off").as_str() {
+            blink: bool("editorCursorBlinking", d.blink),
+            autosave: match string("editorAutosave", "off").as_str() {
                 "afterDelay" => Autosave::AfterDelay,
                 "onFocusChange" => Autosave::OnFocusChange,
                 _ => Autosave::Off,
             },
-            trim_trailing: cx.setting_bool("editorTrimTrailingWhitespace", d.trim_trailing),
-            final_newline: cx.setting_bool("editorInsertFinalNewline", d.final_newline),
-            reload_external: cx.setting_bool("editorReloadOnExternalChange", d.reload_external),
+            trim_trailing: bool("editorTrimTrailingWhitespace", d.trim_trailing),
+            final_newline: bool("editorInsertFinalNewline", d.final_newline),
+            reload_external: bool("editorReloadOnExternalChange", d.reload_external),
         }
     }
 
