@@ -536,6 +536,12 @@ fn unquote(raw: &str) -> String {
     }
 }
 
+#[path = "catalog_write.rs"]
+mod write;
+pub use write::{
+    agent_dir, check_name, crew_dir, patch_front, rename_member, shared_with, FrontValue, Opened, CHANGED_ON_DISK,
+};
+
 #[cfg(test)]
 #[path = "catalog_tests.rs"]
 mod tests;
