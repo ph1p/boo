@@ -78,7 +78,55 @@ You can also make and change these files in Boo instead of an editor:
 
 The crew window lists every agent file Boo sees. Switch one on to make it a member, and pick the lead. It also offers the agent CLIs on your `PATH` and the agents running in this project. Pick one of these and Save writes a new agent file for it in `.boo/agents` (or `~/.boo/agents` for a global crew), then the crew file. Inline warnings name a member without an agent file, a file hidden by another, and a global crew that uses an agent of this project. **Save & Start…** saves and opens **New Agent Task** with the crew picked. **Delete…** moves the crew file to the trash and keeps its agent files: other crews and harnesses may use them.
 
+Where the members come from, and what Save writes:
+
+```yuhwa
+direction: right
+
+.src [slate]
+.out [pill, blue]
+
+group found "What Boo finds" [slate] {
+  files "Agent files" .src [sub: ".boo, .claude, .opencode, ~/.boo"]
+  clis "Agent CLIs" .src [sub: "on your PATH"]
+  running "Running agents" .src [sub: "in this project"]
+}
+window "Crew window" [purple, sub: "members + lead"]
+group saved "Save writes" [green] {
+  agents "New agent files" [sub: ".boo/agents"]
+  crew "Crew file" [sub: ".boo/crews"]
+}
+task "New Agent Task" .out
+
+files -> window: switch on
+clis, running -> window: pick
+window -> agents: new members
+window -> crew
+crew -> task: Save & Start
+```
+
 Save rewrites only the keys you changed. Comments, key order and the keys of other tools stay. An agent file in `.claude/agents` or `.opencode` stays where it is, even after a rename, and gets a `boo:` block only when it needs one. A rename of an agent also renames it in this project's crews. When a file changed on disk since the window read it, Save refuses: reopen the window to load the new text.
+
+```yuhwa
+direction: down
+
+save "Save" [pill, purple]
+valid "Name and lead set?" [diamond, amber]
+hint "Inline error" [pill, red]
+agents "Write new agent files" [sub: "for picked CLIs and running agents"]
+changed "Crew file changed\non disk since opened?" [diamond, amber]
+refuse "Refuse" [pill, red, sub: "reopen the window"]
+crew "Write the crew file" [sub: "only the changed keys"]
+reload "Sidebar and New Agent\nTask reload the crews" [pill, green]
+
+save -> valid
+valid -> hint: no
+valid -> agents: yes
+agents -> changed
+changed -> refuse: yes
+changed -> crew: no
+crew -> reload
+```
 
 ## Starting a crew
 
