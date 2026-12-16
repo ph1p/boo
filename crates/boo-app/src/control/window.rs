@@ -5,10 +5,10 @@ use super::*;
 impl Control<'_> {
     pub(super) fn set_theme(&mut self, message: &Message) -> Reply {
         let name = message.str("name").ok_or_else(|| fail("missing theme name"))?;
-        if !themes::exists(name) {
+        // Built-in, custom or catalog: the state knows all three.
+        if !self.state.set_theme(name, self.events) {
             return Err(fail(format!("unknown theme: {name}")));
         }
-        self.state.set_theme(name, self.events);
         let mut reply = ok_reply();
         reply.insert("theme".into(), json!(name));
         Ok(reply)

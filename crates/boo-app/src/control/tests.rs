@@ -125,3 +125,22 @@ fn pane_list_marks_floating_and_minimised_panes() {
     assert_eq!(panes[1]["float_rect"], json!({ "x": 0.1, "y": 0.2, "width": 0.5, "height": 0.4 }));
     assert!(panes.iter().all(|pane| !pane["tabs"].as_array().unwrap().is_empty()));
 }
+
+#[test]
+fn set_theme_accepts_a_saved_custom_theme() {
+    let mut state = state();
+    let mut custom = themes::import::CustomThemeData::from_theme(themes::find("Boo Dark"));
+    custom.name = "Mine".into();
+    state.settings.set_custom_themes(vec![custom.to_json()]);
+    let mut frontend = crate::HeadlessFrontend::new();
+    let events = crate::events::Events::default();
+    let mut args = Message::new();
+    args.insert("name".into(), json!("Mine"));
+    let reply = dispatch(&mut state, &mut frontend, &events, "set_theme", &args);
+    assert_eq!(reply.get("ok"), Some(&json!(true)), "{reply:?}");
+    assert_eq!(state.settings.theme_name(), "Mine");
+    assert!(!state.settings.auto_theme(), "a picked custom theme stays");
+    args.insert("name".into(), json!("Nope"));
+    let reply = dispatch(&mut state, &mut frontend, &events, "set_theme", &args);
+    assert_eq!(reply.get("ok"), Some(&json!(false)));
+}
