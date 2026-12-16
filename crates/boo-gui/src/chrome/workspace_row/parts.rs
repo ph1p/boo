@@ -269,6 +269,13 @@ impl Row {
 const FIELD_WELL: f32 = 0.7;
 const FIELD_EDGE: f32 = 0.5;
 
+/// A search field's hairline edge around `rect`: faint at rest, full at
+/// `hover` 1. The strip's "+" wears it too, so the two read as one set.
+pub(super) fn field_edge(painter: &egui::Painter, rect: Rect, tokens: &Tokens, hover: f32) {
+    let edge = tokens.border.gamma_multiply(FIELD_EDGE + (1.0 - FIELD_EDGE) * hover);
+    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(Size::HAIRLINE, edge), StrokeKind::Inside);
+}
+
 /// The width of a search field holding `hint` and `key`: icon, hint and
 /// shortcut chip in a row.
 pub fn search_field_width(hint: Option<&Galley>, key: Option<&Galley>) -> f32 {
@@ -315,8 +322,7 @@ pub fn search_field(
         tokens.theme.subtle_fill.gamma_multiply(FIELD_WELL).lerp_to_gamma(tokens.hover, hover)
     };
     painter.rect_filled(rect, Radius::CONTROL, well);
-    let edge = tokens.border.gamma_multiply(FIELD_EDGE + (1.0 - FIELD_EDGE) * hover);
-    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(Size::HAIRLINE, edge), StrokeKind::Inside);
+    field_edge(painter, rect, tokens, hover);
     let mid = rect.center().y;
     let ink = tokens.text_muted.lerp_to_gamma(tokens.text, hover);
     // Alone, the icon sits in the middle; with text, at the start.

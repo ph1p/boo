@@ -438,7 +438,11 @@ impl Row {
         // "+" asks for the folder; New Workspace (the shortcut) opens the default one.
         let tooltip = crate::chrome::tab_bar::action_tooltip("New Workspace\u{2026}", Action::OpenFolder);
         let button = Button::icon_only(Icon::Plus).square(HEIGHT, IconSize::INLINE).tooltip(tooltip);
-        if ui.put(plus, button).clicked() {
+        let response = ui.put(plus, button);
+        let hover =
+            ctx.animate_bool_with_time(response.id.with("edge"), response.hovered(), Motion::secs(&ctx, Motion::HOVER));
+        parts::field_edge(&frame.painter, plus, frame.cx.tokens, hover);
+        if response.clicked() {
             actions.push(ChromeAction::Run(Action::OpenFolder));
         }
         key_hints::register_action(&ctx, plus, Action::OpenFolder, model.mac, key_hints::Place::Bottom);

@@ -166,10 +166,11 @@ impl PluginHost {
             pos2(rect.right() - width, rect.center().y - height / 2.0),
             vec2(width, height),
         );
-        // A pill of its own, apart from the toolbar's buttons.
+        // A pill of its own, apart from the toolbar's buttons, with the
+        // search field's resting hairline so the two read as one set.
         let card = IslandStyle {
             fill: self.theme.highlight.gamma_multiply(0.5),
-            border: Stroke::NONE,
+            border: Stroke::new(Size::HAIRLINE, self.theme.separator.gamma_multiply(0.5)),
             radius: Radius::CONTROL,
         };
         paint_island(ui.painter(), pill, &card);
