@@ -19,6 +19,7 @@ const CREW_CONTEXT = `You run in a tab of Boo, a terminal app for coding agents.
 - boo send <handle> <text>: message it (or parent); delivered when it finishes its turn.
 - boo close <handle>: close a helper once you have its answer.
 - boo card add <title> --owner <name> [--after 1,2]: plan work for several helpers as cards; Boo starts them and wakes you only to decide.
+- boo run --crew <name> <goal>: start a saved crew from .boo/crews; its lead plans the goal as cards. boo run --crew lists them.
 Helpers report back on their own as <boo from=... state=...> messages and close when your tab closes. boo help lists the rest.`
 
 function active(): boolean {

@@ -133,7 +133,7 @@ Boo sends a system notification when an agent needs input, finishes or fails. Th
 
 **File → New Agent Task…** (palette: **Agents: New Agent Task…**) opens a window with three fields: **Task name**, **First message** (optional) and **Agent**. **Start** opens the agent in a pane beside the current terminal, in the same folder, and sends it your message. Boo does not create branches or worktrees. That stays with you.
 
-When the project or `~/.boo` has [crews](/crew-boards), the window also shows a **Crew** picker. Pick a crew and write its **Goal**: **Start** opens the crew's lead in a new tab at the project root. The lead plans the goal and hands out the work.
+When the project or `~/.boo` has [crews](/crews), the window also shows a **Crew** picker. Pick a crew and write its **Goal**: **Start** opens the crew's lead in a new tab at the project root. The lead plans the goal and hands out the work.
 
 ## Reviewing Changes
 
@@ -204,7 +204,7 @@ Each agent has a short handle such as `t3`. Commands that take an agent accept a
 - `--name` names the helper's tab.
 - `--model` passes a model to the agent.
 - `--profile` sets the [profile](/rules-and-profiles#profiles) of the helper's terminal.
-- `--crew <name> [goal]` starts the lead of a crew file from `.boo/crews` or `~/.boo/crews` in a new tab. The lead runs on the harness and model of its agent file and gets a board for the crew. Boo writes its first prompt: the lead's role, the crew's rules, the members, how the board works, and the goal. Without a goal, the lead asks for one. `boo run --crew` without a name lists the crews of the folder.
+- `--crew <name> [goal]` starts the lead of a crew file from `.boo/crews` or `~/.boo/crews` in a new tab. The lead runs on the harness and model of its agent file and gets a board for the crew. Boo writes its first prompt: the lead's role, the crew's rules, the members, how the board works, and the goal. Without a goal, the lead asks for one. `boo run --crew` without a name lists the crews of the folder. See [Crews](/crews).
 
 `boo wait` exits with `0` when the agent is done, `1` on error or exit, `3` when it asks a question and `124` when it still works after the timeout. The timeout defaults to 540 seconds. `0` waits forever.
 

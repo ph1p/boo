@@ -4,7 +4,7 @@ description: Plan a crew's work as cards with boo card. Boo starts a helper per 
 
 # Crew Boards
 
-A crew board is a list of cards that a lead agent works through with its helpers. The lead adds the cards. Boo starts a helper for each card when the card is ready, hands it the card and reads the helper's report. The lead hears from Boo only when a card is blocked, a helper asks a question, a card waits for review, and once when every card is done, so the lead keeps its context for the decisions.
+A crew board is a list of cards that a lead agent works through with its helpers. A [crew](/crews) you defined as files starts with its own board. The lead adds the cards. Boo starts a helper for each card when the card is ready, hands it the card and reads the helper's report. The lead hears from Boo only when a card is blocked, a helper asks a question, a card waits for review, and once when every card is done, so the lead keeps its context for the decisions.
 
 ## Adding cards
 
@@ -107,6 +107,6 @@ Every agent in the crew reaches the same board: a helper's `boo card` works on i
 
 ## In the sidebar and over MCP
 
-The Agents sidebar shows a section per board, "Board ·" and the lead's name, with a row per card. The icon color shows the card's state. Hover a row to read its note; click it to go to the helper's tab, or the lead's.
+The Agents sidebar shows a section per board, "Board ·" and the lead's name, with a row per card. The board of a [crew](/crews) reads "Crew", the crew's name and the lead's name instead. The icon color shows the card's state. Hover a row to read its note; click it to go to the helper's tab, or the lead's.
 
 Agents that use `boo-mcp` get the same board through the `card` tool. Its `op` is one of `list`, `add`, `show`, `take`, `done`, `block`, `reopen`, `limit` and `clear`, with the options above as arguments.
