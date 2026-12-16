@@ -36,6 +36,8 @@ pub enum Target {
     File(PathBuf),
     /// New Crew filled from this crew file; nothing is written until Save.
     Copy(PathBuf),
+    /// Asks whether to delete this crew file, then closes.
+    Delete(PathBuf),
 }
 
 /// A member Save creates an agent file for.
@@ -73,6 +75,8 @@ struct Form {
     /// `Shared.catalog_rev` when the agent files were read.
     rev: u64,
     asking_delete: bool,
+    /// Opened only to delete: the window closes after the question.
+    only_delete: bool,
     error: Option<String>,
     focus: bool,
 }
@@ -97,8 +101,10 @@ impl Form {
         form.read_agents();
         let path = match target {
             Target::New => return form,
-            Target::File(path) | Target::Copy(path) => path,
+            Target::File(path) | Target::Copy(path) | Target::Delete(path) => path,
         };
+        form.only_delete = matches!(target, Target::Delete(_));
+        form.asking_delete = form.only_delete;
         let global = form.boo_dir.as_ref().is_some_and(|boo| path.starts_with(boo));
         match read_crew(path, if global { Scope::Global } else { Scope::Project }) {
             Ok((crew, opened)) => {
@@ -411,7 +417,12 @@ impl Window for CrewEditWindow {
                         Err(error) => form.error = Some(error),
                     }
                 }
-                _ => form.asking_delete = false,
+                _ => {
+                    form.asking_delete = false;
+                    if form.only_delete {
+                        *open = false;
+                    }
+                }
             }
             return;
         }

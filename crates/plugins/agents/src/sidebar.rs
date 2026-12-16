@@ -17,6 +17,7 @@ use boo_plugin::poll::{waker, Poller};
 use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
+use crate::crew_edit::Target;
 use crate::model::{by_workspace, crew_summary, AgentRow, AgentState, CrewBoard, CrewRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
@@ -40,6 +41,8 @@ enum Intent {
     OpenFile(String),
     /// The agent editor on this file.
     EditAgent(String),
+    /// The crew editor on this target.
+    EditCrew(crate::crew_edit::Target),
     Reveal(String),
     Copy(String),
 }
@@ -48,11 +51,13 @@ enum Intent {
 pub struct Sidebar {
     shared: Shared,
     scan: Poller<Scan>,
+    /// `Shared.catalog_rev` the scan last saw.
+    rev: u64,
 }
 
 impl Sidebar {
     pub fn new(shared: Shared) -> Self {
-        Sidebar { shared, scan: Poller::new(SCAN_EVERY) }
+        Sidebar { shared, scan: Poller::new(SCAN_EVERY), rev: 0 }
     }
 
     /// The headline with the crew count, and its actions: a new task and the
@@ -143,6 +148,12 @@ impl Sidebar {
             let cwd = cx.terminal.local_cwd.clone();
             let wake = waker(ui.ctx());
             let scan_home = home.clone();
+            // A crew or agent file was saved: scan again now.
+            let rev = self.shared.borrow().catalog_rev;
+            if rev != self.rev {
+                self.rev = rev;
+                self.scan.refresh();
+            }
             self.scan.poll(&cwd, Some(wake), move |cwd| scan(&cwd, scan_home.as_deref()));
             if only.is_none() {
                 ui.add_space(Space::SM);
@@ -153,16 +164,8 @@ impl Sidebar {
                 Some(scan) => {
                     if shows(Part::Crews) {
                         let rows = &scan.crews;
-                        let open = match only {
-                            Some(_) => true,
-                            None => {
-                                !rows.is_empty()
-                                    && ui::collapsible(ui, theme, "agents.crews", "Crews", Some(rows.len()))
-                            }
-                        };
-                        if open && rows.is_empty() {
-                            ui::empty(ui, theme, "No crews: add .boo/crews/<name>.md");
-                        }
+                        let open =
+                            only.is_some() || ui::collapsible(ui, theme, "agents.crews", "Crews", Some(rows.len()));
                         if open {
                             crew_file_rows(ui, cx, rows, &mut intent);
                         }
@@ -229,6 +232,10 @@ impl Sidebar {
             }
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
+            Intent::EditCrew(target) => {
+                self.shared.borrow_mut().crew_edit = Some(target);
+                cx.host.open_window(crate::CREW_EDIT_WINDOW);
+            }
             Intent::EditAgent(path) => {
                 self.shared.borrow_mut().agent_edit = Some(crate::agent_edit::Target::File(path.into()));
                 cx.host.open_window(crate::AGENT_EDIT_WINDOW);
@@ -342,9 +349,10 @@ fn answer_buttons(ui: &mut Ui) -> Option<bool> {
     answer
 }
 
-/// The crew files of the terminal's project and `~/.boo/crews`. A click
-/// opens New Task with the crew picked; a warning icon marks a crew with a
-/// missing agent file or one that hides a global crew.
+/// The crew files of the terminal's project and `~/.boo/crews`, then a
+/// New Crew… row. A click on a crew opens New Task with it picked; a warning
+/// icon marks a crew with a missing agent file or one that hides a global
+/// crew. The context menu edits, duplicates and deletes it.
 fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mut Option<Intent>) {
     let theme = cx.theme;
     ui::rows(ui, |ui| {
@@ -361,6 +369,15 @@ fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mu
                     *intent = Some(Intent::StartCrew(row.name.clone()));
                     ui.close();
                 }
+                if ui.button("Edit Crew\u{2026}").clicked() {
+                    *intent = Some(Intent::EditCrew(Target::File(row.path.clone().into())));
+                    ui.close();
+                }
+                if ui.button("Duplicate\u{2026}").clicked() {
+                    *intent = Some(Intent::EditCrew(Target::Copy(row.path.clone().into())));
+                    ui.close();
+                }
+                ui.separator();
                 if ui.button("Open Crew File").clicked() {
                     *intent = Some(Intent::OpenFile(row.path.clone()));
                     ui.close();
@@ -391,7 +408,18 @@ fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mu
                     *intent = Some(Intent::Copy(row.path.clone()));
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("Delete\u{2026}").clicked() {
+                    *intent = Some(Intent::EditCrew(Target::Delete(row.path.clone().into())));
+                    ui.close();
+                }
             });
+        }
+        if rows.is_empty() {
+            ui::empty(ui, theme, "No crews yet");
+        }
+        if ui::row(ui, theme, Icon::Plus, "New Crew\u{2026}", "", false).clicked() {
+            *intent = Some(Intent::EditCrew(Target::New));
         }
     });
 }
@@ -492,5 +520,51 @@ impl Part {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|part| part.id() == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Agents;
+    use boo_plugin::{RecordingHost, TerminalContext, Theme};
+
+    #[test]
+    fn crew_menu_items_open_the_crew_editor() {
+        let shared = Agents::shared();
+        let mut sidebar = Sidebar::new(shared.clone());
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
+        let path = std::path::PathBuf::from("/p/.boo/crews/app.md");
+        for target in [Target::New, Target::File(path.clone()), Target::Copy(path.clone()), Target::Delete(path)] {
+            sidebar.run(Intent::EditCrew(target.clone()), &mut cx);
+            assert_eq!(shared.borrow_mut().crew_edit.take(), Some(target));
+        }
+        let opened = format!("open_window {}", crate::CREW_EDIT_WINDOW);
+        assert_eq!(host.calls.iter().filter(|call| **call == opened).count(), 4);
+    }
+
+    #[test]
+    fn the_scan_sees_a_saved_crew() {
+        let root = std::env::temp_dir().join(format!("boo-sidebar-crew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let cwd = root.display().to_string();
+        assert!(scan(&cwd, None).crews.iter().all(|row| row.name != "web"));
+        let crew = boo_core::agents::catalog::CrewDef {
+            name: "web".into(),
+            description: String::new(),
+            lead: "planner".into(),
+            members: Vec::new(),
+            max_members: None,
+            body: String::new(),
+            path: root.join(".boo/crews/web.md"),
+            scope: boo_core::agents::catalog::Scope::Project,
+        };
+        crew.save(None).unwrap();
+        assert!(scan(&cwd, None).crews.iter().any(|row| row.name == "web"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

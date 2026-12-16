@@ -6,13 +6,13 @@
 //! starts the crew's lead in a new tab of the project, on the harness of its
 //! agent file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use boo_core::agents::catalog::{project_root, Catalog};
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::{Icon, Select, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Type};
 use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, Window};
 
@@ -28,6 +28,8 @@ const WIDTH: f32 = 380.0;
 const OPEN_HEIGHT: f32 = 430.0;
 /// The first message field's height, in lines.
 const PROMPT_ROWS: usize = 3;
+/// Room for the Edit… button beside the crew picker.
+const EDIT_WIDTH: f32 = 72.0;
 /// Shown under the fields when Start is pressed with nothing to start.
 const NUDGE: &str = "Name the task or write a first message.";
 /// Shown when Start is pressed for a crew without a goal.
@@ -40,8 +42,10 @@ struct Form {
     folder: String,
     /// The project folder of `folder`: where crews are read and started.
     crew_folder: String,
-    /// The crews `crew_folder` sees, by name.
-    crews: Vec<String>,
+    /// The crews `crew_folder` sees: name and file.
+    crews: Vec<(String, PathBuf)>,
+    /// `Shared.catalog_rev` when `crews` was read.
+    rev: u64,
     /// The crew to start; None for a single agent.
     crew: Option<String>,
     name: String,
@@ -99,6 +103,13 @@ pub fn message(folder: &str, home: Option<&str>) -> String {
     format!("Starts the agent in a pane beside this terminal, in {folder}.")
 }
 
+/// The crews `folder` sees, by name, with their files.
+fn crews_in(folder: &str) -> Vec<(String, PathBuf)> {
+    let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
+    let crews = Catalog::load(Path::new(folder), boo_dir.as_deref()).crews;
+    crews.into_iter().map(|crew| (crew.name, crew.path)).collect()
+}
+
 /// The dialog's message with a crew picked.
 pub fn crew_message(crew: &str, folder: &str, home: Option<&str>) -> String {
     let folder = boo_core::agents::handoff::abbreviating_with_tilde(folder, home);
@@ -144,12 +155,12 @@ impl Window for NewTaskWindow {
         let folder =
             if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
         let crew_folder = project_root(&folder);
-        let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
-        let crews = Catalog::load(Path::new(&crew_folder), boo_dir.as_deref()).crews;
+        let crews = crews_in(&crew_folder);
         self.form = Form {
             folder,
             crew_folder,
-            crews: crews.into_iter().map(|crew| crew.name).collect(),
+            crews,
+            rev: self.shared.borrow().catalog_rev,
             kind: Some(AgentKind::TASK_KINDS[0]),
             focus: true,
             ..Form::default()
@@ -164,9 +175,19 @@ impl Window for NewTaskWindow {
     fn show_native(&mut self, ui: &mut egui::Ui, frame: NativeFrame, open: &mut bool, cx: &mut PluginContext) {
         let top = frame.title_bar;
         let form = &mut self.form;
+        let (focus, rev) = {
+            let mut shared = self.shared.borrow_mut();
+            (shared.crew_focus.take(), shared.catalog_rev)
+        };
+        // A crew was saved: read the crews again.
+        if rev != form.rev {
+            form.rev = rev;
+            form.crews = crews_in(&form.crew_folder);
+            form.crew = form.crew.take().filter(|crew| form.crews.iter().any(|(name, _)| name == crew));
+        }
         // A crew row of the sidebar asks for its crew.
-        if let Some(crew) = self.shared.borrow_mut().crew_focus.take() {
-            form.crew = form.crews.contains(&crew).then_some(crew);
+        if let Some(crew) = focus {
+            form.crew = form.crews.iter().any(|(name, _)| *name == crew).then_some(crew);
             form.focus = true;
         }
         if let Some(error) = form.error.clone() {
@@ -187,6 +208,7 @@ impl Window for NewTaskWindow {
             Some(crew) => crew_message(crew, &form.crew_folder, home.as_deref()),
             None => message(&form.folder, home.as_deref()),
         };
+        let mut edit_crew = None;
         let outcome = Dialog::new("agents.new_task", TITLE)
             .icon(Icon::Bot)
             .width(WIDTH)
@@ -197,8 +219,21 @@ impl Window for NewTaskWindow {
                 if !form.crews.is_empty() {
                     field_label(ui, theme, "Crew");
                     let options = std::iter::once((None, "None: one agent".to_string()))
-                        .chain(form.crews.iter().map(|crew| (Some(crew.clone()), crew.clone())));
-                    ui.add(Select::new("agents.new_task.crew", &mut form.crew).options(options).width(width));
+                        .chain(form.crews.iter().map(|(crew, _)| (Some(crew.clone()), crew.clone())));
+                    let path = form.crew.as_ref().and_then(|crew| form.crews.iter().find(|(name, _)| name == crew));
+                    let path = path.map(|(_, path)| path.clone());
+                    ui.horizontal(|ui| {
+                        let edit = Button::secondary("Edit\u{2026}").size(ButtonSize::Md);
+                        let select_width = if path.is_some() { width - EDIT_WIDTH } else { width };
+                        ui.add(
+                            Select::new("agents.new_task.crew", &mut form.crew).options(options).width(select_width),
+                        );
+                        if let Some(path) = path {
+                            if ui.add(edit).clicked() {
+                                edit_crew = Some(path);
+                            }
+                        }
+                    });
                     ui.add_space(Space::LG);
                 }
                 if form.crew.is_some() {
@@ -232,6 +267,10 @@ impl Window for NewTaskWindow {
                     ui.label(Type::Caption.rich(nudge).color(theme.warning));
                 }
             });
+        if let Some(path) = edit_crew {
+            self.shared.borrow_mut().crew_edit = Some(crate::crew_edit::Target::File(path));
+            cx.host.open_window(crate::CREW_EDIT_WINDOW);
+        }
         let close = match outcome {
             Outcome::Open => false,
             Outcome::Alternate | Outcome::Cancel => true,
@@ -321,7 +360,7 @@ mod tests {
         window.opened(&mut cx);
         assert_eq!(window.form.folder, root.join("src").to_str().unwrap());
         assert_eq!(window.form.crew_folder, root.to_str().unwrap());
-        assert!(window.form.crews.contains(&"app".to_string()), "{:?}", window.form.crews);
+        assert!(window.form.crews.iter().any(|(name, _)| name == "app"), "{:?}", window.form.crews);
         assert_eq!(window.form.crew, None);
         assert_eq!(window.form.kind, Some(AgentKind::ClaudeCode));
         assert!(window.form.focus);
