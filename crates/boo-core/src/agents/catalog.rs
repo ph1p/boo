@@ -235,7 +235,7 @@ impl Catalog {
         let lead = self.lead(crew)?;
         let mut text = format!("You lead the crew {} in Boo, a terminal app for coding agents.", crew.name);
         if !crew.description.is_empty() {
-            let _ = write!(text, " {}", crew.description);
+            let _ = write!(text, " {}", one_line(&crew.description));
         }
         if !lead.body.trim().is_empty() {
             let _ = write!(text, "\n\n## Your role ({})\n\n{}", lead.name, lead.body.trim());
@@ -251,7 +251,11 @@ impl Catalog {
                     // file, so the card needs only the owner.
                     let runs: Vec<&str> = member.agent.iter().chain(&member.model).map(String::as_str).collect();
                     let runs = if runs.is_empty() { String::new() } else { format!(" Runs on {}.", runs.join(", ")) };
-                    let about = if member.description.is_empty() { "no description" } else { &member.description };
+                    let about = if member.description.is_empty() {
+                        "no description".to_string()
+                    } else {
+                        one_line(&member.description)
+                    };
                     write!(text, "\n- {name}: {about}{runs} Cards: `--owner {name}`.")
                 }
                 None => write!(text, "\n- {name}: has no agent file yet; give it no cards."),
@@ -403,11 +407,12 @@ impl Front {
 }
 
 /// Splits a file into its frontmatter and its body. Reads the YAML these
-/// files use: `key: value`, `key: [a, b]`, `- item` lists and one nested
-/// block level. Other YAML is skipped, not rejected.
+/// files use: `key: value`, `key: [a, b]`, `- item` lists, `key: |` and
+/// `key: >` text blocks and one nested block level. Other YAML is skipped,
+/// not rejected.
 fn split(text: &str) -> Result<(Front, String), String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines();
+    let mut lines = text.lines().peekable();
     if lines.next().map(str::trim_end) != Some("---") {
         return Err("no frontmatter: the file must start with ---".into());
     }
@@ -415,7 +420,7 @@ fn split(text: &str) -> Result<(Front, String), String> {
     let mut block: Option<String> = None;
     let mut last: Option<String> = None;
     let mut closed = false;
-    for line in lines.by_ref() {
+    while let Some(line) = lines.next() {
         if line.trim_end() == "---" {
             closed = true;
             break;
@@ -456,6 +461,15 @@ fn split(text: &str) -> Result<(Front, String), String> {
             continue;
         }
         last = None;
+        if let Some(fold) = block_scalar(value) {
+            let indent = indent_of(line);
+            let mut text = Vec::new();
+            while let Some(next) = lines.next_if(|next| next.trim().is_empty() || indent_of(next) > indent) {
+                text.push(next);
+            }
+            front.0.insert(full, Field::Text(block_text(&text, fold)));
+            continue;
+        }
         let field = match value.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
             Some(inner) => Field::List(inner.split(',').map(unquote).filter(|item| !item.is_empty()).collect()),
             None => Field::Text(unquote(value)),
@@ -467,6 +481,48 @@ fn split(text: &str) -> Result<(Front, String), String> {
     }
     let body: Vec<&str> = lines.collect();
     Ok((front, body.join("\n").trim().to_string()))
+}
+
+/// Whether `value` starts a text block: `Some(false)` for `|` (keeps line
+/// breaks), `Some(true)` for `>` (folds them), with an optional `-`/`+`.
+fn block_scalar(value: &str) -> Option<bool> {
+    match value.trim_end_matches(['-', '+']) {
+        "|" => Some(false),
+        ">" => Some(true),
+        _ => None,
+    }
+}
+
+/// `text` on one line, for a list item: a multi-line description would
+/// break the list.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// The text of a block's `lines`, less their common indent. Folding joins
+/// lines with a space; an empty line stays a line break.
+fn block_text(lines: &[&str], fold: bool) -> String {
+    let indent = lines.iter().filter(|line| !line.trim().is_empty()).map(|line| indent_of(line)).min().unwrap_or(0);
+    let lines: Vec<&str> = lines.iter().map(|line| line.get(indent..).unwrap_or("").trim_end()).collect();
+    if !fold {
+        return lines.join("\n").trim().to_string();
+    }
+    let mut text = String::new();
+    for line in lines {
+        if line.is_empty() {
+            text.push('\n');
+        } else {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push(' ');
+            }
+            text.push_str(line);
+        }
+    }
+    text.trim().to_string()
 }
 
 fn unquote(raw: &str) -> String {

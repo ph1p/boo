@@ -97,6 +97,32 @@ fn block_lists_and_the_file_name_work_too() {
 }
 
 #[test]
+fn text_blocks_keep_their_lines() {
+    let text = "---
+name: reviewer
+description: |
+  Reviews the change.
+
+  Use it after every step.
+summary: >-
+  One line
+  folded.
+
+  Next paragraph.
+boo:
+  agent: codex
+model: opus
+---
+Review.";
+    let (front, body) = split(text).unwrap();
+    assert_eq!(front.text("description").as_deref(), Some("Reviews the change.\n\nUse it after every step."));
+    assert_eq!(front.text("summary").as_deref(), Some("One line folded.\nNext paragraph."));
+    assert_eq!(front.text("boo.agent").as_deref(), Some("codex"), "the block ends at the next key");
+    assert_eq!(front.text("model").as_deref(), Some("opus"));
+    assert_eq!(body, "Review.");
+}
+
+#[test]
 fn the_project_wins_and_the_hidden_file_is_listed() {
     let dirs = Dirs::new("shadow");
     dirs.write(dirs.boo().join("crews/app.md"), "---\nname: app\nlead: global-lead\n---\n");
@@ -158,6 +184,7 @@ fn the_lead_prompt_holds_role_rules_members_and_goal() {
     dirs.write(dirs.project().join(".boo/crews/app.md"), CREW);
     dirs.write(dirs.project().join(".boo/agents/po.md"), "---\ndescription: Plans.\n---\nYou are the product owner.\n");
     dirs.write(dirs.project().join(".boo/agents/developer.md"), DEVELOPER);
+    dirs.write(dirs.project().join(".claude/agents/reviewer.md"), "---\ndescription: |\n  Reviews.\n  Strict.\n---\n");
     let catalog = dirs.load();
     let crew = catalog.crew("app").unwrap();
 
@@ -167,6 +194,7 @@ fn the_lead_prompt_holds_role_rules_members_and_goal() {
     assert!(prompt.contains("## The crew\n\nOne checkout, no branches."), "{prompt}");
     assert!(prompt.contains("- developer: Builds the feature. Runs on claude, sonnet. Cards: `--owner developer`."));
     assert!(prompt.contains("- designer: has no agent file yet"), "{prompt}");
+    assert!(prompt.contains("- reviewer: Reviews. Strict. Cards:"), "a text block stays on one line: {prompt}");
     assert!(prompt.contains("at most 3 at a time"), "{prompt}");
     assert!(prompt.ends_with("## Goal\n\nAdd a priority filter"), "{prompt}");
 
