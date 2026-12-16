@@ -505,7 +505,8 @@ fn crew_rows_count_members_and_warn_about_missing_files() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].name, "app");
     assert_eq!(rows[0].detail, "project \u{b7} 2 members");
-    let path = project.join(".boo/crews/app.md").display().to_string();
+    // As the catalog joins it: `CREW_DIR`, then the file (`\` on Windows).
+    let path = project.join(".boo/crews").join("app.md").display().to_string();
     assert_eq!(rows[0].hover, format!("Ships features\nLead: po\nMembers: dev, qa\nNo agent file: qa\n{path}"));
     assert!(rows[0].warn);
     let files: Vec<&str> = rows[0].files.iter().map(|(name, _)| name.as_str()).collect();
