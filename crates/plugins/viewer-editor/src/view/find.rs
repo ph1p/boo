@@ -1,5 +1,4 @@
-use boo_plugin::egui::StrokeKind;
-use boo_plugin::style::{Radius, Size};
+use boo_plugin::style::{field_box, Size};
 
 use super::*;
 
@@ -9,32 +8,6 @@ const COUNT_WIDTH: f32 = 84.0;
 const TOGGLE: f32 = 20.0;
 /// The gap between option toggles, and between the last and the field edge.
 const TOGGLE_GAP: f32 = 2.0;
-
-/// A find or replace field: a [`Size::CONTROL_SM`] tall well, as tall as the
-/// buttons beside it, with a frameless text edit and `trailing` points kept
-/// free on its right for option toggles. Returns the edit and the free strip.
-fn field_box(ui: &mut Ui, width: f32, trailing: f32, edit: egui::TextEdit<'_>) -> (egui::Response, Rect) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, Size::CONTROL_SM), Sense::hover());
-    let visuals = ui.visuals();
-    let radius = Radius::corners(Radius::CONTROL);
-    ui.painter().rect(rect, radius, visuals.extreme_bg_color, visuals.widgets.inactive.bg_stroke, StrokeKind::Inside);
-    let strip = Rect::from_min_max(
-        egui::pos2(rect.right() - trailing - TOGGLE_GAP, rect.top()),
-        egui::pos2(rect.right() - TOGGLE_GAP, rect.bottom()),
-    );
-    let text = Rect::from_min_max(
-        egui::pos2(rect.left() + Space::MD, rect.top()),
-        egui::pos2(strip.left() - Space::XS, rect.bottom()),
-    );
-    let edit = edit
-        .frame(egui::Frame::NONE)
-        .font(Type::Control.font())
-        .align(egui::Align2::LEFT_CENTER)
-        .desired_width(text.width());
-    let response = ui.put(text, edit);
-    boo_plugin::style::focus_ring_at(ui, &response, rect, radius);
-    (response, strip)
-}
 
 impl EditorTab {
     /// Selects match `index` and scrolls to it.

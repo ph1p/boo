@@ -3,7 +3,8 @@
 
 use boo_core::content::ContentType;
 use boo_core::pane::Tab;
-use boo_plugin::style::{Icon, IconSize, Size, Space, UiExt};
+use boo_plugin::style::{field_box, Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::theme::Theme;
 use eframe::egui::{self, Key};
 
 use super::{ChromeAction, Cx, Keyboard, Part, Slot};
@@ -113,17 +114,26 @@ impl Part for FindBar {
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(anchor)
             .show(&ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                let theme = Theme::of(ui.ctx());
+                egui::Frame::popup(ui.style()).inner_margin(Space::SM).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut bar.text)
-                                .hint_text("Find")
-                                .desired_width(FIELD_WIDTH)
-                                .text_color_opt(bar.missing.then_some(miss)),
-                        );
-                        boo_plugin::style::focus_ring(ui, &field);
+                        ui.spacing_mut().item_spacing.x = Space::XS;
+                        let field_id = egui::Id::unique("find-bar-field");
+                        let edit = egui::TextEdit::singleline(&mut bar.text)
+                            .id(field_id)
+                            .hint_text(Type::Control.rich("Find").color(theme.text_tertiary))
+                            .text_color_opt(bar.missing.then_some(miss));
+                        let (field, _) = field_box(ui, FIELD_WIDTH, 0.0, edit);
                         if bar.focus {
                             field.request_focus();
+                            // Select the text, so typing replaces it.
+                            let mut state = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
+                            let all = egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(bar.text.chars().count()),
+                            );
+                            state.cursor.set_char_range(Some(all));
+                            state.store(ui.ctx(), field_id);
                             bar.focus = false;
                         }
                         bar.typing = field.has_focus();
@@ -136,18 +146,24 @@ impl Part for FindBar {
                             ui.input(|i| (i.key_pressed(Key::Enter), i.modifiers.shift, i.key_pressed(Key::Escape)));
                         if field.lost_focus() && enter {
                             search = Some(!shift);
-                            bar.focus = true;
+                            field.request_focus();
                         }
-                        let button = |ui: &mut egui::Ui, icon, tip| {
-                            ui.icon_button_sized(icon, Size::CONTROL_SM, IconSize::INLINE, tip)
+                        if bar.missing {
+                            ui.add_space(Space::XS);
+                            ui.label(Type::Caption.rich("No results").color(miss));
+                            ui.add_space(Space::XS);
+                        }
+                        let typed = !bar.text.is_empty();
+                        let button = |ui: &mut egui::Ui, icon, tip: &str, enabled: bool| {
+                            ui.add(Button::icon_only(icon).size(ButtonSize::Sm).enabled(enabled).tooltip(tip)).clicked()
                         };
-                        if button(ui, Icon::ChevronUp, "Older").clicked() {
+                        if button(ui, Icon::ArrowUp, "Older match (Return)", typed) {
                             search = Some(true);
                         }
-                        if button(ui, Icon::ChevronDown, "Newer").clicked() {
+                        if button(ui, Icon::ArrowDown, "Newer match (Shift+Return)", typed) {
                             search = Some(false);
                         }
-                        close = button(ui, Icon::X, "Close").clicked()
+                        close = button(ui, Icon::X, "Close (Escape)", true)
                             || (escape && (field.has_focus() || field.lost_focus()));
                     });
                 });

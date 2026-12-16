@@ -43,6 +43,7 @@
 //! fall back to the regular face, never to a drawn-twice faux bold.
 
 mod button;
+mod field;
 mod focus;
 mod icon;
 mod select;
@@ -52,6 +53,7 @@ pub use button::{
     on_color, segment_width, submit_hint, Button, ButtonColors, ButtonSize, ButtonState, ButtonVariant, Segmented,
     Switch,
 };
+pub use field::field_box;
 pub use focus::{focus_ring, focus_ring_at};
 pub use icon::{paint_icon, paint_icon_rotated, Icon, IconSize, UiExt};
 pub use select::{chevron_box, paint_chevron_box, Select};
