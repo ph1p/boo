@@ -182,6 +182,9 @@ impl FileTreePlugin {
             return actions;
         }
         let root = self.root(terminal);
+        // Where this panel's content starts, so the filler below can be sized
+        // from the viewport instead of from the scrolled clip rect.
+        let start = ui.max_rect().top();
         if settings.show_filter_bar {
             self.filter_bar(ui, settings, &mut actions);
         }
@@ -195,7 +198,13 @@ impl FileTreePlugin {
         // fills what is left of the viewport only, so a long tree does not
         // scroll on into a screen of blank space. A tree that fills the
         // viewport gets none, or it would scroll on past its last row.
-        let height = ui.clip_rect().bottom() - ui.cursor().top();
+        // Sized from the viewport height, not down to the clip rect's bottom:
+        // after a long tree shrinks (another root, a collapse) while scrolled
+        // down, filling to the clip kept the content as tall as the old
+        // offset, so the scroll area never clamped it and showed blank space.
+        let clip = ui.clip_rect();
+        let used = ui.cursor().top() - start;
+        let height = (clip.height() - used).min(clip.bottom() - ui.cursor().top());
         if height > 1.0 {
             let (_, background) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
             if background.secondary_clicked() {
