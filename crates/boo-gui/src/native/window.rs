@@ -151,7 +151,7 @@ mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, MainThreadMarker};
     use objc2_app_kit::{NSButton, NSView, NSWindow, NSWindowButton};
-    use objc2_foundation::{NSPoint, NSRect, NSString};
+    use objc2_foundation::{NSObject, NSPoint, NSString};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     pub fn hold_still(window: &impl HasWindowHandle) {
@@ -173,8 +173,8 @@ mod mac {
     /// Moves the close, minimize and zoom buttons so they center in the top
     /// bar `header` (egui points, times `zoom` for AppKit points), keeping
     /// AppKit's spacing. AppKit lays them out again on its own (focus, size
-    /// and title changes), so each button also reports its frame changes and
-    /// is put back at once, before the window draws: waiting for the next
+    /// and title changes), so each button, and the window on resize, reports
+    /// the change and they are put back at once, before the window draws: waiting for the next
     /// frame showed them at AppKit's spot for a frame or two. `None` (full
     /// screen) leaves them where AppKit puts them.
     /// Returns whether the buttons had to move.
@@ -212,7 +212,9 @@ mod mac {
                         let origin = b.frame().origin;
                         (origin.x - close.x, origin.y - close.y)
                     });
-                    entry.observers = buttons.iter().filter_map(|b| observe(b, key)).collect();
+                    entry.observers =
+                        buttons.iter().filter_map(|b| observe(b, "NSViewFrameDidChangeNotification", key)).collect();
+                    entry.observers.extend(observe(&window, "NSWindowDidResizeNotification", key));
                 }
             }
         });
@@ -259,19 +261,34 @@ mod mac {
         ])
     }
 
-    /// Calls `place` for window `key` whenever `button`'s frame changes.
-    fn observe(button: &NSButton, key: usize) -> Option<Retained<AnyObject>> {
-        button.setPostsFrameChangedNotifications(true);
-        let name = NSString::from_str("NSViewFrameDidChangeNotification");
+    /// Calls `place` for window `key` whenever `object` posts notification
+    /// `name`, and once more on the next turn of the run loop. A frame
+    /// change alone is not enough: in a live resize AppKit moves the zoom
+    /// button back again without reporting it, so the window's own resize
+    /// notification and a deferred pass put it back too.
+    fn observe(object: &NSObject, name: &str, key: usize) -> Option<Retained<AnyObject>> {
+        if let Some(view) = object.downcast_ref::<NSView>() {
+            view.setPostsFrameChangedNotifications(true);
+        }
+        let name = NSString::from_str(name);
         let block = RcBlock::new(move |_note: NonNull<AnyObject>| {
             place(key);
+            let later = RcBlock::new(move || {
+                place(key);
+            });
+            // SAFETY: a documented NSRunLoop call on the main thread; the
+            // run loop copies the block.
+            unsafe {
+                let run_loop: Retained<AnyObject> = msg_send![class!(NSRunLoop), mainRunLoop];
+                let _: () = msg_send![&run_loop, performBlock: &*later];
+            }
         });
         // SAFETY: a documented NSNotificationCenter call on the main thread;
         // the block lives as long as the observer the center returns.
         unsafe {
             let center: Retained<AnyObject> = msg_send![class!(NSNotificationCenter), defaultCenter];
             let queue: *const AnyObject = std::ptr::null();
-            msg_send![&center, addObserverForName: &*name, object: button, queue: queue, usingBlock: &*block]
+            msg_send![&center, addObserverForName: &*name, object: object, queue: queue, usingBlock: &*block]
         }
     }
 
@@ -301,13 +318,17 @@ mod mac {
         let size = egui::vec2(frame.size.width as f32, frame.size.height as f32);
         let header = egui::Rect::from_min_max(header.min * zoom, header.max * zoom);
         let top_left = super::traffic_light_origin(header, size);
-        let y = if view.isFlipped() {
-            f64::from(top_left.y)
+        // Measured from the buttons' own parent, the title bar view pinned to
+        // the window's top-left, not through the content view: in a live
+        // resize the two change size at different moments, and a conversion
+        // through the content view put the buttons off by the difference.
+        let bounds = parent.bounds();
+        let y = if parent.isFlipped() {
+            bounds.origin.y + f64::from(top_left.y)
         } else {
-            view.bounds().size.height - f64::from(top_left.y) - frame.size.height
+            bounds.origin.y + bounds.size.height - f64::from(top_left.y) - frame.size.height
         };
-        let wanted = NSRect::new(NSPoint::new(f64::from(top_left.x), y), frame.size);
-        let close = parent.convertRect_fromView(wanted, Some(&view)).origin;
+        let close = NSPoint::new(bounds.origin.x + f64::from(top_left.x), y);
         let mut moved = false;
         for (button, (dx, dy)) in buttons.iter().zip(offsets) {
             let target = NSPoint::new(close.x + dx, close.y + dy);
