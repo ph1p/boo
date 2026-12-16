@@ -49,7 +49,7 @@ pub fn register(registry: &mut Registry) {
     registry.add_plugin(AgentsPlugin::new(shared.clone()));
     registry.add_window(review::ReviewWindow::new(shared.clone()));
     registry.add_window(timeline::TimelineWindow::new(shared.clone()));
-    registry.add_window(new_task::NewTaskWindow::new());
+    registry.add_window(new_task::NewTaskWindow::new(shared.clone()));
 }
 
 /// The inbox status item and the agent commands.

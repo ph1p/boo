@@ -40,6 +40,8 @@ pub struct Agents {
     pub timeline_focus: Option<String>,
     /// The workspace the review window should select next.
     pub review_focus: Option<String>,
+    /// The crew the New Task window should preselect next.
+    pub crew_focus: Option<String>,
     last_inbox: Option<Instant>,
     last_layout: Option<Instant>,
     last_events: Option<Instant>,
@@ -54,6 +56,7 @@ impl Default for Agents {
             events: EventLog::new(EVENT_LIMIT),
             timeline_focus: None,
             review_focus: None,
+            crew_focus: None,
             last_inbox: None,
             last_layout: None,
             last_events: None,

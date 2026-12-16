@@ -476,3 +476,39 @@ fn boards_parse_from_the_inbox_reply() {
     assert_eq!(docs.detail(), "t3 \u{b7} after #1, #4 \u{b7} waits");
     assert_eq!(docs.look(), (Icon::Circle, Tone::Muted));
 }
+
+#[test]
+fn a_crew_board_is_titled_with_its_crew() {
+    let board = CrewBoard::parse(&reply(json!({"lead": "1", "lead_label": "po", "crew": "app", "cards": []}))).unwrap();
+    assert_eq!(board.title(), "Crew app \u{b7} po");
+    let plain =
+        CrewBoard { complete: true, ..CrewBoard::parse(&reply(json!({"lead": "1", "lead_label": "t1"}))).unwrap() };
+    assert_eq!(plain.title(), "Board \u{b7} t1 \u{b7} complete");
+}
+
+#[test]
+fn crew_rows_count_members_and_warn_about_missing_files() {
+    let root = std::env::temp_dir().join(format!("boo-crewrows-{}", std::process::id()));
+    let global = root.join("home/.boo");
+    let project = root.join("project");
+    for (path, text) in [
+        (project.join(".boo/crews/app.md"), "---\ndescription: Ships features\nlead: po\nmembers: [dev, qa]\n---\n"),
+        (project.join(".boo/agents/po.md"), "---\ndescription: plans\n---\n"),
+        (project.join(".boo/agents/dev.md"), "---\ndescription: builds\n---\n"),
+        (global.join("crews/solo.md"), "---\nlead: po\nmembers: [po2]\n---\n"),
+        (global.join("agents/po2.md"), "---\ndescription: helps\n---\n"),
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let rows = crew_rows(&Catalog::load(&project, Some(&global)));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].name, "app");
+    assert_eq!(rows[0].detail, "project \u{b7} 2 members");
+    assert_eq!(rows[0].hover, "Ships features\nLead: po\nMembers: dev, qa\nNo agent file: qa");
+    assert!(rows[0].warn);
+    let files: Vec<&str> = rows[0].files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(files, ["po", "dev"]);
+    assert_eq!((rows[1].detail.as_str(), rows[1].warn), ("global \u{b7} 1 member", false));
+    std::fs::remove_dir_all(&root).ok();
+}

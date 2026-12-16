@@ -1,12 +1,13 @@
 //! The Agents sidebar tab, the one agents panel under the robot icon: every
 //! agent in every window with its state and project (or an empty state that
-//! starts one), then two sections that fold: the linked worktrees of the
-//! terminal's project and the config files agents read there (folded at
-//! first). New agents start from the header's New Task button.
+//! starts one), then sections that fold: the crews of the terminal's project
+//! and your global ones (a click starts one), the linked worktrees of the
+//! project and the config files agents read there (folded at first). New
+//! agents start from the header's New Task button.
 //!
-//! The crew comes from the shared state the other windows use. Config and
-//! worktrees come from a background [`scan`](crate::scan::scan), keyed by
-//! the terminal's folder, so drawing never touches the disk or git.
+//! The crew comes from the shared state the other windows use. Crews, config
+//! and worktrees come from a background [`scan`](crate::scan::scan), keyed
+//! by the terminal's folder, so drawing never touches the disk or git.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use boo_plugin::poll::{waker, Poller};
 use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::{by_workspace, crew_summary, AgentRow, AgentState, CrewBoard};
+use crate::model::{by_workspace, crew_rows, crew_summary, AgentRow, AgentState, CrewBoard, CrewRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
 use crate::widgets::{agent_row, empty_state, row_fill, tone_color, RowFills};
@@ -33,6 +34,8 @@ enum Intent {
     /// Approve (true) or deny a permission prompt, as of `updated_at`.
     Answer(String, bool, f64),
     NewTask,
+    /// New Task with this crew picked.
+    StartCrew(String),
     OpenWorktree(String),
     OpenFile(String),
     Reveal(String),
@@ -146,6 +149,22 @@ impl Sidebar {
                 None if self.scan.loading() => ui::loading(ui, theme, "Scanning\u{2026}"),
                 None => {}
                 Some(scan) => {
+                    if shows(Part::Crews) {
+                        let rows = crew_rows(&scan.crews);
+                        let open = match only {
+                            Some(_) => true,
+                            None => {
+                                !rows.is_empty()
+                                    && ui::collapsible(ui, theme, "agents.crews", "Crews", Some(rows.len()))
+                            }
+                        };
+                        if open && rows.is_empty() {
+                            ui::empty(ui, theme, "No crews: add .boo/crews/<name>.md");
+                        }
+                        if open {
+                            crew_file_rows(ui, cx, &rows, home.as_deref(), &mut intent);
+                        }
+                    }
                     if shows(Part::Worktrees) {
                         let count = Some(scan.worktrees.len());
                         let open = match only {
@@ -202,6 +221,10 @@ impl Sidebar {
                 }
             }
             Intent::NewTask => cx.host.open_window(NEW_TASK_WINDOW),
+            Intent::StartCrew(crew) => {
+                self.shared.borrow_mut().crew_focus = Some(crew);
+                cx.host.open_window(NEW_TASK_WINDOW);
+            }
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
             Intent::Reveal(path) => cx.host.reveal(&path),
@@ -214,10 +237,7 @@ impl Sidebar {
 /// then a row per card, its icon colored by state. A click jumps to the
 /// member that worked on the card, or to the lead.
 fn board_rows(ui: &mut Ui, theme: &boo_plugin::Theme, board: &CrewBoard, island: bool) -> Option<Intent> {
-    let mut title = format!("Board \u{b7} {}", board.lead_label);
-    if board.complete {
-        title.push_str(" \u{b7} complete");
-    }
+    let title = board.title();
     if island {
         workspace_heading(ui, theme, &title);
     } else if !ui::collapsible(ui, theme, ("agents.board", &board.lead), &title, Some(board.cards.len())) {
@@ -316,6 +336,52 @@ fn answer_buttons(ui: &mut Ui) -> Option<bool> {
     answer
 }
 
+/// The crew files of the terminal's project and `~/.boo/crews`. A click
+/// opens New Task with the crew picked; a warning icon marks a crew with a
+/// missing agent file or one that hides a global crew.
+fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], home: Option<&str>, intent: &mut Option<Intent>) {
+    let theme = cx.theme;
+    ui::rows(ui, |ui| {
+        for row in rows {
+            let (icon, color) =
+                if row.warn { (Icon::TriangleAlert, theme.warning) } else { (Icon::Users, theme.muted) };
+            let hover = format!("{}\n{}", row.hover, tilde(&row.path, home));
+            let response = ui::row_colored(ui, theme, icon, color, &row.name, &row.detail, false).on_hover_text(hover);
+            if response.clicked() {
+                *intent = Some(Intent::StartCrew(row.name.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Start Crew\u{2026}").clicked() {
+                    *intent = Some(Intent::StartCrew(row.name.clone()));
+                    ui.close();
+                }
+                if ui.button("Open Crew File").clicked() {
+                    *intent = Some(Intent::OpenFile(row.path.clone()));
+                    ui.close();
+                }
+                if !row.files.is_empty() {
+                    ui.menu_button("Open Agent File", |ui| {
+                        for (name, path) in &row.files {
+                            if ui.button(name).clicked() {
+                                *intent = Some(Intent::OpenFile(path.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+                if ui.button("Reveal in Finder").clicked() {
+                    *intent = Some(Intent::Reveal(row.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Copy Path").clicked() {
+                    *intent = Some(Intent::Copy(row.path.clone()));
+                    ui.close();
+                }
+            });
+        }
+    });
+}
+
 /// The linked worktrees of the terminal's project.
 fn worktree_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>, intent: &mut Option<Intent>) {
     ui::rows(ui, |ui| {
@@ -371,17 +437,19 @@ fn config_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>,
 pub enum Part {
     Crew,
     Board,
+    Crews,
     Worktrees,
     Config,
 }
 
 impl Part {
-    pub const ALL: [Part; 4] = [Part::Crew, Part::Board, Part::Worktrees, Part::Config];
+    pub const ALL: [Part; 5] = [Part::Crew, Part::Board, Part::Crews, Part::Worktrees, Part::Config];
 
     pub fn id(self) -> &'static str {
         match self {
             Part::Crew => "crew",
             Part::Board => "board",
+            Part::Crews => "crews",
             Part::Worktrees => "worktrees",
             Part::Config => "config",
         }
@@ -391,6 +459,7 @@ impl Part {
         match self {
             Part::Crew => "Crew",
             Part::Board => "Board",
+            Part::Crews => "Crews",
             Part::Worktrees => "Worktrees",
             Part::Config => "Config",
         }
@@ -401,6 +470,7 @@ impl Part {
         match self {
             Part::Crew => "users",
             Part::Board => "list-checks",
+            Part::Crews => "network",
             Part::Worktrees => "git-branch",
             Part::Config => "settings",
         }

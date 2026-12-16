@@ -10,11 +10,12 @@ The integration is the `agents` plugin. Turn it off in Settings › Plugins to h
 
 ## Agents Sidebar
 
-The **Agents** sidebar panel lists the agents in every window. Its header button, **New agent task…**, opens the [New Agent Task](#agent-tasks) window. The panel has three parts:
+The **Agents** sidebar panel lists the agents in every window. Its header button, **New agent task…**, opens the [New Agent Task](#agent-tasks) window. The panel has four parts:
 
 | Section   | What it shows                                                                                                                       |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Agents    | The crew: every agent with its state. Click a row to go to its tab. Right-click for **Jump to Tab**, **Timeline** and **Review Task** |
+| Crews     | The crews of the project and your global ones, from `.boo/crews/`. Click a row to open New Agent Task with that crew picked. Right-click to open its file or an agent file |
 | Worktrees | The project's linked git worktrees, folded by default. Right-click for **Open in New Tab**, **Reveal in Finder** and **Copy Path**     |
 | Config    | Agent config files of the project and your global ones, such as `.claude/settings.json`, `AGENTS.md` and `CLAUDE.md`                |
 
@@ -131,6 +132,8 @@ Boo sends a system notification when an agent needs input, finishes or fails. Th
 ## Agent Tasks
 
 **File → New Agent Task…** (palette: **Agents: New Agent Task…**) opens a window with three fields: **Task name**, **First message** (optional) and **Agent**. **Start** opens the agent in a pane beside the current terminal, in the same folder, and sends it your message. Boo does not create branches or worktrees. That stays with you.
+
+When the project or `~/.boo` has [crews](/crew-boards), the window also shows a **Crew** picker. Pick a crew and write its **Goal**: **Start** opens the crew's lead in a new tab at the project root. The lead plans the goal and hands out the work.
 
 ## Reviewing Changes
 

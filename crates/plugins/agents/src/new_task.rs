@@ -1,7 +1,14 @@
 //! New Agent Task…: a name, an optional first message and the agent, then
 //! `new_agent_task` starts the agent in a pane beside the terminal, in its
 //! folder. Branches and worktrees stay with the user.
+//!
+//! With a crew picked, the dialog asks for the crew's goal instead: Boo
+//! starts the crew's lead in a new tab of the project, on the harness of its
+//! agent file.
 
+use std::path::Path;
+
+use boo_core::agents::catalog::Catalog;
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
 use boo_plugin::serde_json::{json, Value};
@@ -10,6 +17,8 @@ use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, Window};
 
 use crate::model::reply_error;
+use crate::scan::project_root;
+use crate::state::Shared;
 
 pub const TITLE: &str = "New Agent Task";
 /// The title of the alert a failed start shows.
@@ -22,13 +31,22 @@ const OPEN_HEIGHT: f32 = 430.0;
 const PROMPT_ROWS: usize = 3;
 /// Shown under the fields when Start is pressed with nothing to start.
 const NUDGE: &str = "Name the task or write a first message.";
+/// Shown when Start is pressed for a crew without a goal.
+const CREW_NUDGE: &str = "Write the crew's goal.";
 
 /// What the dialog holds while open.
 #[derive(Default)]
 struct Form {
     /// The folder the agent starts in: the terminal's.
     folder: String,
+    /// The project folder of `folder`: where crews are read and started.
+    crew_folder: String,
+    /// The crews `crew_folder` sees, by name.
+    crews: Vec<String>,
+    /// The crew to start; None for a single agent.
+    crew: Option<String>,
     name: String,
+    /// The first message, or the crew's goal.
     prompt: String,
     kind: Option<AgentKind>,
     /// The start failed: shown instead of the form.
@@ -40,29 +58,39 @@ struct Form {
 
 impl Form {
     /// Start (or Return) was pressed: whether the task may start. With
-    /// nothing to start it focuses the name and says what is missing, so
-    /// Start stays the accented default instead of a greyed-out button.
+    /// nothing to start it focuses the first field and says what is missing,
+    /// so Start stays the accented default instead of a greyed-out button.
     fn start_pressed(&mut self) -> bool {
-        let ready = can_start(&self.name, &self.prompt);
+        let ready = self.ready();
         self.nudge = !ready;
         self.focus = !ready;
         ready
     }
+
+    fn ready(&self) -> bool {
+        match self.crew {
+            Some(_) => !self.prompt.trim().is_empty(),
+            None => can_start(&self.name, &self.prompt),
+        }
+    }
+
+    /// The `new_agent_task` arguments for what the form holds.
+    fn args(&self) -> Value {
+        match &self.crew {
+            Some(crew) => crew_args(&self.crew_folder, crew, &self.prompt),
+            None => task_args(&self.folder, &self.name, &self.prompt, self.kind.unwrap_or(AgentKind::TASK_KINDS[0])),
+        }
+    }
 }
 
 pub struct NewTaskWindow {
+    shared: Shared,
     form: Form,
 }
 
 impl NewTaskWindow {
-    pub fn new() -> Self {
-        NewTaskWindow { form: Form::default() }
-    }
-}
-
-impl Default for NewTaskWindow {
-    fn default() -> Self {
-        Self::new()
+    pub fn new(shared: Shared) -> Self {
+        NewTaskWindow { shared, form: Form::default() }
     }
 }
 
@@ -72,10 +100,22 @@ pub fn message(folder: &str, home: Option<&str>) -> String {
     format!("Starts the agent in a pane beside this terminal, in {folder}.")
 }
 
+/// The dialog's message with a crew picked.
+pub fn crew_message(crew: &str, folder: &str, home: Option<&str>) -> String {
+    let folder = boo_core::agents::handoff::abbreviating_with_tilde(folder, home);
+    format!("Starts the lead of {crew} in a new tab, in {folder}. It plans the goal and hands out the work.")
+}
+
 /// The `new_agent_task` arguments. An empty name leaves naming to the app,
 /// which takes the first words of the prompt.
 pub fn task_args(folder: &str, name: &str, prompt: &str, kind: AgentKind) -> Value {
     json!({"cwd": folder, "name": name.trim(), "prompt": prompt, "agent": kind.ipc_name()})
+}
+
+/// The `new_agent_task` arguments that start `crew` on `goal`; the lead's
+/// agent file picks the harness.
+pub fn crew_args(folder: &str, crew: &str, goal: &str) -> Value {
+    json!({"cwd": folder, "crew": crew, "prompt": goal.trim()})
 }
 
 /// Whether Start can run: a name or a first message.
@@ -104,7 +144,17 @@ impl Window for NewTaskWindow {
         let terminal = cx.terminal;
         let folder =
             if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
-        self.form = Form { folder, kind: Some(AgentKind::TASK_KINDS[0]), focus: true, ..Form::default() };
+        let crew_folder = project_root(&folder);
+        let boo_dir = crate::fetch::home().map(|home| Path::new(&home).join(".boo"));
+        let crews = Catalog::load(Path::new(&crew_folder), boo_dir.as_deref()).crews;
+        self.form = Form {
+            folder,
+            crew_folder,
+            crews: crews.into_iter().map(|crew| crew.name).collect(),
+            kind: Some(AgentKind::TASK_KINDS[0]),
+            focus: true,
+            ..Form::default()
+        };
     }
 
     fn native(&self) -> Option<NativeWindow> {
@@ -115,6 +165,11 @@ impl Window for NewTaskWindow {
     fn show_native(&mut self, ui: &mut egui::Ui, frame: NativeFrame, open: &mut bool, cx: &mut PluginContext) {
         let top = frame.title_bar;
         let form = &mut self.form;
+        // A crew row of the sidebar asks for its crew.
+        if let Some(crew) = self.shared.borrow_mut().crew_focus.take() {
+            form.crew = form.crews.contains(&crew).then_some(crew);
+            form.focus = true;
+        }
         if let Some(error) = form.error.clone() {
             let outcome = Dialog::alert("agents.new_task.error", ERROR_TITLE)
                 .icon(Icon::TriangleAlert)
@@ -128,33 +183,54 @@ impl Window for NewTaskWindow {
             }
             return;
         }
-        let message = message(&form.folder, std::env::var("HOME").ok().as_deref());
+        let home = std::env::var("HOME").ok();
+        let message = match &form.crew {
+            Some(crew) => crew_message(crew, &form.crew_folder, home.as_deref()),
+            None => message(&form.folder, home.as_deref()),
+        };
         let outcome = Dialog::new("agents.new_task", TITLE)
             .icon(Icon::Bot)
             .width(WIDTH)
             .message(&message)
             .primary("Start")
             .show_in(ui, top, |ui, theme| {
-                field_label(ui, theme, "Task name");
-                let name = text_field(ui, &mut form.name, "e.g. fix login redirect");
-                if form.focus {
-                    name.request_focus();
-                    form.focus = false;
-                }
-                ui.add_space(Space::LG);
-                field_label(ui, theme, "First message (optional)");
-                text_area(ui, &mut form.prompt, "What the agent should do first", PROMPT_ROWS);
-                ui.add_space(Space::LG);
-                field_label(ui, theme, "Agent");
                 let width = ui.available_width();
-                ui.add(
-                    Select::new("agents.new_task.kind", &mut form.kind)
-                        .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
-                        .width(width),
-                );
-                if form.nudge && !can_start(&form.name, &form.prompt) {
+                if !form.crews.is_empty() {
+                    field_label(ui, theme, "Crew");
+                    let options = std::iter::once((None, "None: one agent".to_string()))
+                        .chain(form.crews.iter().map(|crew| (Some(crew.clone()), crew.clone())));
+                    ui.add(Select::new("agents.new_task.crew", &mut form.crew).options(options).width(width));
+                    ui.add_space(Space::LG);
+                }
+                if form.crew.is_some() {
+                    field_label(ui, theme, "Goal");
+                    let goal = text_area(ui, &mut form.prompt, "What the crew should get done", PROMPT_ROWS);
+                    if form.focus {
+                        goal.request_focus();
+                        form.focus = false;
+                    }
+                } else {
+                    field_label(ui, theme, "Task name");
+                    let name = text_field(ui, &mut form.name, "e.g. fix login redirect");
+                    if form.focus {
+                        name.request_focus();
+                        form.focus = false;
+                    }
+                    ui.add_space(Space::LG);
+                    field_label(ui, theme, "First message (optional)");
+                    text_area(ui, &mut form.prompt, "What the agent should do first", PROMPT_ROWS);
+                    ui.add_space(Space::LG);
+                    field_label(ui, theme, "Agent");
+                    ui.add(
+                        Select::new("agents.new_task.kind", &mut form.kind)
+                            .options(AgentKind::TASK_KINDS.map(|kind| (Some(kind), kind.display_name())))
+                            .width(width),
+                    );
+                }
+                if form.nudge && !form.ready() {
                     ui.add_space(Space::SM);
-                    ui.label(Type::Caption.rich(NUDGE).color(theme.warning));
+                    let nudge = if form.crew.is_some() { CREW_NUDGE } else { NUDGE };
+                    ui.label(Type::Caption.rich(nudge).color(theme.warning));
                 }
             });
         let close = match outcome {
@@ -162,8 +238,7 @@ impl Window for NewTaskWindow {
             Outcome::Alternate | Outcome::Cancel => true,
             Outcome::Confirm if !form.start_pressed() => false,
             Outcome::Confirm => {
-                let kind = form.kind.unwrap_or(AgentKind::TASK_KINDS[0]);
-                let reply = cx.host.control("new_agent_task", task_args(&form.folder, &form.name, &form.prompt, kind));
+                let reply = cx.host.control("new_agent_task", form.args());
                 match reply_error(&reply) {
                     Some(error) => {
                         form.error = Some(error);
@@ -182,6 +257,7 @@ impl Window for NewTaskWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Agents;
     use boo_plugin::{RecordingHost, TerminalContext, Theme};
 
     #[test]
@@ -189,6 +265,10 @@ mod tests {
         assert_eq!(
             message("/Users/me/dev/boo", Some("/Users/me")),
             "Starts the agent in a pane beside this terminal, in ~/dev/boo."
+        );
+        assert_eq!(
+            crew_message("app", "/Users/me/dev/boo", Some("/Users/me")),
+            "Starts the lead of app in a new tab, in ~/dev/boo. It plans the goal and hands out the work."
         );
     }
 
@@ -202,6 +282,22 @@ mod tests {
     }
 
     #[test]
+    fn a_crew_needs_a_goal_and_starts_in_the_project() {
+        let mut form = Form {
+            folder: "/r/src".into(),
+            crew_folder: "/r".into(),
+            crew: Some("app".into()),
+            name: "ignored".into(),
+            ..Form::default()
+        };
+        assert!(!form.start_pressed(), "a name is no goal");
+        assert!(form.nudge);
+        form.prompt = " add a filter ".into();
+        assert!(form.start_pressed());
+        assert_eq!(form.args(), json!({"cwd": "/r", "crew": "app", "prompt": "add a filter"}));
+    }
+
+    #[test]
     fn start_with_nothing_nudges_instead_of_starting() {
         let mut form = Form::default();
         assert!(!form.start_pressed());
@@ -212,15 +308,24 @@ mod tests {
     }
 
     #[test]
-    fn opening_reads_the_folder_from_the_terminal() {
-        let mut window = NewTaskWindow::new();
-        let terminal = TerminalContext::local("/Users/me/dev/boo/src");
+    fn opening_reads_the_folder_and_its_crews() {
+        let root = std::env::temp_dir().join(format!("boo-newtask-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".boo/crews")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join(".boo/crews/app.md"), "---\nlead: po\n---\n").unwrap();
+        let mut window = NewTaskWindow::new(Agents::shared());
+        let terminal = TerminalContext::local(root.join("src").to_str().unwrap());
         let theme = Theme::default();
         let mut host = RecordingHost::new();
         let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
         window.opened(&mut cx);
-        assert_eq!(window.form.folder, "/Users/me/dev/boo/src");
+        assert_eq!(window.form.folder, root.join("src").to_str().unwrap());
+        assert_eq!(window.form.crew_folder, root.to_str().unwrap());
+        assert!(window.form.crews.contains(&"app".to_string()), "{:?}", window.form.crews);
+        assert_eq!(window.form.crew, None);
         assert_eq!(window.form.kind, Some(AgentKind::ClaudeCode));
         assert!(window.form.focus);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

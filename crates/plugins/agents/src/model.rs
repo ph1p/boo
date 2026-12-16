@@ -4,6 +4,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use boo_core::agents::catalog::Catalog;
 use boo_core::agents::crew::AgentCrew;
 use boo_core::agents::inbox::AgentInbox;
 use boo_core::agents::timeline::{AgentTimeline, Turn, TurnKind};
@@ -186,6 +187,8 @@ pub struct Inbox {
 pub struct CrewBoard {
     pub lead: String,
     pub lead_label: String,
+    /// The crew file the lead was started from, if any.
+    pub crew: Option<String>,
     pub complete: bool,
     pub cards: Vec<BoardCard>,
 }
@@ -212,9 +215,23 @@ impl CrewBoard {
         Some(CrewBoard {
             lead: text(map, "lead")?,
             lead_label: text(map, "lead_label").unwrap_or_default(),
+            crew: text(map, "crew"),
             complete: flag(map, "complete"),
             cards: objects(map, "cards").filter_map(BoardCard::parse).collect(),
         })
+    }
+
+    /// The section title: "Crew app · po" for a crew's lead, else
+    /// "Board · po"; "· complete" once every card is done.
+    pub fn title(&self) -> String {
+        let mut title = match &self.crew {
+            Some(crew) => format!("Crew {crew} \u{b7} {}", self.lead_label),
+            None => format!("Board \u{b7} {}", self.lead_label),
+        };
+        if self.complete {
+            title.push_str(" \u{b7} complete");
+        }
+        title
     }
 
     /// How many cards are done, for the section's count.
@@ -1047,3 +1064,58 @@ pub fn compose_review(comments: &[LineComment], note: &str) -> Option<String> {
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;
+
+/// A crew file as the Crews section shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrewRow {
+    pub name: String,
+    /// "project · 3 members".
+    pub detail: String,
+    /// The description, lead, members and what is wrong, one per line.
+    pub hover: String,
+    /// A member has no agent file, or the crew hides another file.
+    pub warn: bool,
+    pub path: String,
+    /// The agent files of the lead and members that have one, by name.
+    pub files: Vec<(String, String)>,
+}
+
+/// The rows of the Crews section, in the catalog's order.
+pub fn crew_rows(catalog: &Catalog) -> Vec<CrewRow> {
+    catalog
+        .crews
+        .iter()
+        .map(|crew| {
+            let missing = catalog.missing(crew);
+            let hides = catalog.shadowed.iter().find(|shadow| shadow.kind == "crew" && shadow.name == crew.name);
+            let count = crew.members.len();
+            let detail = format!("{} \u{b7} {count} member{}", crew.scope.label(), if count == 1 { "" } else { "s" });
+            let mut hover = Vec::new();
+            if !crew.description.is_empty() {
+                hover.push(crew.description.clone());
+            }
+            hover.push(format!("Lead: {}", crew.lead));
+            if !crew.members.is_empty() {
+                hover.push(format!("Members: {}", crew.members.join(", ")));
+            }
+            if !missing.is_empty() {
+                hover.push(format!("No agent file: {}", missing.join(", ")));
+            }
+            if let Some(shadow) = hides {
+                hover.push(format!("Hides {}", shadow.hidden.display()));
+            }
+            let files = std::iter::once(&crew.lead)
+                .chain(&crew.members)
+                .filter_map(|name| catalog.agent(name).map(|def| (name.clone(), def.path.display().to_string())))
+                .collect();
+            CrewRow {
+                name: crew.name.clone(),
+                detail,
+                hover: hover.join("\n"),
+                warn: !missing.is_empty() || hides.is_some(),
+                path: crew.path.display().to_string(),
+                files,
+            }
+        })
+        .collect()
+}

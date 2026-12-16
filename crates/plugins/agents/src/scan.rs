@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use boo_core::agents::catalog::Catalog;
 use boo_core::agents::AgentKind;
 use boo_core::worktree;
 use boo_plugin::style::Icon;
@@ -114,6 +115,8 @@ pub struct Scan {
     pub worktrees: Vec<Worktree>,
     /// The agent CLIs on `PATH`.
     pub installed: Vec<AgentKind>,
+    /// The crew and agent files of `root`, with the global ones of `~/.boo`.
+    pub crews: Catalog,
 }
 
 /// The first folder at or above `start` holding a project marker.
@@ -208,12 +211,19 @@ pub fn installed_in(path: &std::ffi::OsStr) -> Vec<AgentKind> {
 }
 
 /// Reads config, worktrees and installed CLIs for `cwd`. Blocks.
+/// The project folder of `cwd`: the nearest folder up with a marker like
+/// `.git`, else `cwd`. Crew files are read, and crews started, there.
+pub fn project_root(cwd: &str) -> String {
+    find_project_root(cwd, &PROJECT_MARKERS).unwrap_or_else(|| cwd.to_string())
+}
+
 pub fn scan(cwd: &str, home: Option<&str>) -> Scan {
-    let root = find_project_root(cwd, &PROJECT_MARKERS).unwrap_or_else(|| cwd.to_string());
+    let root = project_root(cwd);
     Scan {
         config: detect_config(&root, home),
         worktrees: detect_worktrees(&root),
         installed: std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default(),
+        crews: Catalog::load(Path::new(&root), home.map(|home| Path::new(home).join(".boo")).as_deref()),
         root,
     }
 }
