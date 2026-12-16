@@ -200,6 +200,12 @@ impl AgentCrew {
         self.handles.iter().find(|(_, handle)| **handle == number).map(|(tab, _)| *tab)
     }
 
+    /// Whether `tab` is a linked agent that runs: it reports to Boo, or it
+    /// was just started and has not reported yet.
+    pub fn is_running(&self, tab: Id, inbox: &AgentInbox) -> bool {
+        self.links.contains_key(&tab) && (inbox.items.contains_key(&tab) || self.unstarted.contains_key(&tab))
+    }
+
     pub fn link(&mut self, child: Id, parent: Id, name: &str, inbox: &AgentInbox) {
         self.relink(child, parent, name);
         if !inbox.items.contains_key(&child) {
@@ -236,6 +242,19 @@ impl AgentCrew {
     }
 
     /// The helpers `parent` started, in handle order.
+    /// The helper of `lead` that a card's owner names: a handle (`t4`), or
+    /// the name it was started with (`developer`), the newest first.
+    pub fn member_named(&self, lead: Id, owner: &str) -> Option<Id> {
+        let owner = owner.trim();
+        let is_handle = owner
+            .strip_prefix(['t', 'T'])
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()));
+        if is_handle {
+            return self.resolve(owner, None);
+        }
+        self.children(lead).into_iter().rev().find(|child| self.links.get(child).is_some_and(|link| link.name == owner))
+    }
+
     pub fn children(&self, parent: Id) -> Vec<Id> {
         let mut children: Vec<Id> =
             self.links.iter().filter(|(_, link)| link.parent == parent).map(|(child, _)| *child).collect();

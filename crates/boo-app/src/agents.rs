@@ -329,6 +329,7 @@ impl AgentRuntime {
             self.agents.check_starts(&mut host);
         }
         self.type_resumes(state, frontend, events, now);
+        crate::tasks::start_card_members(self, state, frontend, events);
         self.sync_sessions(state);
         self.settle(state, frontend, events) || reported
     }

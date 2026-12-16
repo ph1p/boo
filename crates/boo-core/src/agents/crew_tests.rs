@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::fake::FakeHost;
-use crate::agents::{Agents, Card, CardState};
+use crate::agents::{Agents, Card, CardStart, CardState};
 
 /// The inbox and the crew over a fake host, kept in step like the app does.
 struct World {
@@ -771,4 +771,113 @@ fn an_error_blocks_the_members_card() {
     assert_eq!(card(&w, lead, 1).state, CardState::Blocked);
     assert_eq!(card(&w, lead, 1).note.as_deref(), Some("Stopped: rate limited"));
     assert_eq!(w.host.typed.len(), 1);
+}
+
+fn lead_with_cards(cards: &[Value]) -> (World, Id) {
+    let mut w = World::new();
+    let lead = w.tab();
+    w.event("stop", lead);
+    for card in cards {
+        let mut card = card.clone();
+        card["op"] = json!("add");
+        w.command("card", card, Some(lead)).unwrap();
+    }
+    (w, lead)
+}
+
+fn board_work(w: &mut World) -> Vec<CardStart> {
+    w.agents.board_work(&mut w.host)
+}
+
+/// What the app does with a start: a tab linked to the lead, the card taken.
+fn start_member(w: &mut World, start: &CardStart) -> Id {
+    let member = w.tab();
+    w.link(member, start.lead, &start.owner);
+    w.agents.card_started(start.lead, start.card, Ok(member));
+    member
+}
+
+/// Ready cards start one member per owner; a card waits for the cards
+/// before it, and a second card of a busy owner waits for its report.
+#[test]
+fn ready_cards_start_their_members_and_wait_for_the_cards_before() {
+    let (mut w, lead) = lead_with_cards(&[
+        json!({ "title": "api", "owner": "backend", "criteria": "tests pass" }),
+        json!({ "title": "docs", "owner": "writer", "after": [1] }),
+        json!({ "title": "client", "owner": "backend" }),
+    ]);
+    let starts = board_work(&mut w);
+    assert_eq!(starts.len(), 1, "one member per owner: {:?}", starts.iter().map(|s| s.card).collect::<Vec<_>>());
+    assert_eq!((starts[0].card, starts[0].owner.as_str()), (1, "backend"));
+    assert!(starts[0].prompt.starts_with("Card #1 of your crew's board: api\nDone when: tests pass"));
+    assert!(starts[0].prompt.ends_with("DONE #1, BLOCKED #1 <reason> or QUESTION #1 <question>."));
+    let backend = start_member(&mut w, &starts[0]);
+    assert_eq!(card(&w, lead, 1).state, CardState::Doing);
+    assert!(board_work(&mut w).is_empty(), "a starting member is busy, not started twice");
+
+    w.event("working", backend);
+    w.apply(backend, Event::new("stop").reply("Built it.\nDONE #1"));
+    let starts = board_work(&mut w);
+    assert_eq!(starts.iter().map(|start| start.card).collect::<Vec<_>>(), vec![2]);
+    assert!(starts[0].prompt.contains("The cards before it reported:\n#1 api: Built it."), "{}", starts[0].prompt);
+    let client = card(&w, lead, 3);
+    assert_eq!((client.state, client.member), (CardState::Doing, Some(backend)), "the idle member gets its next card");
+    assert!(
+        w.typed_text().iter().any(|text| text.contains("Card #3 of your crew's board: client")),
+        "{:?}",
+        w.typed_text()
+    );
+}
+
+/// A board starts no more members than its limit.
+#[test]
+fn a_board_starts_no_more_members_than_its_limit() {
+    let (mut w, lead) =
+        lead_with_cards(&[json!({ "title": "a", "owner": "one" }), json!({ "title": "b", "owner": "two" })]);
+    w.command("card", json!({ "op": "limit", "max_members": 1 }), Some(lead)).unwrap();
+    let starts = board_work(&mut w);
+    assert_eq!(starts.iter().map(|start| start.card).collect::<Vec<_>>(), vec![1]);
+    start_member(&mut w, &starts[0]);
+    assert!(board_work(&mut w).is_empty());
+}
+
+/// An owner that is a handle names a running agent: it gets the card, no
+/// new member starts.
+#[test]
+fn an_owner_handle_hands_the_card_to_that_agent() {
+    let (mut w, lead) = lead_with_cards(&[]);
+    let helper = w.tab();
+    w.link(helper, lead, "helper");
+    w.event("stop", helper);
+    let handle = w.agents.crew.handle(helper);
+    w.command("card", json!({ "op": "add", "title": "review", "owner": handle }), Some(lead)).unwrap();
+    assert!(board_work(&mut w).is_empty());
+    assert_eq!(card(&w, lead, 1).member, Some(helper));
+    assert!(w.typed_text().iter().any(|text| text.contains("Card #1")), "{:?}", w.typed_text());
+}
+
+/// A member Boo could not open blocks its card with the reason.
+#[test]
+fn a_member_that_cannot_start_blocks_its_card() {
+    let (mut w, lead) = lead_with_cards(&[json!({ "title": "api", "owner": "backend" })]);
+    let starts = board_work(&mut w);
+    w.agents.card_started(lead, starts[0].card, Err("no window".into()));
+    let api = card(&w, lead, 1);
+    assert_eq!(api.state, CardState::Blocked);
+    assert_eq!(api.note.as_deref(), Some("Boo could not start its member: no window"));
+    assert!(board_work(&mut w).is_empty(), "a blocked card waits for the lead");
+}
+
+/// Once every card is done, the board closes its members.
+#[test]
+fn a_finished_board_closes_its_members() {
+    let (mut w, lead) = lead_with_cards(&[json!({ "title": "api", "owner": "backend" })]);
+    let starts = board_work(&mut w);
+    let backend = start_member(&mut w, &starts[0]);
+    w.event("working", backend);
+    w.apply(backend, Event::new("stop").reply("DONE #1"));
+    assert!(board_work(&mut w).is_empty());
+    assert!(w.host.closed.contains(&backend));
+    assert_eq!(card(&w, lead, 1).member, None);
+    assert!(w.typed_text().iter().any(|text| text.contains("Every card on the board is done")));
 }

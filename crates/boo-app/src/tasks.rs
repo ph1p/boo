@@ -10,7 +10,7 @@ use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::AppState;
 use boo_core::agents::kind::ShellSyntax;
-use boo_core::agents::{AgentCrew, AgentKind};
+use boo_core::agents::{AgentCrew, AgentKind, CardStart};
 use boo_core::orchestrator_events::wait_arguments;
 use boo_core::path::expanding_tilde;
 use boo_core::recipe::{self, PlanTab};
@@ -20,6 +20,26 @@ use boo_ipc::server::{error_reply, ok_reply};
 use boo_ipc::{Message, MessageExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+/// Starts the members the boards ask for (`Agents::board_work`), each
+/// in a tab beside its lead, as `new_agent_task` would with the lead as
+/// caller.
+pub(crate) fn start_card_members(
+    runtime: &mut AgentRuntime,
+    state: &mut AppState,
+    frontend: &mut dyn Frontend,
+    events: &Events,
+) {
+    if runtime.agents.boards.is_empty() {
+        return;
+    }
+    let starts = runtime.agents.board_work(&mut Host { state: &mut *state, frontend: &mut *frontend, events });
+    let mut tasks = Tasks { runtime, state, frontend, events };
+    for start in starts {
+        let started = tasks.start_card_member(&start);
+        tasks.runtime.agents.card_started(start.lead, start.card, started);
+    }
+}
 
 /// The commands [`dispatch`] answers.
 pub const COMMANDS: &[&str] =
@@ -213,6 +233,35 @@ impl Tasks<'_> {
         Ok(reply)
     }
 
+    /// Opens a member for a card: the card's agent, else its lead's,
+    /// told to read its agent file when the lead's folder has one.
+    fn start_card_member(&mut self, start: &CardStart) -> Result<Id, String> {
+        let lead_agent = self.runtime.agents.inbox.items.get(&start.lead).map(|item| item.agent.clone());
+        let name = start.agent.clone().or(lead_agent).unwrap_or_else(|| "claude".into());
+        let kind = AgentKind::infer(&name, Some(&name))
+            .ok_or_else(|| format!("agent must be one of {}", AgentKind::ipc_name_list()))?;
+        let mut prompt = start.prompt.clone();
+        if let Some(file) = self.lead_folder(start.lead).and_then(|folder| agent_file(&folder, &start.owner)) {
+            prompt = format!("You are {}: read {file} and follow it.\n{prompt}", start.owner);
+        }
+        let mut message = Message::new();
+        message.insert("agent".into(), json!(kind.ipc_name()));
+        if let Some(model) = &start.model {
+            message.insert("model".into(), json!(model));
+        }
+        match self.new_helper_agent(&message, kind, &start.owner, &prompt, Some(start.lead)) {
+            Ok(reply) => reply.str("tab_id").and_then(|id| id.parse().ok()).ok_or_else(|| "no tab".to_string()),
+            Err(error) => Err(error.str("error").unwrap_or("could not open a tab").to_string()),
+        }
+    }
+
+    /// The folder of the lead's tab.
+    fn lead_folder(&self, lead: Id) -> Option<String> {
+        let location = self.state.locate_tab(lead)?;
+        let workspace = &self.state.windows[location.window].workspaces[location.workspace];
+        Some(workspace.pane(location.pane)?.tabs().get(location.tab_index)?.working_directory().to_string())
+    }
+
     fn push_workspace(&mut self, workspace: Workspace) {
         let id = workspace.id;
         let Some(window) = self.state.window_mut() else { return };
@@ -358,6 +407,19 @@ pub fn remote_agents(
 ) -> Value {
     let host = Host { state, frontend, events };
     json!(runtime.agents.inbox.remote_items(&host))
+}
+
+/// The agent file for a member named `owner` in `folder`, relative to it:
+/// Boo's own `.boo/agents` first, then `.claude/agents`.
+fn agent_file(folder: &str, owner: &str) -> Option<String> {
+    let plain = !owner.is_empty() && owner.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return None;
+    }
+    [".boo/agents", ".claude/agents"]
+        .iter()
+        .map(|dir| format!("{dir}/{owner}.md"))
+        .find(|path| Path::new(folder).join(path).is_file())
 }
 
 /// A helper tab in `pane`, nested in `caller`'s tab (its crew); the shown

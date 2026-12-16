@@ -18,7 +18,7 @@ pub mod timeline;
 #[cfg(test)]
 mod fake;
 
-pub use board::{Board, Boards, Card, CardLine, CardState, LineKind, NewCard};
+pub use board::{Board, Boards, Card, CardLine, CardState, LineKind, NewCard, Next};
 pub use crew::{AgentCrew, Delivery, Gate, Link, Message, ReportGate};
 pub use handoff::Source;
 pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};
@@ -141,6 +141,19 @@ pub trait AgentHost: Terminals + Processes + Windows {
     }
 }
 
+/// A member Boo is to start for a card ([`Agents::board_work`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardStart {
+    pub lead: Id,
+    pub card: u32,
+    /// The member's name: the card's owner.
+    pub owner: String,
+    /// The card's agent; None: the lead's.
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub prompt: String,
+}
+
 /// The inbox and the crew, kept in step: after each change to the inbox the
 /// crew sees it (reports to parents, delivers queued messages), as the app's
 /// `agentInboxChanged` notification does. Each crew's board of cards sits
@@ -258,6 +271,64 @@ impl Agents {
 
     /// The start timer (`AgentCrew::START_CHECK_INTERVAL`, while
     /// `wants_start_watch`).
+    /// Moves the boards on: a ready card goes to its owner's idle member as
+    /// a message, and a finished board closes its members. Returns the
+    /// members to start; the app opens them and calls [`Self::card_started`].
+    pub fn board_work(&mut self, host: &mut dyn AgentHost) -> Vec<CardStart> {
+        let mut starts = Vec::new();
+        let mut hands = Vec::new();
+        let mut finished = Vec::new();
+        for board in self.boards.iter() {
+            let lead = board.lead;
+            let (crew, inbox) = (&self.crew, &self.inbox);
+            let alive = |tab: Id| crew.is_running(tab, inbox);
+            let member_for = |owner: &str| crew.member_named(lead, owner).filter(|tab| alive(*tab));
+            for next in board.next(&member_for, &alive) {
+                match next {
+                    Next::Hand { card, member } => hands.push((lead, card, member)),
+                    Next::Start { card } => {
+                        let Some(found) = board.card(card) else { continue };
+                        starts.push(CardStart {
+                            lead,
+                            card,
+                            owner: found.owner.clone().unwrap_or_default(),
+                            agent: found.agent.clone(),
+                            model: found.model.clone(),
+                            prompt: board.brief(card).unwrap_or_default(),
+                        });
+                    }
+                }
+            }
+            let members = board.finished_members();
+            if !members.is_empty() {
+                finished.push((lead, members));
+            }
+        }
+        for (lead, card, member) in hands {
+            let brief = self.boards.get(lead).and_then(|board| board.brief(card)).unwrap_or_default();
+            if self.boards.change(lead, |board| board.take(card, member)).is_some_and(|taken| taken.is_ok()) {
+                self.crew.send(member, Some(lead), &brief, None, &mut self.inbox, host);
+            }
+        }
+        for (lead, members) in finished {
+            for member in members {
+                self.crew.close_helper(member, lead, &self.inbox, host);
+            }
+            self.boards.change(lead, |board| board.cards.iter_mut().for_each(|card| card.member = None));
+        }
+        self.sync(host);
+        starts
+    }
+
+    /// A member started for a card ([`Self::board_work`]): it holds the card,
+    /// or the card is blocked with why it could not start.
+    pub fn card_started(&mut self, lead: Id, card: u32, started: Result<Id, String>) {
+        self.boards.change(lead, |board| match started {
+            Ok(member) => board.take(card, member),
+            Err(error) => board.block(card, lead, format!("Boo could not start its member: {error}")),
+        });
+    }
+
     pub fn check_starts(&mut self, host: &mut dyn AgentHost) {
         self.crew.check_starts(&mut self.inbox, host, &mut self.boards);
         self.sync(host);

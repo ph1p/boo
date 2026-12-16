@@ -14,7 +14,7 @@ use crate::Id;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// Where a card stands.
@@ -263,6 +263,75 @@ impl Board {
         }
     }
 
+    /// What the board needs next: ready cards with an owner go to that
+    /// owner's member, `member_for(owner)` (a live tab, or None), once it holds
+    /// no card in progress; an owner without one gets a new member while the
+    /// board has fewer than `max_members` live ones (`alive`). One card per
+    /// member at a time: the next waits for its report.
+    pub fn next(&self, member_for: &dyn Fn(&str) -> Option<Id>, alive: &dyn Fn(Id) -> bool) -> Vec<Next> {
+        let members: BTreeSet<Id> =
+            self.cards.iter().filter_map(|card| card.member).filter(|tab| alive(*tab)).collect();
+        let mut busy: BTreeSet<Id> =
+            self.cards.iter().filter(|card| card.state == CardState::Doing).filter_map(|card| card.member).collect();
+        let mut count = members.len();
+        let mut starting: BTreeSet<&str> = BTreeSet::new();
+        let mut next = Vec::new();
+        for card in self.cards.iter().filter(|card| self.ready(card)) {
+            let Some(owner) = card.owner.as_deref() else { continue };
+            if starting.contains(owner) {
+                continue;
+            }
+            match member_for(owner) {
+                Some(member) if member == self.lead => {}
+                Some(member) => {
+                    if busy.insert(member) {
+                        next.push(Next::Hand { card: card.id, member });
+                    }
+                }
+                None if count < self.max_members => {
+                    count += 1;
+                    starting.insert(owner);
+                    next.push(Next::Start { card: card.id });
+                }
+                None => {}
+            }
+        }
+        next
+    }
+
+    /// The brief a member gets for a card: its title, what done means, the
+    /// notes of the cards before it and the line to end its reply with.
+    pub fn brief(&self, id: u32) -> Option<String> {
+        let card = self.card(id)?;
+        let mut text = format!("Card #{id} of your crew's board: {}", card.title);
+        if let Some(criteria) = &card.criteria {
+            text.push_str(&format!("\nDone when: {criteria}"));
+        }
+        let notes: Vec<String> = card
+            .after
+            .iter()
+            .filter_map(|before| self.card(*before))
+            .filter_map(|before| Some(format!("#{} {}: {}", before.id, before.title, before.note.as_deref()?)))
+            .collect();
+        if !notes.is_empty() {
+            text.push_str("\nThe cards before it reported:\n");
+            text.push_str(&notes.join("\n"));
+        }
+        text.push_str(&format!(
+            "\nEnd your final reply with one line: DONE #{id}, BLOCKED #{id} <reason> or QUESTION #{id} <question>."
+        ));
+        Some(text)
+    }
+
+    /// The live members, once every card is done: they can go.
+    pub fn finished_members(&self) -> Vec<Id> {
+        if !self.complete() {
+            return Vec::new();
+        }
+        let members: BTreeSet<Id> = self.cards.iter().filter_map(|card| card.member).collect();
+        members.into_iter().collect()
+    }
+
     /// The report a lead gets when every card is done.
     fn summary(&self) -> String {
         let mut text = String::from("Every card on the board is done:");
@@ -348,6 +417,15 @@ impl CardLine {
     }
 }
 
+/// A step [`Board::next`] asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Give the card to this live member.
+    Hand { card: u32, member: Id },
+    /// Start a new member for the card.
+    Start { card: u32 },
+}
+
 /// Every crew's board, by lead tab.
 #[derive(Debug, Default)]
 pub struct Boards {
@@ -371,6 +449,13 @@ impl Boards {
 
     pub fn is_empty(&self) -> bool {
         self.boards.is_empty()
+    }
+
+    /// Changes the board of `lead`, counted for the session save.
+    pub fn change<T>(&mut self, lead: Id, change: impl FnOnce(&mut Board) -> T) -> Option<T> {
+        let board = self.boards.get_mut(&lead)?;
+        self.revision += 1;
+        Some(change(board))
     }
 
     /// The boards as saved in the session.
