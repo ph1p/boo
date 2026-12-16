@@ -366,41 +366,14 @@ impl Window for CrewEditWindow {
             self.form.read_agents();
         }
         let top = frame.title_bar;
-        let form = &mut self.form;
-
-        if form.asking_delete {
-            let name = form.name.trim().to_string();
-            let message = format!("Deletes the crew file of {name}. Its agent files stay: other crews may use them.");
-            match Dialog::alert("agents.crew_edit.delete", "Delete Crew?")
-                .icon(Icon::TriangleAlert)
-                .message(&message)
-                .width(WIDTH)
-                .primary("Delete")
-                .destructive(true)
-                .ask_in(ui, top)
-            {
-                Outcome::Open => {}
-                Outcome::Confirm => {
-                    form.asking_delete = false;
-                    let path = form.opened.as_ref().map(|opened| opened.path.display().to_string()).unwrap_or_default();
-                    match boo_plugin::process::trash(&path) {
-                        Ok(()) => {
-                            self.shared.borrow_mut().catalog_rev += 1;
-                            cx.host.toast_kind(&format!("Deleted {name}"), ToastKind::Success);
-                            *open = false;
-                        }
-                        Err(error) => form.error = Some(error),
-                    }
-                }
-                _ => form.asking_delete = false,
-            }
+        if self.form.asking_delete {
+            self.ask_delete(ui, top, open, cx);
             return;
         }
-
+        let form = &mut self.form;
         let home = crate::fetch::home();
         let path = form.path().map(|path| shown_path(&path, form.root.as_deref(), home.as_deref()));
         let mut ask = None;
-        let editing = form.opened.is_some();
         let outcome = Dialog::new("agents.crew_edit", form.title())
             .icon(Icon::Users)
             .width(WIDTH)
@@ -408,64 +381,10 @@ impl Window for CrewEditWindow {
             .primary("Save")
             .alternate("Save & Start\u{2026}")
             .show_in(ui, top, |ui, theme| {
-                egui::ScrollArea::vertical().id_salt("agents.crew_edit.body").max_height(BODY_HEIGHT).show(ui, |ui| {
-                    let width = ui.available_width();
-                    field_label(ui, theme, "Name");
-                    let name = text_field(ui, &mut form.name, "e.g. app");
-                    if form.focus {
-                        name.request_focus();
-                        form.focus = false;
-                    }
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "Description");
-                    text_field(ui, &mut form.description, "What this crew is for");
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "Lead");
-                    let options = form.lead_options();
-                    ui.add(Select::new("agents.crew_edit.lead", &mut form.lead).options(options).width(width));
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "Members");
-                    members(ui, theme, form, &mut ask);
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "At once");
-                    let default = format!("Default ({})", Board::DEFAULT_MAX_MEMBERS);
-                    let choices = std::iter::once((None, default))
-                        .chain((1..=MAX_CHOICES).map(|n| (Some(n), format!("{n} members"))));
-                    ui.add(Select::new("agents.crew_edit.max", &mut form.max_members).options(choices).width(width));
-                    ui.add_space(Space::LG);
-                    field_label(ui, theme, "House rules (optional)");
-                    text_area(ui, &mut form.rules, "What the lead should know about this project", RULES_ROWS);
-                    if !editing && form.root.is_some() {
-                        ui.add_space(Space::LG);
-                        field_label(ui, theme, "Where");
-                        let scopes =
-                            [(Some(Scope::Project), "This project"), (Some(Scope::Global), "Every project (~/.boo)")];
-                        ui.add(Select::new("agents.crew_edit.scope", &mut form.scope).options(scopes).width(width));
-                    }
-                    if let Some(path) = &path {
-                        ui.add_space(Space::SM);
-                        ui.label(Type::Caption.rich(path).color(theme.muted));
-                    }
-                    for problem in form.problems() {
-                        ui.add_space(Space::SM);
-                        ui.label(Type::Caption.rich(problem).color(theme.warning));
-                    }
-                    if let Some(error) = &form.error {
-                        ui.add_space(Space::SM);
-                        ui.label(Type::Caption.rich(error).color(theme.error));
-                    }
-                    if let Some(opened) = &form.opened {
-                        ui.add_space(Space::LG);
-                        ui.horizontal(|ui| {
-                            if ui.add(Button::secondary("Open File").size(ButtonSize::Sm)).clicked() {
-                                cx.host.open_file(&opened.path.display().to_string());
-                            }
-                            if ui.add(Button::destructive("Delete\u{2026}").size(ButtonSize::Sm)).clicked() {
-                                form.asking_delete = true;
-                            }
-                        });
-                    }
-                });
+                egui::ScrollArea::vertical()
+                    .id_salt("agents.crew_edit.body")
+                    .max_height(BODY_HEIGHT)
+                    .show(ui, |ui| body(ui, theme, form, path.as_deref(), cx, &mut ask));
             });
         if let Some(target) = ask {
             self.shared.borrow_mut().agent_edit = Some(target);
@@ -500,29 +419,142 @@ impl Window for CrewEditWindow {
     }
 }
 
+impl CrewEditWindow {
+    /// The Delete Crew? alert; on yes the plugin trashes the file.
+    fn ask_delete(&mut self, ui: &mut egui::Ui, top: f32, open: &mut bool, cx: &mut PluginContext) {
+        let form = &mut self.form;
+        let message =
+            format!("Deletes the crew file of {}. Its agent files stay: other crews may use them.", form.name.trim());
+        match Dialog::alert("agents.crew_edit.delete", "Delete Crew?")
+            .icon(Icon::TriangleAlert)
+            .message(&message)
+            .width(WIDTH)
+            .primary("Delete")
+            .destructive(true)
+            .ask_in(ui, top)
+        {
+            Outcome::Open => {}
+            Outcome::Confirm => {
+                form.asking_delete = false;
+                if let Some(opened) = &form.opened {
+                    self.shared.borrow_mut().crew_delete = Some(opened.path.clone());
+                    cx.host.run_command(crate::DELETE_CREW);
+                    *open = false;
+                }
+            }
+            _ => form.asking_delete = false,
+        }
+    }
+}
+
+/// The form's fields, inside the scroll area.
+fn body(
+    ui: &mut egui::Ui,
+    theme: &boo_plugin::Theme,
+    form: &mut Form,
+    path: Option<&str>,
+    cx: &mut PluginContext,
+    ask: &mut Option<agent_edit::Target>,
+) {
+    let width = ui.available_width();
+    field_label(ui, theme, "Name");
+    let name = text_field(ui, &mut form.name, "e.g. app");
+    if form.focus {
+        name.request_focus();
+        form.focus = false;
+    }
+    ui.add_space(Space::LG);
+    field_label(ui, theme, "Description");
+    text_field(ui, &mut form.description, "What this crew is for");
+    ui.add_space(Space::LG);
+    field_label(ui, theme, "Lead");
+    let options = form.lead_options();
+    ui.add(Select::new("agents.crew_edit.lead", &mut form.lead).options(options).width(width));
+    ui.add_space(Space::LG);
+    field_label(ui, theme, "Members");
+    members(ui, theme, form, ask);
+    ui.add_space(Space::LG);
+    field_label(ui, theme, "At once");
+    let default = format!("Default ({})", Board::DEFAULT_MAX_MEMBERS);
+    let choices = std::iter::once((None, default)).chain((1..=MAX_CHOICES).map(|n| (Some(n), format!("{n} members"))));
+    ui.add(Select::new("agents.crew_edit.max", &mut form.max_members).options(choices).width(width));
+    ui.add_space(Space::LG);
+    field_label(ui, theme, "House rules (optional)");
+    text_area(ui, &mut form.rules, "What the lead should know about this project", RULES_ROWS);
+    if form.opened.is_none() && form.root.is_some() {
+        ui.add_space(Space::LG);
+        field_label(ui, theme, "Where");
+        let scopes = [(Some(Scope::Project), "This project"), (Some(Scope::Global), "Every project (~/.boo)")];
+        ui.add(Select::new("agents.crew_edit.scope", &mut form.scope).options(scopes).width(width));
+    }
+    if let Some(path) = path {
+        ui.add_space(Space::SM);
+        ui.label(Type::Caption.rich(path).color(theme.muted));
+    }
+    for problem in form.problems() {
+        ui.add_space(Space::SM);
+        ui.label(Type::Caption.rich(problem).color(theme.warning));
+    }
+    if let Some(error) = &form.error {
+        ui.add_space(Space::SM);
+        ui.label(Type::Caption.rich(error).color(theme.error));
+    }
+    if let Some(opened) = &form.opened {
+        ui.add_space(Space::LG);
+        ui.horizontal(|ui| {
+            if ui.add(Button::secondary("Open File").size(ButtonSize::Sm)).clicked() {
+                cx.host.open_file(&opened.path.display().to_string());
+            }
+            if ui.add(Button::destructive("Delete\u{2026}").size(ButtonSize::Sm)).clicked() {
+                form.asking_delete = true;
+            }
+        });
+    }
+}
+
+/// A member row: its switch, a caption and a small button at the right.
+/// Returns the switch's new state when flipped, and whether the button was
+/// clicked.
+fn member_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    mut on: bool,
+    caption: egui::RichText,
+    button: &str,
+) -> (Option<bool>, bool) {
+    let mut clicked = false;
+    let mut flipped = None;
+    ui.horizontal(|ui| {
+        if ui.add(Switch::new(&mut on).label(name)).changed() {
+            flipped = Some(on);
+        }
+        ui.label(caption);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = ui.add(Button::plain(button).size(ButtonSize::Sm)).clicked();
+        });
+    });
+    (flipped, clicked)
+}
+
 /// The member list: agent files to pick, new members, and the buttons that
 /// add one.
 fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &mut Option<agent_edit::Target>) {
     let lead = form.lead.clone();
     let mut toggles = Vec::new();
     for agent in form.agents.iter().filter(|agent| Some(&agent.name) != lead.as_ref()) {
-        ui.horizontal(|ui| {
-            let mut on = form.members.contains(&agent.name);
-            if ui.add(Switch::new(&mut on).label(&agent.name)).changed() {
-                toggles.push((agent.name.clone(), on));
-            }
-            let harness = agent.agent.as_deref().unwrap_or("lead's agent");
-            let detail = match &agent.model {
-                Some(model) => format!("{harness} \u{b7} {model} \u{b7} {}", source(agent)),
-                None => format!("{harness} \u{b7} {}", source(agent)),
-            };
-            ui.label(Type::Caption.rich(detail).color(theme.muted));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::plain("Edit").size(ButtonSize::Sm)).clicked() {
-                    *ask = Some(agent_edit::Target::File(agent.path.clone()));
-                }
-            });
-        });
+        let harness = agent.agent.as_deref().unwrap_or("lead's agent");
+        let detail = match &agent.model {
+            Some(model) => format!("{harness} \u{b7} {model} \u{b7} {}", source(agent)),
+            None => format!("{harness} \u{b7} {}", source(agent)),
+        };
+        let on = form.members.contains(&agent.name);
+        let (flipped, edit) = member_row(ui, &agent.name, on, Type::Caption.rich(detail).color(theme.muted), "Edit");
+        if let Some(on) = flipped {
+            toggles.push((agent.name.clone(), on));
+        }
+        if edit {
+            *ask = Some(agent_edit::Target::File(agent.path.clone()));
+        }
     }
     // Members named in the file without an agent file.
     let missing: Vec<String> = form
@@ -532,19 +564,15 @@ fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &
         .cloned()
         .collect();
     for name in missing {
-        ui.horizontal(|ui| {
-            let mut on = true;
-            if ui.add(Switch::new(&mut on).label(&name)).changed() {
-                toggles.push((name.clone(), on));
-            }
-            ui.label(Type::Caption.rich("no agent file").color(theme.warning));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::plain("Create").size(ButtonSize::Sm)).clicked() {
-                    toggles.push((name.clone(), false));
-                    form.added.push(NewMember { name: name.clone(), description: String::new(), harness: None });
-                }
-            });
-        });
+        let caption = Type::Caption.rich("no agent file").color(theme.warning);
+        let (flipped, create) = member_row(ui, &name, true, caption, "Create");
+        if let Some(on) = flipped {
+            toggles.push((name.clone(), on));
+        }
+        if create {
+            toggles.push((name.clone(), false));
+            form.added.push(NewMember { name, description: String::new(), harness: None });
+        }
     }
     for (name, on) in toggles {
         form.toggle(&name, on);

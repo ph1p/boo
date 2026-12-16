@@ -21,6 +21,7 @@ mod widgets;
 
 use std::time::Duration;
 
+use boo_plugin::poll::{Task, Waker};
 use boo_plugin::style::Icon;
 use boo_plugin::{Command, IslandSpec, Manifest, Plugin, PluginContext, Poller, Registry, StatusItem};
 
@@ -41,7 +42,7 @@ pub const AGENT_EDIT_WINDOW: &str = "agents.agentEdit";
 /// New Crew… / Edit Crew…: the form over one crew file.
 pub const CREW_EDIT_WINDOW: &str = "agents.crewEdit";
 /// Run by the Delete Crew? dialog on yes: trashes `Shared.crew_delete`.
-const DELETE_CREW: &str = "agents.deleteCrew";
+pub(crate) const DELETE_CREW: &str = "agents.deleteCrew";
 /// Review Changes… (File menu): the review of the active workspace's task.
 pub const REVIEW_CHANGES: &str = "agents.reviewChanges";
 /// Send to Agent (Terminal menu): the selection, or the last command's
@@ -68,11 +69,29 @@ pub struct AgentsPlugin {
     sidebar: sidebar::Sidebar,
     /// Files changed in the work tree of the tab's agent, by git root.
     changed: Poller<usize>,
+    /// The crew being moved to the trash, off the UI thread.
+    deleting: Option<(String, Task<Result<(), String>>)>,
+    /// Repaints when `deleting` is done; set by the sidebar.
+    waker: Option<Waker>,
 }
 
 impl AgentsPlugin {
     pub fn new(shared: Shared) -> Self {
-        AgentsPlugin { sidebar: sidebar::Sidebar::new(shared.clone()), shared, changed: Poller::new(CHANGED_EVERY) }
+        AgentsPlugin {
+            sidebar: sidebar::Sidebar::new(shared.clone()),
+            shared,
+            changed: Poller::new(CHANGED_EVERY),
+            deleting: None,
+            waker: None,
+        }
+    }
+
+    /// Trashes the crew file the Delete Crew? dialog asked about.
+    fn delete_crew(&mut self) {
+        let Some(path) = self.shared.borrow_mut().crew_delete.take() else { return };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let job = path.display().to_string();
+        self.deleting = Some((name, Task::spawn(self.waker.clone(), move || boo_plugin::process::trash(&job))));
     }
 }
 
@@ -83,6 +102,17 @@ impl Plugin for AgentsPlugin {
 
     fn update(&mut self, cx: &mut PluginContext) {
         self.shared.borrow_mut().refresh(cx.host, Need { inbox: true, events: true, layout: false });
+        if let Some((name, task)) = &mut self.deleting {
+            let Some(result) = task.take() else { return };
+            match result {
+                Ok(()) => {
+                    self.shared.borrow_mut().catalog_rev += 1;
+                    cx.host.toast_kind(&format!("Deleted {name}"), boo_plugin::ToastKind::Success);
+                }
+                Err(error) => cx.host.toast_kind(&error, boo_plugin::ToastKind::Error),
+            }
+            self.deleting = None;
+        }
     }
 
     fn sidebar_header(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
@@ -90,6 +120,7 @@ impl Plugin for AgentsPlugin {
     }
 
     fn sidebar(&mut self, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        self.waker.get_or_insert_with(|| boo_plugin::poll::waker(ui.ctx()));
         self.sidebar.body(ui, cx);
     }
 
@@ -98,6 +129,7 @@ impl Plugin for AgentsPlugin {
     }
 
     fn island(&mut self, id: &str, ui: &mut boo_plugin::egui::Ui, cx: &mut PluginContext) {
+        self.waker.get_or_insert_with(|| boo_plugin::poll::waker(ui.ctx()));
         if let Some(part) = sidebar::Part::from_id(id) {
             self.sidebar.island(part, ui, cx);
         }
@@ -172,7 +204,7 @@ impl Plugin for AgentsPlugin {
                 None => cx.host.toast_kind("No workspace to review", boo_plugin::ToastKind::Warning),
             },
             SEND_TO_AGENT => send_to_agent(cx),
-            DELETE_CREW => delete_crew(&self.shared, cx),
+            DELETE_CREW => self.delete_crew(),
             _ => return false,
         }
         true
@@ -185,18 +217,6 @@ fn ask_delete_crew(shared: &Shared, cx: &mut PluginContext, path: std::path::Pat
     let message = format!("Deletes the crew file of {name}. Its agent files stay: other crews may use them.");
     shared.borrow_mut().crew_delete = Some(path);
     cx.host.confirm(boo_plugin::Confirm::new("Delete Crew?", "Delete", DELETE_CREW).message(message).destructive());
-}
-
-fn delete_crew(shared: &Shared, cx: &mut PluginContext) {
-    let Some(path) = shared.borrow_mut().crew_delete.take() else { return };
-    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    match boo_plugin::process::trash(&path.display().to_string()) {
-        Ok(()) => {
-            shared.borrow_mut().catalog_rev += 1;
-            cx.host.toast_kind(&format!("Deleted {name}"), boo_plugin::ToastKind::Success);
-        }
-        Err(error) => cx.host.toast_kind(&error, boo_plugin::ToastKind::Error),
-    }
 }
 
 /// The agent working in the active tab, if any.
