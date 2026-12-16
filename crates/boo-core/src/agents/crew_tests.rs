@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::fake::FakeHost;
-use crate::agents::Agents;
+use crate::agents::{Agents, Card, CardState};
 
 /// The inbox and the crew over a fake host, kept in step like the app does.
 struct World {
@@ -646,4 +646,129 @@ fn a_member_uses_its_leads_board() {
     assert!(w.command("card", json!({ "op": "list" }), None).unwrap()["ok"] == json!(false));
     w.agents.tab_closed(lead, &mut w.host);
     assert!(w.agents.boards.is_empty());
+}
+
+/// A lead with a board of `titles` and one member, `t2 api`, that holds
+/// card 1.
+fn crew_with_board(titles: &[&str]) -> (World, Id, Id) {
+    let mut w = World::new();
+    let (lead, member) = (w.tab(), w.tab());
+    w.event("stop", lead);
+    w.link(member, lead, "api");
+    for title in titles {
+        w.command("card", json!({ "op": "add", "title": title }), Some(lead)).unwrap();
+    }
+    let taken = w.command("card", json!({ "op": "take", "id": 1 }), Some(member)).unwrap();
+    assert_eq!(taken["state"], json!("doing"));
+    w.event("working", member);
+    (w, lead, member)
+}
+
+fn card(w: &World, lead: Id, id: u32) -> Card {
+    w.agents.boards.get(lead).and_then(|board| board.card(id)).cloned().expect("the card")
+}
+
+/// `DONE #n` closes the card and wakes nobody; the last card wakes the
+/// lead once, from the board.
+#[test]
+fn a_done_line_closes_the_card_and_the_last_one_wakes_the_lead() {
+    let (mut w, lead, member) = crew_with_board(&["api", "docs"]);
+    w.apply(member, Event::new("stop").reply("Built the API.\n\n**DONE #1**"));
+    assert!(w.host.typed.is_empty(), "nobody is woken: {:?}", w.typed_text());
+    assert!(w.agents.crew.outbox().get(&lead).is_none_or(Vec::is_empty));
+    let api = card(&w, lead, 1);
+    assert_eq!(api.state, CardState::Done);
+    assert!(api.note.as_deref().unwrap().starts_with("Built the API."), "the report is kept on the card");
+
+    w.command("card", json!({ "op": "take", "id": 2 }), Some(member)).unwrap();
+    w.event("working", member);
+    w.apply(member, Event::new("stop").reply("DONE #2"));
+    assert_eq!(
+        w.typed_text(),
+        vec![
+            "<boo from=\"board\" state=\"done\">\nEvery card on the board is done:\n#1 api\n#2 docs\n\
+             boo card show <n> prints a card's report.\n</boo>"
+        ]
+    );
+}
+
+#[test]
+fn blocked_and_question_lines_wake_the_lead() {
+    let (mut w, lead, member) = crew_with_board(&["api", "docs"]);
+    w.apply(member, Event::new("stop").reply("Tried.\nBLOCKED #1: the API key is missing"));
+    assert_eq!(
+        w.typed_text(),
+        vec!["<boo from=\"t2 api\" state=\"done\">\nTried.\nBLOCKED #1: the API key is missing\n</boo>"]
+    );
+    let api = card(&w, lead, 1);
+    assert_eq!(api.state, CardState::Blocked);
+    assert_eq!(api.note.as_deref(), Some("the API key is missing"));
+
+    w.event("stop", lead);
+    w.command("card", json!({ "op": "take", "id": 2 }), Some(member)).unwrap();
+    w.event("working", member);
+    w.apply(member, Event::new("stop").reply("QUESTION #2 which port?"));
+    assert_eq!(w.host.typed.len(), 2);
+    let docs = card(&w, lead, 2);
+    assert_eq!(docs.state, CardState::Question);
+    assert_eq!(docs.note.as_deref(), Some("which port?"));
+}
+
+#[test]
+fn an_accept_card_goes_to_review_and_wakes_the_lead() {
+    let mut w = World::new();
+    let (lead, member) = (w.tab(), w.tab());
+    w.event("stop", lead);
+    w.link(member, lead, "api");
+    w.command("card", json!({ "op": "add", "title": "api", "accept": true }), Some(lead)).unwrap();
+    w.command("card", json!({ "op": "take", "id": "#1" }), Some(member)).unwrap();
+    w.event("working", member);
+    w.apply(member, Event::new("stop").reply("DONE #1"));
+    assert_eq!(card(&w, lead, 1).state, CardState::Review);
+    assert_eq!(w.host.typed.len(), 1, "the lead checks it");
+}
+
+/// Without a card line, or with one about a card the member does not hold,
+/// the report goes to the lead as before and the board stays.
+#[test]
+fn a_report_without_a_card_line_passes_unchanged() {
+    let (mut w, lead, member) = crew_with_board(&["api", "docs"]);
+    w.apply(member, Event::new("stop").reply("DONE #2"));
+    assert_eq!(w.typed_text(), vec!["<boo from=\"t2 api\" state=\"done\">\nDONE #2\n</boo>"]);
+    assert_eq!(card(&w, lead, 1).state, CardState::Doing);
+    assert_eq!(card(&w, lead, 2).state, CardState::Todo);
+
+    w.event("stop", lead);
+    w.event("working", member);
+    w.apply(member, Event::new("stop").reply("I will write DONE #1 when the tests pass."));
+    assert_eq!(w.host.typed.len(), 2, "the line starts with the word");
+    w.event("stop", lead);
+    w.event("working", member);
+    w.apply(member, Event::new("stop").reply("Halfway there."));
+    assert_eq!(w.host.typed.len(), 3);
+    assert_eq!(card(&w, lead, 1).state, CardState::Doing);
+}
+
+/// A member that exits with a card in progress blocks it, and the lead
+/// hears it; closing its tab keeps the card blocked.
+#[test]
+fn an_exit_blocks_the_members_card() {
+    let (mut w, lead, member) = crew_with_board(&["api"]);
+    w.event("end", member);
+    assert_eq!(w.typed_text(), vec!["<boo from=\"t2 api\" state=\"exited\">\nThe agent exited.\n</boo>"]);
+    let api = card(&w, lead, 1);
+    assert_eq!(api.state, CardState::Blocked);
+    assert_eq!(api.note.as_deref(), Some("The agent exited."));
+    w.agents.tab_closed(member, &mut w.host);
+    let api = card(&w, lead, 1);
+    assert_eq!((api.state, api.member), (CardState::Blocked, None));
+}
+
+#[test]
+fn an_error_blocks_the_members_card() {
+    let (mut w, lead, member) = crew_with_board(&["api"]);
+    w.apply(member, Event::new("error").message("rate limited"));
+    assert_eq!(card(&w, lead, 1).state, CardState::Blocked);
+    assert_eq!(card(&w, lead, 1).note.as_deref(), Some("Stopped: rate limited"));
+    assert_eq!(w.host.typed.len(), 1);
 }

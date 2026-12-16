@@ -894,3 +894,13 @@ fn card_done_block_and_limit() {
     assert_eq!(run(&["card", "limit", "x"]).0.status, 2);
     assert_eq!(run(&["card", "shuffle"]).0.status, 2);
 }
+
+#[test]
+fn card_take_sends_its_number() {
+    let (take, sent) = run_reply(&["card", "take", "#3"], json!({"ok": true, "id": 3, "state": "doing"}));
+    assert_eq!(take.text, "#3 doing");
+    assert_eq!(first(&sent).str("op"), Some("take"));
+    assert_eq!(first(&sent).str("id"), Some("#3"));
+    assert_eq!(run(&["card", "take"]).0.status, 2);
+    assert_eq!(run(&["card", "take", "1", "2"]).0.status, 2);
+}

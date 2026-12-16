@@ -80,6 +80,7 @@ Agents
       --agent <kind>, --model <model>
   card list [--json]           The board: number, state, owner, title, after, member
   card show <n>                One card in full
+  card take <n>                Work on a card: it is yours, in progress
   card done <n> [note]         Mark a card done (with --accept: ready for review)
   card block <n> <reason>      Mark a card blocked, with why
   card reopen <n> [note]       Back to todo

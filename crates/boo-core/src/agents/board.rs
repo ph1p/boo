@@ -9,10 +9,13 @@
 //! A card waits (`after`) only for cards that exist when it is added, so the
 //! cards form no cycle.
 
+use super::crew::{Gate, ReportGate};
 use crate::Id;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 /// Where a card stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +197,82 @@ impl Board {
         Ok(())
     }
 
+    /// A member takes a card to work on: it is in progress, held by `by`.
+    pub fn take(&mut self, id: u32, by: Id) -> Result<(), String> {
+        let card = self.card_mut(id).ok_or_else(|| format!("no card #{id}"))?;
+        match card.state {
+            CardState::Done => return Err(format!("card #{id} is done")),
+            CardState::Doing | CardState::Review if card.member.is_some_and(|member| member != by) => {
+                return Err(format!("card #{id} is taken"));
+            }
+            _ => {}
+        }
+        card.state = CardState::Doing;
+        card.member = Some(by);
+        Ok(())
+    }
+
+    /// A member reports `state` with `text`; it holds a card in progress.
+    /// Reads the card line at the end of a `done` reply (see
+    /// [`CardLine`]); an `error` or `exited` blocks every card it holds.
+    /// None: the board did not change.
+    fn report(&mut self, member: Id, state: &str, text: &str) -> Option<Gate> {
+        let holds = |card: &Card| card.member == Some(member) && card.state == CardState::Doing;
+        match state {
+            "done" => {
+                let line = CardLine::parse(text)?;
+                if !self.card(line.id).is_some_and(holds) {
+                    return None;
+                }
+                let why = |fallback: &str| {
+                    Some(line.text.clone()).filter(|text| !text.is_empty()).unwrap_or_else(|| fallback.to_string())
+                };
+                match line.kind {
+                    LineKind::Done => {
+                        let state = self.done(line.id, member, Some(text.to_string())).ok()?;
+                        Some(if state == CardState::Review {
+                            Gate::Send
+                        } else if self.complete() {
+                            Gate::Instead { to: self.lead, from: "board".into(), text: self.summary() }
+                        } else {
+                            Gate::Quiet
+                        })
+                    }
+                    LineKind::Blocked => {
+                        self.block(line.id, member, why(text)).ok()?;
+                        Some(Gate::Send)
+                    }
+                    LineKind::Question => {
+                        let card = self.card_mut(line.id)?;
+                        card.state = CardState::Question;
+                        set_note(card, Some(why(text)));
+                        Some(Gate::Send)
+                    }
+                }
+            }
+            "error" | "exited" => {
+                let mut changed = false;
+                for card in self.cards.iter_mut().filter(|card| holds(card)) {
+                    card.state = CardState::Blocked;
+                    set_note(card, Some(text.to_string()));
+                    changed = true;
+                }
+                changed.then_some(Gate::Send)
+            }
+            _ => None,
+        }
+    }
+
+    /// The report a lead gets when every card is done.
+    fn summary(&self) -> String {
+        let mut text = String::from("Every card on the board is done:");
+        for card in &self.cards {
+            text.push_str(&format!("\n#{} {}", card.id, card.title));
+        }
+        text.push_str("\nboo card show <n> prints a card's report.");
+        text
+    }
+
     /// A tab closed: its cards lose their member, and a card in progress
     /// goes back to do.
     pub fn member_gone(&mut self, tab: Id) -> bool {
@@ -231,6 +310,41 @@ impl Board {
             "complete": self.complete(),
             "cards": cards,
         })
+    }
+}
+
+/// The line a member ends its reply with, about the card it holds:
+/// `DONE #3`, `BLOCKED #3 the API key is missing`, `QUESTION #3 which port?`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardLine {
+    pub kind: LineKind,
+    pub id: u32,
+    /// The reason or question after the number; may be empty.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineKind {
+    Done,
+    Blocked,
+    Question,
+}
+
+impl CardLine {
+    /// The card line, when it is the last non-empty line of `reply`.
+    pub fn parse(reply: &str) -> Option<CardLine> {
+        static LINE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^(DONE|BLOCKED|QUESTION) #(\d+)\b[: ]*(.*)$").expect("card line pattern"));
+        let last = reply.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+        // Agents like to set it in bold or as code.
+        let last = last.trim_matches(|c| c == '*' || c == '`').trim();
+        let found = LINE.captures(last)?;
+        let kind = match &found[1] {
+            "DONE" => LineKind::Done,
+            "BLOCKED" => LineKind::Blocked,
+            _ => LineKind::Question,
+        };
+        Some(CardLine { kind, id: found[2].parse().ok()?, text: found[3].trim().to_string() })
     }
 }
 
@@ -294,7 +408,7 @@ impl Boards {
         }
     }
 
-    /// The socket command `card`: `op` is add, list, show, done, block,
+    /// The socket command `card`: `op` is add, list, show, take, done, block,
     /// reopen, limit or clear. `lead` is the root of the caller's crew,
     /// `caller` the tab that asked, `lead_label` and `handle` name tabs.
     pub fn handle_command(
@@ -346,12 +460,13 @@ impl Boards {
                     None => failure(format!("no card #{id}")),
                 };
             }
-            "done" | "block" | "reopen" => {
+            "done" | "block" | "reopen" | "take" => {
                 let Some(id) = id else { return failure("needs a card number, like 3".into()) };
                 let Some(board) = self.boards.get_mut(&lead) else { return failure(format!("no card #{id}")) };
                 let result = match op {
                     "done" => board.done(id, caller, text("note")).map(|state| state.as_str()),
                     "block" => board.block(id, caller, text("note").unwrap_or_default()).map(|()| "blocked"),
+                    "take" => board.take(id, caller).map(|()| "doing"),
                     _ => board.reopen(id, text("note")).map(|()| "todo"),
                 };
                 result.map(|state| json!({ "ok": true, "id": id, "state": state, "complete": board.complete() }))
@@ -368,7 +483,9 @@ impl Boards {
                 let removed = self.boards.remove(&lead).map_or(0, |board| board.cards.len());
                 Ok(json!({ "ok": true, "removed": removed }))
             }
-            other => Err(format!("unknown card op {other}: add, list, show, done, block, reopen, limit or clear")),
+            other => {
+                Err(format!("unknown card op {other}: add, list, show, take, done, block, reopen, limit or clear"))
+            }
         };
         match reply {
             Ok(value) => {
@@ -376,6 +493,23 @@ impl Boards {
                 value
             }
             Err(error) => failure(error),
+        }
+    }
+}
+
+/// A member's report first reaches the board of the card it holds.
+impl ReportGate for Boards {
+    fn report(&mut self, child: Id, state: &str, text: &str) -> Gate {
+        let holder = |board: &&mut Board| {
+            board.cards.iter().any(|card| card.member == Some(child) && card.state == CardState::Doing)
+        };
+        let Some(board) = self.boards.values_mut().find(holder) else { return Gate::Send };
+        match board.report(child, state, text) {
+            Some(gate) => {
+                self.revision += 1;
+                gate
+            }
+            None => Gate::Send,
         }
     }
 }

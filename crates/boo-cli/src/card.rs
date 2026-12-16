@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 pub(crate) const USAGE: &str = "usage: boo card add <title> [--owner H] [--after 1,2] [--criteria C] [--accept]
                     [--agent A] [--model M]
-       boo card list [--json] | show <n> | done <n> [note] | block <n> <reason>
+       boo card list [--json] | show <n> | take <n> | done <n> [note] | block <n> <reason>
        boo card reopen <n> [note] | limit <n> | clear";
 
 /// Runs `boo card <op> ...` through `request`, the caller's own `card` command.
@@ -58,6 +58,12 @@ pub(crate) fn card(arguments: &[String], request: &mut Send<'_>) -> Result<Outpu
             let reply = request(&message)?;
             let card = reply.get("card").cloned().unwrap_or(Value::Null);
             Ok(Output::new(serde_json::to_string_pretty(&card).unwrap_or_default(), 0))
+        }
+        "take" => {
+            let [id] = args.as_slice() else { return Ok(Output::new("usage: boo card take <n>", 2)) };
+            message.insert("id".into(), json!(id));
+            let reply = request(&message)?;
+            Ok(Output::new(format!("#{} doing", reply.int("id").unwrap_or_default()), 0))
         }
         "done" | "block" | "reopen" => {
             if args.is_empty() {

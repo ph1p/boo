@@ -64,6 +64,34 @@ impl Delivery {
     }
 }
 
+/// What happens to a helper's report before it reaches its parent. The
+/// boards ([`super::Boards`]) read the card line in it; the crew itself
+/// knows nothing of cards.
+pub trait ReportGate {
+    /// `child` reports `state` (`done`, `needs-input`, `error`, `exited`)
+    /// with `text`.
+    fn report(&mut self, child: Id, state: &str, text: &str) -> Gate;
+}
+
+/// A [`ReportGate`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    /// The report goes to the parent as it is.
+    Send,
+    /// Nobody is woken: the report is kept elsewhere.
+    Quiet,
+    /// The report is replaced by one `from` someone else (`board`), sent to
+    /// the given tab with state `done`.
+    Instead { to: Id, from: String, text: String },
+}
+
+/// Lets every report through.
+impl ReportGate for () {
+    fn report(&mut self, _child: Id, _state: &str, _text: &str) -> Gate {
+        Gate::Send
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct AgentCrew {
     handles: BTreeMap<Id, u32>,
@@ -315,6 +343,11 @@ impl AgentCrew {
             None => "user".to_string(),
         };
         let message = Message { from: label, state: state.map(str::to_string), text: text.to_string(), from_tab: from };
+        self.deliver(to, message, inbox, host)
+    }
+
+    /// Queues a message for `to` and delivers it if `to` can take it now.
+    fn deliver(&mut self, to: Id, message: Message, inbox: &mut AgentInbox, host: &mut dyn AgentHost) -> Delivery {
         self.outbox.entry(to).or_default().push(message);
         self.changed();
         if self.flush(to, inbox, host) {
@@ -403,7 +436,7 @@ impl AgentCrew {
 
     /// Reports helpers' state changes to their parents and flushes outboxes
     /// of agents that just finished a turn. Call after every inbox change.
-    pub fn inbox_changed(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
+    pub fn inbox_changed(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost, gate: &mut dyn ReportGate) {
         let mut items: Vec<Item> = inbox.items.values().cloned().collect();
         items.sort_by(|a, b| a.updated_at.total_cmp(&b.updated_at));
         for item in &items {
@@ -419,8 +452,8 @@ impl AgentCrew {
                 // The reply to a quiet turn end arrived.
                 if let (Some(text), true) = (text, item.state == State::Done && self.quiet_done.contains_key(&tab)) {
                     self.quiet_done.remove(&tab);
-                    if let Some(link) = self.links.get(&tab).cloned() {
-                        self.report(&link, tab, "done", text, inbox, host);
+                    if self.links.contains_key(&tab) {
+                        self.report(tab, "done", text, inbox, host, gate);
                     }
                 }
                 continue;
@@ -433,14 +466,16 @@ impl AgentCrew {
             {
                 ready = true;
             }
-            let Some(link) = self.links.get(&tab).cloned() else { continue };
+            if !self.links.contains_key(&tab) {
+                continue;
+            }
             match item.state {
                 // First seen idle: the session just started (`start` event), no turn to report.
                 State::Done if previous.is_none() && text.is_none() => {}
                 State::Done => match text {
                     Some(text) => {
                         self.quiet_done.remove(&tab);
-                        self.report(&link, tab, "done", text, inbox, host);
+                        self.report(tab, "done", text, inbox, host, gate);
                     }
                     None => {
                         self.quiet_done.insert(tab, host.now());
@@ -449,11 +484,11 @@ impl AgentCrew {
                 State::NeedsInput => {
                     let ask = item.message.as_deref().unwrap_or("Waiting for input.");
                     let text = format!("{ask}\nAnswer with send_message to {}, or ask the user.", self.handle(tab));
-                    self.report(&link, tab, "needs-input", &text, inbox, host);
+                    self.report(tab, "needs-input", &text, inbox, host, gate);
                 }
                 State::Error => {
                     let text = item.message.as_deref().unwrap_or("Stopped with an error.");
-                    self.report(&link, tab, "error", text, inbox, host);
+                    self.report(tab, "error", text, inbox, host, gate);
                 }
                 State::Working => {}
             }
@@ -461,7 +496,7 @@ impl AgentCrew {
         let gone: Vec<Id> =
             self.last_states.keys().filter(|tab| !items.iter().any(|item| item.tab_id == **tab)).copied().collect();
         for tab in gone {
-            self.ended(tab, inbox, host);
+            self.ended(tab, inbox, host, gate);
         }
         self.last_states = items.iter().map(|item| (item.tab_id, item.state)).collect();
         if ready {
@@ -472,7 +507,7 @@ impl AgentCrew {
 
     /// Reports the quiet turn ends whose reply did not come within
     /// `QUIET_DONE_GRACE`; a turn that started again drops its own.
-    pub(super) fn report_quiet(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
+    pub(super) fn report_quiet(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost, gate: &mut dyn ReportGate) {
         let now = host.now();
         let due: Vec<Id> = self
             .quiet_done
@@ -483,8 +518,8 @@ impl AgentCrew {
         for tab in due {
             self.quiet_done.remove(&tab);
             let done = inbox.items.get(&tab).is_some_and(|item| item.state == State::Done);
-            if let (true, Some(link)) = (done, self.links.get(&tab).cloned()) {
-                self.report(&link, tab, "done", "Finished its turn.", inbox, host);
+            if done && self.links.contains_key(&tab) {
+                self.report(tab, "done", "Finished its turn.", inbox, host, gate);
             }
         }
     }
@@ -497,23 +532,34 @@ impl AgentCrew {
         }
     }
 
+    /// Sends `child`'s report to its parent, through `gate`.
     fn report(
         &mut self,
-        link: &Link,
         child: Id,
         state: &str,
         text: &str,
         inbox: &mut AgentInbox,
         host: &mut dyn AgentHost,
+        gate: &mut dyn ReportGate,
     ) {
-        self.send(link.parent, Some(child), &Self::trimmed(text), Some(state), inbox, host);
+        let Some(parent) = self.links.get(&child).map(|link| link.parent) else { return };
+        match gate.report(child, state, text) {
+            Gate::Send => {
+                self.send(parent, Some(child), &Self::trimmed(text), Some(state), inbox, host);
+            }
+            Gate::Quiet => {}
+            Gate::Instead { to, from, text } => {
+                let message = Message { from, state: Some("done".into()), text: Self::trimmed(&text), from_tab: None };
+                self.deliver(to, message, inbox, host);
+            }
+        }
     }
 
     /// An agent quit or its tab closed.
-    fn ended(&mut self, tab: Id, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
-        if let Some(link) = self.links.get(&tab).cloned() {
-            if host.locate(tab).is_some() || inbox.items.contains_key(&link.parent) {
-                self.report(&link, tab, "exited", "The agent exited.", inbox, host);
+    fn ended(&mut self, tab: Id, inbox: &mut AgentInbox, host: &mut dyn AgentHost, gate: &mut dyn ReportGate) {
+        if let Some(parent) = self.links.get(&tab).map(|link| link.parent) {
+            if host.locate(tab).is_some() || inbox.items.contains_key(&parent) {
+                self.report(tab, "exited", "The agent exited.", inbox, host, gate);
             }
         }
         self.quiet_done.remove(&tab);
@@ -577,16 +623,13 @@ impl AgentCrew {
     /// foreground for `START_CHECKS` checks in a row, the parent hears it
     /// exited, with the terminal's last lines to show why. The link stays: a
     /// later start reports as usual.
-    pub fn check_starts(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost) {
+    pub fn check_starts(&mut self, inbox: &mut AgentInbox, host: &mut dyn AgentHost, gate: &mut dyn ReportGate) {
         let unstarted: Vec<(Id, usize)> = self.unstarted.iter().map(|(tab, count)| (*tab, *count)).collect();
         for (child, count) in unstarted {
-            let link = match self.links.get(&child) {
-                Some(link) if !inbox.items.contains_key(&child) => link.clone(),
-                _ => {
-                    self.unstarted.remove(&child);
-                    continue;
-                }
-            };
+            if !self.links.contains_key(&child) || inbox.items.contains_key(&child) {
+                self.unstarted.remove(&child);
+                continue;
+            }
             // Not at its shell, or unknown (a tab moving between windows): start over.
             if host.locate(child).is_none() || host.at_shell(child) != Some(true) {
                 self.unstarted.insert(child, 0);
@@ -599,7 +642,7 @@ impl AgentCrew {
             self.unstarted.remove(&child);
             let screen = host.read_recent(child, Self::SCREEN_TAIL_LINES);
             let text = Self::exited_unreported(screen.as_deref());
-            self.report(&link, child, "exited", &text, inbox, host);
+            self.report(child, "exited", &text, inbox, host, gate);
         }
     }
 

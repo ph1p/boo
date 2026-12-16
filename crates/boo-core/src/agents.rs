@@ -18,8 +18,8 @@ pub mod timeline;
 #[cfg(test)]
 mod fake;
 
-pub use board::{Board, Boards, Card, CardState, NewCard};
-pub use crew::{AgentCrew, Delivery, Link, Message};
+pub use board::{Board, Boards, Card, CardLine, CardState, LineKind, NewCard};
+pub use crew::{AgentCrew, Delivery, Gate, Link, Message, ReportGate};
 pub use handoff::Source;
 pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};
 pub use kind::{AgentKind, AgentRunState};
@@ -234,7 +234,7 @@ impl Agents {
                 return;
             }
             self.synced = self.inbox.revision();
-            self.crew.inbox_changed(&mut self.inbox, host);
+            self.crew.inbox_changed(&mut self.inbox, host, &mut self.boards);
         }
     }
 
@@ -243,7 +243,7 @@ impl Agents {
     pub fn sweep(&mut self, host: &mut dyn AgentHost) {
         self.inbox.sweep(host);
         self.sync(host);
-        self.crew.report_quiet(&mut self.inbox, host);
+        self.crew.report_quiet(&mut self.inbox, host, &mut self.boards);
         // Messages held back by a draft go once it is sent or cleared.
         self.crew.flush_all(&mut self.inbox, host);
         self.sync(host);
@@ -259,7 +259,7 @@ impl Agents {
     /// The start timer (`AgentCrew::START_CHECK_INTERVAL`, while
     /// `wants_start_watch`).
     pub fn check_starts(&mut self, host: &mut dyn AgentHost) {
-        self.crew.check_starts(&mut self.inbox, host);
+        self.crew.check_starts(&mut self.inbox, host, &mut self.boards);
         self.sync(host);
     }
 

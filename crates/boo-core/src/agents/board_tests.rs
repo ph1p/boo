@@ -187,3 +187,29 @@ fn card_numbers_read_several_spellings() {
     assert_eq!(card_numbers(&json!("1, #2 3")), Ok(vec![1, 2, 3]));
     assert_eq!(card_numbers(&json!([1, "#2"])), Ok(vec![1, 2]));
 }
+
+#[test]
+fn a_card_line_is_the_last_line_of_a_reply() {
+    let line = |text: &str| CardLine::parse(text).map(|line| (line.kind, line.id, line.text));
+    assert_eq!(line("Done.\n\nDONE #3\n"), Some((LineKind::Done, 3, String::new())));
+    assert_eq!(line("BLOCKED #2: no key"), Some((LineKind::Blocked, 2, "no key".into())));
+    assert_eq!(line("`QUESTION #12 which port?`"), Some((LineKind::Question, 12, "which port?".into())));
+    assert_eq!(line("DONE #3\nthen more"), None, "not the last line");
+    assert_eq!(line("DONE #3x"), None);
+    assert_eq!(line("done #3"), None);
+    assert_eq!(line(""), None);
+}
+
+#[test]
+fn take_holds_a_card_for_its_member() {
+    let (lead, member, other) = (Id::new(), Id::new(), Id::new());
+    let mut board = Board::new(lead);
+    board.add(card("api")).unwrap();
+    assert_eq!(board.take(1, member), Ok(()));
+    assert_eq!((board.card(1).unwrap().state, board.card(1).unwrap().member), (CardState::Doing, Some(member)));
+    assert_eq!(board.take(1, other), Err("card #1 is taken".into()));
+    assert_eq!(board.take(1, member), Ok(()), "taking it again is fine");
+    board.done(1, lead, None).unwrap();
+    assert_eq!(board.take(1, other), Err("card #1 is done".into()));
+    assert_eq!(board.take(2, other), Err("no card #2".into()));
+}
