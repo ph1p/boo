@@ -191,17 +191,95 @@ pub enum FloatEdit {
     Dock(Id),
 }
 
-/// A panel pane's cards: `count` islands stacked top to bottom in
-/// `rect`, `gap` apart, sharing its height.
-pub fn panel_cards(rect: egui::Rect, count: usize, gap: f32) -> Vec<egui::Rect> {
-    let count_f = count as f32;
-    let height = ((rect.height() - gap * (count_f - 1.0)) / count_f).max(0.0);
-    (0..count)
-        .map(|index| {
-            let top = rect.top() + index as f32 * (height + gap);
-            egui::Rect::from_x_y_ranges(rect.x_range(), top..=top + height)
+/// The least a panel card shrinks to while its neighbour grows.
+pub const PANEL_CARD_MIN: f32 = 72.0;
+
+/// The cards' weights: an unset one takes the mean of the set ones, so a
+/// new card gets an even share; with none set, all are equal.
+pub fn card_weights(weights: &[Option<f64>]) -> Vec<f32> {
+    let set: Vec<f64> = weights.iter().flatten().copied().filter(|w| w.is_finite() && *w > 0.0).collect();
+    let mean = if set.is_empty() { 1.0 } else { set.iter().sum::<f64>() / set.len() as f64 };
+    weights.iter().map(|w| w.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(mean) as f32).collect()
+}
+
+/// A panel pane's cards, top to bottom: `gap` apart, each as tall as its
+/// share of `weights`, and at least [`PANEL_CARD_MIN`] while that fits.
+pub fn panel_cards(rect: egui::Rect, weights: &[f32], gap: f32) -> Vec<egui::Rect> {
+    let count = weights.len();
+    let available = rect.height() - gap * count.saturating_sub(1) as f32;
+    let heights = boo_plugin::ui::heights(available, weights, &vec![PANEL_CARD_MIN; count]);
+    let mut top = rect.top();
+    heights
+        .into_iter()
+        .map(|height| {
+            let card = egui::Rect::from_x_y_ranges(rect.x_range(), top..=top + height);
+            top += height + gap;
+            card
         })
         .collect()
+}
+
+/// `heights` with the divider below card `index` moved by `dy`: only the
+/// two cards beside it change, and each keeps at least [`PANEL_CARD_MIN`]
+/// (or half the pair, when the pair is smaller than twice that).
+pub fn traded(heights: &[f32], index: usize, dy: f32) -> Vec<f32> {
+    let mut out = heights.to_vec();
+    let (Some(&above), Some(&below)) = (heights.get(index), heights.get(index + 1)) else { return out };
+    let pair = above + below;
+    let min = PANEL_CARD_MIN.min(pair / 2.0);
+    let moved = (above + dy).clamp(min, pair - min);
+    out[index] = moved;
+    out[index + 1] = pair - moved;
+    out
+}
+
+/// What a panel pane's card dividers did this frame.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CardResize {
+    Idle,
+    /// A divider is held: the cards' heights as it stands.
+    Dragging(Vec<f32>),
+    /// A divider was let go at these heights.
+    Done(Vec<f32>),
+    /// A divider was double-clicked: back to even shares.
+    Reset,
+}
+
+/// The handles in the gaps between a panel pane's cards: drag one to trade
+/// height between the two cards beside it, double-click it for even shares.
+pub fn card_dividers(ui: &egui::Ui, pane: Id, cards: &[egui::Rect], accent: egui::Color32) -> CardResize {
+    let key = egui::Id::unique(("boo.panel_card_resize", pane));
+    let mut out = CardResize::Idle;
+    for (index, pair) in cards.windows(2).enumerate() {
+        let band = egui::Rect::from_x_y_ranges(pair[0].x_range(), pair[0].bottom() - 2.0..=pair[1].top() + 2.0);
+        let response = ui
+            .interact(band, key.with(index), egui::Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::ResizeVertical);
+        if response.double_clicked() {
+            out = CardResize::Reset;
+        }
+        if response.drag_started() {
+            // Measured from the press, so the divider follows the pointer
+            // and comes back with it after a stop at a card's minimum.
+            let heights: Vec<f32> = cards.iter().map(egui::Rect::height).collect();
+            let press = response.interact_pointer_pos().map_or(band.center().y, |pos| pos.y);
+            ui.data_mut(|data| data.insert_temp(key, (heights, press)));
+        }
+        if response.dragged() || response.drag_stopped() {
+            let start: Option<(Vec<f32>, f32)> = ui.data(|data| data.get_temp(key));
+            if let (Some((heights, press)), Some(pointer)) = (start, ui.ctx().pointer_latest_pos()) {
+                let heights = traded(&heights, index, pointer.y - press);
+                out = if response.drag_stopped() { CardResize::Done(heights) } else { CardResize::Dragging(heights) };
+            }
+            if response.drag_stopped() {
+                ui.data_mut(|data| data.remove::<(Vec<f32>, f32)>(key));
+            }
+        }
+        if response.hovered() || response.dragged() {
+            ui.painter().hline(band.x_range().shrink(Space::LG), band.center().y, egui::Stroke::new(2.0, accent));
+        }
+    }
+    out
 }
 
 /// Where a floating pane lies in the pane area `outer`.
@@ -354,11 +432,30 @@ mod tests {
     #[test]
     fn panel_cards_share_the_pane() {
         let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 208.0));
-        let cards = panel_cards(rect, 2, 8.0);
+        let cards = panel_cards(rect, &[1.0, 1.0], 8.0);
         assert_eq!(cards[0], egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)));
         assert_eq!(cards[1].top(), 108.0);
         assert_eq!(cards[1].bottom(), 208.0);
-        assert!(panel_cards(rect, 0, 8.0).is_empty());
+        assert!(panel_cards(rect, &[], 8.0).is_empty());
+        let weighted = panel_cards(rect, &[3.0, 1.0], 8.0);
+        // A quarter would be 50: the card keeps its minimum.
+        assert_eq!((weighted[0].height(), weighted[1].height()), (200.0 - PANEL_CARD_MIN, PANEL_CARD_MIN));
+    }
+
+    #[test]
+    fn an_unset_card_weight_takes_the_mean() {
+        assert_eq!(card_weights(&[None, None]), vec![1.0, 1.0]);
+        assert_eq!(card_weights(&[Some(100.0), Some(300.0), None]), vec![100.0, 300.0, 200.0]);
+        assert_eq!(card_weights(&[Some(f64::NAN), Some(2.0)]), vec![2.0, 2.0]);
+    }
+
+    #[test]
+    fn a_card_divider_trades_height_between_its_neighbours_only() {
+        let heights = [200.0, 200.0, 100.0];
+        assert_eq!(traded(&heights, 0, 50.0), vec![250.0, 150.0, 100.0]);
+        assert_eq!(traded(&heights, 0, 500.0), vec![400.0 - PANEL_CARD_MIN, PANEL_CARD_MIN, 100.0]);
+        assert_eq!(traded(&heights, 1, -500.0), vec![200.0, PANEL_CARD_MIN, 300.0 - PANEL_CARD_MIN]);
+        assert_eq!(traded(&heights, 2, 10.0), heights.to_vec());
     }
 
     #[test]

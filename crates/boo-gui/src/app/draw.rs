@@ -204,7 +204,18 @@ impl BooApp {
                     .enumerate()
                     .filter_map(|(index, tab)| Some((index, tab.id, tab.state.content_state.panel()?.to_string())))
                     .collect();
-                let rects = panes::panel_cards(frame, cards.len(), metrics.gap);
+                // Each card's share is saved on its tab; while a divider is
+                // held (and until the model has the drop) the live heights win.
+                let ids: Vec<Id> = cards.iter().map(|(_, tab, _)| *tab).collect();
+                let saved: Vec<Option<f64>> =
+                    cards.iter().map(|(index, ..)| pane.tabs()[*index].state.card_weight).collect();
+                let live_key = egui::Id::unique(("boo.panel_card_heights", pane_id));
+                let live = ctx
+                    .data(|data| data.get_temp::<(Vec<Id>, Vec<f32>)>(live_key))
+                    .filter(|(tabs, _)| *tabs == ids)
+                    .map(|(_, heights)| heights);
+                let weights = live.clone().unwrap_or_else(|| panes::card_weights(&saved));
+                let rects = panes::panel_cards(frame, &weights, metrics.gap);
                 let style = pane_card.map(|card| islands::IslandStyle::of(&card, &self.tokens, &metrics, false));
                 for rect in &rects {
                     match &style {
@@ -238,6 +249,35 @@ impl BooApp {
                         islands::paint_island(&painter, *rect, &style.border_only());
                     }
                 }
+                let save = |heights: Option<&[f32]>| {
+                    let weights = ids.iter().enumerate().map(|(at, tab)| (*tab, heights.map(|h| f64::from(h[at]))));
+                    ChromeAction::Tab(crate::chrome::tab_ops::TabOp::SetCardWeights(weights.collect()))
+                };
+                match panes::card_dividers(ui, pane_id, &rects, self.tokens.accent) {
+                    panes::CardResize::Dragging(heights) if heights.len() == ids.len() => {
+                        ctx.data_mut(|data| data.insert_temp(live_key, (ids.clone(), heights)));
+                    }
+                    panes::CardResize::Done(heights) if heights.len() == ids.len() => {
+                        actions.push(save(Some(&heights)));
+                        ctx.data_mut(|data| data.insert_temp(live_key, (ids.clone(), heights)));
+                    }
+                    panes::CardResize::Reset => {
+                        actions.push(save(None));
+                        ctx.data_mut(|data| data.remove::<(Vec<Id>, Vec<f32>)>(live_key));
+                    }
+                    _ => {
+                        // The model has the drop: its weights take over.
+                        let stored = live.as_ref().is_some_and(|live| {
+                            saved
+                                .iter()
+                                .zip(live)
+                                .all(|(saved, live)| saved.is_some_and(|s| (s as f32 - live).abs() < 0.01))
+                        });
+                        if stored {
+                            ctx.data_mut(|data| data.remove::<(Vec<Id>, Vec<f32>)>(live_key));
+                        }
+                    }
+                }
                 let bar = egui::Rect::from_min_max(frame.min, egui::pos2(frame.right(), frame.top()));
                 #[cfg(feature = "tab-drag")]
                 if let Some(pane) = self.model.ws.pane(pane_id) {
@@ -247,7 +287,19 @@ impl BooApp {
                     for (index, tab, head) in &heads {
                         tab_drag::track(head, pane_id, *index, *tab, tab_bar::face(pane, *index, &cx));
                     }
-                    tab_drag::record(&ctx, pane, bar, Vec::new(), false);
+                    // A dragged panel lands between the cards; anything else
+                    // only splits off the pane.
+                    let ws = &self.model.ws;
+                    let panel = tab_drag::dragged_tab(&ctx)
+                        .and_then(|tab| ws.find_tab(tab))
+                        .and_then(|(pane, index)| ws.pane(pane)?.tabs().get(index)?.state.content_state.panel())
+                        .is_some();
+                    if panel {
+                        let slots = cards.iter().map(|(index, ..)| *index).zip(rects.iter().copied()).collect();
+                        tab_drag::record_cards(&ctx, pane, frame, slots);
+                    } else {
+                        tab_drag::record(&ctx, pane, bar, Vec::new(), false);
+                    }
                 }
                 #[cfg(not(feature = "tab-drag"))]
                 drop(heads);

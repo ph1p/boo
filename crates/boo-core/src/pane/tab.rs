@@ -139,6 +139,9 @@ pub struct TabState {
     pub sidebar_section_order: BTreeMap<String, Vec<String>>,
     /// The plugin tab last selected in this tab.
     pub selected_plugin_tab_id: Option<String>,
+    /// A panel card's share of its pane's height, against the other cards'
+    /// weights; unset takes their mean. Saved.
+    pub card_weight: Option<f64>,
     /// A script written in the compose editor and not yet run; runtime.
     pub compose_draft: String,
 }
@@ -180,6 +183,7 @@ impl TabState {
             sidebar_scroll_offsets: BTreeMap::new(),
             sidebar_section_order: BTreeMap::new(),
             selected_plugin_tab_id: None,
+            card_weight: None,
             compose_draft: String::new(),
         }
     }

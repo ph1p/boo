@@ -54,6 +54,9 @@ pub struct SessionTab {
     pub sidebar_visible: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f64>,
+    /// A panel card's share of its pane's height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_weight: Option<f64>,
     /// A helper's tab: the saved id (`scrollbackID`) of the pane tab it is nested under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_parent: Option<Id>,

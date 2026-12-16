@@ -135,6 +135,8 @@ struct Drawn {
     vertical: bool,
     /// The dragged tab's length along this strip, when it sits here.
     gap: Option<f32>,
+    /// A panel pane's stack of cards ([`record_cards`]), not a strip.
+    cards: bool,
 }
 
 /// Records where a bar drew a pane's tabs: the strip and each tab's index
@@ -176,6 +178,35 @@ pub fn record_strip(
         roots: pane.root_count(),
         vertical,
         gap,
+        cards: false,
+    };
+    with(ctx, |targets| targets.drawn.push(drawn));
+}
+
+/// A panel pane's stack of cards as the target of a dragged panel: over
+/// its middle the panel lands between the cards, before the one whose
+/// upper half is under the pointer; its sides still split the pane.
+pub fn record_cards(
+    ctx: &egui::Context,
+    pane: &boo_core::pane::Pane,
+    frame: egui::Rect,
+    cards: Vec<(usize, egui::Rect)>,
+) {
+    if controller().dragged(ctx).is_none() {
+        return;
+    }
+    let side = frame.width() * boo_core::tab_drop::EDGE_FRACTION as f32;
+    let middle = egui::Rect::from_x_y_ranges(frame.x_range().shrink(side), frame.y_range());
+    let drawn = Drawn {
+        pane: pane.id,
+        bar: to_core(middle),
+        view: to_core(middle),
+        slots: cards.into_iter().map(|(index, rect)| TabSlot { index, rect: to_core(rect) }).collect(),
+        tab_count: pane.tabs().len(),
+        roots: pane.root_count(),
+        vertical: true,
+        gap: None,
+        cards: true,
     };
     with(ctx, |targets| targets.drawn.push(drawn));
 }
@@ -326,6 +357,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     let over_workspace = targets.workspaces.iter().find(|(_, rect)| rect.contains(pointer)).copied();
     let gap = targets.drawn.iter().find(|drawn| drawn.pane == dragged.pane).and_then(|drawn| drawn.gap);
     let views: Vec<(Id, Rect)> = targets.drawn.iter().map(|drawn| (drawn.pane, drawn.view)).collect();
+    let stacks: Vec<Id> = targets.drawn.iter().filter(|drawn| drawn.cards).map(|drawn| drawn.pane).collect();
     let panes = geometry(targets.drawn, &cx.model.panes);
     let workspace = panes.iter().map(|pane| to_egui(pane.frame)).reduce(|a, b| a.union(b));
     let source = panes.iter().any(|pane| pane.pane == dragged.pane).then_some((dragged.pane, dragged.index));
@@ -358,6 +390,18 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     let target = target.filter(|target| {
         let panels = cx.model.ws.pane(target.pane).is_some_and(boo_core::pane::Pane::is_panel_pane);
         fits(target.zone, panels, panel.is_some())
+    });
+    // Cards take a panel between them: they do not group, and a slot next
+    // to the card's own place leaves the stack as it is.
+    let target = target.and_then(|target| {
+        if !stacks.contains(&target.pane) {
+            return Some(target);
+        }
+        let target = match target.zone {
+            DropZone::Group(_) => boo_core::tab_drop::resolve_drop(&DropQuery { group: false, ..query })?,
+            _ => target,
+        };
+        (!stays_in_stack(target, source)).then_some(target)
     });
 
     // A panel tab over the sidebar column lands there as an island; a
@@ -428,6 +472,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
                 view: to_egui(view),
                 workspace: workspace.unwrap_or(egui::Rect::NOTHING),
                 fresh: mark_kind(targets.landing) != mark_kind(Some(target)),
+                stack: stacks.contains(&pane.pane),
                 ghost,
                 fade,
             };
@@ -505,6 +550,27 @@ fn fits(zone: DropZone, panels: bool, panel: bool) -> bool {
     !lands_in_strip(zone) || panels == panel
 }
 
+/// A card dropped into its own stack right above or below its place: it
+/// would not move.
+fn stays_in_stack(target: DropTarget, source: Option<(Id, usize)>) -> bool {
+    let DropZone::Insert(index) = target.zone else { return false };
+    source.is_some_and(|(pane, from)| pane == target.pane && (index == from || index == from + 1))
+}
+
+/// Where the line between a stack's cards stands for a drop before
+/// `index`: in the gap above that card, or at the stack's top or bottom.
+fn stack_line(cards: &[egui::Rect], slots: &[TabSlot], index: usize) -> Option<egui::Rect> {
+    let (first, last) = (cards.first()?, cards.last()?);
+    let half = Size::DROP_LINE / 2.0;
+    let y = match slots.iter().position(|slot| slot.index == index) {
+        Some(0) => first.top() + half,
+        Some(at) => (cards[at - 1].bottom() + cards[at].top()) / 2.0,
+        None => last.bottom() - half,
+    };
+    let x = first.x_range().shrink(Space::SM);
+    Some(egui::Rect::from_x_y_ranges(x, y - half..=y + half))
+}
+
 /// The sidebar panel `tab` shows, when it is a panel tab.
 fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
     cx.model
@@ -540,6 +606,8 @@ struct Mark {
     /// The mark appears at its place instead of easing there from the last
     /// one: it changed kind or pane.
     fresh: bool,
+    /// The pane is a stack of panel cards: the line stands between two.
+    stack: bool,
     /// Where the ghost floats: the group hint hangs under it.
     ghost: egui::Rect,
     /// How far the group highlight faded in.
@@ -568,6 +636,12 @@ fn paint_landing(
         painter.rect_stroke(rect, Radius::INNER, Stroke::new(Size::DROP_LINE, tokens.accent), egui::StrokeKind::Inside);
     };
     match target.zone {
+        DropZone::Insert(index) if mark.stack => {
+            let cards: Vec<egui::Rect> = pane.slots.iter().map(|slot| to_egui(slot.rect)).collect();
+            if let Some(line) = stack_line(&cards, &pane.slots, index) {
+                painter.rect_filled(glide(line), Size::DROP_LINE / 2.0, tokens.accent);
+            }
+        }
         DropZone::Insert(_) => {
             let bar = to_egui(pane.bar);
             let indices: Vec<usize> = pane.slots.iter().map(|slot| slot.index).collect();
@@ -745,6 +819,31 @@ mod tests {
         assert!(!fits(DropZone::Group(0), false, true));
         assert!(fits(DropZone::Left, false, true), "a split beside is fine");
         assert!(fits(DropZone::SwapPanes, true, false));
+    }
+
+    #[test]
+    fn a_card_dropped_next_to_its_place_stays() {
+        let (pane, other) = (Id::new(), Id::new());
+        let at = |pane, index| DropTarget { pane, zone: DropZone::Insert(index) };
+        assert!(stays_in_stack(at(pane, 1), Some((pane, 1))));
+        assert!(stays_in_stack(at(pane, 2), Some((pane, 1))));
+        assert!(!stays_in_stack(at(pane, 0), Some((pane, 1))));
+        assert!(!stays_in_stack(at(pane, 3), Some((pane, 1))));
+        assert!(!stays_in_stack(at(other, 1), Some((pane, 1))), "another stack takes it");
+        assert!(!stays_in_stack(DropTarget { pane, zone: DropZone::Left }, Some((pane, 1))));
+    }
+
+    #[test]
+    fn the_stack_line_stands_in_the_gap_between_cards() {
+        let card = |top: f32| egui::Rect::from_x_y_ranges(0.0..=100.0, top..=top + 100.0);
+        let cards = [card(0.0), card(110.0)];
+        let slots: Vec<TabSlot> =
+            cards.iter().enumerate().map(|(index, rect)| TabSlot { index, rect: to_core(*rect) }).collect();
+        let y = |index| stack_line(&cards, &slots, index).map(|line| line.center().y);
+        assert_eq!(y(1), Some(105.0));
+        assert_eq!(y(0), Some(Size::DROP_LINE / 2.0));
+        assert_eq!(y(2), Some(210.0 - Size::DROP_LINE / 2.0));
+        assert_eq!(stack_line(&[], &[], 0), None);
     }
 
     #[test]

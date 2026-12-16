@@ -94,6 +94,7 @@ fn session_pane(pane: &Pane, extras: &TabExtras) -> SessionPane {
                 program_resume: if terminal { extras.resumes.get(&tab.id).cloned() } else { None },
                 sidebar_visible: state.sidebar_visible,
                 sidebar_width: state.sidebar_width,
+                card_weight: state.card_weight,
                 crew_parent: if terminal { tab.crew_parent } else { None },
                 crew: if terminal { extras.crews.get(&tab.id).cloned() } else { None },
                 extra: Map::new(),
@@ -416,6 +417,7 @@ fn restore_tabs(pane: &mut Pane, saved: &SessionPane, folder: &str, options: &Re
                 .collect::<BTreeMap<_, _>>();
             state.sidebar_section_order = tab.sidebar_section_order.clone().unwrap_or_default();
             state.selected_plugin_tab_id = tab.selected_plugin_tab_id.clone();
+            state.card_weight = tab.card_weight.filter(|weight| weight.is_finite() && *weight > 0.0);
         }
     }
     // Helpers nest under their saved parent again; one whose parent is gone stays a tab.

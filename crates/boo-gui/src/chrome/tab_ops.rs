@@ -83,6 +83,9 @@ pub enum TabOp {
         tab: Id,
         draft: String,
     },
+    /// Set panel cards' shares of their pane's height; `None` goes back
+    /// to an even share.
+    SetCardWeights(Vec<(Id, Option<f64>)>),
     /// List tabs vertically (`tabOverflowMode` Vertical) or along the top.
     SetVerticalTabs(bool),
     /// Put the vertical tab column on the right (`verticalTabSide`) or left.
@@ -167,6 +170,16 @@ fn run(state: &mut boo_app::AppState, events: &boo_app::Events, op: TabOp) -> Ve
             });
             Vec::new()
         }
+        TabOp::SetCardWeights(weights) => {
+            for (tab, weight) in weights {
+                state.with_tab(tab, |pane, index| {
+                    if let Some(tab) = pane.tab_mut(index) {
+                        tab.state.card_weight = weight;
+                    }
+                });
+            }
+            Vec::new()
+        }
         TabOp::CloseGroup { pane, group } => {
             let Some(ws) = state.active_workspace_mut() else { return Vec::new() };
             let Some(p) = ws.pane(pane) else { return Vec::new() };
@@ -199,6 +212,7 @@ fn op_pane(op: &TabOp) -> Option<Id> {
         | TabOp::SwapPanes(..)
         | TabOp::MoveToWorkspace { .. }
         | TabOp::SetComposeDraft { .. }
+        | TabOp::SetCardWeights(..)
         | TabOp::SetVerticalTabs(_)
         | TabOp::SetVerticalTabsRight(_) => None,
     }

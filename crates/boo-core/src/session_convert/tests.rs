@@ -826,3 +826,13 @@ fn program_resumes_round_trip() {
     let new_tab = active_pane(&restored.workspaces[0]).tabs()[0].id;
     assert_eq!(restored.resumes, vec![(resume, new_tab)]);
 }
+
+#[test]
+fn a_tab_keeps_its_card_weight() {
+    let mut ws = workspace("/tmp");
+    let pane = ws.pane_mut(ws.active_pane_id()).unwrap();
+    pane.tab_mut(0).unwrap().state.card_weight = Some(240.0);
+    let (window, restored) = round_trip(&mut [ws], Some(0));
+    assert_eq!(window.workspaces[0].panes[0].tabs[0].card_weight, Some(240.0));
+    assert_eq!(active_pane(&restored.workspaces[0]).tabs()[0].state.card_weight, Some(240.0));
+}
