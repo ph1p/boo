@@ -42,6 +42,11 @@ pub struct Agents {
     pub review_focus: Option<String>,
     /// The crew the New Task window should preselect next.
     pub crew_focus: Option<String>,
+    /// The file the agent editor should open next.
+    pub agent_edit: Option<crate::agent_edit::Target>,
+    /// Bumped by every save of a crew or agent file: views that list them
+    /// read the files again when it changed.
+    pub catalog_rev: u64,
     last_inbox: Option<Instant>,
     last_layout: Option<Instant>,
     last_events: Option<Instant>,
@@ -57,6 +62,8 @@ impl Default for Agents {
             timeline_focus: None,
             review_focus: None,
             crew_focus: None,
+            agent_edit: None,
+            catalog_rev: 0,
             last_inbox: None,
             last_layout: None,
             last_events: None,

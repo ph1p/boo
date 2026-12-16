@@ -38,6 +38,8 @@ enum Intent {
     StartCrew(String),
     OpenWorktree(String),
     OpenFile(String),
+    /// The agent editor on this file.
+    EditAgent(String),
     Reveal(String),
     Copy(String),
 }
@@ -227,6 +229,10 @@ impl Sidebar {
             }
             Intent::OpenWorktree(path) => cx.host.new_tab(Some(&path), None),
             Intent::OpenFile(path) => cx.host.open_file(&path),
+            Intent::EditAgent(path) => {
+                self.shared.borrow_mut().agent_edit = Some(crate::agent_edit::Target::File(path.into()));
+                cx.host.open_window(crate::AGENT_EDIT_WINDOW);
+            }
             Intent::Reveal(path) => cx.host.reveal(&path),
             Intent::Copy(path) => cx.host.copy(&path),
         }
@@ -360,6 +366,14 @@ fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mu
                     ui.close();
                 }
                 if !row.files.is_empty() {
+                    ui.menu_button("Edit Agent", |ui| {
+                        for (name, path) in &row.files {
+                            if ui.button(format!("{name}\u{2026}")).clicked() {
+                                *intent = Some(Intent::EditAgent(path.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
                     ui.menu_button("Open Agent File", |ui| {
                         for (name, path) in &row.files {
                             if ui.button(name).clicked() {

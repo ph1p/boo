@@ -6,6 +6,7 @@
 //! most once per interval; [`fetch`] runs git and transcript reads off the UI
 //! thread; the window modules are thin egui views over both.
 
+mod agent_edit;
 pub mod fetch;
 mod marks;
 pub mod model;
@@ -34,6 +35,8 @@ pub const REVIEW_WINDOW: &str = "agents.review";
 pub const TIMELINE_WINDOW: &str = "agents.timeline";
 /// New Agent Task… (File menu).
 pub const NEW_TASK_WINDOW: &str = "agents.newTask";
+/// New Agent… / Edit Agent…: the form over one agent file.
+pub const AGENT_EDIT_WINDOW: &str = "agents.agentEdit";
 /// Review Changes… (File menu): the review of the active workspace's task.
 pub const REVIEW_CHANGES: &str = "agents.reviewChanges";
 /// Send to Agent (Terminal menu): the selection, or the last command's
@@ -50,6 +53,7 @@ pub fn register(registry: &mut Registry) {
     registry.add_window(review::ReviewWindow::new(shared.clone()));
     registry.add_window(timeline::TimelineWindow::new(shared.clone()));
     registry.add_window(new_task::NewTaskWindow::new(shared.clone()));
+    registry.add_window(agent_edit::AgentEditWindow::new(shared.clone()));
 }
 
 /// The inbox status item and the agent commands.
@@ -352,7 +356,7 @@ mod tests {
     fn registers_plugin_and_windows() {
         let mut registry = Registry::new();
         register(&mut registry);
-        assert_eq!(registry.window_ids(), [REVIEW_WINDOW, TIMELINE_WINDOW, NEW_TASK_WINDOW]);
+        assert_eq!(registry.window_ids(), [REVIEW_WINDOW, TIMELINE_WINDOW, NEW_TASK_WINDOW, AGENT_EDIT_WINDOW]);
         assert_eq!(registry.manifests()[0].id, ID);
     }
 }

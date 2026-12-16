@@ -5,7 +5,7 @@
 //! other line (comments, `tools:`, keys of other harnesses) and the body
 //! as they are. A save with no changes leaves the file byte for byte.
 
-use super::{agent_def, crew_def, split, stem, AgentDef, CrewDef, Scope, AGENT_DIRS, CREW_DIR};
+use super::{agent_def, crew_def, read, split, stem, AgentDef, CrewDef, Scope, AGENT_DIRS, CREW_DIR};
 use std::path::{Path, PathBuf};
 
 /// Save refuses when the file changed on disk since the editor read it.
@@ -34,6 +34,23 @@ impl Opened {
         let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Opened { path: path.to_path_buf(), name: name.to_string(), text })
     }
+}
+
+/// The agent file at `path`, read on its own (a shadowed file too), with
+/// the file it was read from.
+pub fn read_agent(path: &Path, scope: Scope) -> Result<(AgentDef, Opened), String> {
+    let (front, body) = read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let agent = agent_def(path, scope, &front, body);
+    let opened = Opened::read(path, &agent.name)?;
+    Ok((agent, opened))
+}
+
+/// The crew file at `path`, read on its own, with the file it was read from.
+pub fn read_crew(path: &Path, scope: Scope) -> Result<(CrewDef, Opened), String> {
+    let (front, body) = read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let crew = crew_def(path, scope, &front, body).map_err(|error| format!("{}: {error}", path.display()))?;
+    let opened = Opened::read(path, &crew.name)?;
+    Ok((crew, opened))
 }
 
 /// Whether `name` may name a new crew or agent file: lowercase letters,
