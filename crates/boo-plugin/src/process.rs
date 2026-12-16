@@ -80,6 +80,44 @@ pub fn exists(program: &str) -> bool {
     })
 }
 
+const TRASH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Moves `path` to the trash; on systems without one, deletes it. Runs
+/// `trash`, Finder, `gio` or `trash-put`: call it off the UI thread when it
+/// may be slow.
+pub fn trash(path: &str) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        if exists("trash") {
+            if let Ok(out) = run("trash", &[path], None, TRASH_TIMEOUT) {
+                if out.success() {
+                    return Ok(());
+                }
+            }
+        }
+        // The path goes in as an argument, never into the script text.
+        let script = "on run argv\ntell application \"Finder\" to delete (POSIX file (item 1 of argv))\nend run";
+        let out = run("osascript", &["-e", script, path], None, TRASH_TIMEOUT)?;
+        return if out.success() { Ok(()) } else { Err(out.stderr.trim().to_string()) };
+    }
+    if cfg!(target_os = "linux") {
+        let mut last = String::from("no trash tool found (gio or trash-put)");
+        for (program, args) in [("gio", vec!["trash", path]), ("trash-put", vec![path])] {
+            if !exists(program) {
+                continue;
+            }
+            match run(program, &args, None, TRASH_TIMEOUT) {
+                Ok(out) if out.success() => return Ok(()),
+                Ok(out) => last = out.stderr.trim().to_string(),
+                Err(e) => last = e,
+            }
+        }
+        return Err(last);
+    }
+    let p = Path::new(path);
+    let symlink = std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+    let result = if p.is_dir() && !symlink { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+    result.map_err(|e| e.to_string())
+}
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

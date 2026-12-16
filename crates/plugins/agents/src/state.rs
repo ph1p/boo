@@ -44,6 +44,8 @@ pub struct Agents {
     pub crew_focus: Option<String>,
     /// The file the agent editor should open next.
     pub agent_edit: Option<crate::agent_edit::Target>,
+    /// The crew the crew editor should open next.
+    pub crew_edit: Option<crate::crew_edit::Target>,
     /// Bumped by every save of a crew or agent file: views that list them
     /// read the files again when it changed.
     pub catalog_rev: u64,
@@ -63,6 +65,7 @@ impl Default for Agents {
             review_focus: None,
             crew_focus: None,
             agent_edit: None,
+            crew_edit: None,
             catalog_rev: 0,
             last_inbox: None,
             last_layout: None,

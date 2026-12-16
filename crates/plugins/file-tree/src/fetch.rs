@@ -13,7 +13,6 @@ use crate::git::{self, GitStatusMap};
 use crate::model::{self, Entry, NameTarget};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
-const TRASH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The entries of `dir`, sorted; `None` when it cannot be read. Symlinks to
 /// folders count as folders.
@@ -171,39 +170,7 @@ pub fn has_trash() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
-/// Moves `path` to the trash; on systems without one, deletes it.
-pub fn trash(path: &str) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        if process::exists("trash") {
-            if let Ok(out) = process::run("trash", &[path], None, TRASH_TIMEOUT) {
-                if out.success() {
-                    return Ok(());
-                }
-            }
-        }
-        // The path goes in as an argument, never into the script text.
-        let script = "on run argv\ntell application \"Finder\" to delete (POSIX file (item 1 of argv))\nend run";
-        let out = process::run("osascript", &["-e", script, path], None, TRASH_TIMEOUT)?;
-        return if out.success() { Ok(()) } else { Err(out.stderr.trim().to_string()) };
-    }
-    if cfg!(target_os = "linux") {
-        let mut last = String::from("no trash tool found (gio or trash-put)");
-        for (program, args) in [("gio", vec!["trash", path]), ("trash-put", vec![path])] {
-            if !process::exists(program) {
-                continue;
-            }
-            match process::run(program, &args, None, TRASH_TIMEOUT) {
-                Ok(out) if out.success() => return Ok(()),
-                Ok(out) => last = out.stderr.trim().to_string(),
-                Err(e) => last = e,
-            }
-        }
-        return Err(last);
-    }
-    let p = Path::new(path);
-    let result = if p.is_dir() && !is_symlink(path) { fs::remove_dir_all(p) } else { fs::remove_file(p) };
-    result.map_err(|e| e.to_string())
-}
+pub use boo_plugin::process::trash;
 
 /// Creates a file or folder named by `target` inside `dir`, with any
 /// missing folders on the way. Never overwrites. Returns the new path.
