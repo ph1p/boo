@@ -840,3 +840,57 @@ fn help_for_one_command() {
     assert!(run(&["help", "browser"]).0.text.starts_with("usage: boo browser"));
     assert_eq!(run(&["help", "frobnicate"]).0.status, 2);
 }
+
+#[test]
+fn card_add_sends_its_options() {
+    let (output, sent) = run_reply(
+        &["card", "add", "--owner", "t4", "--after", "1,2", "--accept", "write", "the", "docs"],
+        json!({"ok": true, "id": 3}),
+    );
+    assert_eq!(output.text, "#3");
+    let message = first(&sent);
+    assert_eq!(message.str("cmd"), Some("card"));
+    assert_eq!(message.str("op"), Some("add"));
+    assert_eq!(message.str("title"), Some("write the docs"));
+    assert_eq!(message.str("owner"), Some("t4"));
+    assert_eq!(message.str("after"), Some("1,2"));
+    assert_eq!(message.bool("accept"), Some(true));
+    assert_eq!(message.str("pane_id"), Some(PANE));
+    assert_eq!(run(&["card", "add"]).0.status, 2);
+    assert_eq!(run(&["card", "add", "x", "--owner"]).0.status, 2);
+}
+
+#[test]
+fn card_list_prints_a_table() {
+    let board = json!({"ok": true, "board": {"complete": false, "cards": [
+        {"id": 1, "state": "done", "title": "api", "owner": "t4", "after": [], "ready": true, "member_handle": "t4"},
+        {"id": 2, "state": "todo", "title": "docs", "after": [1, 3], "ready": false},
+    ]}});
+    let (output, sent) = run_reply(&["card", "list"], board.clone());
+    assert_eq!(first(&sent).str("op"), Some("list"));
+    let lines: Vec<&str> = output.text.lines().collect();
+    assert_eq!(lines[0], "#   STATE  OWNER  TITLE  AFTER  MEMBER");
+    assert_eq!(lines[1], "#1  done   t4     api           t4");
+    assert_eq!(lines[2], "#2  waits         docs   #1,#3");
+    let (empty, _) = run_reply(&["card"], json!({"ok": true, "board": {"cards": []}}));
+    assert_eq!(empty.text, "no cards yet: boo card add <title>");
+    let (raw, _) = run_reply(&["card", "list", "--json"], board);
+    assert!(raw.text.contains("\"title\": \"docs\""));
+}
+
+#[test]
+fn card_done_block_and_limit() {
+    let (done, sent) = run_reply(
+        &["card", "done", "#2", "all", "green"],
+        json!({"ok": true, "id": 2, "state": "done", "complete": true}),
+    );
+    assert_eq!(done.text, "#2 done; the board is complete");
+    assert_eq!(first(&sent).str("id"), Some("#2"));
+    assert_eq!(first(&sent).str("note"), Some("all green"));
+    assert_eq!(run(&["card", "block", "2"]).0.status, 2);
+    let (limit, sent) = run_reply(&["card", "limit", "2"], json!({"ok": true, "max_members": 2}));
+    assert_eq!(limit.text, "at most 2 members at once");
+    assert_eq!(first(&sent).int("max_members"), Some(2));
+    assert_eq!(run(&["card", "limit", "x"]).0.status, 2);
+    assert_eq!(run(&["card", "shuffle"]).0.status, 2);
+}

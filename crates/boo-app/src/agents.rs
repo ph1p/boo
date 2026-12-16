@@ -33,6 +33,7 @@ pub const AGENT_COMMANDS: &[&str] = &[
     "agent_collected",
     "agent_close",
     "agent_messages",
+    "card",
 ];
 
 /// Send to Agent: see [`AgentRuntime::handoff`].
@@ -57,6 +58,8 @@ pub struct AgentRuntime {
     last_liveness: Instant,
     last_background: Instant,
     last_start: Instant,
+    /// The board revision last handed to the session.
+    boards_saved: u64,
     /// Restored agents whose resume command waits for their tab to show and
     /// its shell to be ready.
     resuming: Vec<PendingResume>,
@@ -98,6 +101,7 @@ impl AgentRuntime {
             last_liveness: now,
             last_background: now,
             last_start: now,
+            boards_saved: 0,
             resuming: Vec::new(),
             carried: HashMap::new(),
         }
@@ -257,6 +261,9 @@ impl AgentRuntime {
             self.owned.insert(tab);
             self.agents.crew.relink(tab, parent, &name);
         }
+        if let Some(boards) = state.take_pending_boards() {
+            self.agents.boards.restore(&boards, &|tab| Some(tab));
+        }
         let reports = frontend.poll();
         let reported = !reports.is_empty();
         let mut resumes_changed = false;
@@ -415,6 +422,10 @@ impl AgentRuntime {
         state.set_crew_links(
             links.map(|(tab, link)| (*tab, SessionCrewLink { parent: link.parent, name: link.name.clone() })).collect(),
         );
+        if self.agents.boards.revision() != self.boards_saved {
+            self.boards_saved = self.agents.boards.revision();
+            state.set_boards(self.agents.boards.to_session());
+        }
     }
 
     /// After a change: tells the agents about closed tabs (which can close

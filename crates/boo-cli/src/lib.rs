@@ -10,6 +10,7 @@
 //! boo wait t3                         block until t3 finishes its turn
 //! boo read t3 [--lines N]             print t3's screen
 //! boo close t3                        close a helper you started
+//! boo card add|list|done|block ...    the crew's board of cards
 //! boo status working|blocked|done|error [message]
 //! boo recipe list|export|import      share workspace layouts as files or links
 //! boo remote status|install|uninstall <host>   Boo Server on SSH hosts
@@ -22,6 +23,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
 
+mod card;
 pub mod hook;
 mod recipes;
 mod remote;
@@ -70,6 +72,19 @@ Agents
   inbox                        Read and clear messages waiting for this tab (for
                                programs Boo does not know as agents)
   status <state> [message]     Report this tab's state: working, blocked, done, error
+  card add <title> [options]   Add a card to your crew's board; prints its number
+      --owner <handle>         Who works on it (none: the lead does)
+      --after <n,n>            Cards that must be done first
+      --criteria <text>        When it counts as done
+      --accept                 The lead accepts it after the member is done
+      --agent <kind>, --model <model>
+  card list [--json]           The board: number, state, owner, title, after, member
+  card show <n>                One card in full
+  card done <n> [note]         Mark a card done (with --accept: ready for review)
+  card block <n> <reason>      Mark a card blocked, with why
+  card reopen <n> [note]       Back to todo
+  card limit <n>               At most n members at once (default 4)
+  card clear                   Drop the board
 
 Workspace
   panel <name> [--direction D] [--focus]
@@ -358,6 +373,7 @@ pub fn run(
                 let reply = request(boo_ipc::msg! {"cmd" => "agent_close", "tab_id" => target.clone()}, true)?;
                 Output::new(format!("closed {}", reply.str("closed").unwrap_or(&target)), 0)
             }
+            "card" => card::card(&rest, &mut |m| request(m.clone(), true))?,
             "browser" => browser(&rest, cwd, &mut |m| request(m.clone(), true))?,
             "tmux" => {
                 let usage_line = "usage: boo tmux mode [always|ask|never]";

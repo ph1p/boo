@@ -5,6 +5,7 @@ use crate::events::Events;
 use crate::paths::BooPaths;
 use crate::status::StatusRegistry;
 use crate::themes::{self, Theme};
+use boo_core::agents::Boards;
 use boo_core::closed::{self, ClosedItems};
 use boo_core::content::ContentType;
 use boo_core::profile::{Profile, ProfileFile};
@@ -135,6 +136,11 @@ pub struct AppState {
     /// (helper tab, parent tab, name) the loaded session had, until the agent
     /// runtime has linked them: see [`AppState::take_pending_links`].
     pending_links: Vec<(Id, Id, String)>,
+    /// The crew boards as the agent runtime last saw them, saved with the session.
+    boards: Option<Value>,
+    /// The boards the loaded session had, already on the new tab ids, until
+    /// the agent runtime takes them: see [`AppState::take_pending_boards`].
+    pending_boards: Option<Value>,
 }
 
 impl AppState {
@@ -166,6 +172,8 @@ impl AppState {
             restored_terminals: Vec::new(),
             crew_links: HashMap::new(),
             pending_links: Vec::new(),
+            boards: None,
+            pending_boards: None,
             closed: ClosedItems::default(),
             recent: RecentWorkspaces::default(),
         }
@@ -299,6 +307,12 @@ impl AppState {
         }
         self.pending_links =
             crews.into_iter().filter_map(|(parent, name, tab)| Some((tab, *new_ids.get(&parent)?, name))).collect();
+        self.boards = None;
+        self.pending_boards = snapshot.boards.as_ref().and_then(|saved| {
+            let mut boards = Boards::default();
+            boards.restore(saved, &|tab| new_ids.get(&tab).copied());
+            boards.to_session()
+        });
         self.ensure_window();
     }
 
@@ -344,6 +358,16 @@ impl AppState {
         self.crew_links = links;
     }
 
+    /// The boards of the loaded session, on the new tab ids, once.
+    pub fn take_pending_boards(&mut self) -> Option<Value> {
+        self.pending_boards.take()
+    }
+
+    /// Replaces the crew boards saved with the session.
+    pub fn set_boards(&mut self, boards: Option<Value>) {
+        self.boards = boards;
+    }
+
     /// The (helper tab, parent tab, name) links of the loaded session, once.
     pub fn take_pending_links(&mut self) -> Vec<(Id, Id, String)> {
         std::mem::take(&mut self.pending_links)
@@ -385,6 +409,8 @@ impl AppState {
         if lifetime.is_some() && !self.closed.is_empty() {
             snapshot.recently_closed = Some(self.closed.to_value());
         }
+        // Boards the runtime has not taken yet stay in the file, so a second quit keeps them.
+        snapshot.boards = self.boards.clone().or_else(|| self.pending_boards.clone());
         snapshot
     }
 

@@ -177,6 +177,101 @@ impl InboxItem {
 pub struct Inbox {
     pub attention: usize,
     pub items: Vec<InboxItem>,
+    /// Each crew's board of cards, from the same reply.
+    pub boards: Vec<CrewBoard>,
+}
+
+/// A crew's board: the cards its lead added, in order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CrewBoard {
+    pub lead: String,
+    pub lead_label: String,
+    pub complete: bool,
+    pub cards: Vec<BoardCard>,
+}
+
+/// One card on a board.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BoardCard {
+    pub id: u64,
+    pub title: String,
+    pub owner: Option<String>,
+    /// todo, doing, review, done, blocked or question.
+    pub state: String,
+    pub after: Vec<u64>,
+    /// Every card it waits for is done.
+    pub ready: bool,
+    /// The tab of the member that worked on it, and that tab's handle.
+    pub member: Option<String>,
+    pub member_handle: Option<String>,
+    pub note: Option<String>,
+}
+
+impl CrewBoard {
+    pub fn parse(map: &Reply) -> Option<CrewBoard> {
+        Some(CrewBoard {
+            lead: text(map, "lead")?,
+            lead_label: text(map, "lead_label").unwrap_or_default(),
+            complete: flag(map, "complete"),
+            cards: objects(map, "cards").filter_map(BoardCard::parse).collect(),
+        })
+    }
+
+    /// How many cards are done, for the section's count.
+    pub fn done_count(&self) -> usize {
+        self.cards.iter().filter(|card| card.state == "done").count()
+    }
+}
+
+impl BoardCard {
+    pub fn parse(map: &Reply) -> Option<BoardCard> {
+        let after = map.get("after").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64);
+        Some(BoardCard {
+            id: map.get("id").and_then(Value::as_u64)?,
+            title: text(map, "title").unwrap_or_default(),
+            owner: text(map, "owner"),
+            state: text(map, "state").unwrap_or_else(|| "todo".into()),
+            after: after.collect(),
+            ready: flag(map, "ready"),
+            member: text(map, "member"),
+            member_handle: text(map, "member_handle"),
+            note: text(map, "note"),
+        })
+    }
+
+    /// The state as a row shows it: a todo card that still waits for others says so.
+    pub fn state_label(&self) -> &str {
+        if self.state == "todo" && !self.ready {
+            "waits"
+        } else {
+            &self.state
+        }
+    }
+
+    /// The row's icon and tone for its state.
+    pub fn look(&self) -> (Icon, Tone) {
+        match self.state.as_str() {
+            "doing" => (Icon::CircleDot, Tone::Normal),
+            "review" | "question" => (Icon::CircleHelp, Tone::Warning),
+            "done" => (Icon::CircleCheck, Tone::Success),
+            "blocked" => (Icon::CircleX, Tone::Error),
+            _ => (Icon::Circle, Tone::Muted),
+        }
+    }
+
+    /// The row's right side: who owns it, what it waits for, its state.
+    pub fn detail(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(who) = self.member_handle.as_ref().or(self.owner.as_ref()) {
+            parts.push(who.clone());
+        }
+        if !self.after.is_empty() && self.state != "done" {
+            let after: Vec<String> = self.after.iter().map(|id| format!("#{id}")).collect();
+            parts.push(format!("after {}", after.join(", ")));
+        }
+        parts.push(self.state_label().to_string());
+        parts.join(" \u{b7} ")
+    }
 }
 
 impl Inbox {
@@ -187,7 +282,8 @@ impl Inbox {
         let items: Vec<InboxItem> = objects(reply, "items").filter_map(InboxItem::parse).collect();
         let counted = items.iter().filter(|item| item.attention).count();
         let attention = reply.get("attention").and_then(Value::as_u64).map_or(counted, |n| n as usize);
-        Ok(Inbox { attention, items })
+        let boards = objects(reply, "boards").filter_map(CrewBoard::parse).collect();
+        Ok(Inbox { attention, items, boards })
     }
 
     pub fn item(&self, tab_id: &str) -> Option<&InboxItem> {

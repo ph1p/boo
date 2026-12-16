@@ -321,6 +321,10 @@ pub struct SessionSnapshot {
     /// raw, read through `closed::ClosedItems::from_value`.
     #[serde(rename = "recentlyClosed", skip_serializing_if = "Option::is_none")]
     pub recently_closed: Option<Value>,
+    /// Each crew's board of cards (Rust port only); raw, read through
+    /// `agents::Boards::restore`, so a bad board cannot spoil the session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boards: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

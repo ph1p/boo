@@ -8,6 +8,7 @@
 //! [`AgentHost`]); the app crate implements them. Tabs are found in the
 //! [`Workspace`]s with [`TabLocation::find`].
 
+pub mod board;
 pub mod crew;
 pub mod handoff;
 pub mod inbox;
@@ -17,6 +18,7 @@ pub mod timeline;
 #[cfg(test)]
 mod fake;
 
+pub use board::{Board, Boards, Card, CardState, NewCard};
 pub use crew::{AgentCrew, Delivery, Link, Message};
 pub use handoff::Source;
 pub use inbox::{AgentInbox, Event, Item, Presence, ProgramReport, ProgramState, Response, State};
@@ -141,11 +143,13 @@ pub trait AgentHost: Terminals + Processes + Windows {
 
 /// The inbox and the crew, kept in step: after each change to the inbox the
 /// crew sees it (reports to parents, delivers queued messages), as the app's
-/// `agentInboxChanged` notification does.
+/// `agentInboxChanged` notification does. Each crew's board of cards sits
+/// beside them.
 #[derive(Debug, Default)]
 pub struct Agents {
     pub inbox: AgentInbox,
     pub crew: AgentCrew,
+    pub boards: Boards,
     synced: u64,
 }
 
@@ -156,7 +160,8 @@ impl Agents {
 
     /// Socket commands of the inbox and the crew (`agent_event`,
     /// `agent_inbox`, `agent_respond`, `agent_jump`, `agent_send`,
-    /// `agent_collected`, `agent_close`, `agent_messages`); None for others.
+    /// `agent_collected`, `agent_close`, `agent_messages`) and the boards
+    /// (`card`); None for others.
     /// `caller` is the tab the command came from.
     pub fn handle_socket_command(
         &mut self,
@@ -167,6 +172,8 @@ impl Agents {
     ) -> Option<Value> {
         let reply = if cmd == "agent_inbox" {
             Some(self.inbox_rows(host))
+        } else if cmd == "card" {
+            Some(self.card_command(json, caller, host))
         } else {
             match self.inbox.handle_socket_command(cmd, json, host) {
                 Some(reply) => Some(reply),
@@ -192,7 +199,30 @@ impl Agents {
                 Value::Object(row)
             })
             .collect();
-        serde_json::json!({ "ok": true, "attention": self.inbox.attention_count(), "items": rows })
+        let leads: Vec<Id> = self.boards.iter().map(|board| board.lead).collect();
+        let boards: Vec<Value> = leads.into_iter().filter_map(|lead| self.board_json(lead, host)).collect();
+        serde_json::json!({ "ok": true, "attention": self.inbox.attention_count(), "items": rows, "boards": boards })
+    }
+
+    /// The socket command `card` (see [`Boards::handle_command`]), on the
+    /// board of the caller's crew.
+    fn card_command(&mut self, json: &Map<String, Value>, caller: Option<Id>, host: &mut dyn AgentHost) -> Value {
+        let Some(caller) = caller else {
+            return serde_json::json!({ "ok": false, "error": "run this inside a Boo terminal" });
+        };
+        let lead = self.crew.root(caller);
+        let lead_label = self.crew.label(lead, &self.inbox, &*host);
+        let crew = &self.crew;
+        let handle = |tab: Id| crew.known_handle(tab).unwrap_or_default();
+        self.boards.handle_command(json, lead, caller, &lead_label, &handle)
+    }
+
+    /// A board as the UI reads it, with its lead named.
+    fn board_json(&mut self, lead: Id, host: &dyn AgentHost) -> Option<Value> {
+        let lead_label = self.crew.label(lead, &self.inbox, host);
+        let crew = &self.crew;
+        let handle = |tab: Id| crew.known_handle(tab).unwrap_or_default();
+        Some(self.boards.get(lead)?.to_json(&lead_label, &handle))
     }
 
     /// Runs the crew over every inbox change since the last sync. A delivery
@@ -245,6 +275,7 @@ impl Agents {
         self.inbox.remove(tab);
         self.sync(host);
         self.crew.tab_closed(tab, host);
+        self.boards.tab_closed(tab);
     }
 
     /// `child` was started by `parent` (`new_agent_task`, `boo run`) as `name`.

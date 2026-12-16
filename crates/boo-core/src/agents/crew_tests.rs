@@ -626,3 +626,24 @@ fn a_quiet_turn_end_reports_after_the_grace_unless_work_resumed() {
     assert_eq!(typed.len(), 1, "only the agent still done: {typed:?}");
     assert!(typed[0].contains("Finished its turn.") && typed[0].contains("docs"));
 }
+
+/// A member's `card` command works on its lead's board, and the inbox reply
+/// carries the board for the UI; closing the lead drops it.
+#[test]
+fn a_member_uses_its_leads_board() {
+    let mut w = World::new();
+    let (lead, member) = (w.tab(), w.tab());
+    w.link(member, lead, "api");
+    let added = w.command("card", json!({ "op": "add", "title": "api" }), Some(lead)).unwrap();
+    assert_eq!(added["id"], json!(1));
+    let done = w.command("card", json!({ "op": "done", "id": "#1" }), Some(member)).unwrap();
+    assert_eq!(done["state"], json!("done"));
+    assert_eq!(done["complete"], json!(true));
+    let inbox = w.command("agent_inbox", json!({}), Some(lead)).unwrap();
+    let board = &inbox["boards"][0];
+    assert_eq!(board["lead"], json!(lead.to_string()));
+    assert_eq!(board["cards"][0]["member"], json!(member));
+    assert!(w.command("card", json!({ "op": "list" }), None).unwrap()["ok"] == json!(false));
+    w.agents.tab_closed(lead, &mut w.host);
+    assert!(w.agents.boards.is_empty());
+}

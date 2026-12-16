@@ -181,6 +181,25 @@ impl AgentCrew {
 
     /// Ties `child` to `parent` again after a restart, without watching for
     /// its start: a helper that is not resumed must not report as exited.
+    /// The root of `tab`'s crew: the agent that started its chain of
+    /// helpers, or `tab` itself when nothing started it.
+    pub fn root(&self, tab: Id) -> Id {
+        let mut current = tab;
+        // Bounded: links never form a cycle, but a bad restore must not hang.
+        for _ in 0..=self.links.len() {
+            match self.links.get(&current) {
+                Some(link) if link.parent != tab => current = link.parent,
+                _ => break,
+            }
+        }
+        current
+    }
+
+    /// The handle of a tab that has one (`t3`), without issuing a new one.
+    pub fn known_handle(&self, tab: Id) -> Option<String> {
+        self.handles.get(&tab).map(|number| format!("t{number}"))
+    }
+
     pub fn relink(&mut self, child: Id, parent: Id, name: &str) {
         self.handle(parent);
         self.handle(child);

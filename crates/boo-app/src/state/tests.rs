@@ -311,3 +311,33 @@ fn autosave_writes_only_a_changed_session() {
     assert!(!state.save_if_changed().unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A crew board survives a restart on the new tab ids, and a save before the
+/// runtime picks it up keeps it.
+#[test]
+fn boards_come_back_on_the_new_tab_ids() {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let mut workspace = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let pane = workspace.pane_mut(workspace.active_pane_id()).unwrap();
+    pane.add_tab(&folder, None);
+    let (lead, member) = (pane.tabs()[0].id, pane.tabs()[1].id);
+    state.windows = vec![Window::new(vec![workspace], Some(0))];
+    let mut boards = Boards::default();
+    let handle = |_: Id| String::new();
+    boards.handle_command(json!({ "op": "add", "title": "tests" }).as_object().unwrap(), lead, lead, "lead", &handle);
+    boards.handle_command(json!({ "op": "done", "id": 1 }).as_object().unwrap(), lead, member, "lead", &handle);
+    state.set_boards(boards.to_session());
+    let saved = state.snapshot();
+
+    let mut restored = AppState::new(BooPaths::new(std::env::temp_dir()));
+    restored.restore(&saved, &|_| true);
+    let again = restored.snapshot();
+    let workspace = &restored.windows[0].workspaces[0];
+    let pane = workspace.pane(workspace.active_pane_id()).unwrap();
+    let tabs: Vec<Id> = pane.tabs().iter().map(|tab| tab.id).collect();
+    let pending = restored.take_pending_boards().unwrap();
+    assert_eq!(pending[0]["lead"], json!(tabs[0]));
+    assert_eq!(pending[0]["cards"][0]["member"], json!(tabs[1]));
+    assert_eq!(again.boards, Some(pending));
+}

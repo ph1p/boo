@@ -454,3 +454,25 @@ fn rows_group_by_workspace_with_helpers_under_their_agent() {
     assert_eq!((groups[0].0, tabs(0)), (Some("api"), vec!["a", "c"]));
     assert_eq!((groups[1].0, tabs(1)), (Some("web"), vec!["b", "b2"]));
 }
+
+#[test]
+fn boards_parse_from_the_inbox_reply() {
+    let inbox = Inbox::parse(&reply(json!({
+        "ok": true,
+        "items": [],
+        "boards": [{"lead": "L", "lead_label": "t1 lead", "complete": false, "cards": [
+            {"id": 1, "title": "api", "state": "done", "after": [], "ready": true, "member": "M", "member_handle": "t2"},
+            {"id": 2, "title": "docs", "owner": "t3", "state": "todo", "after": [1, 4], "ready": false},
+            {"title": "no id"},
+        ]}, {"lead_label": "no lead"}],
+    })))
+    .unwrap();
+    assert_eq!(inbox.boards.len(), 1);
+    let board = &inbox.boards[0];
+    assert_eq!((board.lead_label.as_str(), board.done_count(), board.cards.len()), ("t1 lead", 1, 2));
+    let (api, docs) = (&board.cards[0], &board.cards[1]);
+    assert_eq!(api.detail(), "t2 \u{b7} done");
+    assert_eq!(api.look(), (Icon::CircleCheck, Tone::Success));
+    assert_eq!(docs.detail(), "t3 \u{b7} after #1, #4 \u{b7} waits");
+    assert_eq!(docs.look(), (Icon::Circle, Tone::Muted));
+}

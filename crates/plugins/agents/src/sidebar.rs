@@ -16,10 +16,10 @@ use boo_plugin::poll::{waker, Poller};
 use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
 use boo_plugin::{ui, PluginContext};
 
-use crate::model::{by_workspace, crew_summary, AgentRow, AgentState};
+use crate::model::{by_workspace, crew_summary, AgentRow, AgentState, CrewBoard};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
-use crate::widgets::{agent_row, empty_state, row_fill, RowFills};
+use crate::widgets::{agent_row, empty_state, row_fill, tone_color, RowFills};
 use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
@@ -119,7 +119,22 @@ impl Sidebar {
             }
         }
 
-        if only != Some(Part::Crew) {
+        if shows(Part::Board) {
+            let boards = self.shared.borrow().inbox().map(|inbox| inbox.boards.clone()).unwrap_or_default();
+            if only.is_some() && boards.is_empty() {
+                ui::empty(ui, theme, "No crew board yet: boo card add <title>");
+            }
+            if !boards.is_empty() && only.is_none() {
+                ui.add_space(Space::SM);
+            }
+            for board in &boards {
+                if let Some(picked) = board_rows(ui, theme, board, only.is_some()) {
+                    intent = Some(picked);
+                }
+            }
+        }
+
+        if !matches!(only, Some(Part::Crew | Part::Board)) {
             let cwd = cx.terminal.local_cwd.clone();
             let wake = waker(ui.ctx());
             let scan_home = home.clone();
@@ -193,6 +208,37 @@ impl Sidebar {
             Intent::Copy(path) => cx.host.copy(&path),
         }
     }
+}
+
+/// A crew's board: a section titled with its lead (a heading in an island),
+/// then a row per card, its icon colored by state. A click jumps to the
+/// member that worked on the card, or to the lead.
+fn board_rows(ui: &mut Ui, theme: &boo_plugin::Theme, board: &CrewBoard, island: bool) -> Option<Intent> {
+    let mut title = format!("Board \u{b7} {}", board.lead_label);
+    if board.complete {
+        title.push_str(" \u{b7} complete");
+    }
+    if island {
+        workspace_heading(ui, theme, &title);
+    } else if !ui::collapsible(ui, theme, ("agents.board", &board.lead), &title, Some(board.cards.len())) {
+        return None;
+    }
+    let mut intent = None;
+    ui::rows(ui, |ui| {
+        for card in &board.cards {
+            let (icon, tone) = card.look();
+            let label = format!("#{} {}", card.id, card.title);
+            let response = ui::row_colored(ui, theme, icon, tone_color(theme, tone), &label, &card.detail(), false);
+            let response = match &card.note {
+                Some(note) => response.on_hover_text(note),
+                None => response,
+            };
+            if response.clicked() {
+                intent = Some(Intent::Jump(card.member.clone().unwrap_or_else(|| board.lead.clone())));
+            }
+        }
+    });
+    intent
 }
 
 /// A workspace's name over its agents: small and muted, in line with the
@@ -324,16 +370,18 @@ fn config_rows(ui: &mut Ui, cx: &PluginContext, scan: &Scan, home: Option<&str>,
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Crew,
+    Board,
     Worktrees,
     Config,
 }
 
 impl Part {
-    pub const ALL: [Part; 3] = [Part::Crew, Part::Worktrees, Part::Config];
+    pub const ALL: [Part; 4] = [Part::Crew, Part::Board, Part::Worktrees, Part::Config];
 
     pub fn id(self) -> &'static str {
         match self {
             Part::Crew => "crew",
+            Part::Board => "board",
             Part::Worktrees => "worktrees",
             Part::Config => "config",
         }
@@ -342,6 +390,7 @@ impl Part {
     pub fn title(self) -> &'static str {
         match self {
             Part::Crew => "Crew",
+            Part::Board => "Board",
             Part::Worktrees => "Worktrees",
             Part::Config => "Config",
         }
@@ -351,6 +400,7 @@ impl Part {
     pub fn icon(self) -> &'static str {
         match self {
             Part::Crew => "users",
+            Part::Board => "list-checks",
             Part::Worktrees => "git-branch",
             Part::Config => "settings",
         }

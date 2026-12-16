@@ -69,6 +69,7 @@ pub const CONTROL_COMMANDS: &[&str] = &[
     "agent_messages",
     "agent_collected",
     "agent_close",
+    "card",
     "review_changes",
     "run_recipe",
     "list_recipes",
