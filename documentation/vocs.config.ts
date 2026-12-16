@@ -51,6 +51,7 @@ export default defineConfig({
       text: 'Agents & Automation',
       items: [
         { text: 'Agents', link: '/agents' },
+        { text: 'Crew Boards', link: '/crew-boards' },
         { text: 'IPC Socket & MCP', link: '/ipc-socket' },
       ],
     },

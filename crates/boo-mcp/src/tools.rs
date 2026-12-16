@@ -326,6 +326,27 @@ fn core_tools() -> Vec<Value> {
             }), &["to", "text"])
         }),
         json!({
+            "name": "card",
+            "description": "Your crew's board. Add cards (title, owner, after): Boo starts a member per owner once a card's after cards are done, and wakes you only when a card is blocked, asks, needs your review, or all are done.",
+            "inputSchema": object(json!({
+                "op": {
+                    "type": "string",
+                    "enum": ["list", "add", "show", "take", "done", "block", "reopen", "limit", "clear"],
+                    "description": "What to do (default list)"
+                },
+                "id": {"type": "integer", "description": "Card number, for show, take, done, block and reopen"},
+                "title": {"type": "string", "description": "add: what the card is"},
+                "owner": {"type": "string", "description": "add: the member's name (one member per name), or a handle like t4"},
+                "after": {"type": "array", "items": {"type": "integer"}, "description": "add: cards that must be done first"},
+                "criteria": {"type": "string", "description": "add: when the card is done"},
+                "accept": {"type": "boolean", "description": "add: a done card waits for your review"},
+                "agent": {"type": "string", "enum": AGENT_KINDS, "description": "add: the member's agent (default: yours)"},
+                "model": {"type": "string", "description": "add: the member's model"},
+                "note": {"type": "string", "description": "done, block and reopen: the note; block needs a reason"},
+                "max_members": {"type": "integer", "description": "limit: members running at once"}
+            }), &[])
+        }),
+        json!({
             "name": "read_messages",
             "description": "Reads and clears messages waiting for you. Only needed when you are not a coding agent Boo knows (agents get theirs typed into the prompt).",
             "inputSchema": object(json!({}), &[])

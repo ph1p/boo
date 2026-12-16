@@ -94,6 +94,7 @@ fn initialize_and_tool_list() {
             "list_agents",
             "new_agent_task",
             "send_message",
+            "card",
             "read_messages",
             "run_recipe",
             "open_review",
@@ -308,6 +309,20 @@ fn layout_names_your_pane_and_helper_uses_cwd() {
     assert_eq!(task.str("cwd"), Some("/work/repo"));
     assert_eq!(task.str("prompt"), Some("fix the flaky test"));
     assert!(task.get("pane_id").is_none());
+}
+
+#[test]
+fn card_sends_its_op_from_this_agent() {
+    let mut h = Harness::new(|_| Ok(msg! {"ok" => true, "id" => 3}));
+    let reply = text(&h.call("card", json!({"op": "add", "title": "docs", "owner": "writer", "after": [1, 2]})));
+    let message = h.last();
+    assert_eq!(message.str("cmd"), Some("card"));
+    assert_eq!(message.str("op"), Some("add"));
+    assert_eq!(message.get("after"), Some(&json!([1, 2])));
+    assert_eq!(message.str("pane_id"), Some(OWN), "the board is this agent's");
+    assert!(reply.contains("\"id\" : 3"), "{reply}");
+    h.call("card", json!({}));
+    assert_eq!(h.last().str("op"), Some("list"));
 }
 
 #[test]

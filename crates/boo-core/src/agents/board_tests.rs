@@ -213,3 +213,12 @@ fn take_holds_a_card_for_its_member() {
     assert_eq!(board.take(1, other), Err("card #1 is done".into()));
     assert_eq!(board.take(2, other), Err("no card #2".into()));
 }
+
+#[test]
+fn a_reopened_card_briefs_its_member_with_the_note() {
+    let mut board = Board::new(Id::new());
+    let id = board.add(card("api")).unwrap();
+    assert!(!board.brief(id).unwrap().contains("Note on this card"));
+    board.reopen(id, Some("use cursors, not offsets".into())).unwrap();
+    assert!(board.brief(id).unwrap().contains("\nNote on this card: use cursors, not offsets\n"));
+}

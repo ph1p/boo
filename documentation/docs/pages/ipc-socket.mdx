@@ -74,7 +74,7 @@ Commands that act on a pane or tab take `pane_id` or `tab_id`. Without them, the
 | Layouts          | `save_layout`, `forget_layout`, `revert_layout`, `run_recipe`, `list_recipes`                                      |
 | Appearance       | `set_theme`, `toggle_sidebar`                                                                                     |
 | Status           | `set_status`, `clear_status`, `list_status`, `statusbar.set`, `statusbar.clear`, `statusbar.list`                  |
-| Agents           | `agent_event`, `agent_inbox`, `agent_jump`, `agent_respond`, `agent_timeline`, `agent_idle`, `new_agent_task`, `agent_send`, `agent_messages`, `agent_collected`, `agent_close`, `wait_for_events`, `review_changes` |
+| Agents           | `agent_event`, `agent_inbox`, `agent_jump`, `agent_respond`, `agent_timeline`, `agent_idle`, `new_agent_task`, `agent_send`, `agent_messages`, `agent_collected`, `agent_close`, `card`, `wait_for_events`, `review_changes` |
 | Events           | `subscribe`, `unsubscribe`                                                                                        |
 | Other            | `tmux_mode`                                                                                                        |
 
@@ -222,6 +222,8 @@ Other fields: `message`, `tool`, `session_id`, `cwd`, `tab_id` or `pane_id`, `ag
 
 `agent_send` sends a message to another agent. It is delivered when the receiver finishes its turn. The reply says `queued` or `delivered`. Two agents may send each other at most 8 messages in 10 minutes; then Boo reports a loop. `agent_messages` reads the caller's messages. `agent_close` closes a helper.
 
+`card` works on the caller's crew board, with `op` one of `add`, `list`, `show`, `take`, `done`, `block`, `reopen`, `limit` and `clear`. See [Crew Boards](/crew-boards).
+
 ## Agent Tasks
 
 `new_agent_task` starts an agent beside the caller, in the same folder. It replies with `tab_id`, `handle`, `pane_id`, `workspace_id`, `path`, `name` and `agent`. `review_changes` opens the [review window](/agents#reviewing-changes).
@@ -249,6 +251,7 @@ It reads `BOO_PANE_ID` and `BOO_TOKEN`, so it knows which pane called it. Outsid
 | `new_agent_task`  | Start a helper agent                                 |
 | `send_message`    | Message another agent                                |
 | `read_messages`   | Read waiting messages                                |
+| `card`            | Work on the crew's [board](/crew-boards)             |
 | `wait_for_events` | Block until an agent event arrives                   |
 | `agent_respond`   | Approve or deny a waiting agent's permission prompt  |
 | `close_agent`     | Close a helper                                       |

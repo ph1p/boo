@@ -1,0 +1,112 @@
+---
+description: Plan a crew's work as cards with boo card. Boo starts a helper per owner when a card is ready and wakes the lead only when a card is blocked, has a question or the board is done.
+---
+
+# Crew Boards
+
+A crew board is a list of cards that a lead agent works through with its helpers. The lead adds the cards. Boo starts a helper for each card when the card is ready, hands it the card and reads the helper's report. The lead hears from Boo only when a card is blocked, a helper asks a question, a card waits for review, and once when every card is done, so the lead keeps its context for the decisions.
+
+## Adding cards
+
+The lead adds one card per piece of work:
+
+```sh
+boo card add "Build the /users API" --owner backend --criteria "cargo test passes"
+boo card add "Document the /users API" --owner writer --after 1
+boo card add "Use /users in the client" --owner backend --after 1 --accept
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--owner <name>` | The helper that works on the card. Cards with the same owner go to the same helper. A handle like `t4` names an agent that already runs. Without an owner, the card is the lead's own work and Boo starts nothing. |
+| `--after 1,2` | Cards that must be done first. Only earlier cards, so a board has no cycles. |
+| `--criteria <text>` | When the card is done. The helper sees it in its brief. |
+| `--accept` | A finished card waits in review until the lead marks it done. |
+| `--agent <name>` | The helper's agent: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the lead's. |
+| `--model <name>` | The helper's model. Default: its own. |
+
+`boo card` (or `boo card list`) prints the board. `boo card show <n>` prints one card with its full report. `boo card list --json` prints the board as JSON.
+
+## How Boo runs the board
+
+A card is ready when it is still to do and every card in its `--after` list is done. For each ready card with an owner:
+
+- No helper with that name runs: Boo opens one in a tab beside the lead and gives it the card as its first prompt.
+- The owner's helper waits at its prompt: Boo sends it the card.
+- The owner's helper still works on another card: the card waits until the helper reports.
+
+A board runs at most 4 helpers at once. `boo card limit <n>` changes that for the board.
+
+The card's brief holds its title, its criteria and the reports of the cards it waits for, so the documentation helper sees what the API helper wrote. If the lead's folder has `.boo/agents/<owner>.md` or `.claude/agents/<owner>.md`, the brief tells the helper to read it first.
+
+```yuhwa
+direction: right
+
+.card [pill]
+
+todo "To do" .card [slate]
+doing "Doing" .card [blue]
+review "Review" .card [purple]
+done "Done" .card [green]
+blocked "Blocked" .card [red]
+question "Question" .card [amber]
+
+todo -> doing: helper starts
+doing -> done: "DONE #n"
+doing -> review: "DONE #n, --accept"
+review -> done: lead accepts
+doing -> blocked: "BLOCKED #n"
+doing -> question: "QUESTION #n"
+blocked -> todo: reopen
+question -> todo: reopen
+```
+
+## The report line
+
+A helper working on a card ends its final reply with one line:
+
+```text
+DONE #3
+BLOCKED #3 the staging database is down
+QUESTION #3 paginate with cursors or with offsets?
+```
+
+Boo reads the last line of the reply and moves the card:
+
+| Line | The card | The lead |
+| --- | --- | --- |
+| `DONE #n` | Done, with the reply as its note | Not woken, unless that was the last card |
+| `DONE #n` on an `--accept` card | Review | Gets the report |
+| `BLOCKED #n <reason>` | Blocked, with the reason | Gets the report |
+| `QUESTION #n <question>` | Question | Gets the report |
+| No line | Unchanged | Gets the report, as without a board |
+
+A helper that exits or fails blocks the cards it holds. When the last card is done, the lead gets one message from the board:
+
+```text
+<boo from="board" state="done">Every card on the board is done:
+#1 Build the /users API
+#2 Document the /users API
+#3 Use /users in the client
+boo card show <n> prints a card's report.</boo>
+```
+
+Then Boo closes the board's helpers.
+
+## The lead's commands
+
+| Command | Does |
+| --- | --- |
+| `boo card done <n> [note]` | Marks a card done, for example one in review |
+| `boo card block <n> <reason>` | Blocks a card |
+| `boo card reopen <n> [note]` | Puts a blocked, questioned or done card back to do; the note tells the next helper why, for example the answer to its question |
+| `boo card take <n>` | Works on a card yourself: it is yours, in progress |
+| `boo card clear` | Removes every card |
+
+Every agent in the crew reaches the same board: a helper's `boo card` works on its lead's board. Boards are saved with the session and come back after a restart.
+
+## In the sidebar and over MCP
+
+The Agents sidebar shows a section per board, "Board ·" and the lead's name, with a row per card. The icon color shows the card's state. Hover a row to read its note; click it to go to the helper's tab, or the lead's.
+
+Agents that use `boo-mcp` get the same board through the `card` tool. Its `op` is one of `list`, `add`, `show`, `take`, `done`, `block`, `reopen`, `limit` and `clear`, with the options above as arguments.

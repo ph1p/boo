@@ -243,6 +243,17 @@ impl Server {
                     format!("delivered to {label}")
                 })
             }
+            "card" => {
+                let mut message = cmd("card");
+                message.insert("op".into(), args.str("op").unwrap_or("list").into());
+                copy(
+                    args,
+                    &mut message,
+                    &["id", "title", "owner", "after", "criteria", "accept", "agent", "model", "note", "max_members"],
+                );
+                let reply = self.boo(message, own, send)?;
+                Ok(pretty(&Value::Object(reply)))
+            }
             "read_messages" => Ok(pretty(&Value::Object(self.boo(cmd("agent_messages"), own, send)?))),
             "run_recipe" => {
                 let mut message = cmd("run_recipe");

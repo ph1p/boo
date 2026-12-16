@@ -307,6 +307,10 @@ impl Board {
         if let Some(criteria) = &card.criteria {
             text.push_str(&format!("\nDone when: {criteria}"));
         }
+        // A reopened card carries its last note (or the new one), so the next member sees why.
+        if let Some(note) = &card.note {
+            text.push_str(&format!("\nNote on this card: {note}"));
+        }
         let notes: Vec<String> = card
             .after
             .iter()

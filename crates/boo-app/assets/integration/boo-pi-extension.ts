@@ -18,6 +18,7 @@ const CREW_CONTEXT = `You run in a tab of Boo, a terminal app for coding agents.
 - boo wait <handle>: blocks until it finishes its turn and prints its answer. Exit 3: it asks a question. Exit 124: still working after 9 minutes, run it again.
 - boo send <handle> <text>: message it (or parent); delivered when it finishes its turn.
 - boo close <handle>: close a helper once you have its answer.
+- boo card add <title> --owner <name> [--after 1,2]: plan work for several helpers as cards; Boo starts them and wakes you only to decide.
 Helpers report back on their own as <boo from=... state=...> messages and close when your tab closes. boo help lists the rest.`
 
 function active(): boolean {
