@@ -207,7 +207,7 @@ impl Server {
                 let cwd = args.str("cwd").filter(|cwd| !cwd.is_empty()).unwrap_or(&self.cwd);
                 let mut message = cmd("new_agent_task");
                 message.insert("cwd".into(), cwd.into());
-                copy(args, &mut message, &["name", "prompt", "agent", "model", "profile"]);
+                copy(args, &mut message, &["name", "prompt", "agent", "model", "profile", "crew"]);
                 let reply = self.boo(message, None, send)?;
                 let mut out = Message::new();
                 for key in ["handle", "tab_id", "workspace_id", "path"] {

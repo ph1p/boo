@@ -201,6 +201,7 @@ Each agent has a short handle such as `t3`. Commands that take an agent accept a
 - `--name` names the helper's tab.
 - `--model` passes a model to the agent.
 - `--profile` sets the [profile](/rules-and-profiles#profiles) of the helper's terminal.
+- `--crew <name> [goal]` starts the lead of a crew file from `.boo/crews` or `~/.boo/crews` in a new tab. The lead runs on the harness and model of its agent file and gets a board for the crew. Boo writes its first prompt: the lead's role, the crew's rules, the members, how the board works, and the goal. Without a goal, the lead asks for one. `boo run --crew` without a name lists the crews of the folder.
 
 `boo wait` exits with `0` when the agent is done, `1` on error or exit, `3` when it asks a question and `124` when it still works after the timeout. The timeout defaults to 540 seconds. `0` waits forever.
 

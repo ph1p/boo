@@ -47,3 +47,41 @@ fn crews_lists_project_and_global_files() {
     assert_eq!(without.bool("ok"), Some(false), "no caller and no cwd: {without:?}");
     fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn a_crew_starts_its_lead_in_a_new_tab_with_a_board() {
+    let home = std::env::temp_dir().join(format!("booapp-crewstart-{}-{}", std::process::id(), Id::new()));
+    let project = home.join("project");
+    write(&project.join(".boo/crews/app.md"), "---\nlead: po\nmembers: [backend]\nmax_members: 2\n---\nShip it.\n");
+    write(&project.join(".boo/agents/po.md"), "---\ndescription: plans\nmodel: opus\n---\nYou plan.\n");
+    let state = AppState::load(BooPaths::new(&home), &LoadOptions { save: false, session_file: None });
+    let handler = AppHandler::new(state, Box::new(HeadlessFrontend::new()));
+    let cwd = project.display().to_string();
+    let (pane, tabs_before) = handler.with_state(|state| {
+        let window = state.window().expect("a window");
+        let workspace = &window.workspaces[window.active_workspace.expect("a workspace")];
+        let pane = workspace.active_pane_id();
+        (pane, workspace.pane(pane).unwrap().tabs().len())
+    });
+
+    let start = json!({ "crew": "app", "prompt": "add a filter", "cwd": cwd });
+    let reply = handler.control("new_agent_task", &message(start));
+    assert_eq!(reply.bool("ok"), Some(true), "{reply:?}");
+    assert_eq!(reply["crew"], "app");
+    assert_eq!(reply["name"], "po");
+    let lead: Id = reply.str("tab_id").unwrap().parse().unwrap();
+    let (lead_pane, tabs, active) = handler.with_state(|state| {
+        let at = state.locate_tab(lead).expect("the lead's tab");
+        let pane = state.windows[at.window].workspaces[at.workspace].pane(at.pane).unwrap();
+        (at.pane, pane.tabs().len(), pane.active_tab().map(|tab| tab.id))
+    });
+    assert_eq!((lead_pane, tabs, active), (pane, tabs_before + 1, Some(lead)), "a shown tab beside the others");
+
+    let board = handler.control("card", &message(json!({ "op": "list", "pane_id": pane.to_string() })));
+    assert_eq!(board["board"]["crew"], "app", "{board:?}");
+    assert_eq!(board["board"]["max_members"], 2);
+
+    let unknown = handler.control("new_agent_task", &message(json!({ "crew": "web", "cwd": cwd })));
+    assert_eq!(unknown.str("error"), Some("no crew web; the crews are app"), "{unknown:?}");
+    fs::remove_dir_all(&home).ok();
+}

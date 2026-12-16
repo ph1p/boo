@@ -151,3 +151,36 @@ fn the_reply_lists_crews_agents_and_shadows() {
     assert_eq!(reply["agents"][0]["agent"], "claude");
     assert_eq!(reply["shadowed"], json!([]));
 }
+
+#[test]
+fn the_lead_prompt_holds_role_rules_members_and_goal() {
+    let dirs = Dirs::new("lead-prompt");
+    dirs.write(dirs.project().join(".boo/crews/app.md"), CREW);
+    dirs.write(dirs.project().join(".boo/agents/po.md"), "---\ndescription: Plans.\n---\nYou are the product owner.\n");
+    dirs.write(dirs.project().join(".boo/agents/developer.md"), DEVELOPER);
+    let catalog = dirs.load();
+    let crew = catalog.crew("app").unwrap();
+
+    let prompt = catalog.lead_prompt(crew, 3, Some("Add a priority filter")).unwrap();
+    assert!(prompt.starts_with("You lead the crew app in Boo"), "{prompt}");
+    assert!(prompt.contains("## Your role (po)\n\nYou are the product owner."), "{prompt}");
+    assert!(prompt.contains("## The crew\n\nOne checkout, no branches."), "{prompt}");
+    assert!(
+        prompt.contains("- developer: Builds the feature. Cards: `--owner developer --agent claude --model sonnet`.")
+    );
+    assert!(prompt.contains("- designer: has no agent file yet"), "{prompt}");
+    assert!(prompt.contains("at most 3 at a time"), "{prompt}");
+    assert!(prompt.ends_with("## Goal\n\nAdd a priority filter"), "{prompt}");
+
+    let without = catalog.lead_prompt(crew, 3, Some("  ")).unwrap();
+    assert!(without.ends_with("Ask the user for the goal, then plan it."), "{without}");
+}
+
+#[test]
+fn a_lead_without_an_agent_file_is_an_error() {
+    let dirs = Dirs::new("lead-missing");
+    dirs.write(dirs.project().join(".boo/crews/app.md"), CREW);
+    let catalog = dirs.load();
+    let error = catalog.lead_prompt(catalog.crew("app").unwrap(), 3, None).unwrap_err();
+    assert_eq!(error, "crew app: the lead po has no agent file (add .boo/agents/po.md)");
+}

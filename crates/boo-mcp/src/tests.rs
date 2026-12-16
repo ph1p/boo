@@ -309,6 +309,9 @@ fn layout_names_your_pane_and_helper_uses_cwd() {
     assert_eq!(task.str("cwd"), Some("/work/repo"));
     assert_eq!(task.str("prompt"), Some("fix the flaky test"));
     assert!(task.get("pane_id").is_none());
+
+    h.call("new_agent_task", json!({"prompt": "add a filter", "crew": "app"}));
+    assert_eq!(h.last().str("crew"), Some("app"));
 }
 
 #[test]

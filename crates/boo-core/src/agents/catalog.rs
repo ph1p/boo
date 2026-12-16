@@ -27,7 +27,28 @@
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
+
+/// How a lead runs its board; `{max}` is the member limit.
+const LEAD_PROTOCOL: &str = "## How the crew works
+
+You plan and decide; the members do the work. Split the goal into cards on your board. A card has one owner (a member above), two to four acceptance criteria, and the cards it needs first. Prefer cards that can run at the same time. Add them with the owner's flags from the list above:
+
+    boo card add \"Spec the filter\" --owner designer --criteria \"...\"
+    boo card add \"Build the filter\" --owner developer --after 1 --criteria \"...\"
+    boo card add \"Review the filter\" --owner reviewer --after 2 --accept
+
+Boo starts a member for each ready card, at most {max} at a time, and hands later cards of the same owner to the same member. Each member reads its own agent file.
+
+End your turn with one status line. Boo wakes you when a card is blocked, asks a question or waits for review (`--accept`), and once when the board is done. Do not poll and do not read a working member's tab.
+
+- A question: answer with `boo send <handle> \"...\"`, or reopen the card with the answer as its note: `boo card reopen <n> \"use cursors\"`.
+- A blocked card: fix the cause or add a card for it, then reopen it.
+- A card in review: `boo card done <n>`, or reopen it naming the criterion that fails.
+- `boo card show <n>` prints a card's full report; `boo card` lists the board.
+
+When every card is done, Boo closes the members. End with a short summary for the user: cards done, what is left, which files changed. Do not commit; git stays with the user.";
 
 /// The project folders searched for agent files, in order.
 pub const AGENT_DIRS: &[&str] = &[".boo/agents", ".claude/agents", ".opencode/agents", ".opencode/agent"];
@@ -165,6 +186,50 @@ impl Catalog {
     /// The lead and members of `crew` that have no agent file.
     pub fn missing(&self, crew: &CrewDef) -> Vec<String> {
         std::iter::once(&crew.lead).chain(&crew.members).filter(|name| self.agent(name).is_none()).cloned().collect()
+    }
+
+    /// The first prompt of `crew`'s lead, the same for every harness: the
+    /// lead's role, the crew's rules, the members, how the board works and
+    /// the goal. An error when the lead has no agent file.
+    pub fn lead_prompt(&self, crew: &CrewDef, max_members: usize, goal: Option<&str>) -> Result<String, String> {
+        let lead = self.agent(&crew.lead).ok_or_else(|| {
+            format!("crew {}: the lead {} has no agent file (add .boo/agents/{}.md)", crew.name, crew.lead, crew.lead)
+        })?;
+        let mut text = format!("You lead the crew {} in Boo, a terminal app for coding agents.", crew.name);
+        if !crew.description.is_empty() {
+            let _ = write!(text, " {}", crew.description);
+        }
+        if !lead.body.trim().is_empty() {
+            let _ = write!(text, "\n\n## Your role ({})\n\n{}", lead.name, lead.body.trim());
+        }
+        if !crew.body.trim().is_empty() {
+            let _ = write!(text, "\n\n## The crew\n\n{}", crew.body.trim());
+        }
+        text.push_str("\n\n## Members\n");
+        for name in &crew.members {
+            let _ = match self.agent(name) {
+                Some(member) => {
+                    let mut flags = String::new();
+                    if let Some(agent) = &member.agent {
+                        let _ = write!(flags, " --agent {agent}");
+                    }
+                    if let Some(model) = &member.model {
+                        let _ = write!(flags, " --model {model}");
+                    }
+                    let about = if member.description.is_empty() { "no description" } else { &member.description };
+                    write!(text, "\n- {name}: {about} Cards: `--owner {name}{flags}`.")
+                }
+                None => write!(text, "\n- {name}: has no agent file yet; give it no cards."),
+            };
+        }
+        let _ = write!(text, "\n\n{}", LEAD_PROTOCOL.replace("{max}", &max_members.to_string()));
+        match goal.map(str::trim).filter(|goal| !goal.is_empty()) {
+            Some(goal) => {
+                let _ = write!(text, "\n\n## Goal\n\n{goal}");
+            }
+            None => text.push_str("\n\n## Goal\n\nAsk the user for the goal, then plan it."),
+        }
+        Ok(text)
     }
 
     /// The `crews` socket reply.

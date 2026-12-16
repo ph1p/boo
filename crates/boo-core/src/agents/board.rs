@@ -90,6 +90,9 @@ pub struct NewCard {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Board {
     pub lead: Id,
+    /// The crew file the lead was started from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<String>,
     #[serde(default = "Board::default_max_members")]
     pub max_members: usize,
     /// The last card number issued.
@@ -108,7 +111,7 @@ impl Board {
     }
 
     pub fn new(lead: Id) -> Self {
-        Board { lead, max_members: Self::DEFAULT_MAX_MEMBERS, issued: 0, cards: Vec::new() }
+        Board { lead, crew: None, max_members: Self::DEFAULT_MAX_MEMBERS, issued: 0, cards: Vec::new() }
     }
 
     pub fn card(&self, id: u32) -> Option<&Card> {
@@ -381,6 +384,7 @@ impl Board {
         json!({
             "lead": self.lead.to_string(),
             "lead_label": lead_label,
+            "crew": self.crew,
             "max_members": self.max_members,
             "complete": self.complete(),
             "cards": cards,
@@ -458,6 +462,13 @@ impl Boards {
     }
 
     /// Changes the board of `lead`, counted for the session save.
+    /// An empty board for a lead started from `crew`, replacing any it had.
+    pub fn open(&mut self, lead: Id, crew: &str, max_members: usize) {
+        let board = Board { crew: Some(crew.into()), max_members: max_members.max(1), ..Board::new(lead) };
+        self.boards.insert(lead, board);
+        self.revision += 1;
+    }
+
     pub fn change<T>(&mut self, lead: Id, change: impl FnOnce(&mut Board) -> T) -> Option<T> {
         let board = self.boards.get_mut(&lead)?;
         self.revision += 1;

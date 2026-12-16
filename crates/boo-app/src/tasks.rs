@@ -10,7 +10,7 @@ use crate::events::Events;
 use crate::frontend::Frontend;
 use crate::state::AppState;
 use boo_core::agents::kind::ShellSyntax;
-use boo_core::agents::{AgentCrew, AgentKind, CardStart, Catalog};
+use boo_core::agents::{AgentCrew, AgentKind, Board, CardStart, Catalog};
 use boo_core::orchestrator_events::wait_arguments;
 use boo_core::path::expanding_tilde;
 use boo_core::recipe::{self, PlanTab};
@@ -155,6 +155,9 @@ impl Tasks<'_> {
     /// `new_agent_task`: checks the arguments and opens the agent beside its
     /// caller. Boo leaves branches, worktrees and merging to the user.
     fn new_agent_task(&mut self, message: &Message) -> Reply {
+        if let Some(crew) = message.str("crew").filter(|crew| !crew.is_empty()) {
+            return self.start_crew(message, crew);
+        }
         let name = message.str("name").unwrap_or_default();
         let prompt = message.str("prompt").unwrap_or_default();
         if name.is_empty() && prompt.is_empty() {
@@ -164,7 +167,48 @@ impl Tasks<'_> {
             return Err(fail(format!("agent must be one of {}", AgentKind::ipc_name_list())));
         };
         let caller = self.caller(message);
-        self.new_helper_agent(message, kind, name, prompt, caller)
+        self.new_helper_agent(message, kind, name, prompt, caller, Place::Helper)
+    }
+
+    /// Starts the lead of the crew file `name` in a new tab, in `cwd` or the
+    /// caller's folder, on a fresh board, with the prompt Boo builds from
+    /// the crew; the request's prompt is the goal.
+    fn start_crew(&mut self, message: &Message, name: &str) -> Reply {
+        let caller = self.caller(message);
+        let folder = match message.str("cwd").filter(|cwd| !cwd.is_empty()) {
+            Some(cwd) => expanding_tilde(cwd, &self.home()),
+            None => caller
+                .and_then(|tab| self.state.tab_folder(tab))
+                .or_else(|| self.state.window().and_then(|window| window.active()).map(|w| w.folder_path.clone()))
+                .ok_or_else(|| fail("no folder: pass cwd"))?,
+        };
+        let catalog = Catalog::load(Path::new(&folder), Some(&self.state.paths.config_dir()));
+        let Some(crew) = catalog.crew(name) else {
+            let known: Vec<&str> = catalog.crews.iter().map(|crew| crew.name.as_str()).collect();
+            return Err(fail(if known.is_empty() {
+                format!("no crew {name}: {folder} has no .boo/crews, and ~/.boo/crews has none")
+            } else {
+                format!("no crew {name}; the crews are {}", known.join(", "))
+            }));
+        };
+        let max_members = crew.max_members.map_or(Board::DEFAULT_MAX_MEMBERS, |max| max as usize);
+        let prompt = catalog.lead_prompt(crew, max_members, message.str("prompt")).map_err(fail)?;
+        let lead = catalog.agent(&crew.lead).ok_or_else(|| fail("no lead"))?;
+        let agent = message.str("agent").or(lead.agent.as_deref()).unwrap_or("claude");
+        let kind = AgentKind::infer(agent, Some(agent))
+            .ok_or_else(|| fail(format!("agent must be one of {}", AgentKind::ipc_name_list())))?;
+        let mut launch = message.clone();
+        launch.insert("cwd".into(), json!(folder));
+        launch.insert("agent".into(), json!(kind.ipc_name()));
+        if let Some(model) = message.str("model").or(lead.model.as_deref()) {
+            launch.insert("model".into(), json!(model));
+        }
+        let title = message.str("name").filter(|name| !name.is_empty()).unwrap_or(&crew.lead);
+        let mut reply = self.new_helper_agent(&launch, kind, title, &prompt, caller, Place::Tab)?;
+        let tab = reply.str("tab_id").and_then(|id| id.parse::<Id>().ok()).ok_or_else(|| fail("no tab"))?;
+        self.runtime.agents.boards.open(tab, &crew.name, max_members);
+        reply.insert("crew".into(), json!(crew.name));
+        Ok(reply)
     }
 
     /// An agent beside the caller, in its folder.
@@ -175,6 +219,7 @@ impl Tasks<'_> {
         name: &str,
         prompt: &str,
         caller: Option<Id>,
+        place: Place,
     ) -> Reply {
         let location = caller.and_then(|caller| self.state.locate_tab(caller));
         let (window, index) = match &location {
@@ -200,10 +245,10 @@ impl Tasks<'_> {
                 .map_or_else(|| workspace.folder_path.clone(), |tab| tab.working_directory().to_string()),
         };
         let launch = kind.start_command(message.str("model"), prompt, self.frontend.shell_syntax());
-        let opened = match (caller, &location) {
-            (Some(caller), Some(_)) if workspace.tmux_window_id.is_none() => {
-                open_helper_tab(workspace, anchor, caller, &cwd)
-            }
+        let opened = match (place, caller, &location) {
+            _ if workspace.tmux_window_id.is_some() => split_helper_pane(workspace, anchor, &cwd),
+            (Place::Tab, ..) => open_tab(workspace, anchor, &cwd),
+            (Place::Helper, Some(caller), Some(_)) => open_helper_tab(workspace, anchor, caller, &cwd),
             _ => split_helper_pane(workspace, anchor, &cwd),
         };
         let Some((pane, tab)) = opened else {
@@ -251,7 +296,7 @@ impl Tasks<'_> {
         if let Some(model) = &start.model {
             message.insert("model".into(), json!(model));
         }
-        match self.new_helper_agent(&message, kind, &start.owner, &prompt, Some(start.lead)) {
+        match self.new_helper_agent(&message, kind, &start.owner, &prompt, Some(start.lead), Place::Helper) {
             Ok(reply) => reply.str("tab_id").and_then(|id| id.parse().ok()).ok_or_else(|| "no tab".to_string()),
             Err(error) => Err(error.str("error").unwrap_or("could not open a tab").to_string()),
         }
@@ -443,6 +488,26 @@ fn open_helper_tab(workspace: &mut Workspace, pane_id: Id, caller: Id, cwd: &str
 }
 
 /// A pane to the right of `anchor`, unfocused.
+/// Where a new agent's tab opens.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Nested in its caller's tab (its crew menu), else a split.
+    Helper,
+    /// A tab of its own in the anchor pane, shown.
+    Tab,
+}
+
+/// A new shown tab in `pane_id`; falls back to a split when the pane is gone.
+fn open_tab(workspace: &mut Workspace, pane_id: Id, cwd: &str) -> Option<(Id, Id)> {
+    match workspace.pane_mut(pane_id) {
+        Some(pane) => {
+            let index = pane.add_tab(cwd, None);
+            Some((pane_id, pane.tabs().get(index)?.id))
+        }
+        None => split_helper_pane(workspace, pane_id, cwd),
+    }
+}
+
 fn split_helper_pane(workspace: &mut Workspace, anchor: Id, cwd: &str) -> Option<(Id, Id)> {
     let pane = workspace.split_pane_toward(anchor, PaneDirection::Right, false, Some(cwd), false)?;
     let tab = workspace.pane(pane)?.active_tab()?.id;

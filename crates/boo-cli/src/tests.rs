@@ -904,3 +904,37 @@ fn card_take_sends_its_number() {
     assert_eq!(run(&["card", "take"]).0.status, 2);
     assert_eq!(run(&["card", "take", "1", "2"]).0.status, 2);
 }
+
+#[test]
+fn run_crew_starts_a_lead_or_lists_the_crews() {
+    let (output, sent) =
+        run_reply(&["run", "--crew", "app", "add", "a", "filter"], json!({"ok": true, "handle": "t6"}));
+    assert_eq!(output.text, "started crew app: its lead is t6, in a new tab");
+    let message = first(&sent);
+    assert_eq!(message.str("cmd"), Some("new_agent_task"));
+    assert_eq!(message.str("crew"), Some("app"));
+    assert_eq!(message.str("prompt"), Some("add a filter"));
+
+    let (no_goal, sent) = run_reply(&["run", "--crew", "app"], json!({"ok": true, "handle": "t7"}));
+    assert_eq!(no_goal.status, 0, "the goal is optional: the lead asks for it");
+    assert_eq!(first(&sent).str("prompt"), Some(""));
+
+    let crews = json!({
+        "ok": true,
+        "folder": "/work",
+        "crews": [{"name": "app", "scope": "project", "lead": "po", "members": ["dev"], "description": "Builds.", "missing": ["dev"]}],
+        "shadowed": [{"kind": "agent", "name": "po", "hidden": "/h/.boo/agents/po.md", "by": "/work/.boo/agents/po.md"}],
+        "problems": [{"path": "/work/.boo/crews/x.md", "error": "no lead: name the lead's agent"}]
+    });
+    let (listed, sent) = run_reply(&["run", "--crew"], crews);
+    assert_eq!(first(&sent).str("cmd"), Some("crews"));
+    assert_eq!(
+        listed.text,
+        "app (project): lead po, members dev\n  Builds.\n  no agent file: dev\n\
+         hidden agent po: /h/.boo/agents/po.md (used: /work/.boo/agents/po.md)\n\
+         broken /work/.boo/crews/x.md: no lead: name the lead's agent\n\
+         start one: boo run --crew <name> <goal>"
+    );
+    let (none, _) = run_reply(&["run", "--crew"], json!({"ok": true, "folder": "/work", "crews": []}));
+    assert_eq!(none.text, "no crews in /work/.boo/crews or ~/.boo/crews");
+}

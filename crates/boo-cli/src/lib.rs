@@ -5,6 +5,7 @@
 //! ```text
 //! boo agents                          list agents with handles
 //! boo run [--agent codex] [--name N] [--model M] "prompt"
+//! boo run --crew <name> [goal]        start a crew's lead; no name lists crews
 //! boo send t3 "text"                  message an agent (or `parent`)
 //! boo inbox                           read messages waiting for this tab
 //! boo wait t3                         block until t3 finishes its turn
@@ -24,6 +25,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod card;
+mod crews;
 pub mod hook;
 mod recipes;
 mod remote;
@@ -60,6 +62,8 @@ Agents
       --name <name>            Name of its tab
       --model <model>
       --profile <name>         Profile for the helper's terminal (default: the usual rules)
+  run --crew <name> [goal]     Start a crew's lead in a new tab, from .boo/crews/<name>.md
+                               or ~/.boo/crews; without a name, list the crews
   send <to> <text>             Message an agent: a handle (t3), parent, or tab id.
                                Delivered when it finishes its current turn.
   wait <agent> [--timeout S]   Block until the agent finishes its turn, asks or exits;
@@ -242,11 +246,28 @@ pub fn run(
                             }
                             message.insert(flag[2..].to_string(), json!(rest.remove(0)));
                         }
+                        "--crew" => {
+                            let Some(name) = rest.first().filter(|name| !name.starts_with("--")).cloned() else {
+                                let reply = request(boo_ipc::msg! {"cmd" => "crews", "cwd" => cwd}, true)?;
+                                return Ok(crews::crews_text(&json!(reply)));
+                            };
+                            rest.remove(0);
+                            message.insert("crew".into(), json!(name));
+                        }
                         "--" => break,
                         _ => return Ok(Output::new(format!("unknown option {flag}\n\n{}", usage()), 2)),
                     }
                 }
                 let prompt = rest.join(" ");
+                if let Some(crew) = message.str("crew").map(str::to_string) {
+                    message.insert("prompt".into(), json!(prompt));
+                    let reply = request(message, true)?;
+                    if reply.str("status") == Some("pending") {
+                        return Ok(Output::new("waiting for your approval in Boo", 0));
+                    }
+                    let handle = reply.str("handle").unwrap_or("?");
+                    return Ok(Output::new(format!("started crew {crew}: its lead is {handle}, in a new tab"), 0));
+                }
                 if prompt.is_empty() {
                     return Ok(Output::new(format!("missing prompt\n\n{}", usage()), 2));
                 }

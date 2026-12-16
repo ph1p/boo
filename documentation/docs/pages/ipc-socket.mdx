@@ -228,7 +228,7 @@ Other fields: `message`, `tool`, `session_id`, `cwd`, `tab_id` or `pane_id`, `ag
 
 ## Agent Tasks
 
-`new_agent_task` starts an agent beside the caller, in the same folder. It replies with `tab_id`, `handle`, `pane_id`, `workspace_id`, `path`, `name` and `agent`. `review_changes` opens the [review window](/agents#reviewing-changes).
+`new_agent_task` starts an agent beside the caller, in the same folder. It replies with `tab_id`, `handle`, `pane_id`, `workspace_id`, `path`, `name` and `agent`. With `crew`, it starts that crew's lead in a new tab instead, with `prompt` as the goal, and the reply adds `crew`. `review_changes` opens the [review window](/agents#reviewing-changes).
 
 ## MCP Server
 

@@ -319,7 +319,8 @@ fn core_tools() -> Vec<Value> {
                 "agent": {"type": "string", "enum": AGENT_KINDS, "description": "Which agent (default claude)"},
                 "model": {"type": "string", "description": "Model for the agent (default: its own)"},
                 "profile": {"type": "string", "description": "Boo profile for the agent's terminal (default: the usual rules)"},
-                "cwd": {"type": "string", "description": "Folder for the helper (default: yours)"}
+                "cwd": {"type": "string", "description": "Folder for the helper (default: yours)"},
+                "crew": {"type": "string", "description": "A crew from .boo/crews or ~/.boo/crews: starts its lead in a new tab with prompt as the goal; the lead plans cards and Boo starts the members"}
             }), &["prompt"])
         }),
         json!({
