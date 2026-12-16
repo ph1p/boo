@@ -42,7 +42,9 @@ enum Intent {
     /// The agent editor on this file.
     EditAgent(String),
     /// The crew editor on this target.
-    EditCrew(crate::crew_edit::Target),
+    EditCrew(Target),
+    /// Asks whether to trash this crew file.
+    DeleteCrew(String),
     Reveal(String),
     Copy(String),
 }
@@ -236,6 +238,7 @@ impl Sidebar {
                 self.shared.borrow_mut().crew_edit = Some(target);
                 cx.host.open_window(crate::CREW_EDIT_WINDOW);
             }
+            Intent::DeleteCrew(path) => crate::ask_delete_crew(&self.shared, cx, path.into()),
             Intent::EditAgent(path) => {
                 self.shared.borrow_mut().agent_edit = Some(crate::agent_edit::Target::File(path.into()));
                 cx.host.open_window(crate::AGENT_EDIT_WINDOW);
@@ -410,7 +413,7 @@ fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mu
                 }
                 ui.separator();
                 if ui.button("Delete\u{2026}").clicked() {
-                    *intent = Some(Intent::EditCrew(Target::Delete(row.path.clone().into())));
+                    *intent = Some(Intent::DeleteCrew(row.path.clone()));
                     ui.close();
                 }
             });
@@ -538,12 +541,25 @@ mod tests {
         let mut host = RecordingHost::new();
         let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
         let path = std::path::PathBuf::from("/p/.boo/crews/app.md");
-        for target in [Target::New, Target::File(path.clone()), Target::Copy(path.clone()), Target::Delete(path)] {
+        for target in [Target::New, Target::File(path.clone()), Target::Copy(path)] {
             sidebar.run(Intent::EditCrew(target.clone()), &mut cx);
             assert_eq!(shared.borrow_mut().crew_edit.take(), Some(target));
         }
         let opened = format!("open_window {}", crate::CREW_EDIT_WINDOW);
-        assert_eq!(host.calls.iter().filter(|call| **call == opened).count(), 4);
+        assert_eq!(host.calls.iter().filter(|call| **call == opened).count(), 3);
+    }
+
+    #[test]
+    fn delete_asks_the_host_first() {
+        let shared = Agents::shared();
+        let mut sidebar = Sidebar::new(shared.clone());
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
+        sidebar.run(Intent::DeleteCrew("/p/.boo/crews/app.md".into()), &mut cx);
+        assert_eq!(shared.borrow().crew_delete, Some(std::path::PathBuf::from("/p/.boo/crews/app.md")));
+        assert_eq!(host.calls, vec![format!("confirm {}", crate::DELETE_CREW)]);
     }
 
     #[test]

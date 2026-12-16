@@ -105,8 +105,7 @@ pub fn message(folder: &str, home: Option<&str>) -> String {
 
 /// The crews `folder` sees, by name, with their files.
 fn crews_in(folder: &str) -> Vec<(String, PathBuf)> {
-    let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
-    let crews = Catalog::load(Path::new(folder), boo_dir.as_deref()).crews;
+    let crews = Catalog::load(Path::new(folder), crate::agent_edit::boo_dir().as_deref()).crews;
     crews.into_iter().map(|crew| (crew.name, crew.path)).collect()
 }
 
@@ -151,9 +150,7 @@ impl Window for NewTaskWindow {
     }
 
     fn opened(&mut self, cx: &mut PluginContext) {
-        let terminal = cx.terminal;
-        let folder =
-            if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
+        let folder = crate::agent_edit::folder(cx);
         let crew_folder = project_root(&folder);
         let crews = crews_in(&crew_folder);
         self.form = Form {
@@ -220,8 +217,11 @@ impl Window for NewTaskWindow {
                     field_label(ui, theme, "Crew");
                     let options = std::iter::once((None, "None: one agent".to_string()))
                         .chain(form.crews.iter().map(|(crew, _)| (Some(crew.clone()), crew.clone())));
-                    let path = form.crew.as_ref().and_then(|crew| form.crews.iter().find(|(name, _)| name == crew));
-                    let path = path.map(|(_, path)| path.clone());
+                    let path = form
+                        .crew
+                        .as_ref()
+                        .and_then(|crew| form.crews.iter().find(|(name, _)| name == crew))
+                        .map(|(_, path)| path.clone());
                     ui.horizontal(|ui| {
                         let edit = Button::secondary("Edit\u{2026}").size(ButtonSize::Md);
                         let select_width = if path.is_some() { width - EDIT_WIDTH } else { width };

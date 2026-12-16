@@ -40,6 +40,8 @@ pub const NEW_TASK_WINDOW: &str = "agents.newTask";
 pub const AGENT_EDIT_WINDOW: &str = "agents.agentEdit";
 /// New Crew… / Edit Crew…: the form over one crew file.
 pub const CREW_EDIT_WINDOW: &str = "agents.crewEdit";
+/// Run by the Delete Crew? dialog on yes: trashes `Shared.crew_delete`.
+const DELETE_CREW: &str = "agents.deleteCrew";
 /// Review Changes… (File menu): the review of the active workspace's task.
 pub const REVIEW_CHANGES: &str = "agents.reviewChanges";
 /// Send to Agent (Terminal menu): the selection, or the last command's
@@ -170,9 +172,30 @@ impl Plugin for AgentsPlugin {
                 None => cx.host.toast_kind("No workspace to review", boo_plugin::ToastKind::Warning),
             },
             SEND_TO_AGENT => send_to_agent(cx),
+            DELETE_CREW => delete_crew(&self.shared, cx),
             _ => return false,
         }
         true
+    }
+}
+
+/// Asks whether to trash the crew file `path`; [`DELETE_CREW`] does it.
+fn ask_delete_crew(shared: &Shared, cx: &mut PluginContext, path: std::path::PathBuf) {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let message = format!("Deletes the crew file of {name}. Its agent files stay: other crews may use them.");
+    shared.borrow_mut().crew_delete = Some(path);
+    cx.host.confirm(boo_plugin::Confirm::new("Delete Crew?", "Delete", DELETE_CREW).message(message).destructive());
+}
+
+fn delete_crew(shared: &Shared, cx: &mut PluginContext) {
+    let Some(path) = shared.borrow_mut().crew_delete.take() else { return };
+    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    match boo_plugin::process::trash(&path.display().to_string()) {
+        Ok(()) => {
+            shared.borrow_mut().catalog_rev += 1;
+            cx.host.toast_kind(&format!("Deleted {name}"), boo_plugin::ToastKind::Success);
+        }
+        Err(error) => cx.host.toast_kind(&error, boo_plugin::ToastKind::Error),
     }
 }
 

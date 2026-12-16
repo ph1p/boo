@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use boo_core::agents::board::Board;
 use boo_core::agents::catalog::{
-    agent_dir, check_name, crew_dir, project_root, read_crew, shared_with, AgentDef, Catalog, CrewDef, Opened, Scope,
-    Shadow,
+    agent_dir, check_name, crew_dir, read_crew, shared_with, AgentDef, Catalog, CrewDef, Opened, Scope, Shadow,
 };
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
@@ -16,8 +15,7 @@ use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Switch, Type};
 use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, ToastKind, Window};
 
-use crate::agent_edit;
-use crate::scan::installed_in;
+use crate::agent_edit::{self, place, scope_of, shown_path};
 use crate::state::Shared;
 
 pub const NEW_TITLE: &str = "New Crew";
@@ -36,8 +34,6 @@ pub enum Target {
     File(PathBuf),
     /// New Crew filled from this crew file; nothing is written until Save.
     Copy(PathBuf),
-    /// Asks whether to delete this crew file, then closes.
-    Delete(PathBuf),
 }
 
 /// A member Save creates an agent file for.
@@ -72,11 +68,7 @@ struct Form {
     installed: Vec<AgentKind>,
     /// Agents running in this project: a name for them and their harness.
     running: Vec<(String, AgentKind)>,
-    /// `Shared.catalog_rev` when the agent files were read.
-    rev: u64,
     asking_delete: bool,
-    /// Opened only to delete: the window closes after the question.
-    only_delete: bool,
     error: Option<String>,
     focus: bool,
 }
@@ -101,12 +93,9 @@ impl Form {
         form.read_agents();
         let path = match target {
             Target::New => return form,
-            Target::File(path) | Target::Copy(path) | Target::Delete(path) => path,
+            Target::File(path) | Target::Copy(path) => path,
         };
-        form.only_delete = matches!(target, Target::Delete(_));
-        form.asking_delete = form.only_delete;
-        let global = form.boo_dir.as_ref().is_some_and(|boo| path.starts_with(boo));
-        match read_crew(path, if global { Scope::Global } else { Scope::Project }) {
+        match read_crew(path, scope_of(path, form.boo_dir.as_deref())) {
             Ok((crew, opened)) => {
                 form.description = crew.description;
                 form.lead = Some(crew.lead);
@@ -275,11 +264,6 @@ impl Form {
         }
         crew.save(self.opened.as_ref())
     }
-
-    /// The agent file of `name`, for its Edit button.
-    fn agent_path(&self, name: &str) -> Option<&Path> {
-        self.agents.iter().find(|agent| agent.name == name).map(|agent| agent.path.as_path())
-    }
 }
 
 fn file_name(path: &Path) -> String {
@@ -329,30 +313,21 @@ fn running_in(shared: &Shared, root: Option<&Path>) -> Vec<(String, AgentKind)> 
 pub struct CrewEditWindow {
     shared: Shared,
     form: Form,
+    /// `Shared.catalog_rev` when the agent files were read.
+    rev: u64,
 }
 
 impl CrewEditWindow {
     pub fn new(shared: Shared) -> Self {
-        CrewEditWindow { shared, form: Form::default() }
+        CrewEditWindow { shared, form: Form::default(), rev: 0 }
     }
 
     fn load(&mut self, cx: &PluginContext, target: &Target) {
-        let terminal = cx.terminal;
-        let folder =
-            if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
-        let root = (!folder.is_empty()).then(|| PathBuf::from(project_root(&folder)));
-        let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
-        let installed = std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default();
+        let (root, boo_dir, installed) = place(cx);
         let running = running_in(&self.shared, root.as_deref());
         self.form = Form::load(target, root, boo_dir, installed, running);
-        self.form.rev = self.shared.borrow().catalog_rev;
+        self.rev = self.shared.borrow().catalog_rev;
     }
-}
-
-/// What the member section asks for.
-enum Ask {
-    EditAgent(PathBuf),
-    NewAgent,
 }
 
 impl Window for CrewEditWindow {
@@ -385,9 +360,9 @@ impl Window for CrewEditWindow {
         };
         if let Some(target) = target {
             self.load(cx, &target);
-        } else if rev != self.form.rev {
+        } else if rev != self.rev {
             // An agent editor saved: show its file.
-            self.form.rev = rev;
+            self.rev = rev;
             self.form.read_agents();
         }
         let top = frame.title_bar;
@@ -417,21 +392,13 @@ impl Window for CrewEditWindow {
                         Err(error) => form.error = Some(error),
                     }
                 }
-                _ => {
-                    form.asking_delete = false;
-                    if form.only_delete {
-                        *open = false;
-                    }
-                }
+                _ => form.asking_delete = false,
             }
             return;
         }
 
         let home = crate::fetch::home();
-        let path = form.path().map(|path| match form.root.as_deref().and_then(|root| path.strip_prefix(root).ok()) {
-            Some(rel) => rel.display().to_string(),
-            None => boo_core::agents::handoff::abbreviating_with_tilde(&path.display().to_string(), home.as_deref()),
-        });
+        let path = form.path().map(|path| shown_path(&path, form.root.as_deref(), home.as_deref()));
         let mut ask = None;
         let editing = form.opened.is_some();
         let outcome = Dialog::new("agents.crew_edit", form.title())
@@ -493,27 +460,16 @@ impl Window for CrewEditWindow {
                             if ui.add(Button::secondary("Open File").size(ButtonSize::Sm)).clicked() {
                                 cx.host.open_file(&opened.path.display().to_string());
                             }
-                            let deletable = shared_with(&opened.path).is_none();
-                            if ui
-                                .add(Button::destructive("Delete\u{2026}").size(ButtonSize::Sm).enabled(deletable))
-                                .clicked()
-                            {
+                            if ui.add(Button::destructive("Delete\u{2026}").size(ButtonSize::Sm)).clicked() {
                                 form.asking_delete = true;
                             }
                         });
                     }
                 });
             });
-        match ask {
-            Some(Ask::EditAgent(path)) => {
-                self.shared.borrow_mut().agent_edit = Some(agent_edit::Target::File(path));
-                cx.host.open_window(crate::AGENT_EDIT_WINDOW);
-            }
-            Some(Ask::NewAgent) => {
-                self.shared.borrow_mut().agent_edit = Some(agent_edit::Target::New);
-                cx.host.open_window(crate::AGENT_EDIT_WINDOW);
-            }
-            None => {}
+        if let Some(target) = ask {
+            self.shared.borrow_mut().agent_edit = Some(target);
+            cx.host.open_window(crate::AGENT_EDIT_WINDOW);
         }
         let start = match outcome {
             Outcome::Open => return,
@@ -546,7 +502,7 @@ impl Window for CrewEditWindow {
 
 /// The member list: agent files to pick, new members, and the buttons that
 /// add one.
-fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &mut Option<Ask>) {
+fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &mut Option<agent_edit::Target>) {
     let lead = form.lead.clone();
     let mut toggles = Vec::new();
     for agent in form.agents.iter().filter(|agent| Some(&agent.name) != lead.as_ref()) {
@@ -563,7 +519,7 @@ fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &
             ui.label(Type::Caption.rich(detail).color(theme.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(Button::plain("Edit").size(ButtonSize::Sm)).clicked() {
-                    *ask = Some(Ask::EditAgent(agent.path.clone()));
+                    *ask = Some(agent_edit::Target::File(agent.path.clone()));
                 }
             });
         });
@@ -572,7 +528,7 @@ fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &
     let missing: Vec<String> = form
         .members
         .iter()
-        .filter(|name| form.agent_path(name).is_none() && Some(*name) != lead.as_ref())
+        .filter(|name| Some(*name) != lead.as_ref() && !form.agents.iter().any(|agent| agent.name == **name))
         .cloned()
         .collect();
     for name in missing {
@@ -626,7 +582,7 @@ fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &
             }
         }
         if ui.add(Button::plain("New Agent\u{2026}").size(ButtonSize::Sm)).clicked() {
-            *ask = Some(Ask::NewAgent);
+            *ask = Some(agent_edit::Target::New);
         }
     });
     if let Some((base, kind)) = add {

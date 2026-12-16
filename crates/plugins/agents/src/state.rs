@@ -46,6 +46,8 @@ pub struct Agents {
     pub agent_edit: Option<crate::agent_edit::Target>,
     /// The crew the crew editor should open next.
     pub crew_edit: Option<crate::crew_edit::Target>,
+    /// The crew file the Delete Crew? dialog asks about.
+    pub crew_delete: Option<std::path::PathBuf>,
     /// Bumped by every save of a crew or agent file: views that list them
     /// read the files again when it changed.
     pub catalog_rev: u64,
@@ -66,6 +68,7 @@ impl Default for Agents {
             crew_focus: None,
             agent_edit: None,
             crew_edit: None,
+            crew_delete: None,
             catalog_rev: 0,
             last_inbox: None,
             last_layout: None,

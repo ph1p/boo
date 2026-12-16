@@ -87,8 +87,7 @@ impl Form {
             ..Form::default()
         };
         if let Target::File(path) = target {
-            let global = form.boo_dir.as_ref().is_some_and(|boo| path.starts_with(boo));
-            match read_agent(path, if global { Scope::Global } else { Scope::Project }) {
+            match read_agent(path, scope_of(path, form.boo_dir.as_deref())) {
                 Ok((agent, opened)) => form.fill(agent, opened),
                 Err(error) => form.error = Some(error),
             }
@@ -202,22 +201,50 @@ impl AgentEditWindow {
     }
 
     fn load(&mut self, cx: &PluginContext, target: &Target) {
-        let terminal = cx.terminal;
-        let folder =
-            if terminal.local_cwd.is_empty() { terminal.workspace_folder.clone() } else { terminal.local_cwd.clone() };
-        let root = (!folder.is_empty()).then(|| PathBuf::from(project_root(&folder)));
-        let boo_dir = boo_core::path::boo_dir(&|key| std::env::var(key).ok());
-        let installed = std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default();
+        let (root, boo_dir, installed) = place(cx);
         self.form = Form::load(target, root, boo_dir, installed);
     }
 }
 
-/// `path` for the footer: relative to the project, else with `~`.
-fn shown_path(path: &Path, root: Option<&Path>, home: Option<&str>) -> String {
+/// `path` for the editors' caption: relative to the project, else with `~`.
+pub(crate) fn shown_path(path: &Path, root: Option<&Path>, home: Option<&str>) -> String {
     if let Some(rel) = root.and_then(|root| path.strip_prefix(root).ok()) {
         return rel.display().to_string();
     }
     boo_core::agents::handoff::abbreviating_with_tilde(&path.display().to_string(), home)
+}
+
+/// The terminal's folder: its local cwd, else its workspace folder.
+pub(crate) fn folder(cx: &PluginContext) -> String {
+    let terminal = cx.terminal;
+    if terminal.local_cwd.is_empty() {
+        terminal.workspace_folder.clone()
+    } else {
+        terminal.local_cwd.clone()
+    }
+}
+
+/// Boo's own folder (`~/.boo`), home of the global crews and agents.
+pub(crate) fn boo_dir() -> Option<PathBuf> {
+    boo_core::path::boo_dir(&|key| std::env::var(key).ok())
+}
+
+/// The scope of a crew or agent file: global inside Boo's folder.
+pub(crate) fn scope_of(path: &Path, boo_dir: Option<&Path>) -> Scope {
+    if boo_dir.is_some_and(|boo| path.starts_with(boo)) {
+        Scope::Global
+    } else {
+        Scope::Project
+    }
+}
+
+/// Where an editor works: the project of the terminal's folder (None
+/// outside one), Boo's folder and the agent CLIs on PATH.
+pub(crate) fn place(cx: &PluginContext) -> (Option<PathBuf>, Option<PathBuf>, Vec<AgentKind>) {
+    let folder = folder(cx);
+    let root = (!folder.is_empty()).then(|| PathBuf::from(project_root(&folder)));
+    let installed = std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default();
+    (root, boo_dir(), installed)
 }
 
 impl Window for AgentEditWindow {
