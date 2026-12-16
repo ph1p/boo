@@ -87,7 +87,7 @@ pub fn card_frame(theme: &Theme) -> egui::Frame {
         color: Color32::from_black_alpha(if theme.dark { 110 } else { 45 }),
     };
     let inset =
-        Margin { left: Space::XXL as i8, right: Space::XXL as i8, top: Space::XXL as i8, bottom: Space::XL as i8 };
+        Margin { left: Space::XXL as i8, right: Space::XXL as i8, top: Space::XXL as i8, bottom: Space::XXL as i8 };
     egui::Frame::new()
         .fill(theme.raised)
         .stroke(Stroke::new(1.0, theme.separator))
@@ -259,7 +259,7 @@ impl<'a> Dialog<'a> {
             })
             .inner;
         // Follows the content, so a nudge or a wrapped message never clips.
-        let wanted = (used + Space::XL - full.top()).ceil();
+        let wanted = (used + Space::XXL - full.top()).ceil();
         if (wanted - full.height()).abs() > 0.5 {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(full.width(), wanted)));
         }
@@ -361,11 +361,14 @@ impl<'a> Dialog<'a> {
                 }
             });
         });
+        // Even insets: XXL on every edge, XL between a body and the buttons.
         if let Some(body) = body {
             ui.add_space(Space::XL);
             body(ui, theme);
+            ui.add_space(Space::XL);
+        } else {
+            ui.add_space(Space::XXL);
         }
-        ui.add_space(Space::XXL);
         ui.horizontal(|ui| {
             let button = |label: &str| Button::secondary(label).size(ButtonSize::Lg).min_width(BUTTON_MIN_WIDTH);
             if let Some(label) = self.alternate {
