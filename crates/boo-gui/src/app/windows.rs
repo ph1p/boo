@@ -36,6 +36,17 @@ impl BooApp {
         self.model.confirm_discard = None;
         self.editors.remove(&tab);
         self.previews.remove(&tab);
+        self.drop_tab(ctx, tab, true);
+    }
+
+    /// Takes away a tab that moved elsewhere (a panel into the sidebar or the
+    /// aside): nothing closed, so no undo entry and no "Closed" toast.
+    pub(super) fn close_moved(&mut self, ctx: &egui::Context, tab: Id) {
+        self.previews.remove(&tab);
+        self.drop_tab(ctx, tab, false);
+    }
+
+    fn drop_tab(&mut self, ctx: &egui::Context, tab: Id, undo: bool) {
         // The window's last tab closes the window; the app's last quits.
         let window = self.window.filter(|id| self.core.window_tab_count(*id) <= 1);
         if let Some(window) = window.filter(|_| self.core.windows().windows.len() > 1) {
@@ -45,6 +56,11 @@ impl BooApp {
         }
         if self.core.tab_count() <= 1 {
             self.quit(ctx);
+            return;
+        }
+        if !undo {
+            self.core.close_tab(tab);
+            self.refresh();
             return;
         }
         let undoable = self.nav.closing_tab(&self.model, &self.core, tab);

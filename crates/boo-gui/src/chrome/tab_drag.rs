@@ -445,7 +445,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
             actions.push(ChromeAction::PinIsland { tab: dragged.tab, island, slot });
         } else if titlebar.is_some() {
             cx.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Titlebar));
-            actions.push(ChromeAction::CloseTab(dragged.tab));
+            actions.push(ChromeAction::MovedTab(dragged.tab));
             actions.push(ChromeAction::Refresh);
         } else if let Some(frame) = torn {
             actions.push(ChromeAction::DetachTab { tab: dragged.tab, frame });

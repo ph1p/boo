@@ -135,6 +135,8 @@ pub enum ChromeAction {
     },
     /// Close a tab; an editor with unsaved changes asks first.
     CloseTab(Id),
+    /// Take away a tab whose content moved elsewhere: no undo, no toast.
+    MovedTab(Id),
     SaveAndClose(Id),
     DiscardAndClose(Id),
     CancelDiscard,

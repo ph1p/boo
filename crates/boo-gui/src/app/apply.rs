@@ -98,13 +98,14 @@ impl BooApp {
                 self.refresh();
             }
             ChromeAction::CloseTab(tab) => self.close(ctx, tab),
+            ChromeAction::MovedTab(tab) => self.close_moved(ctx, tab),
             ChromeAction::PinIsland { tab, island, slot } => {
                 self.plugins.place_island(&self.core, &island, Some(slot));
                 // The workspace list back in the column: its slot follows.
                 if island == boo_core::sidebar_layout::WORKSPACES {
                     self.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Sidebar));
                 }
-                self.close(ctx, tab);
+                self.close_moved(ctx, tab);
                 self.refresh();
             }
             ChromeAction::TuckPanel { tab, panel, to } => {
@@ -118,7 +119,7 @@ impl BooApp {
                 if !aside {
                     self.plugins.tuck(&self.core, &panel, None);
                 }
-                self.close(ctx, tab);
+                self.close_moved(ctx, tab);
                 self.refresh();
             }
             ChromeAction::SaveAndClose(tab) => {
