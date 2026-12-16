@@ -301,7 +301,7 @@ impl PluginHost {
         self.selected = Some(id.to_string());
     }
 
-    fn paint_island_ghost(&self, ctx: &egui::Context, ghost: Rect, id: &str) {
+    pub(super) fn paint_island_ghost(&self, ctx: &egui::Context, ghost: Rect, id: &str) {
         let Some((name, _)) = self.island_label(id) else { return };
         // A small island: its header with the name over an empty body.
         paint_ghost(ctx, "sidebar-island", ghost, Radius::ISLAND, |p| {

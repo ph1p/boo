@@ -114,7 +114,9 @@ pub fn dragging(ctx: &egui::Context) -> Option<String> {
 /// Advances the drag after the cells drew: the indicator and ghost while it
 /// drags, the new order saved on a drop inside `strip` (a column when
 /// `vertical`). `order` is every tab's id as listed, `cells` the ones drawn;
-/// `icon` paints a tab's icon. A drop elsewhere is returned, with where.
+/// `icon` paints a tab's icon; off the strip, `away` paints the ghost
+/// under the pointer instead, or answers false to keep the icon. A drop
+/// elsewhere is returned, with where.
 #[allow(clippy::too_many_arguments)]
 pub fn finish(
     ctx: &egui::Context,
@@ -125,6 +127,7 @@ pub fn finish(
     cells: &[(usize, Rect)],
     accent: Color32,
     icon: impl Fn(&egui::Painter, Rect, &str),
+    away: impl Fn(egui::Pos2, &str) -> bool,
 ) -> Option<(String, egui::Pos2)> {
     let drag = drag();
     let reach = if vertical { egui::vec2(strip.width() / 2.0, 0.0) } else { egui::vec2(0.0, strip.height() / 2.0) };
@@ -150,7 +153,10 @@ pub fn finish(
                     }
                 }
             }
-            paint_ghost(ctx, "sidebar-tab", ghost, Radius::CONTROL, |p| icon(p, ghost, &payload));
+            // Off the strip `away` may show it as a small window instead.
+            if over(pointer) || !away(pointer, &payload) {
+                paint_ghost(ctx, "sidebar-tab", ghost, Radius::CONTROL, |p| icon(p, ghost, &payload));
+            }
             ctx.request_repaint();
         }
         Step::Returning { payload, ghost } => {

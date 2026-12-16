@@ -162,12 +162,30 @@ impl PluginHost {
             order: order.clone(),
         });
         let foreground = self.theme.foreground;
-        let dropped =
-            sidebar_strip::finish(&ctx, core, strip, vertical, &order, &drawn, self.theme.accent, |p, r, id| {
+        let dropped = sidebar_strip::finish(
+            &ctx,
+            core,
+            strip,
+            vertical,
+            &order,
+            &drawn,
+            self.theme.accent,
+            |p, r, id| {
                 if let Some((_, _, icon)) = tabs.iter().find(|t| t.0 == id) {
                     paint_icon(p, r.center(), *icon, IconSize::STANDARD, foreground);
                 }
-            });
+            },
+            |pointer, id| {
+                // Out of the strip a panel shows as the small window it
+                // opens as, its header under the pointer.
+                if self.is_builtin(id) {
+                    return false;
+                }
+                let grab = vec2(PREVIEW.x / 2.0, HEADER / 2.0);
+                self.paint_island_ghost(&ctx, Rect::from_min_size(pointer - grab, PREVIEW), id);
+                true
+            },
+        );
         if let Some((id, pointer)) = dropped {
             self.drop_tab(&ctx, core, &id, pointer);
         }
