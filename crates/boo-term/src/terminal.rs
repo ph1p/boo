@@ -402,7 +402,13 @@ impl Terminal {
             // Rows rewrap: the selection's lines no longer hold its text.
             self.selection = None;
         }
+        // Marks hold absolute lines, which a reflow moves; anchor them on the
+        // cursor, which the grid carries along.
+        let places = (size.cols != self.size().cols && !self.alt_screen()).then(|| self.mark_places());
         self.grid.resize(size);
+        if let Some(places) = places {
+            self.remap_marks(places);
+        }
         self.sync_damage();
     }
 

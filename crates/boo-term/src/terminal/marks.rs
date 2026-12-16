@@ -1,5 +1,7 @@
 //! Shell-integration marks (OSC 133, `BOO_CMD`): prompts, command output, failed blocks.
 
+use std::collections::HashMap;
+
 use super::{FailedBlock, Mark, MarkKind, Terminal, MARKS_MAX};
 
 impl Terminal {
@@ -215,5 +217,104 @@ impl Terminal {
         self.collect_events();
         self.touch_all();
         true
+    }
+    /// The cursor-relative place of each mark: how many logical (unwrapped)
+    /// lines above the cursor's its line is, and its cell offset in that
+    /// line. A reflow keeps both, so `remap_marks` can find the mark again.
+    /// `None` for a mark that is gone or below the cursor.
+    pub(super) fn mark_places(&self) -> Vec<Option<(usize, usize)>> {
+        let (cursor, _) = self.cursor_screen_point();
+        let cols = self.size().cols as usize;
+        let rows: Vec<Option<usize>> = self.marks.iter().map(|mark| self.mark_row(mark.line)).collect();
+        let Some(top) = rows.iter().flatten().copied().filter(|&row| row <= cursor).min() else {
+            return vec![None; rows.len()];
+        };
+        // For rows `top..=cursor`: the logical line above the cursor's and
+        // the first row of that line.
+        let mut lines = vec![(0, 0); cursor - top + 1];
+        let mut above = 0;
+        let mut row = cursor;
+        loop {
+            let start = self.logical_start(row);
+            for r in start.max(top)..=row {
+                lines[r - top] = (above, start);
+            }
+            if start <= top {
+                break;
+            }
+            row = start - 1;
+            above += 1;
+        }
+        self.marks
+            .iter()
+            .zip(rows)
+            .map(|(mark, row)| {
+                let row = row.filter(|&row| row <= cursor)?;
+                let (above, start) = lines[row - top];
+                Some((above, (row - start) * cols + mark.col))
+            })
+            .collect()
+    }
+
+    /// Moves the marks, and the commands on them, to the places
+    /// `mark_places` took before a reflow. Marks whose lines fell out of
+    /// the history are dropped.
+    pub(super) fn remap_marks(&mut self, places: Vec<Option<(usize, usize)>>) {
+        let (cursor, _) = self.cursor_screen_point();
+        let cols = (self.size().cols as usize).max(1);
+        let last = self.screen_rows().saturating_sub(1);
+        let deepest = places.iter().flatten().map(|&(above, _)| above).max().unwrap_or(0);
+        // The first row of each logical line above the cursor's, nearest first.
+        let mut starts = Vec::new();
+        let mut row = cursor;
+        while starts.len() <= deepest {
+            let start = self.logical_start(row);
+            starts.push(start);
+            if start == 0 {
+                break;
+            }
+            row = start - 1;
+        }
+        let dropped = self.dropped;
+        // Old line to new line (`None`: gone) of the output marks, which the
+        // commands hang on.
+        let mut moved = HashMap::new();
+        let mut kept = Vec::with_capacity(self.marks.len());
+        for (mark, place) in self.marks.drain(..).zip(places) {
+            let Some((above, offset)) = place else {
+                // Below the cursor: nothing to anchor on; keep it as it was.
+                kept.push(mark);
+                continue;
+            };
+            let Some(&start) = starts.get(above) else {
+                if mark.kind == MarkKind::Output {
+                    moved.insert(mark.line, None);
+                }
+                continue;
+            };
+            let row = (start + offset / cols).min(last);
+            let line = dropped + row as u64;
+            if mark.kind == MarkKind::Output {
+                moved.insert(mark.line, Some(line));
+            }
+            kept.push(Mark { line, col: offset % cols, ..mark });
+        }
+        self.marks = kept;
+        self.commands.retain_mut(|(line, _)| match moved.get(line) {
+            Some(Some(new)) => {
+                *line = *new;
+                true
+            }
+            Some(None) => false,
+            None => true,
+        });
+    }
+
+    /// The first row of the logical line that holds screen row `row`.
+    fn logical_start(&self, mut row: usize) -> usize {
+        while row > 0 && self.wraps(row - 1) {
+            row -= 1;
+        }
+        row
     }
 }

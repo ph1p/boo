@@ -632,3 +632,34 @@ fn emoji_sequences_take_one_wide_cell() {
     assert_eq!(cells[2].zerowidth, vec!['🇪']);
     assert_eq!(cells[4].c, 'x');
 }
+
+#[test]
+fn prompt_marks_follow_a_reflow() {
+    // A wrapped output line above the prompt moves it up when widened and
+    // down when narrowed.
+    let mut t = Terminal::new(TermSize::new(10, 8), 100);
+    t.feed(b"\x1b]133;A\x07$ ");
+    t.note_input();
+    t.feed(b"ls\r\n\x1b]133;C\x07");
+    t.feed(&[b'x'; 25]);
+    t.feed(b"\r\n\x1b]133;A\x07$ ");
+    t.note_input();
+    t.feed(b"echo hi");
+    assert_eq!(t.cursor(), (4, 9));
+    assert_eq!(t.click_to_move(4, 4, false), moves(-5));
+
+    t.resize(TermSize::new(40, 8));
+    assert!(t.at_prompt());
+    assert_eq!(t.cursor(), (2, 9));
+    assert_eq!(t.click_to_move(2, 4, false), moves(-5));
+    assert_eq!(t.click_to_move(1, 0, false), moves(-7), "above the command line");
+
+    t.resize(TermSize::new(6, 8));
+    assert!(t.at_prompt());
+    // `$ echo hi` wraps after `$ echo`; the cores differ in how much
+    // history the reflow takes, so go by the cursor row.
+    let (row, col) = t.cursor();
+    assert_eq!(col, 3);
+    assert_eq!(t.click_to_move(row - 1, 4, false), moves(-5));
+    assert_eq!(t.click_to_move(row, 0, false), moves(-3));
+}
