@@ -1,5 +1,5 @@
-//! Open Folder: a small in-window picker that opens a folder as a new
-//! workspace. It needs no native dialog, so it works the same on every
+//! Open Folder: a small picker, drawn as the shared [`Dialog`], that opens a
+//! folder as a new workspace. It needs no system open panel, so it works the same on every
 //! platform, Wayland without a portal included.
 //!
 //! The path field filters as you type: everything up to the last separator is
@@ -7,11 +7,17 @@
 
 use std::path::{is_separator, Path, PathBuf};
 
-use boo_plugin::style::{Button, ButtonSize, Space};
-use eframe::egui::{self, Key};
+use boo_plugin::style::{Icon, Radius, Size, Space, Type};
+use boo_plugin::ui::{self, Dialog, Outcome as DialogOutcome};
+use boo_plugin::Theme;
+use eframe::egui;
 
 /// The most folders listed; a longer prefix narrows the rest down.
 const MAX_ENTRIES: usize = 400;
+/// The dialog content width: room for a long path.
+const WIDTH: f32 = 440.0;
+/// The folder list scrolls past this height.
+const LIST_HEIGHT: f32 = 260.0;
 
 /// What the picker decided this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +31,6 @@ pub struct FolderPicker {
     home: Option<PathBuf>,
     /// The input the list was read for, and the list.
     listed: Option<(String, Vec<String>)>,
-    error: Option<String>,
     focused: bool,
 }
 
@@ -37,69 +42,83 @@ impl FolderPicker {
         if !input.ends_with(is_separator) {
             input.push(std::path::MAIN_SEPARATOR);
         }
-        Self { input, home, listed: None, error: None, focused: false }
+        Self { input, home, listed: None, focused: false }
     }
 
-    /// Draws the picker as a modal; `Some` once the user opens or cancels.
+    /// Draws the picker as a [`Dialog`]; `Some` once the user opens or cancels.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Outcome> {
         if self.listed.as_ref().is_none_or(|(input, _)| *input != self.input) {
             let (dir, prefix) = split_input(&self.input, self.home.as_deref());
             self.listed = Some((self.input.clone(), subfolders(&dir, &prefix)));
         }
-        let mut outcome = None;
-        let modal = egui::Modal::new(egui::Id::unique("open-folder")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading("Open Folder");
-            ui.label("Opens the folder as a new workspace.");
-            ui.add_space(Space::SM);
-            let field = ui.add(egui::TextEdit::singleline(&mut self.input).desired_width(f32::INFINITY));
-            boo_plugin::style::focus_ring(ui, &field);
-            if !self.focused {
-                field.request_focus();
-                self.focused = true;
-            }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            let (dir, _) = split_input(&self.input, self.home.as_deref());
-            let names = self.listed.as_ref().map(|(_, names)| names.clone()).unwrap_or_default();
-            let mut descend = None;
-            egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-                if dir.parent().is_some() && ui.selectable_label(false, "..").clicked() {
-                    descend = dir.parent().map(Path::to_path_buf);
-                }
-                for name in &names {
-                    if ui.selectable_label(false, format!("{name}{}", std::path::MAIN_SEPARATOR)).clicked() {
-                        descend = Some(dir.join(name));
-                    }
-                }
-                if names.len() >= MAX_ENTRIES {
-                    ui.weak("More folders: type to narrow the list.");
-                }
-            });
-            if let Some(path) = descend {
-                self.input = with_separator(&path);
-                self.error = None;
-                field.request_focus();
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            ui.add_space(Space::SM);
-            ui.horizontal(|ui| {
-                if ui.add(Button::primary("Open").size(ButtonSize::Lg)).clicked() || enter {
-                    match resolve(&self.input, self.home.as_deref()) {
-                        Some(path) => outcome = Some(Outcome::Open(path)),
-                        None => self.error = Some("Not a folder.".into()),
-                    }
-                }
-                if ui.add(Button::secondary("Cancel").size(ButtonSize::Lg)).clicked() {
-                    outcome = Some(Outcome::Cancel);
-                }
-            });
-        });
-        if outcome.is_none() && modal.should_close() {
-            outcome = Some(Outcome::Cancel);
+        let target = resolve(&self.input, self.home.as_deref());
+        let outcome = Dialog::new("open-folder", "Open Folder")
+            .message("Opens the folder as a new workspace.")
+            .primary("Open")
+            .enabled(target.is_some())
+            .width(WIDTH)
+            .show(ctx, |ui, theme| self.body(ui, theme));
+        match outcome {
+            DialogOutcome::Confirm => target.map(Outcome::Open),
+            DialogOutcome::Cancel => Some(Outcome::Cancel),
+            DialogOutcome::Open | DialogOutcome::Alternate => None,
         }
-        outcome
+    }
+
+    /// The path field and, under it, the folders it lists in an inset well
+    /// of fixed height, so the dialog keeps its size while the list narrows.
+    fn body(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let field = ui::text_field(ui, &mut self.input, "Folder path");
+        if !self.focused {
+            field.request_focus();
+            self.focused = true;
+        }
+        ui.add_space(Space::MD);
+        let (dir, _) = split_input(&self.input, self.home.as_deref());
+        let names = self.listed.as_ref().map(|(_, names)| names.clone()).unwrap_or_default();
+        let mut descend = None;
+        let well = egui::Frame::new()
+            .fill(theme.subtle_fill)
+            .stroke(egui::Stroke::new(Size::HAIRLINE, theme.separator))
+            .corner_radius(Radius::corners(Radius::CONTROL))
+            .inner_margin(Space::XS);
+        well.show(ui, |ui| {
+            let height = LIST_HEIGHT - 2.0 * Space::XS;
+            egui::ScrollArea::vertical().min_scrolled_height(height).max_height(height).auto_shrink(false).show(
+                ui,
+                |ui| {
+                    ui::rows(ui, |ui| {
+                        if let Some(parent) = dir.parent() {
+                            if ui::row(ui, theme, Icon::ArrowUp, "..", "", false).clicked() {
+                                descend = Some(parent.to_path_buf());
+                            }
+                        }
+                        for name in &names {
+                            if ui::row(ui, theme, Icon::Folder, name, "", false).clicked() {
+                                descend = Some(dir.join(name));
+                            }
+                        }
+                    });
+                    let note = if names.is_empty() {
+                        Some("No folders here.")
+                    } else if names.len() >= MAX_ENTRIES {
+                        Some("More folders: type to narrow the list.")
+                    } else {
+                        None
+                    };
+                    if let Some(note) = note {
+                        ui.add_space(Space::SM);
+                        ui.vertical_centered(|ui| {
+                            ui.label(Type::Caption.rich(note).color(theme.text_tertiary));
+                        });
+                    }
+                },
+            );
+        });
+        if let Some(path) = descend {
+            self.input = with_separator(&path);
+            field.request_focus();
+        }
     }
 }
 
@@ -213,6 +232,29 @@ mod tests {
         assert_eq!(expand_tilde("~bob", Some(home)), PathBuf::from("~bob"));
         assert_eq!(expand_tilde("/a/~", Some(home)), PathBuf::from("/a/~"));
         assert_eq!(expand_tilde("~/src", None), PathBuf::from("~/src"));
+    }
+
+    /// Pictures of the picker in Boo Dark and Boo Light:
+    /// `BOO_SNAPSHOT_DIR=/some/dir cargo test -p boo-gui folder_picker_snapshots -- --ignored`
+    #[test]
+    #[ignore = "renders with wgpu; run with --ignored"]
+    fn folder_picker_snapshots() {
+        use crate::chrome::snapshot::{self, Shot};
+        let dir = scratch("shot");
+        for sub in ["crates", "documentation", "examples", "packaging", "scripts"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let model = snapshot::model();
+        for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+            let mut picker = FolderPicker::new(&dir.to_string_lossy(), None);
+            let shot =
+                Shot { name: &format!("folder-picker-{suffix}"), theme, size: egui::vec2(620.0, 560.0), pointer: None };
+            let path = shot.render(&model, |ui, _cx| {
+                let _ = picker.show(ui.ctx());
+            });
+            eprintln!("{}", path.display());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

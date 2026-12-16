@@ -124,7 +124,7 @@ impl Part for Cheatsheet {
         let width = (screen.width() - 2.0 * Space::XXL).min(CARD_WIDTH);
         let count = ((width / COLUMN_MIN).floor() as usize).clamp(1, COLUMNS);
         let tokens = cx.tokens;
-        let modal = egui::Modal::new(egui::Id::unique("cheatsheet")).show(ui.ctx(), |ui| {
+        let modal = boo_plugin::ui::sheet(ui.ctx(), egui::Id::unique("cheatsheet"), |ui| {
             ui.set_width(width);
             ui.label(Type::Title.rich("Keyboard Shortcuts"));
             ui.add_space(Space::MD);

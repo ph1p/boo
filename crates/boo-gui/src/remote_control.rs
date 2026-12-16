@@ -5,9 +5,10 @@
 
 use boo_ipc::Message;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::{Button, ButtonSize, Space, Type};
+use boo_plugin::style::Icon;
+use boo_plugin::ui::{Dialog, Outcome};
 use boo_plugin::{Command, Host, Manifest, MenuItem, Plugin, PluginContext, StatusItem, Tone, Window};
-use eframe::egui::{self, Key};
+use eframe::egui;
 
 use crate::core::REMOTE_CONTROL;
 
@@ -128,26 +129,21 @@ impl Window for UrlWindow {
     }
 
     fn show(&mut self, ctx: &egui::Context, open: &mut bool, cx: &mut PluginContext) {
-        let mut copy = false;
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("remote.url")).show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            ui.label(Type::Title.rich(self.title()));
-            ui.add_space(Space::SM);
-            ui.label(Type::Body.rich(warning(&self.url)));
-            ui.add_space(Space::LG);
-            ui.horizontal(|ui| {
-                let primary = ui.add(Button::primary("Copy URL").size(ButtonSize::Lg));
-                copy = primary.clicked() || ui.input(|i| i.key_pressed(Key::Enter));
-                close = ui.add(Button::secondary("OK").size(ButtonSize::Lg)).clicked();
-            });
-        });
-        if copy {
-            cx.host.copy(&self.url);
-            close = true;
-        }
-        if close || modal.should_close() {
-            *open = false;
+        let warning = warning(&self.url);
+        let outcome = Dialog::alert("remote.url", self.title())
+            .icon(Icon::Globe)
+            .message(&warning)
+            .primary("Copy URL")
+            .cancel(Some("OK"))
+            .width(WIDTH)
+            .ask(ctx);
+        match outcome {
+            Outcome::Confirm => {
+                cx.host.copy(&self.url);
+                *open = false;
+            }
+            Outcome::Cancel | Outcome::Alternate => *open = false,
+            Outcome::Open => {}
         }
     }
 }

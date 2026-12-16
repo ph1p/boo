@@ -242,7 +242,10 @@ A small modal that edits one thing: Rename, New Group, Save as Recipe. In
 the Rust app it is `boo_plugin::ui::Dialog`
 (`crates/boo-plugin/src/ui/dialog.rs`); its doc comment holds the same
 rules. Confirmations with no input (close workspace, discard changes) use
-`Dialog::alert` with an icon and a message.
+`Dialog::alert` with an icon and a message. A modal without the title head
+and button footer (the keyboard shortcut sheet) uses `boo_plugin::ui::sheet`,
+the same card and scrim. `clippy.toml` bans a raw `egui::Modal::new`, so no
+modal falls back to egui's default look.
 
 - **Card**: `raised` fill on a dimmed backdrop, `card` radius (10), a
   `separator` hairline and a soft shadow. Content is inset 16 (`xl`) on every

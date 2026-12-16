@@ -528,6 +528,8 @@ impl Picker {
             Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), 64)
         };
         let area = egui::Modal::default_area(self.id).anchor(Align2::CENTER_TOP, [0.0, TOP]);
+        // The palette sits at the top on its own frame, not a centered card.
+        #[allow(clippy::disallowed_methods)]
         let response = egui::Modal::new(self.id).area(area).frame(frame).backdrop_color(scrim).show(ctx, |ui| {
             ui.set_width(self.width);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);

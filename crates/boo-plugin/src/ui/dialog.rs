@@ -76,6 +76,36 @@ pub fn enter_pressed(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift && !i.modifiers.alt)
 }
 
+/// The card every modal draws on: [`Theme::raised`], a [`Theme::separator`]
+/// hairline, [`Radius::ISLAND`] corners, a soft shadow, content inset
+/// [`Space::XXL`] (bottom [`Space::XL`]).
+pub fn card_frame(theme: &Theme) -> egui::Frame {
+    let shadow = egui::epaint::Shadow {
+        offset: [0, Space::MD as i8],
+        blur: (Space::XXL + Space::LG) as u8,
+        spread: 0,
+        color: Color32::from_black_alpha(if theme.dark { 110 } else { 45 }),
+    };
+    let inset =
+        Margin { left: Space::XXL as i8, right: Space::XXL as i8, top: Space::XXL as i8, bottom: Space::XL as i8 };
+    egui::Frame::new()
+        .fill(theme.raised)
+        .stroke(Stroke::new(1.0, theme.separator))
+        .corner_radius(Radius::corners(Radius::ISLAND))
+        .inner_margin(inset)
+        .shadow(shadow)
+}
+
+/// An in-window modal on the [`card_frame`] over the [`scrim`], for sheets
+/// that are not a [`Dialog`] (no title head or button footer, such as the
+/// keyboard shortcut sheet). Use it instead of `egui::Modal`, so every modal
+/// looks the same. `should_close` on the response: Escape or a click outside.
+#[allow(clippy::disallowed_methods)] // The one place a modal sheet is built.
+pub fn sheet<R>(ctx: &egui::Context, id: egui::Id, add: impl FnOnce(&mut Ui) -> R) -> egui::ModalResponse<R> {
+    let theme = Theme::of(ctx);
+    egui::Modal::new(id).frame(card_frame(&theme)).backdrop_color(scrim(&theme)).show(ctx, add)
+}
+
 /// The soft dim behind a dialog: lighter on light themes.
 pub fn scrim(theme: &Theme) -> Color32 {
     Color32::from_black_alpha(if theme.dark { 80 } else { 40 })
@@ -257,7 +287,10 @@ impl<'a> Dialog<'a> {
             .with_inner_size(size)
             .with_resizable(false)
             .with_minimize_button(false)
-            .with_maximize_button(false);
+            .with_maximize_button(false)
+            // A sheet, not a document window: Cancel and Escape close it, so
+            // no traffic lights and no empty title band above the head.
+            .with_titlebar_buttons_shown(false);
         if let Some(parent) = ctx.input(|i| i.viewport().outer_rect) {
             let top = parent.top() + (parent.height() / 3.0 - size.y / 2.0).max(0.0);
             builder = builder.with_position(egui::pos2(parent.center().x - size.x / 2.0, top).round());
@@ -271,12 +304,14 @@ impl<'a> Dialog<'a> {
         // The callback runs once per frame, but egui asks for an `FnMut`.
         let mut parts = Some((self, body));
         ctx.show_viewport_immediate(viewport, (chrome.style)(builder), |ui, class| {
+            // The top inset still moves the window, where the title bar
+            // is drawn by Boo (macOS); elsewhere the OS title bar does.
             let embedded = class == egui::ViewportClass::EmbeddedWindow;
-            let top = if embedded { 0.0 } else { chrome.frame.title_bar };
-            if top > 0.0 {
+            if !embedded && chrome.frame.title_bar > 0.0 {
                 let full = ui.max_rect();
-                (chrome.drag)(ui, egui::Rect::from_min_size(full.min, vec2(full.width(), top)));
+                (chrome.drag)(ui, egui::Rect::from_min_size(full.min, vec2(full.width(), Space::XXL)));
             }
+            let top = 0.0;
             let close = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::W);
             let closed = ui.input_mut(|i| i.consume_shortcut(&close)) || ui.input(|i| i.viewport().close_requested());
             let Some((dialog, body)) = parts.take() else { return Outcome::Open };
@@ -291,24 +326,7 @@ impl<'a> Dialog<'a> {
     fn draw_sheet(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
         let theme = Theme::of(ctx);
         let mut input = Input { enter: enter_pressed(ctx), ..Input::default() };
-        let shadow = egui::epaint::Shadow {
-            offset: [0, Space::MD as i8],
-            blur: (Space::XXL + Space::LG) as u8,
-            spread: 0,
-            color: Color32::from_black_alpha(if theme.dark { 110 } else { 45 }),
-        };
-        let inset =
-            Margin { left: Space::XXL as i8, right: Space::XXL as i8, top: Space::XXL as i8, bottom: Space::XL as i8 };
-        let frame = egui::Frame::new()
-            .fill(theme.raised)
-            .stroke(Stroke::new(1.0, theme.separator))
-            .corner_radius(Radius::corners(Radius::ISLAND))
-            .inner_margin(inset)
-            .shadow(shadow);
-        let modal = egui::Modal::new(self.id)
-            .frame(frame)
-            .backdrop_color(scrim(&theme))
-            .show(ctx, |ui| self.contents(ui, &theme, body, &mut input));
+        let modal = sheet(ctx, self.id, |ui| self.contents(ui, &theme, body, &mut input));
         input.dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape));
         decide(self.enabled, input)
     }

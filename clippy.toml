@@ -1,0 +1,5 @@
+# Every modal goes through `boo_plugin::ui::Dialog` or `boo_plugin::ui::sheet`,
+# so they all share one card, scrim and button footer.
+disallowed-methods = [
+    { path = "egui::Modal::new", reason = "use boo_plugin::ui::Dialog, or boo_plugin::ui::sheet for a sheet without buttons" },
+]
