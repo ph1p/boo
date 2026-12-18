@@ -24,6 +24,7 @@ cp -a @STAGE@/. %{buildroot}/
 /usr/bin/boo-gui
 /usr/bin/boo-mcp
 /usr/bin/boo-headless
+/usr/bin/boo-server
 /usr/share/applications/boo.desktop
 /usr/share/icons/hicolor/*/apps/boo.png
 /usr/share/metainfo/boo.metainfo.xml
