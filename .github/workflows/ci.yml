@@ -62,6 +62,7 @@ jobs:
           name: boo-rust-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 3
 
   # The fallback core, which needs no zig: `--features boo-term/alacritty`.
   rust-alacritty:
