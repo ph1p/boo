@@ -314,3 +314,40 @@ fn wrapped_tab_bar_snapshots() {
         }
     }
 }
+
+/// A parent agent with three helpers, its crew list opened from the badge.
+#[test]
+#[ignore = "renders with wgpu; run with --ignored"]
+fn crew_pop_snapshots() {
+    let mut crew = pane(&["zsh", "claude", "README.md"], 1);
+    let parent = crew.tabs()[1].id;
+    for _ in 0..3 {
+        crew.add_helper("/tmp", parent).expect("helper");
+    }
+    let helpers = crew.helpers_of(1);
+    let named = |index: usize, name: &str, state| AgentRow { name: name.into(), ..agent(&crew, index, state) };
+    let agents = vec![
+        named(1, "lead", State::Working),
+        named(helpers[0], "reviewer", State::NeedsInput),
+        named(helpers[1], "tests", State::Working),
+        named(helpers[2], "docs", State::Done),
+    ];
+    let mut model = snapshot::model();
+    model.agents = Arc::new(agents);
+    for ((theme, suffix), open) in THEMES.into_iter().flat_map(|theme| [(theme, false), (theme, true)]) {
+        let width = 640.0;
+        let size = vec2(width + 2.0 * MARGIN, 220.0 + 2.0 * MARGIN);
+        let name = format!("crew-pop-{}-{suffix}", if open { "open" } else { "closed" });
+        let shot = Shot { name: &name, theme, size, pointer: None };
+        let mut bar = HorizontalTabBar::default();
+        let opened = std::cell::Cell::new(!open);
+        let path = shot.render(&model, |ui, cx| {
+            if !opened.replace(true) {
+                super::tab_bar::toggle_crew(ui.ctx(), parent);
+            }
+            let rect = egui::Rect::from_min_size(pos2(MARGIN, MARGIN), size - vec2(2.0 * MARGIN, 2.0 * MARGIN));
+            island(ui, cx, rect, &crew, true, &mut bar);
+        });
+        eprintln!("{}", path.display());
+    }
+}

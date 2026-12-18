@@ -273,8 +273,10 @@ impl Space {
     pub const GAP: f32 = Self::MD;
     /// Between a bar and the panes.
     pub const BAR_GAP: f32 = Self::XS;
-    /// Under the header, where it meets the panes.
-    pub const HEADER_BOTTOM_GAP: f32 = Self::XXS;
+    /// Under the header, where it meets the panes. Off the scale: with
+    /// `BAR_GAP` above, 3 leaves the header's pills as much room below as
+    /// the window's top edge and border leave above.
+    pub const HEADER_BOTTOM_GAP: f32 = 3.0;
     /// Above the status bar. A documented exception from Swift: off the scale.
     pub const FOOTER_TOP_GAP: f32 = 1.0;
     /// Below the status bar. A documented exception from Swift: off the scale.

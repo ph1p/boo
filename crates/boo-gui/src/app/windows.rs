@@ -340,7 +340,12 @@ impl BooApp {
         self.divider_feedback(&ctx);
         let title = actions::window_title(&self.model.ws);
         if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            let window = self.main_windows.os.get(ctx.viewport_id());
+            crate::native::window::set_title(
+                &ctx,
+                window.map(|w| w as &dyn raw_window_handle::HasWindowHandle),
+                &title,
+            );
             self.title = title;
         }
     }

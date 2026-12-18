@@ -1,5 +1,4 @@
 use super::*;
-use crate::chrome::agent_status::Status;
 use crate::chrome::tokens::Tokens;
 use crate::workspaces::AgentRow;
 
@@ -174,7 +173,7 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     }
 
     let close_rect = egui::Rect::from_center_size(
-        pos2(pill.right() - Space::XS - Size::CLOSE / 2.0, pill.center().y),
+        pos2(pill.right() - CLOSE_INSET - Size::CLOSE / 2.0, pill.center().y),
         Vec2::splat(Size::CLOSE),
     );
     let show_close = look.active || hovered;
@@ -197,7 +196,7 @@ pub(crate) fn draw_tab(ui: &mut egui::Ui, cell: TabCell, cx: &Cx, actions: &mut 
     // pill's padding; past that it fades out.
     let text_right = if show_close { close_rect.left() - Space::XXS } else { pill.right() - Space::MD };
     let badge_right = if show_close { text_right } else { pill.right() - Space::XS };
-    let text_right = crew_trailer(ui, badge_right, pill.center().y, pane, index, cx, actions).unwrap_or(text_right);
+    let text_right = crew_trailer(ui, &tab_response, badge_right, pane, index, cx, actions).unwrap_or(text_right);
     paint_face_eased(&painter, pill, &face, eased, text_right, cx);
     // A live session recording: a red dot in the pill's top-left corner,
     // clear of the icon.
@@ -251,6 +250,10 @@ pub(crate) fn face(pane: &Pane, index: usize, cx: &Cx) -> Face {
 }
 
 /// The longest badge a tab shows, in characters.
+/// The close button's inset from the pill's right edge: its X centres where
+/// the icon centres from the left edge, so the two mirror each other.
+const CLOSE_INSET: f32 = Space::MD + IconSize::INLINE / 2.0 - Size::CLOSE / 2.0;
+
 const BADGE_MAX_CHARS: usize = 12;
 /// The gap between a title and its badge.
 const BADGE_GAP: f32 = Space::SM;
@@ -383,7 +386,7 @@ pub(super) fn natural_width(ui: &egui::Ui, pane: &Pane, index: usize, cx: &Cx) -
 /// the pill's padding for the rest.
 pub(super) fn trailing(active: bool) -> f32 {
     if active {
-        Space::XXS + Size::CLOSE + Space::XS
+        Space::XXS + Size::CLOSE + CLOSE_INSET
     } else {
         Space::MD
     }
@@ -398,12 +401,12 @@ const CREW_DOT_GAP: f32 = 3.0;
 const CREW_DOTS: usize = 4;
 
 /// Draws the crew badge of the tab at `index` ending at `right`, centred on
-/// `mid`, and runs its menu. Returns where the title must end, before the
+/// `head` (its pill), and runs its list. Returns where the title must end, before the
 /// badge; `None` when the tab has no helpers.
 pub(super) fn crew_trailer(
     ui: &mut egui::Ui,
+    trigger: &egui::Response,
     right: f32,
-    mid: f32,
     pane: &Pane,
     index: usize,
     cx: &Cx,
@@ -414,8 +417,8 @@ pub(super) fn crew_trailer(
         return None;
     }
     let size = crew_badge_size(ui.painter(), helpers.len());
-    let badge = egui::Rect::from_min_size(pos2(right - size.x, mid - size.y / 2.0), size);
-    crew_badge(ui, badge, pane, index, &helpers, cx, actions);
+    let badge = egui::Rect::from_min_size(pos2(right - size.x, trigger.rect.center().y - size.y / 2.0), size);
+    crew_badge(ui, badge, trigger, pane, index, &helpers, cx, actions);
     Some(badge.left() - BADGE_GAP)
 }
 
@@ -433,7 +436,7 @@ fn crew_badge_size(painter: &egui::Painter, helpers: usize) -> Vec2 {
 }
 
 /// The agent row of the tab at `index`, if it runs an agent.
-fn crew_row<'a>(pane: &Pane, index: usize, cx: &'a Cx) -> Option<&'a AgentRow> {
+pub(super) fn crew_row<'a>(pane: &Pane, index: usize, cx: &'a Cx) -> Option<&'a AgentRow> {
     let tab = pane.tabs()[index].id;
     cx.model.agents.iter().find(|row| row.tab == tab)
 }
@@ -441,7 +444,7 @@ fn crew_row<'a>(pane: &Pane, index: usize, cx: &'a Cx) -> Option<&'a AgentRow> {
 /// Paints an agent's state mark, `diameter` wide: a spinner while it works,
 /// a dot in its state's colour once it stops. The tab icon and the crew
 /// badge both draw it, so one agent looks the same in both.
-fn paint_state_mark(painter: &egui::Painter, center: Pos2, diameter: f32, state: State, tokens: &Tokens) {
+pub(super) fn paint_state_mark(painter: &egui::Painter, center: Pos2, diameter: f32, state: State, tokens: &Tokens) {
     let color = tokens.agent_state(state);
     if state == State::Working {
         let radius = diameter / 2.0 + Size::HAIRLINE;
@@ -451,12 +454,15 @@ fn paint_state_mark(painter: &egui::Painter, center: Pos2, diameter: f32, state:
     }
 }
 
-/// Draws a crew's badge in `rect` and runs its menu: the parent tab and
-/// each helper with its state, the one in view checked. Picking one
-/// selects its tab.
+/// Draws a crew's badge in `rect` and runs its list, which a click on
+/// `trigger` (the tab's pill) opens over it the way a workspace group
+/// opens: the parent tab and each helper with its state, the one in view
+/// washed. Picking one selects its tab.
+#[allow(clippy::too_many_arguments)]
 fn crew_badge(
     ui: &mut egui::Ui,
     rect: egui::Rect,
+    trigger: &egui::Response,
     pane: &Pane,
     index: usize,
     helpers: &[usize],
@@ -465,19 +471,8 @@ fn crew_badge(
 ) {
     let tokens = cx.tokens;
     let tab = pane.tabs()[index].id;
-    // The badge paints small, but takes clicks over a small control's height.
-    let hit = egui::Rect::from_center_size(rect.center(), vec2(rect.width(), Size::CONTROL_SM.max(rect.height())));
-    let response = ui
-        .interact(hit, egui::Id::unique(("boo.crew", tab)), Sense::CLICK)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_ui(|ui| {
-            ui.label(egui::RichText::new("Crew").strong());
-            for &helper in helpers {
-                let word = crew_row(pane, helper, cx).map_or("No agent", |row| Status::from_state(row.state).word());
-                ui.label(format!("{}: {word}", crew_label(pane, helper, cx)));
-            }
-        });
-    let (fill, ink) = if response.hovered() {
+    let open = crew_pop::is_open(ui.ctx(), tab);
+    let (fill, ink) = if open {
         (tokens.hover_strong, tokens.text)
     } else {
         (tokens.text_muted.gamma_multiply(0.15), tokens.text_muted)
@@ -500,26 +495,17 @@ fn crew_badge(
         let galley = painter.layout_no_wrap(more, badge_font(), ink);
         painter.galley(pos2(x, mid - galley.size().y / 2.0), galley, ink);
     }
-    let owner = egui::Id::unique(("boo.crew_menu", tab));
-    if response.clicked() {
-        let active = pane.active_tab_index();
-        let mut menu = ActionMenu::new();
-        for member in std::iter::once(index).chain(helpers.iter().copied()) {
-            let mut item = MenuItem::new("", crew_label(pane, member, cx)).checked(active == Some(member));
-            if let Some(row) = crew_row(pane, member, cx) {
-                item = item.shortcut(Status::from_state(row.state).word());
-            }
-            menu.add(item, ChromeAction::SelectTab { pane: pane.id, index: member });
-        }
-        menu.show_for(ui.ctx(), owner, &response);
+    // The whole tab opens the list, as a group's head does; a release that
+    // ends a drag is not a click.
+    if trigger.clicked() && !crate::chrome::drag::any_active(ui.ctx()) {
+        crew_pop::toggle(ui.ctx(), tab);
     }
-    if let Some(action) = ActionMenu::<ChromeAction>::take(ui.ctx(), owner) {
-        actions.push(action);
-    }
+    let members: Vec<usize> = std::iter::once(index).chain(helpers.iter().copied()).collect();
+    crew_pop::show(ui, trigger.rect, pane, &members, cx, actions);
 }
 
 /// A crew member's menu label: `t3 · name` for an agent, else its title.
-fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
+pub(super) fn crew_label(pane: &Pane, index: usize, cx: &Cx) -> String {
     let title = actions::tab_label(&pane.tabs()[index]);
     match crew_row(pane, index, cx) {
         Some(row) => format!("{} · {}", row.handle, if row.name.is_empty() { &title } else { &row.name }),

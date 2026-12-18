@@ -354,7 +354,7 @@ pub mod metrics {
     pub const GAP: f32 = 8.0;
     pub const BAR_GAP: f32 = 4.0;
     /// Under the header, where it meets the panes (tighter than `BAR_GAP`).
-    pub const HEADER_BOTTOM_GAP: f32 = 2.0;
+    pub const HEADER_BOTTOM_GAP: f32 = 3.0;
     /// Above the status bar, where the panes meet it.
     pub const FOOTER_TOP_GAP: f32 = 1.0;
     /// Below the status bar, to the window's bottom edge.

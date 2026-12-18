@@ -180,7 +180,7 @@ impl eframe::App for BooApp {
 
         let title = actions::window_title(&self.model.ws);
         if title != self.title {
-            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            crate::native::window::set_title(&ctx, Some(frame as &dyn raw_window_handle::HasWindowHandle), &title);
             self.title = title;
         }
         self.show_main_windows(&ctx, style);

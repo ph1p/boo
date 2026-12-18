@@ -21,7 +21,7 @@ fn the_scales_match_the_style_guide() {
         ]
     );
     assert_eq!(Space::SCALE.map(|(_, v)| v), [2.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0]);
-    assert_eq!((Space::GAP, Space::BAR_GAP, Space::HEADER_BOTTOM_GAP, Space::CONTENT_INSET), (8.0, 4.0, 2.0, 8.0));
+    assert_eq!((Space::GAP, Space::BAR_GAP, Space::HEADER_BOTTOM_GAP, Space::CONTENT_INSET), (8.0, 4.0, 3.0, 8.0));
     assert_eq!(
         (Size::ROW, Size::CONTROL_SM, Size::CONTROL, Size::CONTROL_LG, Size::ICON_BUTTON, Size::CLOSE),
         (28.0, 24.0, 28.0, 32.0, 28.0, 18.0)

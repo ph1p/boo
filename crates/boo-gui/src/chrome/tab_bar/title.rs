@@ -28,8 +28,8 @@ pub(crate) fn show(ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: boo
     let response = ui.interact(rect, egui::Id::unique(("boo.pane_title", tab.id)), Sense::click_and_drag());
     let face = face(pane, pane.crew_shown(0), cx);
     let look = Look { active: false, focused };
-    let text_right =
-        crew_trailer(ui, rect.right() - Space::XS, mid, pane, 0, cx, &mut actions).unwrap_or(rect.right() - Space::MD);
+    let text_right = crew_trailer(ui, &response, rect.right() - Space::XS, pane, 0, cx, &mut actions)
+        .unwrap_or(rect.right() - Space::MD);
     paint_face(ui.painter(), rect, &face, look, text_right, cx);
     if response.clicked() && !crate::chrome::drag::any_active(&ctx) {
         actions.push(ChromeAction::FocusPane(pane.id));

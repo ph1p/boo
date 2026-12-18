@@ -27,6 +27,9 @@ use crate::actions;
 use crate::keys::Action;
 
 mod chip;
+mod crew_pop;
+#[cfg(test)]
+pub(crate) use crew_pop::toggle as toggle_crew;
 mod pill;
 mod strip;
 #[cfg(test)]

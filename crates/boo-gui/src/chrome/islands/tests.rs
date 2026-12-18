@@ -32,7 +32,7 @@ fn slotted(slot: WorkspacesSlot, sidebar_left: bool) -> IslandLayout {
 #[test]
 fn metrics_default_to_swift_values() {
     let m = Metrics::default();
-    assert_eq!((m.gap, m.bar_gap, m.header_bottom_gap), (8.0, 4.0, 2.0));
+    assert_eq!((m.gap, m.bar_gap, m.header_bottom_gap), (8.0, 4.0, 3.0));
     assert_eq!((m.footer_top_gap, m.footer_bottom_gap), (1.0, 3.0));
     assert_eq!((m.radius, m.inner_radius, m.control_radius, m.border_width), (10.0, 8.0, 7.0, 1.0));
     assert_eq!(m.spacing(Spacing::Points(5.0)), 5.0);
@@ -54,9 +54,9 @@ fn standard_layout_matches_swift_geometry() {
     // Sidebar on the right by default, gap from the edge, 240 wide; between
     // header + headerBottomGap and status - footerTopGap.
     let sidebar = rect(&layout, &r, "sidebar");
-    assert_eq!(sidebar, Rect::from_min_max(pos2(W - 8.0 - 240.0, 46.0), pos2(W - 8.0, H - 31.0 - 1.0)));
+    assert_eq!(sidebar, Rect::from_min_max(pos2(W - 8.0 - 240.0, 47.0), pos2(W - 8.0, H - 31.0 - 1.0)));
     // Panes: gap from the left edge, gap before the sidebar.
-    assert_eq!(r.fill, Rect::from_min_max(pos2(8.0, 46.0), pos2(sidebar.left() - 8.0, sidebar.bottom())));
+    assert_eq!(r.fill, Rect::from_min_max(pos2(8.0, 47.0), pos2(sidebar.left() - 8.0, sidebar.bottom())));
     // The workspaces sit in the header, so no side strip.
     assert!(r.rect(&layout, "workspaces").is_none());
 }
@@ -90,10 +90,10 @@ fn status_bar_on_top_is_a_data_change() {
     let header = rect(&layout, &r, "header");
     let status = rect(&layout, &r, "status");
     assert_eq!(header.top(), 4.0);
-    assert_eq!(status.top(), header.bottom() + 2.0);
+    assert_eq!(status.top(), header.bottom() + 3.0);
     // Nothing was carved from the bottom: the panes keep a gap there.
     assert_eq!(r.fill.bottom(), H - 8.0);
-    assert_eq!(r.fill.top(), status.bottom() + 2.0);
+    assert_eq!(r.fill.top(), status.bottom() + 3.0);
 }
 
 #[test]

@@ -117,6 +117,20 @@ pub fn hold_still(ctx: &egui::Context, viewport: egui::ViewportId, window: &impl
     let _ = (ctx, viewport, window);
 }
 
+/// Sets `viewport`'s window title. On macOS with the custom title bar it
+/// goes to AppKit directly and the traffic lights are put back in the same
+/// turn: a new title lays the title bar out again, which puts the zoom
+/// button back at AppKit's spot, and waiting for the next frame showed it
+/// there. Agent tabs retitle often (a spinner), so it flickered.
+pub fn set_title(ctx: &egui::Context, window: Option<&dyn raw_window_handle::HasWindowHandle>, title: &str) {
+    #[cfg(target_os = "macos")]
+    if custom_title_bar() && window.is_some_and(|window| mac::set_title(window, title)) {
+        return;
+    }
+    let _ = window;
+    ctx.send_viewport_cmd(ViewportCommand::Title(title.to_string()));
+}
+
 fn header_key(viewport: egui::ViewportId) -> egui::Id {
     egui::Id::unique("boo.header-rect").with(viewport)
 }
@@ -290,6 +304,26 @@ mod mac {
             let queue: *const AnyObject = std::ptr::null();
             msg_send![&center, addObserverForName: &*name, object: object, queue: queue, usingBlock: &*block]
         }
+    }
+
+    /// Retitles the window and lays its title bar out now, then puts the
+    /// buttons back before the window draws. Returns whether it could.
+    pub fn set_title(window: &dyn HasWindowHandle, title: &str) -> bool {
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
+        let Ok(handle) = window.window_handle() else { return false };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return false };
+        // SAFETY: as in `hold_still`.
+        let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+        let Some(window) = view.window() else { return false };
+        window.setTitle(&NSString::from_str(title));
+        // SAFETY: a documented NSWindow call on the main thread.
+        unsafe {
+            let _: () = msg_send![&window, layoutIfNeeded];
+        }
+        place(Retained::as_ptr(&window) as usize);
+        true
     }
 
     /// Puts window `key`'s buttons where its last target says.

@@ -10,7 +10,7 @@ fn pane(n: usize) -> Pane {
 
 #[test]
 fn only_the_active_tab_keeps_room_for_its_close_button() {
-    assert_eq!(trailing(true), Space::XXS + Size::CLOSE + Space::XS);
+    assert_eq!(trailing(true), Space::XXS + Size::CLOSE + Space::MD + IconSize::INLINE / 2.0 - Size::CLOSE / 2.0);
     assert_eq!(trailing(false), Space::MD);
     assert!(trailing(false) < trailing(true));
 }
