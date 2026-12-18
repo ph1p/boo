@@ -156,9 +156,12 @@ jobs:
       - name: Fetch Ghostty sources
         run: git submodule update --init --depth 1 Vendor/ghostty
 
+      # A restored zig cache makes the lazy iterm2_themes fetch fail its hash
+      # check, so releases always fetch fresh.
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
+          use-cache: false
 
       # Without the certificate secret the bundle is signed ad hoc.
       - name: Import signing certificate
