@@ -1,0 +1,23 @@
+[package]
+name = "boo-plugin-viewer-editor"
+description = "Boo plugin: text editor content viewer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-core = { path = "../../boo-core" }
+boo-plugin = { path = "../../boo-plugin" }
+regex.workspace = true
+ropey = { version = "1.6", default-features = false, features = ["simd"] }
+tree-sitter = "0.27"
+tree-sitter-highlight = "0.27"
+# The common grammars are built in. C++, Ruby, PHP, Swift, Kotlin and SQL
+# (about 31 MB) download on first use, see src/grammars.rs.
+boo-grammars = { path = "../../boo-grammars", features = ["dynamic", "common"] }
+boo-update = { path = "../../boo-update", default-features = false, features = ["net"] }
+
+[dev-dependencies]
+# The tests check every grammar's queries, downloadable ones too. Dev
+# features stay out of the app build (resolver 2).
+boo-grammars = { path = "../../boo-grammars", features = ["downloadable"] }

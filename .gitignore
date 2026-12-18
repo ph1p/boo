@@ -1,9 +1,5 @@
-.build
 Vendor/ghostty/zig-out/
 Vendor/ghostty/.zig-cache/
-Vendor/ghostty/macos/
-Vendor/ironmark/target/
-Vendor/ironmark/macos-arm64/libironmark.a
 zig-out/
 .zig-cache/
 zig-cache/
@@ -12,12 +8,10 @@ _bmad
 _bmad-output
 documentation/dist
 documentation/node_modules
-documentation/public/updates/appcast.xml
-Boo/Resources/EditorBundle
-Boo/Resources/EditorSource/node_modules
-*.dmg
+documentation/docs/pages.gen.ts
 .DS_Store
-.swiftpm
 .pnpm-store
 /docs/
-documentation/docs/pages.gen.ts
+/target/
+/dist/
+/*.sock

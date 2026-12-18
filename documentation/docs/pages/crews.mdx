@@ -1,0 +1,152 @@
+---
+description: Define a crew once as markdown files, a lead and its members, then start it with a goal from the CLI, MCP or the Agents sidebar. Every harness Boo runs can be a member.
+---
+
+# Crews
+
+A crew is a team of agents you define once and start with a goal. A lead plans the goal as cards on a [crew board](/crew-boards). Boo starts the members, hands them the cards and wakes the lead only when it must decide. Each member can run on its own harness and model: a Claude lead can hand cards to a Codex developer and a cheaper reviewer.
+
+A crew is two kinds of markdown files: one crew file, and one agent file per role.
+
+## Crew files
+
+A crew file names the lead and the members. The text after the frontmatter holds house rules for the lead:
+
+```md
+---
+name: app
+description: Builds small features end to end.
+lead: po
+members: [designer, developer, reviewer]
+max_members: 4
+---
+One checkout, no branches. Git stays with the user.
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The crew's name. Default: the file name without `.md` |
+| `description` | One line, shown in `boo run --crew` and the sidebar |
+| `lead` | The agent that plans and decides. Required |
+| `members` | The agents that take cards. A member that is also the lead is dropped |
+| `max_members` | How many members run at once. Default: 4 |
+
+## Agent files
+
+An agent file describes one role. It keeps the Claude Code subagent format, so the same file works as a Claude Code subagent. Boo's own keys sit in a `boo:` block that other tools ignore:
+
+```md
+---
+name: developer
+description: Builds a card in the codebase and keeps the tests green.
+model: sonnet
+boo:
+  agent: codex
+  writes: ["src/**", "tests/**"]
+---
+You are the developer. Run the project's tests before you report a card done.
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The role's name, used as a card's `--owner`. Default: the file name without `.md` |
+| `description` | What the role does. The lead sees it when it plans |
+| `model` | The model the role runs on. Default: the harness's own |
+| `boo.agent` | The harness: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the lead's |
+| `boo.writes` | The files the role may edit. Boo names them in the card (`Edit only: src/**`) but does not enforce them |
+
+The text after the frontmatter is the role prompt. A member starts with "read your agent file and follow it", so it reads the whole file itself.
+
+## Where Boo looks
+
+Boo reads crews and agents at the project root: the nearest folder above the terminal with `.git`, `.claude`, `AGENTS.md` or `CLAUDE.md`.
+
+| Files | Project | Global |
+| --- | --- | --- |
+| Crews | `.boo/crews/*.md` | `~/.boo/crews/*.md` |
+| Agents | `.boo/agents`, `.claude/agents`, `.opencode/agents`, `.opencode/agent` | `~/.boo/agents` |
+
+The first file with a name wins, in the order of the table: a project file hides a global one, and `.boo/agents` hides `.claude/agents`. A global crew can use project agents, so one crew can work in every project. `boo run --crew` lists what is hidden, crews whose lead or members have no agent file, and files that do not parse.
+
+## Edit in Boo
+
+You can also make and change these files in Boo instead of an editor:
+
+- **New Crew…**: the last row of the **Crews** section of the [Agents sidebar](/agents#agents-sidebar), or **Agents: New Crew…** in the command palette.
+- **Edit Crew…**, **Duplicate…** and **Delete…**: the context menu of a crew row. **Edit…** next to the **Crew** field of **New Agent Task** opens the crew picked there.
+- **Edit Agent**: the context menu of a crew row, or **Edit** beside a member in the crew window.
+
+The crew window lists every agent file Boo sees. Switch one on to make it a member, and pick the lead. It also offers the agent CLIs on your `PATH` and the agents running in this project. Pick one of these and Save writes a new agent file for it in `.boo/agents` (or `~/.boo/agents` for a global crew), then the crew file. Inline warnings name a member without an agent file, a file hidden by another, and a global crew that uses an agent of this project. **Save & Start…** saves and opens **New Agent Task** with the crew picked. **Delete…** moves the crew file to the trash and keeps its agent files: other crews and harnesses may use them.
+
+Where the members come from, and what Save writes:
+
+```yuhwa
+direction: right
+
+.src [slate]
+.out [pill, blue]
+
+group found "What Boo finds" [slate] {
+  files "Agent files" .src [sub: ".boo, .claude, .opencode, ~/.boo"]
+  clis "Agent CLIs" .src [sub: "on your PATH"]
+  running "Running agents" .src [sub: "in this project"]
+}
+window "Crew window" [purple, sub: "members + lead"]
+group saved "Save writes" [green] {
+  agents "New agent files" [sub: ".boo/agents"]
+  crew "Crew file" [sub: ".boo/crews"]
+}
+task "New Agent Task" .out
+
+files -> window: switch on
+clis, running -> window: pick
+window -> agents: new members
+window -> crew
+crew -> task: Save & Start
+```
+
+Save rewrites only the keys you changed. Comments, key order and the keys of other tools stay. An agent file in `.claude/agents` or `.opencode` stays where it is, even after a rename, and gets a `boo:` block only when it needs one. A rename of an agent also renames it in this project's crews. When a file changed on disk since the window read it, Save refuses: reopen the window to load the new text.
+
+```yuhwa
+direction: down
+
+save "Save" [pill, purple]
+valid "Name and lead set?" [diamond, amber]
+hint "Inline error" [pill, red]
+agents "Write new agent files" [sub: "for picked CLIs and running agents"]
+changed "Crew file changed\non disk since opened?" [diamond, amber]
+refuse "Refuse" [pill, red, sub: "reopen the window"]
+crew "Write the crew file" [sub: "only the changed keys"]
+reload "Sidebar and New Agent\nTask reload the crews" [pill, green]
+
+save -> valid
+valid -> hint: no
+valid -> agents: yes
+agents -> changed
+changed -> refuse: yes
+changed -> crew: no
+crew -> reload
+```
+
+## Starting a crew
+
+From a terminal or an agent:
+
+```sh
+boo run --crew                          # list the crews of this folder
+boo run --crew app "Add a search filter to the user list"
+```
+
+From the UI: the **Crews** section of the [Agents sidebar](/agents#agents-sidebar) lists the crews. Click one, or pick it in the **Crew** field of **File → New Agent Task…**, write the goal and press **Start**.
+
+Over MCP or the socket: `new_agent_task` with `crew` and the goal as `prompt`. See [IPC Socket](/ipc-socket).
+
+Boo opens the lead in a new tab, on the harness and model of its agent file, and gives it a board for the crew. Boo writes the lead's first prompt, the same for every harness: the lead's role, the crew's rules, the members with their harness and model, how the board works, and the goal. Without a goal, the lead asks you for one. The lead reports back to the agent or tab that started it.
+
+## While it runs
+
+The lead adds cards with `boo card add --owner <member>`. Boo refuses an owner that is not a member of the crew. For each ready card, Boo starts the owner's member with the harness and model from its agent file, unless the card names others with `--agent` or `--model`. The sidebar shows the board as "Crew app · po" with a row per card, and a tab per member named after its role.
+
+When every card is done, Boo closes the members and wakes the lead once. The lead ends with a summary for you. Boo creates no branches or worktrees: every member works in the same checkout, and commits stay with you.
+
+See [Crew Boards](/crew-boards) for the cards, the report line and the lead's commands.

@@ -1,0 +1,15 @@
+[package]
+name = "boo-cli"
+description = "`boo`: the agent crew from any shell or script in a Boo terminal"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "boo"
+path = "src/main.rs"
+
+[dependencies]
+boo-ipc = { path = "../boo-ipc" }
+boo-core = { path = "../boo-core" }
+serde_json.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin-file-tree"
+description = "Boo plugin: local file tree panel with file-open policy"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+
+[dev-dependencies]
+boo-core = { path = "../../boo-core" }

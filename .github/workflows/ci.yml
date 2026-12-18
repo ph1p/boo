@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: [main]
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-
 concurrency:
   group: ci-${{ github.ref }}
   # Pull requests only: on main a later push (even a skipped docs commit) would
@@ -16,109 +13,88 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Lint
+  rust:
+    name: Rust (${{ matrix.os }})
     if: >-
       github.event_name == 'pull_request' ||
       !startsWith(github.event.head_commit.message, 'chore') &&
       !startsWith(github.event.head_commit.message, 'docs')
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
+      # The default terminal core is libghostty-vt, built with zig.
+      - name: Fetch Ghostty sources
+        run: git submodule update --init --depth 1 Vendor/ghostty
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: Boo/Resources/EditorSource/pnpm-lock.yaml
-
-      - name: Install swift-format
-        run: brew install swift-format
-
-      - name: Run lint
-        run: make lint
-
-  build-and-test:
-    name: Build & Test
-    needs: lint
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: Boo/Resources/EditorSource/pnpm-lock.yaml
-
-      - name: Install Zig
-        # Keep in sync with `minimum_zig_version` in Vendor/ghostty/build.zig.zon:
-        # Ghostty's requireZig reads that field and hard-fails on a mismatch, so this
-        # needs bumping whenever the submodule moves to a revision wanting newer Zig.
-        uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
-          # A global cache from an older Ghostty revision crashed zig build.
-          use-cache: false
-
-      - name: Ghostty revision
-        id: ghostty
-        run: echo "sha=$(git -C Vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache GhosttyKit build
-        uses: actions/cache@v6
-        with:
-          path: |
-            Vendor/ghostty/macos
-            Vendor/ghostty/zig-out
-            Vendor/ghostty/.zig-cache
-          # Exact key, no restore-keys: a cache from another revision segfaults zig build.
-          key: ghosttykit-macos15-${{ steps.ghostty.outputs.sha }}-${{ hashFiles('Makefile') }}-${{ hashFiles('Vendor/patches/*.patch') }}
-
-      - name: Build GhosttyKit
-        run: make ghostty
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
 
-      - name: Cache ironmark build
-        uses: actions/cache@v6
-        with:
-          path: Vendor/ironmark/target-macos15
-          key: ironmark-macos15-${{ hashFiles('Vendor/ironmark/Cargo.lock', 'Vendor/ironmark/Cargo.toml') }}
-          restore-keys: |
-            ironmark-macos15-
+      - name: Format
+        run: cargo fmt --all --check
 
-      - name: Build ironmark
-        run: make ironmark
-
-      - name: Build
-        run: make build
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
-        run: make test
-        env:
-          SWIFT_BACKTRACE: enable=yes
+        run: cargo test --no-fail-fast
 
+      # A test package without the theme gallery; publish adds it.
+      - name: Package
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          BOO_NO_THEMES: '1'
+        run: cargo build --release && scripts/package.sh
+
+      - name: Upload package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: boo-rust-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The fallback core, which needs no zig: `--features boo-term/alacritty`.
+  rust-alacritty:
+    name: Alacritty core (${{ matrix.os }})
+    if: >-
+      github.event_name == 'pull_request' ||
+      !startsWith(github.event.head_commit.message, 'chore') &&
+      !startsWith(github.event.head_commit.message, 'docs')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal -c clippy && rustup default stable
+
+      - name: Clippy
+        run: cargo clippy -p boo-term --no-default-features --features alacritty --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test -p boo-term --no-default-features --features alacritty
+
+  # Tags the release and writes its notes. The packages come from `publish`.
   release:
     name: Release
-    needs: build-and-test
+    needs: [rust, rust-alacritty]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     outputs:
-      has_appcast: ${{ steps.release_outputs.outputs.has_appcast }}
+      version: ${{ steps.release_outputs.outputs.version }}
     permissions:
       contents: write
       issues: write
@@ -126,7 +102,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: true
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v6
@@ -137,56 +112,65 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: Boo/Resources/EditorSource/pnpm-lock.yaml
 
-      - name: Install Zig
-        # Keep in sync with `minimum_zig_version` in Vendor/ghostty/build.zig.zon:
-        # Ghostty's requireZig reads that field and hard-fails on a mismatch, so this
-        # needs bumping whenever the submodule moves to a revision wanting newer Zig.
-        uses: mlugg/setup-zig@v2
+      - name: Run semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm dlx --package=semantic-release@25.0.3 --package=lodash-es@4.17.21 semantic-release
+
+      - name: Capture release outputs
+        id: release_outputs
+        run: |
+          # semantic-release tags the released commit; no tag here means no release.
+          tag="$(git describe --tags --exact-match HEAD 2>/dev/null || true)"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish (${{ matrix.os }})
+    needs: release
+    if: needs.release.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      BOO_VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
         with:
-          version: 0.17.1
-          # A global cache from an older Ghostty revision crashed zig build.
-          use-cache: false
-
-      - name: Ghostty revision
-        id: ghostty
-        run: echo "sha=$(git -C Vendor/ghostty rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache GhosttyKit build
-        uses: actions/cache@v6
-        with:
-          path: |
-            Vendor/ghostty/macos
-            Vendor/ghostty/zig-out
-            Vendor/ghostty/.zig-cache
-          # Exact key, no restore-keys: a cache from another revision segfaults zig build.
-          key: ghosttykit-macos15-${{ steps.ghostty.outputs.sha }}-${{ hashFiles('Makefile') }}-${{ hashFiles('Vendor/patches/*.patch') }}
-
-      - name: Build GhosttyKit
-        run: make ghostty
+          ref: v${{ needs.release.outputs.version }}
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install stable --profile minimal && rustup default stable
 
-      - name: Cache ironmark build
-        uses: actions/cache@v6
+      # zig builds the terminal core (libghostty-vt). The macOS Boo.app also
+      # takes its theme gallery from the themes package pinned in Ghostty's
+      # build.zig.zon, checked with zig.
+      - name: Fetch Ghostty sources
+        run: git submodule update --init --depth 1 Vendor/ghostty
+
+      - uses: mlugg/setup-zig@v2
         with:
-          path: Vendor/ironmark/target-macos15
-          key: ironmark-release-macos15-${{ hashFiles('Vendor/ironmark/Cargo.lock', 'Vendor/ironmark/Cargo.toml') }}
-          restore-keys: |
-            ironmark-release-macos15-
+          version: 0.17.1
 
-      - name: Build ironmark
-        run: make ironmark
-
+      # Without the certificate secret the bundle is signed ad hoc.
       - name: Import signing certificate
-        if: env.CERTIFICATE_P12_BASE64 != ''
+        if: runner.os == 'macOS'
         env:
           CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
+          if [ -z "$CERTIFICATE_P12_BASE64" ]; then
+            echo "No signing certificate: the bundle is signed ad hoc."
+            exit 0
+          fi
           CERTIFICATE_PATH="$RUNNER_TEMP/certificate.p12"
           echo "$CERTIFICATE_P12_BASE64" | base64 --decode > "$CERTIFICATE_PATH"
           KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
@@ -198,95 +182,64 @@ jobs:
             -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERTIFICATE_PATH"
 
-      - name: Run semantic-release
+      # BOO_VERSION stamps the binaries, so the updater knows their version
+      # and checks for newer releases on its own. On macOS package.sh signs
+      # Boo.app, and notarizes it when the Apple ID secrets are set.
+      - name: Build and package
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGNING_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: pnpm dlx --package=semantic-release@25.0.3 --package=@semantic-release/exec --package=@semantic-release/git --package=lodash-es@4.17.21 semantic-release
+        run: cargo build --release && scripts/package.sh
 
-      - name: Capture release outputs
-        id: release_outputs
+      # Native glibc builds carry boo-gui, which the static musl ones leave out.
+      - name: Linux packages (deb, rpm, AppImage)
+        if: runner.os == 'Linux'
+        env:
+          APPIMAGETOOL_VERSION: 1.9.0
+          APPIMAGETOOL_SHA256_X86_64: 46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1
+          APPIMAGETOOL_SHA256_AARCH64: 04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96
         run: |
-          if [ -f .build/updates/appcast.xml ]; then
-            echo "has_appcast=true" >> "$GITHUB_OUTPUT"
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          arch="$(uname -m)"
+          case "$arch" in
+            x86_64) want="$APPIMAGETOOL_SHA256_X86_64" ;;
+            aarch64) want="$APPIMAGETOOL_SHA256_AARCH64" ;;
+          esac
+          tool="$RUNNER_TEMP/appimagetool"
+          curl -fsSL -o "$tool" "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$arch.AppImage"
+          echo "$want  $tool" | sha256sum -c -
+          chmod +x "$tool"
+          scripts/package-linux.sh deb
+          scripts/package-linux.sh rpm
+          APPIMAGETOOL="$tool" scripts/package-linux.sh appimage
+
+      # A loose boo-server per target, which Boo copies to SSH hosts that run
+      # Boo Server for remote sessions. Linux gets a static musl build so it
+      # runs on any distribution; macOS-15 runners build aarch64.
+      - name: Boo Server assets
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y musl-tools
+            target="$(uname -m)-unknown-linux-musl"
+            rustup target add "$target"
+            cargo build --release -p boo-server --target "$target"
+            scripts/package-server.sh "target/$target/release/boo-server" "$target"
           else
-            echo "has_appcast=false" >> "$GITHUB_OUTPUT"
+            scripts/package-server.sh target/release/boo-server "$(rustc -vV | sed -n 's/^host: //p')"
           fi
 
-      - name: Upload generated appcast
-        if: steps.release_outputs.outputs.has_appcast == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: sparkle-appcast
-          path: .build/updates/appcast.xml
+      # The large tree-sitter grammars, one library each, which Boo downloads
+      # the first time the editor opens such a file.
+      - name: Grammar assets
+        run: scripts/package-grammars.sh
 
-  release-pages-build:
-    name: Release Pages Build
-    needs: release
-    if: needs.release.outputs.has_appcast == 'true'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: sparkle-appcast
-          path: /tmp/sparkle-appcast
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: documentation/pnpm-lock.yaml
-
-      - name: Install documentation dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: documentation
-
-      - name: Inject generated Sparkle appcast
-        run: |
-          mkdir -p documentation/public/updates
-          cp /tmp/sparkle-appcast/appcast.xml documentation/public/updates/appcast.xml
-
-      - name: Build documentation site
-        run: pnpm build
-        working-directory: documentation
-
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: documentation/dist/public
-
-  release-pages-deploy:
-    name: Release Pages Deploy
-    needs: release-pages-build
-    if: needs.release-pages-build.result == 'success'
-    runs-on: ubuntu-latest
-    concurrency:
-      group: pages
-      cancel-in-progress: true
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v5
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v$BOO_VERSION" dist/* --clobber

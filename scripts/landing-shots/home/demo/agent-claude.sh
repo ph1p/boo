@@ -1,0 +1,15 @@
+. "$HOME/demo/lib.sh"; title "claude · parser"; clear
+printf "${D}❯${R} ${B}claude${R}\n\n"
+printf "${B}>${R} Add an AND operator to the query parser, with tests.\n\n"
+printf "${M}●${R} I'll extend the AST first, then the parser and the tests.\n\n"
+printf "${M}●${R} ${B}Read${R}(src/parser/ast.rs)\n  ${D}⎿  Read 1 line${R}\n\n"
+printf "${M}●${R} ${B}Update${R}(src/parser/ast.rs)\n"
+printf "  ${D}⎿  Updated src/parser/ast.rs with 1 addition and 1 removal${R}\n"
+printf "       ${RD}- pub enum Expr { Field(String), Cmp(..) }${R}\n"
+printf "       ${G}+ pub enum Expr { Field(String), Cmp(..), And(Box<Expr>, Box<Expr>) }${R}\n\n"
+printf "${M}●${R} ${B}Write${R}(src/store/compact.rs)\n  ${D}⎿  Wrote 1 line${R}\n\n"
+printf "${M}●${R} ${B}Bash${R}(cargo test parser)\n"
+printf "  ${D}⎿  running 2 tests${R}\n     ${D}test parses_fields ... ${G}ok${R}\n     ${D}test parses_and ... ${G}ok${R}\n\n"
+printf "${Y}✶${R} Wiring AND into the precedence table… ${D}(42s · esc to interrupt)${R}\n"
+st working claude "Parser: AND operator" "Wiring AND into the precedence table"
+hold

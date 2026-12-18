@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin-docker"
+description = "Boo plugin: docker containers, images and compose panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+
+[dev-dependencies]
+boo-core = { path = "../../boo-core" }

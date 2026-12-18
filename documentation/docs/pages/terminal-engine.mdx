@@ -1,0 +1,127 @@
+---
+description: The terminal engine behind Boo. Boo emulates terminals with Ghostty's libghostty-vt by default and can be built with alacritty_terminal instead. What each core does, how to build it, and how they compare.
+---
+
+# Terminal Engine
+
+Boo draws every terminal itself, with egui. The part that parses the program's output and keeps the screen is the terminal core. It lives in the `boo-term` crate and has two backends:
+
+| Core | Cargo feature | Status |
+| --- | --- | --- |
+| libghostty-vt, Ghostty's terminal core | `ghostty` | The default. Built from the Ghostty sources with Zig |
+| [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal) 0.26 | `alacritty` | Fallback. Needs no Zig |
+
+Both cores offer the same `Terminal` API, so the rest of Boo does not know which one runs. `boo-gui`, `boo-app` and the plugins use Boo's own cell, color and mode types from `boo-term`, never the core's types. When both features are on, `alacritty` wins, so `--features boo-term/alacritty` swaps it in.
+
+## What boo-term Does
+
+`boo-term` has three parts:
+
+- **`Pty`**: starts a program in a pseudo-terminal with `portable-pty`, a Unix PTY or a Windows ConPTY.
+- **`Terminal`**: the emulator. Feed it bytes, read the grid, drain the events.
+- **`Session`**: ties a PTY to a terminal. A thread feeds the output into the terminal and writes query replies back to the program.
+
+Program output takes this path to the screen:
+
+```yuhwa
+direction: right
+
+.lib [slate]
+.app [blue]
+
+program "program" .lib [pill, sub: "shell or agent"]
+pty "Pty" .lib [sub: "in the app or boo-server"]
+session "Session" .lib [sub: "reader thread"]
+terminal "Terminal" .lib [sub: "ghostty or alacritty"]
+view "boo-gui" .app [sub: "draws the grid"]
+
+program -> pty: output
+pty -> session
+session -> terminal: bytes
+terminal -> session: query replies
+session -> pty
+terminal -> view: cells
+```
+
+A program runs either in the app's own process or in `boo-server`. With `boo-server`, shells and agents keep running while Boo quits, updates or crashes. The setting **Keep terminals running in the background** (`persistentTerminals`) turns it on. It is on by default on macOS and Linux and not available on Windows.
+
+Some code is shared by both cores (`crates/boo-term/src/terminal/`):
+
+- **Selection and search** (`select.rs`).
+- **Shell-integration marks** (`marks.rs`): prompts, command output and failed commands, from OSC 133 and Boo's own `BOO_CMD` command reports.
+- **Command-line editing with the mouse** (`prompt_edit.rs`): a click moves the shell's cursor, and a selection in the command line can be deleted.
+- **OSC scanning** (`osc.rs`): the working directory (OSC 7), status reports (OSC 7501), resume reports (OSC 7577) and terminal resets.
+
+## The Default Core: libghostty-vt
+
+With the `ghostty` feature (on by default), `boo-term/build.rs` builds libghostty-vt from the Ghostty sources and links it statically. Boo talks to its C API through its own bindings in `crates/boo-term/src/terminal/ghostty/`.
+
+### What you need
+
+- [Zig](https://ziglang.org) 0.17.1, the version CI uses. The build stops with `cannot run zig` when Zig is missing.
+- The Ghostty sources in `Vendor/ghostty`. Fetch the submodule once:
+
+```sh
+git submodule update --init --depth 1 Vendor/ghostty
+```
+
+### Build and run
+
+```sh
+cargo run --release -p boo-gui
+```
+
+The first build runs `zig build` for libghostty-vt and takes about a minute. Later builds reuse it.
+
+### Build options
+
+| Variable | Effect |
+| --- | --- |
+| `GHOSTTY_SOURCE_DIR` | Build from another Ghostty checkout instead of `Vendor/ghostty` |
+| `BOO_GHOSTTY_OPTIMIZE` | The Zig optimize mode. Unset, it is `ReleaseFast`, or `ReleaseSmall` for size-optimized builds. So even debug builds of Boo get a fast core. Set `Debug` for Zig's safety checks |
+
+A cross build passes the cargo target on to Zig. On Windows with MSVC, Boo links `ghostty-vt-static.lib`. Elsewhere it links `libghostty-vt.a`.
+
+## The Fallback Core: alacritty_terminal
+
+`alacritty_terminal` is a normal crates.io dependency. It needs nothing beyond a Rust toolchain: no Zig and no submodule.
+
+```sh
+cargo run --release -p boo-gui --features boo-term/alacritty
+```
+
+To test only the terminal crate on it:
+
+```sh
+cargo test -p boo-term --no-default-features --features alacritty
+```
+
+## How the Cores Compare
+
+Measured on a release build, 200 × 50 terminal, 16 MB of colored text with CJK characters:
+
+| | Ghostty | alacritty |
+| --- | --- | --- |
+| Feed throughput | 154 to 177 MB/s | 100 to 114 MB/s |
+| Read one frame of cells | 31 µs | 57 µs |
+| Feed one line and redraw the whole frame | 96 µs | 60 µs |
+
+Every `boo-term` test passes on both cores except `title_reset`. The title stack (`CSI 22 t` and `CSI 23 t`) is not supported on Ghostty, as in Ghostty itself.
+
+### Where Boo works around the Ghostty core
+
+- Ghostty drops scrollback a whole page at a time. Boo hides the extra rows so the scrollback limit still holds.
+- The C API has no selection and no search. Boo does both in Rust, for both cores.
+- Ghostty answers OSC 52 clipboard reads at once, before Boo can ask you. So Boo leaves Ghostty's read callback off. Boo answers the read itself after you allow it, as with the alacritty core.
+
+## Ghostty in Remote Control
+
+[Remote Control](/remote-control) uses Ghostty in the browser too. Its web page loads `ghostty-vt.wasm`, which Boo serves, to draw terminal snapshots in color. When the module does not load, the page falls back to plain screen text. The module is built into the app, whichever core the app itself uses.
+
+## Ghostty Themes
+
+Boo can use the themes that Ghostty bundles, and it imports Ghostty theme files. This works with either core. See [Theming](/theming#ghostty-themes).
+
+## CI
+
+The `rust` job in `.github/workflows/ci.yml` installs Zig, fetches `Vendor/ghostty`, and builds and tests the default core on Linux (x86_64 and arm64), macOS and Windows. The `rust-alacritty` job runs clippy and the tests for `boo-term` with only the `alacritty` feature, on the same four runners. Release packages use the Ghostty core.

@@ -1,0 +1,39 @@
+[package]
+name = "boo-grammar-dylib"
+description = "One Boo grammar package as a loadable library (a release asset)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# Build with exactly one package feature:
+#   cargo build --release -p boo-grammar-dylib --features sql
+[features]
+rust = ["boo-grammars/rust"]
+javascript = ["boo-grammars/javascript"]
+typescript = ["boo-grammars/typescript"]
+python = ["boo-grammars/python"]
+json = ["boo-grammars/json"]
+toml = ["boo-grammars/toml"]
+markdown = ["boo-grammars/markdown"]
+bash = ["boo-grammars/bash"]
+go = ["boo-grammars/go"]
+css = ["boo-grammars/css"]
+html = ["boo-grammars/html"]
+yaml = ["boo-grammars/yaml"]
+c = ["boo-grammars/c"]
+cpp = ["boo-grammars/cpp"]
+java = ["boo-grammars/java"]
+ruby = ["boo-grammars/ruby"]
+lua = ["boo-grammars/lua"]
+php = ["boo-grammars/php"]
+swift = ["boo-grammars/swift"]
+kotlin = ["boo-grammars/kotlin"]
+sql = ["boo-grammars/sql"]
+dockerfile = ["boo-grammars/dockerfile"]
+
+[dependencies]
+boo-grammars = { path = "../boo-grammars" }

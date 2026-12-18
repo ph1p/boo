@@ -1,0 +1,29 @@
+Name:           boo
+Version:        @RPM_VERSION@
+Release:        1
+Summary:        Terminal with tabs, workspaces and coding agents
+License:        Apache-2.0
+URL:            https://github.com/ph1p/boo
+BuildArch:      @RPM_ARCH@
+AutoReqProv:    no
+Requires:       libxkbcommon, libwayland-client, libX11, libXcursor, libXrandr, libXi, fontconfig, (mesa-libGL or vulkan-loader)
+
+%global debug_package %{nil}
+%define __strip /bin/true
+
+%description
+Boo is a terminal with panes, tabs and workspaces. It ships the boo CLI,
+the boo-mcp server for coding agents and boo-headless.
+
+%install
+mkdir -p %{buildroot}
+cp -a @STAGE@/. %{buildroot}/
+
+%files
+/usr/bin/boo
+/usr/bin/boo-gui
+/usr/bin/boo-mcp
+/usr/bin/boo-headless
+/usr/share/applications/boo.desktop
+/usr/share/icons/hicolor/*/apps/boo.png
+/usr/share/metainfo/boo.metainfo.xml

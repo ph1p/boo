@@ -1,260 +1,274 @@
 ---
-description: How Boo themes are built. A theme is a terminal palette; every interface color is generated from it on one OKLab scale. Tokens, contrast levels, built-in and Ghostty themes, and how to use them in SwiftUI and plugins.
+description: How Boo themes work. A theme is a terminal palette, and Boo generates every interface color from it. Theme format, import, built-in and Ghostty themes, tokens and contrast levels.
 ---
 
 # Theming
 
-## Theme Structure
+## Choosing a Theme
 
-A `TerminalTheme` (`Boo/Models/Theme.swift`) is a terminal palette plus an
-optional accent. It stores nothing else. Every interface color (sidebar,
-toolbar, status bar, borders, muted text) is generated from the palette, so any
-terminal theme gets a matching interface: built-in, imported or one of
-Ghostty's.
+Open **Settings → Appearance → Theme**.
+
+- **Appearance Mode**: turn on **Match system dark/light mode** to switch between a dark and a light theme with the system. Then pick one theme under **Dark Appearance** and one under **Light Appearance**. With the switch off, the theme lists are **Dark Themes** and **Light Themes**, and a pick sets the one theme.
+- **Window**: interface contrast, interface size, window material and translucent terminals. Below them, **App icon** sets the icon style.
+- **Custom Themes**: search the Ghostty themes by name and **Add** one, create one with **New Theme…**, or **Import…** a theme file.
+
+Every change applies at once. You do not need to restart Boo, except for the window material.
+
+| Setting | Key in `settings.json` | Default |
+| --- | --- | --- |
+| Theme | `themeName` | `Boo Dark` |
+| Match system dark/light mode | `autoTheme` | on for a new install. Picking a theme turns it off |
+| Dark theme | `darkThemeName` | `Boo Dark` |
+| Light theme | `lightThemeName` | `Boo Light` |
+| Interface contrast | `chromeContrast` | `1` (Balanced) |
+| Interface size | `interfaceSize` | medium |
+| Window material | `windowMaterial` | `0` (Solid) |
+| Translucent terminals | `translucentTerminals` | off |
+| App icon | `appIcon` | `dark` (also `light`, `orange`, `yellow`, `blue`) |
+| Custom themes | `customThemesV2` | empty |
+
+The settings file is `~/.boo/settings.json`.
+
+**Interface size** scales text, icons and bars. The terminal keeps its font size.
+
+**Window material** `1` (Vibrancy) puts a blur behind the window background, the sidebar and the bars: macOS vibrancy, or Mica or Acrylic on Windows. On Linux the desktop shows through without blur, and only with a compositor. **Translucent terminals** lets the material show through the terminal panes too. Boo builds without the `vibrancy` feature keep every window opaque.
+
+## Theme Format
+
+A theme is a terminal palette and an optional accent. It stores nothing else. Boo generates every interface color (sidebar, toolbar, status bar, borders, muted text) from the palette. So every terminal theme gets a matching interface: built-in, custom, imported or from Ghostty.
 
 | Field | Role |
 | --- | --- |
-| `foreground` / `background` | Terminal text and surface |
+| `foreground`, `background` | Terminal text and background |
 | `cursor` | Terminal cursor |
-| `selection` | Terminal selection highlight (carries its own alpha) |
-| `ansiColors[16]` | 8 normal + 8 bright ANSI colors; also feed editor syntax colors and the status tokens |
-| `accent` (optional) | Overrides the generated accent. Leave it unset to pick the accent from the palette |
+| `selection` | Terminal selection, with its own alpha |
+| `ansi` (16 colors) | 8 normal and 8 bright ANSI colors. They also give the status colors |
+| `accent` (optional) | Replaces the generated accent |
 
-**Settings → Theme → New Theme…** edits these fields. **Import Theme…** reads an
-iTerm2 `.itermcolors` file or a Ghostty theme file (`ThemeImporter`). Imports
-leave the accent unset.
+In Rust the type is `TerminalTheme` in `crates/boo-app/src/themes/mod.rs`.
+
+### Custom themes in settings.json
+
+Boo stores custom themes as the array `customThemesV2` in `~/.boo/settings.json`. Each entry looks like this:
+
+```json
+{
+  "name": "My Theme",
+  "foreground": { "r": 220, "g": 220, "b": 220 },
+  "background": { "r": 24, "g": 24, "b": 28 },
+  "cursor": { "r": 255, "g": 204, "b": 0 },
+  "selectionHex": "#44475a",
+  "ansiColors": [{ "r": 0, "g": 0, "b": 0 }, "…16 colors in all…"],
+  "accentHex": "#7aa2f7"
+}
+```
+
+- `foreground`, `background`, `cursor` and the 16 `ansiColors` are objects with `r`, `g` and `b` from 0 to 255.
+- `selectionHex` and the optional `accentHex` are hex strings.
+- Names must be unique.
+
+Select a theme by setting `themeName` to its name.
+
+### Importing a theme
+
+Click **Import…** under **Custom Themes**. Boo reads two formats:
+
+| Format | Keys Boo reads |
+| --- | --- |
+| iTerm2 `.itermcolors` (a property list) | `Ansi 0 Color` to `Ansi 15 Color`, `Background Color`, `Foreground Color`, `Cursor Color`, `Selection Color`, each with `Red Component`, `Green Component`, `Blue Component` |
+| Ghostty theme file | `palette = N=#rrggbb`, `background`, `foreground`, `cursor-color`, `selection-background` |
+
+The file name, without its extension, becomes the theme name. When a built-in or custom theme already has that name, Boo adds a number, as in `Nord 2`. A file must set the background and the foreground. Boo fills the rest:
+
+- A missing ANSI color comes from Boo Dark.
+- A missing cursor color uses the foreground.
+- A missing selection color mixes 30% foreground into the background.
+- An imported theme has no accent, so Boo generates one.
+
+Plugins can import through `cx.host.control` with the `import_theme` command. It takes a file `path` or the `name` of a Ghostty theme, and returns the theme without saving it. `search_themes` returns up to 40 Ghostty theme names for a `query`. The plugin host answers both commands. The [control socket](/ipc-socket) does not offer them.
+
+## Built-in Themes
+
+Boo has 12 built-in themes in 6 families. Each family has a dark and a light variant, so the dark/light switch always has a partner:
+
+| Family | Dark | Light |
+| --- | --- | --- |
+| Boo | Boo Dark (default) | Boo Light |
+| Catppuccin | Catppuccin Mocha | Catppuccin Latte |
+| Tokyo Night | Tokyo Night | Tokyo Night Day |
+| Rosé Pine | Rosé Pine | Rosé Pine Dawn |
+| Gruvbox | Gruvbox Dark | Gruvbox Light |
+| GitHub | GitHub Dark | GitHub Light |
+
+They are defined in `crates/boo-app/src/themes/builtin.rs`.
+
+## Ghostty Themes
+
+Boo can also use the themes that Ghostty bundles, more than 900 of them. It reads them from a Ghostty resources folder. Boo looks for one in this order:
+
+1. `$BOO_GHOSTTY_RESOURCES_DIR`
+2. `$GHOSTTY_RESOURCES_DIR`
+3. `Resources/ghostty` next to the Boo binary's folder (`<exe>/../Resources/ghostty`)
+4. `ghostty-resources/ghostty` in the Boo binary's folder
+5. `Vendor/ghostty/zig-out/share/ghostty` in a source checkout
+6. `/Applications/Boo.app/Contents/Resources/ghostty`
+7. `/Applications/Ghostty.app/Contents/Resources/ghostty`
+8. `/usr/share/ghostty`
+
+Inside that folder Boo reads either a packed `themes.pack` file or the `themes/` folder. When it finds neither, the Ghostty list is empty and only the built-in and custom themes are offered.
+
+Boo lists the names first and parses a theme only when it is shown or selected. Names of the built-in themes are hidden from the Ghostty list.
+
+:::note
+If the Ghostty themes do not show up, install Ghostty or point `BOO_GHOSTTY_RESOURCES_DIR` at a folder that holds `themes/`.
+:::
+
+### Name lookup
+
+Boo resolves a saved theme name in this order:
+
+1. built-in theme
+2. custom theme
+3. Ghostty theme
+4. Boo Dark, when nothing matches
 
 ## Generated Interface Colors
 
-`GeneratedChrome` computes the interface colors once per theme. It works in
-OKLab and keeps the hue of the terminal background:
+Boo computes the interface colors once per theme (`ChromeColors::generate` in `crates/boo-app/src/themes/chrome.rs`). It works in the OKLab color space and keeps the hue of the terminal background.
 
-1. **Surfaces form a lightness ladder.** The pane is the terminal background.
-   The chrome surface sits one step deeper, the backdrop one more step below
-   it. A background too dark to step below lifts its chrome instead, and the
-   backdrop sinks to near black. Raised cards step away from the chrome
-   surface, toward the foreground.
-2. **Text** is the theme foreground, pushed until it reaches 7:1 on the
-   chrome surface.
-3. **Muted text** walks from the text toward the surface while it still keeps
-   the contrast target of the current contrast level. It carries the theme's
-   own tint.
-4. **The accent** is the first saturated color of: cursor, bright blue, blue,
-   bright magenta, magenta, bright cyan, cyan. It is pushed to at least 3:1
-   on the chrome surface and on the terminal background. A theme `accent`
-   replaces this pick.
-5. **Borders** blend the muted color over the surface they sit on. The result
-   is opaque, so overlapping strokes do not double-darken.
+Each part of the palette feeds one group of tokens:
 
-### The 60-30-10 rule
+```yuhwa
+direction: right
+subtitle: Interface contrast scales the steps, the borders and the muted contrast.
 
-The ladder gives every theme a 60-30-10 split:
+.input [purple]
+.token [blue]
+
+bg "background" .input
+fg "foreground" .input
+cur "cursor, ANSI blues" .input
+ansi "ANSI 1-4" .input
+
+surfaces "Surfaces" .token [sub: "chrome, backdrop, raised"]
+text "Text" .token [sub: "at least 7:1"]
+muted "Muted text" .token
+lines "Borders and fills" .token
+accent "Accent" .token [sub: "at least 3:1"]
+status "Status colors" .token [green]
+
+bg -> surfaces: OKLab steps
+fg -> text -> muted -> lines
+cur -> accent: first saturated
+ansi -> status
+```
+
+The steps in detail:
+
+1. **Surfaces form a lightness ladder.** The pane is the terminal background. The chrome surface sits one step darker, and the backdrop one more step below it. When the background is too dark to step below, the chrome is lifted instead. Raised cards step away from the chrome surface, toward the foreground.
+2. **Text** is the theme foreground, pushed until it has at least 7:1 contrast on the chrome surface.
+3. **Muted text** moves from the text toward the surface while it keeps the contrast target of the current level. It keeps the theme's tint.
+4. **The accent** is the first saturated color of: cursor, bright blue, blue, bright magenta, magenta, bright cyan, cyan. Boo pushes it to at least 3:1 on the chrome surface and on the terminal background. A theme `accent` replaces this pick.
+5. **Borders** blend the muted color over the surface they sit on. The result is opaque, so overlapping strokes do not darken twice.
+
+A theme is dark when its background luminance is below one half. Boo does not store this.
+
+### The 60-30-10 split
+
+The ladder gives every theme the same split:
 
 | Share | Role | Tokens |
 | --- | --- | --- |
-| 60% | Dominant: the terminal panes | `background` |
-| 30% | Interface: sidebar, toolbar, status bar, window frame | `surfaceChrome`, `surfaceBackdrop` |
-| 10% | Accent: selection, focus, activity | `accent` |
+| 60% | The terminal panes | `background` |
+| 30% | Sidebar, toolbar, status bar, window frame | `surface_chrome`, `surface_backdrop` |
+| 10% | Selection, focus, activity | `accent` |
 
-`ThemeTests.testGeneratedChromeIsReadable` checks every built-in theme at every
-contrast level.
+The test `generated_chrome_is_readable` in `crates/boo-app/src/themes/tests.rs` checks every built-in theme at every contrast level.
 
 ### Interface contrast
 
-**Settings → Theme → Interface contrast** (`AppSettings.chromeContrast`) sets
-one level for all themes:
+**Interface contrast** (`chromeContrast`) sets one level for all themes:
 
-| Level | Surface steps | Border alpha | Muted text contrast |
-| --- | --- | --- | --- |
-| Subtle | × 0.55 | × 0.7 | 4.5:1 |
-| Balanced (default) | × 1 | × 1 | 4.8:1 |
-| Strong | × 1.7 | × 1.5 | 5.8:1 |
-
-`AppSettings.theme(named:)` returns themes with the current level applied. For a
-theme you built yourself, call `theme.withContrast(_:)`.
+| Level | Value | Surface steps | Border alpha | Muted text contrast |
+| --- | --- | --- | --- | --- |
+| Subtle | `0` | × 0.55 | × 0.7 | 4.5:1 |
+| Balanced (default) | `1` | × 1 | × 1 | 4.8:1 |
+| Strong | `2` | × 1.7 | × 1.5 | 5.8:1 |
 
 ## Tokens
 
-**Use the token that names the role.** Do not write
-`textMuted.withAlphaComponent(…)` by hand.
+`ChromeColors` holds every interface color, by role. Use the token that names the role. Do not mix a muted color with a hand-picked alpha.
 
 ### Surfaces
 
 | Token | Used for |
 | --- | --- |
-| `surfaceChrome` | Sidebar, toolbar, status bar, settings and floating panels (find bar, autocomplete, detail panel) |
-| `surfaceBackdrop` | The gaps between chrome islands; the deepest surface |
-| `surfaceRaised` | Cards and raised rows inside the chrome surface |
-| `surfaceGhost` | Drag ghost backdrops (`surfaceChrome` @ 0.88) |
+| `surface_chrome` | Sidebar, toolbar, status bar, settings and floating panels |
+| `surface_backdrop` | The gaps between chrome islands; the deepest surface |
+| `surface_raised` | Cards and raised rows inside the chrome surface |
+| `surface_ghost` | Drag ghost backdrops (`surface_chrome` at 0.88) |
 
 ### Text
 
 | Token | Derivation | Used for |
 | --- | --- | --- |
-| `textPrimary` | foreground, ≥ 7:1 on `surfaceChrome` | Primary text and icons in bars and panels |
-| `textMuted` | see above | The source hue for the tokens below. Do not use it raw |
-| `textSecondary` | `textMuted` @ 0.7 | Secondary labels, close buttons, hovered glyphs |
-| `textTertiary` | `textMuted` @ 0.5 | Placeholders, idle glyphs, inactive icons |
+| `text_primary` | foreground, at least 7:1 on `surface_chrome` | Primary text and icons in bars and panels |
+| `text_muted` | see above | Secondary text; the source for the two tokens below |
+| `text_secondary` | `text_muted` at 0.7 | Secondary labels, close buttons, hovered glyphs |
+| `text_tertiary` | `text_muted` at 0.5 | Placeholders, idle glyphs, inactive icons |
 
 ### Borders and fills
 
 | Token | Derivation | Used for |
 | --- | --- | --- |
-| `borderChrome` | muted @ 0.2 over `surfaceChrome`, opaque | Borders of chrome islands that may overlap-draw |
-| `borderPane` | muted @ 0.2 over `background`, opaque | Edge stroke of pane islands |
-| `separator` | muted @ 0.2 (alpha) | Hairlines drawn once over varying backgrounds |
-| `rowHover` | muted @ 0.08 over `surfaceChrome`, opaque | Sidebar list row hover |
-| `hoverFill` | muted @ 0.10 | Row, segment and tab hover |
-| `subtleFill` | muted @ 0.06 | Drag placeholder slots, idle button backgrounds |
-| `controlFill` | muted @ 0.15 | Small controls: close-button circle, toolbar button hover, field backgrounds |
+| `border_chrome` | muted at 0.2 over `surface_chrome`, opaque | Borders of chrome islands that may overlap |
+| `border_pane` | muted at 0.2 over `background`, opaque | Edge of pane islands |
+| `separator` | muted at 0.2, translucent | Hairlines drawn once over varying backgrounds |
+| `row_hover` | muted at 0.08 over `surface_chrome`, opaque | Sidebar row hover |
+| `hover_fill` | muted at 0.10 | Row, segment and tab hover |
+| `subtle_fill` | muted at 0.06 | Drag placeholders, idle button backgrounds |
+| `control_fill` | muted at 0.15 | Small controls: close-button circles, button hover, text fields |
 
-The border alphas scale with the contrast level. An island border must blend
-over its own surface or it vanishes: panes use `borderPane`, chrome islands use
-`borderChrome`.
+The border alphas scale with the contrast level. An island border must blend over its own surface, or it disappears: panes use `border_pane`, chrome islands use `border_chrome`.
 
 ### Accent
 
 | Token | Derivation | Used for |
 | --- | --- | --- |
 | `accent` | see above | Selection, focus, activity |
-| `accentEmphasis` | `accent` @ 0.85 | Active/pressed accent fills, activity dots, drop insertion bars |
-| `focusRing` | `accent` @ 0.7 | Focused text-field borders (URL field, find bar) |
-| `focusBorder` | `accent` @ 0.45 | Focused pane island, active workspace pill |
-| `accentSelectionFill` | `accent` @ 0.15 | Selected item backgrounds (sidebar tab, list rows) |
+| `accent_emphasis` | `accent` at 0.85 | Active or pressed fills, activity dots, drop bars |
+| `focus_ring` | `accent` at 0.7 | Focused text fields |
+| `focus_border` | `accent` at 0.45 | The focused pane island |
+| `accent_selection_fill` | `accent` at 0.15 | Selected rows and tabs |
 
 ### Status colors
 
-Status hues come from the ANSI palette, so they always match the terminal:
+Status colors come from the ANSI palette, so they always match the terminal:
 
 | Token | Source | Used for |
 | --- | --- | --- |
-| `success` | ANSI green | Positive states, git added/staged |
+| `success` | ANSI green | Positive states, git added |
 | `warning` | ANSI yellow | Warnings, git modified |
 | `error` | ANSI red | Errors, git deleted |
 | `info` | ANSI blue | Informational badges |
 
-Plugin DSL tints `success`, `warning` and `error` resolve to these tokens;
-`accent` and `muted` resolve to the accent and muted text.
+### Alpha bands
 
-Identity colors that must not change with the theme (Docker is always "docker
-blue") live in `Boo/Services/BooPaths.swift`: `NSColor.booRemote`,
-`.booDocker` and `.booLocal`.
+When you need a raw alpha, stay inside these bands:
 
-### Alpha convention
+- **0.04 to 0.09**: subtle fills
+- **0.10 to 0.18**: hover fills
+- **0.20 to 0.25**: separators and borders
+- **0.40 to 0.60**: tertiary text
+- **0.70 to 0.90**: secondary text, active emphasis
 
-When you need a raw alpha (state matrices, animations), stay inside these bands:
+## Colors in Plugins
 
-- **0.04–0.09**: subtle fills
-- **0.10–0.18**: hover fills
-- **0.20–0.25**: separators and borders
-- **0.40–0.60**: tertiary text
-- **0.70–0.90**: secondary text, active emphasis
+A plugin gets the theme as `cx.theme`, a `boo_plugin::Theme`. Its fields map to the tokens above: `surface` is `surface_chrome`, `highlight` is `row_hover`, `border` is `border_chrome`, `muted` is `text_muted`, and `red`, `green`, `yellow` and `blue` are ANSI 1 to 4. `cx.theme` is current in every call, so a plugin follows theme changes without extra work. See [Plugin Development](/plugin-development#theme-colors).
 
-## SwiftUI
+## How a Theme Change Flows
 
-SwiftUI views use `Tokens` (`Boo/Views/Settings/SettingsTokens.swift`). It mirrors
-the theme colors as SwiftUI `Color`:
-
-| Shorthand | Token |
-| --- | --- |
-| `t.text` | `textPrimary` |
-| `t.muted` | `textMuted` |
-| `t.accent` | `accent` |
-| `t.bg` | `surfaceChrome` |
-| `t.backdrop` | `surfaceBackdrop` |
-| `t.raised` | `surfaceRaised` |
-| `t.border` | `borderChrome` |
-| `t.fg` / `t.termBg` | terminal `foreground` / `background` |
-
-The other tokens have mirrors with the same name (`t.textSecondary`,
-`t.hoverFill`, `t.focusRing`, `t.success`, …). Any token without a mirror:
-`t.color(\.rowHover)`.
-
-Get a `Tokens` value one of three ways:
-
-```swift
-@Environment(\.tokens) private var t   // settings window tree
-let t = Tokens.current                  // current app theme
-let t = Tokens(theme: theme)            // a theme you already have
-```
-
-Prefer tokens over `t.muted.opacity(…)`.
-
-### Plugins
-
-Built-in plugins use the same tokens. Most SwiftUI plugin views (Agents,
-Bookmarks, Docker, 1Password, Snippets, System Info, Tasks) read `Tokens`. New
-plugin views should do the same. Swift plugins also get a `ThemeSnapshot` in
-`PluginContext.theme`, with `textPrimary`, `textMuted`, `accent`,
-`surfaceChrome`, the terminal colors, the ANSI palette and the full theme in
-`source`. Script plugins get no colors: their elements use DSL tints, which
-follow the theme. See [Plugin Development](/plugin-development).
-
-## Themes
-
-### Built-in themes
-
-Boo ships 12 curated themes in 6 families (`Boo/Models/TerminalTheme+BuiltIn.swift`).
-Each family has a dark and a light variant, so the auto dark/light switch always
-has a matching partner:
-
-- **Boo**: Dark, Light (the defaults)
-- **Catppuccin**: Mocha, Latte
-- **Tokyo Night**: Night, Day
-- **Rosé Pine**: Main, Dawn
-- **Gruvbox**: Dark, Light
-- **GitHub**: Dark, Light
-
-### Ghostty themes
-
-`GhosttyThemeCatalog` lists the more than 900 themes Ghostty bundles. The
-build packs them into one `themes.pack` resource file
-(`scripts/pack-ghostty-themes.sh`). **Settings → Theme → Browse Themes…** opens a
-searchable gallery. The catalog lists names from disk and parses a theme only
-when a row scrolls in or a saved name asks for it. Names of the curated themes
-are hidden from the catalog.
-
-### Name lookup
-
-`AppSettings.theme(named:)` resolves a saved name in this order:
-
-1. built-in theme
-2. custom theme
-3. Ghostty catalog theme
-
-### Reset in this version
-
-Saved themes from before the generated model are not migrated. Custom themes
-are stored under a new key, `customThemesV2`, so older custom themes no longer
-appear. A saved theme name that no longer resolves falls back to the default
-theme. Re-import or recreate a custom theme; the importer reads iTerm2 and
-Ghostty files.
-
-## How Theming Works
-
-Theme colors are read at draw time from `AppSettings.shared.theme`. When a theme changes:
-
-1. `AppSettings.shared` saves the new theme.
-2. `NotificationCenter` posts `.settingsChanged`.
-3. `SettingsObserver` (an `ObservableObject`) re-renders SwiftUI views.
-4. AppKit views redraw with the new colors.
-5. The Ghostty config is rebuilt with the new palette. See [Ghostty Integration](/ghostty-integration#configuration).
-
-`isDark` is not stored. It is computed from the background luminance.
-
-## Color Utilities
-
-Use the `TerminalColor` extensions for color conversion:
-
-```swift
-// Correct
-let cg = myColor.cgColor
-let ns = myColor.nsColor
-
-// Avoid inline conversions like:
-// CGFloat(r) / 255.0
-```
-
-For custom blends, use `TerminalTheme.blend(_:over:alpha:)`. It returns an
-opaque color, so overlapping draws do not double-darken like
-`withAlphaComponent` fills do.
+1. A theme setting changes: in Settings, through the control socket, or by an edit to `~/.boo/settings.json`. Boo picks up theme keys edited outside the app too.
+2. Boo resolves the theme name and generates the interface colors at the current contrast level.
+3. The interface redraws with the new tokens. Plugins see the new `cx.theme` on their next call.
+4. The terminal view builds its color palette from the theme (`crates/boo-gui/src/palette.rs`), so open terminals change color too.

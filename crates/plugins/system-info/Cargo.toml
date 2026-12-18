@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin-system-info"
+description = "Boo plugin: CPU, memory, disk and network panel and status items"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", default-features = false }

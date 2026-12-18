@@ -1,0 +1,12 @@
+Package: boo
+Version: @VERSION@
+Architecture: @DEB_ARCH@
+Maintainer: Boo <noreply@github.com>
+Section: utils
+Priority: optional
+Installed-Size: @SIZE_KB@
+Homepage: https://github.com/ph1p/boo
+Depends: libc6 (>= 2.31), libxkbcommon0, libwayland-client0, libx11-6, libxcursor1, libxrandr2, libxi6, libgl1 | libvulkan1, libfontconfig1
+Description: Terminal with tabs, workspaces and coding agents
+ Boo is a terminal with panes, tabs and workspaces. It ships the boo
+ CLI, the boo-mcp server for coding agents and boo-headless.

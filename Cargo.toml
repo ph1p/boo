@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = ["crates/boo-ipc", "crates/boo-core", "crates/boo-cli", "crates/boo-mcp", "crates/boo-app", "crates/boo-term", "crates/boo-server", "crates/boo-gui", "crates/boo-plugin", "crates/boo-update", "crates/boo-grammars", "crates/boo-grammar-dylib", "crates/plugins/*"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+base64 = "0.22"
+sha2 = { version = "0.11", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+
+[profile.release]
+# Speed over size: "z" made glyph layout, VT parsing and tessellation
+# measurably slower (see crates/boo-gui/src/term_view.rs, frame_bench).
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# Release speed with symbols and quick links: profiling (Instruments,
+# samply) and the frame benchmark (`cargo test --profile profiling`).
+[profile.profiling]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false
+debug = "line-tables-only"
+
+# Dependencies (egui, wgpu, alacritty_terminal) optimized in dev builds:
+# an unoptimized tessellator and VT parser stutter. Boo's own crates stay
+# at opt-level 0 for fast rebuilds.
+[profile.dev.package."*"]
+opt-level = 2

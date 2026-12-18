@@ -1,0 +1,173 @@
+From 1d979ff2ec52335e5a9a7d1e648e5c6e3a41db53 Mon Sep 17 00:00:00 2001
+From: Demo <demo@example.com>
+Date: Sun, 13 Dec 2026 00:03:28 +0100
+Subject: [PATCH 1/4] feat: event store skeleton
+
+---
+ .gitignore           | 2 ++
+ Cargo.toml           | 8 ++++++++
+ Makefile             | 4 ++++
+ README.md            | 3 +++
+ docs/queries.md      | 1 +
+ src/lib.rs           | 2 ++
+ src/main.rs          | 3 +++
+ src/parser/ast.rs    | 1 +
+ src/parser/lexer.rs  | 1 +
+ src/parser/mod.rs    | 2 ++
+ src/store/mod.rs     | 1 +
+ src/store/segment.rs | 1 +
+ tests/parser.rs      | 2 ++
+ web/package.json     | 1 +
+ web/src/App.tsx      | 1 +
+ web/src/api.ts       | 1 +
+ 16 files changed, 34 insertions(+)
+ create mode 100644 .gitignore
+ create mode 100644 Cargo.toml
+ create mode 100644 Makefile
+ create mode 100644 README.md
+ create mode 100644 docs/queries.md
+ create mode 100644 src/lib.rs
+ create mode 100644 src/main.rs
+ create mode 100644 src/parser/ast.rs
+ create mode 100644 src/parser/lexer.rs
+ create mode 100644 src/parser/mod.rs
+ create mode 100644 src/store/mod.rs
+ create mode 100644 src/store/segment.rs
+ create mode 100644 tests/parser.rs
+ create mode 100644 web/package.json
+ create mode 100644 web/src/App.tsx
+ create mode 100644 web/src/api.ts
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..297fdef
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,2 @@
++target/
++node_modules/
+diff --git a/Cargo.toml b/Cargo.toml
+new file mode 100644
+index 0000000..cc5a9d1
+--- /dev/null
++++ b/Cargo.toml
+@@ -0,0 +1,8 @@
++[package]
++name = "tidepool"
++version = "0.4.2"
++edition = "2021"
++
++[dependencies]
++serde = { version = "1", features = ["derive"] }
++tokio = { version = "1", features = ["full"] }
+diff --git a/Makefile b/Makefile
+new file mode 100644
+index 0000000..391d3db
+--- /dev/null
++++ b/Makefile
+@@ -0,0 +1,4 @@
++build:
++	cargo build
++test:
++	cargo test
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..c8f0802
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,3 @@
++# tidepool
++
++A small event store with a query parser and a web dashboard.
+diff --git a/docs/queries.md b/docs/queries.md
+new file mode 100644
+index 0000000..247d76f
+--- /dev/null
++++ b/docs/queries.md
+@@ -0,0 +1 @@
++# Query language
+diff --git a/src/lib.rs b/src/lib.rs
+new file mode 100644
+index 0000000..14ec7f4
+--- /dev/null
++++ b/src/lib.rs
+@@ -0,0 +1,2 @@
++pub mod parser;
++pub mod store;
+diff --git a/src/main.rs b/src/main.rs
+new file mode 100644
+index 0000000..530ff9a
+--- /dev/null
++++ b/src/main.rs
+@@ -0,0 +1,3 @@
++fn main() {
++    tidepool::store::serve();
++}
+diff --git a/src/parser/ast.rs b/src/parser/ast.rs
+new file mode 100644
+index 0000000..514e41f
+--- /dev/null
++++ b/src/parser/ast.rs
+@@ -0,0 +1 @@
++pub enum Expr { Field(String), Cmp(Box<Expr>, char, Box<Expr>) }
+diff --git a/src/parser/lexer.rs b/src/parser/lexer.rs
+new file mode 100644
+index 0000000..e86c7a4
+--- /dev/null
++++ b/src/parser/lexer.rs
+@@ -0,0 +1 @@
++pub enum Token { Ident(String), Number(f64), Op(char) }
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+new file mode 100644
+index 0000000..fcc71a3
+--- /dev/null
++++ b/src/parser/mod.rs
+@@ -0,0 +1,2 @@
++pub mod lexer;
++pub mod ast;
+diff --git a/src/store/mod.rs b/src/store/mod.rs
+new file mode 100644
+index 0000000..5103a1c
+--- /dev/null
++++ b/src/store/mod.rs
+@@ -0,0 +1 @@
++pub fn serve() {}
+diff --git a/src/store/segment.rs b/src/store/segment.rs
+new file mode 100644
+index 0000000..4879d3b
+--- /dev/null
++++ b/src/store/segment.rs
+@@ -0,0 +1 @@
++pub struct Segment;
+diff --git a/tests/parser.rs b/tests/parser.rs
+new file mode 100644
+index 0000000..8aba454
+--- /dev/null
++++ b/tests/parser.rs
+@@ -0,0 +1,2 @@
++#[test]
++fn parses_fields() {}
+diff --git a/web/package.json b/web/package.json
+new file mode 100644
+index 0000000..6a1fbe9
+--- /dev/null
++++ b/web/package.json
+@@ -0,0 +1 @@
++{ "name": "tidepool-web", "scripts": { "dev": "vite", "build": "vite build", "test": "vitest" } }
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+new file mode 100644
+index 0000000..522d3aa
+--- /dev/null
++++ b/web/src/App.tsx
+@@ -0,0 +1 @@
++export const App = () => null
+diff --git a/web/src/api.ts b/web/src/api.ts
+new file mode 100644
+index 0000000..6e5be0d
+--- /dev/null
++++ b/web/src/api.ts
+@@ -0,0 +1 @@
++export function query(q: string) { return fetch(`/q?${q}`) }
+-- 
+2.54.0
+

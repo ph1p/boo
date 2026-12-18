@@ -1,0 +1,14 @@
+[package]
+name = "boo-plugin-remote-explorer"
+description = "Boo plugin: remote file browser over ssh/docker/kubectl sessions"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+# `RemoteSessionType` / `ContainerTool`: boo-plugin does not re-export them.
+boo-core = { path = "../../boo-core" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

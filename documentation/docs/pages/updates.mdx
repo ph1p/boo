@@ -1,28 +1,79 @@
 ---
-description: Boo updates itself with Sparkle. How update checks work, how an update is verified and installed, and how releases are cut.
+description: Boo checks GitHub Releases for new versions and updates itself. How checks work, how an update is verified and installed, and which settings control it.
 ---
 
 # Updates
 
-Boo updates itself with [Sparkle](https://sparkle-project.org/).
+The built-in **Updates** plugin checks [GitHub Releases](https://github.com/ph1p/boo/releases) for a newer Boo and installs it.
 
 ## Checking
 
-- Sparkle checks for updates in the background.
-- **Boo → Check for Updates...** checks right away.
-- The update feed is `https://ph1p.github.io/boo/updates/appcast.xml`. Release archives come from [GitHub Releases](https://github.com/ph1p/boo/releases).
-- `make run` builds never check: the debug bundle has no `SUFeedURL` or `SUPublicEDKey`.
+- Release builds check on their own, once a day by default.
+- To check right away, run **Check for Updates...** from the command palette. On macOS, it is also in the **Boo** menu.
+- When a new version is out, Boo shows a toast and a status bar item. Click the item to install.
+- Boo picks the archive for its own platform, for example `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`. When a release has no build for your platform yet, Boo tells you so.
+- Builds from source never check on their own. They report the crate version. Boo refuses to install over a Cargo build: update it with Cargo instead.
 
 ## Installing
 
 When you install an update, Boo:
 
-1. Downloads the release archive.
-2. Checks its Sparkle EdDSA signature and its code signature.
-3. Replaces the app and relaunches.
+1. Asks you to confirm.
+2. Downloads the release archive for your platform.
+3. Checks its SHA-256 checksum. Boo looks for the `.sha256` file next to the archive first. Then it tries a sums file (`SHA256SUMS`, `SHA256SUMS.txt`, `sha256sums.txt` or `checksums.txt`), then the digest GitHub publishes. Without a checksum, Boo refuses to install, unless you allow it in the settings.
+4. Reads only the Boo programs out of the archive, by name: `boo-gui`, `boo`, `boo-mcp`, `boo-server` and `boo-headless`. It replaces the ones installed in the same folder as the running Boo.
+5. Swaps them in all at once. If one replacement fails, Boo puts the old programs back.
+6. Asks you to relaunch.
 
-Releases signed with the same certificate keep your [permissions](/installation#permissions).
+On macOS, Boo runs from a signed `Boo.app`, and replacing single programs inside it would break its signature. So Boo unpacks the new `Boo.app` next to the installed one and swaps the two folders. If the swap fails, the old `Boo.app` stays.
+
+The install flow, with its two failure branches:
+
+```yuhwa
+direction: right
+
+confirm "You confirm" [pill, purple]
+download "Download archive" [blue]
+sum "Checksum matches?" [diamond, amber]
+swap "Swap programs" [blue, sub: "Boo.app on macOS"]
+ok "Swap worked?" [diamond, amber]
+relaunch "Relaunch" [pill, green]
+refuse "Refuse install" [red]
+rollback "Put old programs back" [red]
+
+confirm -> download -> sum
+sum -> swap: yes
+sum -> refuse: no
+swap -> ok
+ok -> relaunch: yes
+ok -> rollback: no
+```
+
+On Windows, a running program cannot be overwritten. Boo renames it to `.<name>.old` and deletes it on the next start.
+
+Terminals in `boo-server` keep running through the relaunch, so the old server keeps serving them. When Boo starts and finds an old server that runs no terminal, it ends that server and starts the new one.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| **Check for Updates...** | Check now. |
+| **Updates: Show Available Update** | Show the update that was found. |
+| **Updates: Skip This Version** | Stop offering this version. |
+| **Updates: Open Release Notes** | Open the release page. |
+
+## Settings
+
+The settings are in **Settings → Plugins › Updates**. The page also shows your version and platform, and when Boo last checked.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Check for updates automatically | On | Check in the background. Only release builds do this. |
+| Check interval (hours) | 24 | Time between checks, from 1 to 720 hours. |
+| Include pre-releases | Off | Offer pre-releases too. |
+| Install updates without a published checksum | Off | Install an archive that has no checksum to compare against. |
+| Feed URL | GitHub Releases API for `ph1p/boo` | Where Boo looks for releases. |
 
 ## Releases
 
-[semantic-release](https://github.com/semantic-release/semantic-release) cuts releases from conventional commits on `main`. CI builds and signs the app, publishes the ZIP to GitHub Releases, and deploys the new appcast to GitHub Pages. The appcast is not committed to the repository; docs-only deploys keep the published one.
+CI builds the release files when a version is released: an archive per platform (on macOS it holds a signed `Boo.app`), and on Linux also `.deb`, `.rpm` and AppImage packages. Each file gets a `.sha256` file. See [Installation](/installation) for the list.

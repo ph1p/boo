@@ -1,0 +1,11 @@
+[package]
+name = "boo-plugin-onepassword"
+description = "Boo plugin: 1Password item lookup through the op CLI"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+serde.workspace = true
+serde_json.workspace = true

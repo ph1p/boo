@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin-git"
+description = "Boo plugin: git status, branches, diff and commit panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+
+[dev-dependencies]
+boo-core = { path = "../../boo-core" }

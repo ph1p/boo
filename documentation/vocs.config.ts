@@ -1,11 +1,14 @@
 import { defineConfig } from 'vocs/config'
+import { codeLangs, remarkYuhwa } from 'yuhwa/vocs'
 
 export default defineConfig({
   title: 'Boo',
   titleTemplate: '%s – Boo',
   description:
-    'Boo is a native macOS terminal for coding agents, built on Ghostty. Workspaces, split panes, agent tracking, review mode and a plugin sidebar.',
+    'Boo is a terminal for coding agents on macOS, Linux and Windows. Workspaces, split panes, agent tracking, review and a plugin sidebar.',
   srcDir: 'docs',
+  codeHighlight: { langs: codeLangs() },
+  markdown: { remarkPlugins: [remarkYuhwa] },
   renderStrategy: 'full-static',
   basePath: '/boo',
   baseUrl: 'https://ph1p.github.io',
@@ -40,7 +43,7 @@ export default defineConfig({
         { text: 'Multi-Content Tabs', link: '/multi-content-tabs' },
         { text: 'Keyboard Shortcuts', link: '/keyboard-shortcuts' },
         { text: 'Rules & Profiles', link: '/rules-and-profiles' },
-        { text: 'History & Sync', link: '/history-and-sync' },
+        { text: 'Command History', link: '/history-and-sync' },
         { text: 'Security', link: '/security' },
       ],
     },
@@ -48,13 +51,15 @@ export default defineConfig({
       text: 'Agents & Automation',
       items: [
         { text: 'Agents', link: '/agents' },
+        { text: 'Crews', link: '/crews' },
+        { text: 'Crew Boards', link: '/crew-boards' },
         { text: 'IPC Socket & MCP', link: '/ipc-socket' },
       ],
     },
     {
       text: 'Remote',
       items: [
-        { text: 'Remote Sessions', link: '/remote-sessions' },
+        { text: 'Remote Machines', link: '/remote-sessions' },
         { text: 'Remote Control', link: '/remote-control' },
       ],
     },
@@ -70,7 +75,7 @@ export default defineConfig({
       text: 'Internals',
       items: [
         { text: 'Architecture', link: '/architecture' },
-        { text: 'Ghostty Integration', link: '/ghostty-integration' },
+        { text: 'Terminal Engine', link: '/terminal-engine' },
         { text: 'Contributing', link: '/contributing' },
       ],
     },

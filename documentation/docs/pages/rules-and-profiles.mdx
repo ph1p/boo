@@ -1,14 +1,14 @@
 ---
-description: Profiles give a Boo tab its own theme, font, shader, shell and environment. Rules pick a profile by host, folder, container or process, or react to output.
+description: Profiles give a Boo tab its own theme, font, cursor, shell and environment. Rules pick a profile by folder, process, workspace, git branch or time, or react to output.
 ---
 
 # Rules & Profiles
 
-A **profile** is a named set of terminal overrides: theme, font, shader, shell, environment. A **rule** picks a profile for a tab based on where it is (host, folder, container, kube context, process, workspace, git branch, user, time of day), or runs an action when output matches a regex. Both live in JSON files under `~/.boo/`, and Boo reloads them when you save.
+A **profile** is a named set of terminal overrides: theme, font, cursor, shell and environment. A **rule** picks a profile for a tab based on where it is (folder, process, workspace, git branch, user, time of day), or runs actions when output matches a regex. Both live in JSON files in `~/.boo/`, and Boo reloads them when you save.
 
 ## Profiles
 
-Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings → Profiles** (**Add Profile**, **Open profiles.json**) or by hand:
+Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings › Profiles** (**Add Profile**, **Open profiles.json**) or by hand:
 
 ```json
 {
@@ -16,14 +16,14 @@ Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings → Profi
     {
       "name": "Production",
       "theme": "Gruvbox Dark",
-      "shader": "",
+      "tabColor": "#E5484D",
+      "badge": "PROD",
       "env": { "AWS_PROFILE": "prod" }
     },
     {
       "name": "Demo",
       "fontFamily": "JetBrains Mono",
-      "fontSize": 18,
-      "shader": "crt"
+      "fontSize": 18
     }
   ]
 }
@@ -31,23 +31,25 @@ Profiles are stored in `~/.boo/profiles.json`. Edit them in **Settings → Profi
 
 | Field | Description |
 | --- | --- |
-| `name` | Required and unique. Rules and menus refer to the profile by name |
-| `basedOn` | The name of another profile. Every field this profile leaves out takes that profile's value; `env` is merged per variable |
-| `theme` | A theme name from **Settings → Theme** (built-in, custom or from the Ghostty gallery). The theme also tints the tab's accent |
+| `name` | Required and unique. Rules refer to the profile by name |
+| `basedOn` | The name of another profile. Every field this profile leaves out takes that profile's value. `env` merges key by key, and this profile wins |
+| `theme` | A theme name from Settings › Theme |
 | `fontFamily`, `fontSize` | Terminal font. `fontSize` must be between 4 and 200 |
 | `cursorStyle` | `"block"`, `"beam"`, `"underline"` or `"outline"` |
-| `tabColor` | `"#RRGGBB"`. Colors the tab's accent line and badge instead of the theme's accent |
-| `badge` | A short label shown next to the tab title, for example `"PROD"`. Up to 12 characters are shown |
-| `padding` | Space between the terminal text and the pane's edge, in points: `0` to `40`. The default is `3` |
-| `shader` | A shader preset name or a path to a GLSL file. `""` turns the global shader off for this profile |
+| `tabColor` | `"#RRGGBB"`. Colors the tab's accent and badge instead of the theme's accent |
+| `badge` | A short label next to the tab title, for example `"PROD"` |
+| `padding` | Space between the terminal text and the pane's edge, in points: `0` to `40` |
 | `shell` | Program that runs instead of your login shell in new tabs |
-| `env` | Extra environment variables for new tabs. A launch's own variables win |
-| `cwd` | Starting directory for new tabs (`~` is expanded) |
-| `linkTarget` | Where file links open: `"editor"` (built-in editor) or `"external"` (the editor from **Settings → Terminal → Links → External editor**) |
+| `env` | Extra environment variables for new tabs |
+| `cwd` | Starting folder for new tabs (`~` is expanded) |
 
-Fields you leave out use the workspace's theme and font from its [workspace settings](/features#workspace-settings), and the global setting after that. `shell`, `env` and `cwd` affect only new tabs. Theme, font, cursor, padding, shader, tab color and badge also change an open tab when its profile changes.
+`shell`, `env` and `cwd` affect only new tabs.
 
-A profile with an empty or duplicate name, or an out-of-range `fontSize`, is skipped. An invalid `cursorStyle`, `tabColor` or `padding` is ignored and the rest of the profile still applies. If the file doesn't parse, Boo keeps the last good profiles.
+A profile with an empty or duplicate name, or an out-of-range `fontSize`, is skipped. An invalid `cursorStyle`, `tabColor` or `padding` is ignored, and the rest of the profile still applies. Settings › Profiles lists these problems. If the file does not parse, Boo keeps the last good profiles.
+
+:::note
+`profiles.json` may also hold `shader` and `linkTarget`. Boo keeps them in the file but does not apply them. Settings › Profiles shows a **Shader** field, which has no effect yet.
+:::
 
 ### Building on another profile
 
@@ -62,34 +64,19 @@ A profile with an empty or duplicate name, or an out-of-range `fontSize`, is ski
 }
 ```
 
-Chains can be several profiles long. A `basedOn` that names a missing profile, or a chain that loops back on itself, is reported in **Settings → Profiles**, and the profile is used with only its own fields.
+Chains can be several profiles long. A `basedOn` that names a missing profile, or a chain that loops, is reported in Settings › Profiles. Boo then uses the profile as written.
 
 ### Which profile a tab uses
 
-1. The profile you picked for that tab by hand
+1. A profile picked for that tab by hand
 2. Otherwise, the profile of the first [rule](#rules) whose `when` matches
-3. Otherwise, the workspace's default profile from its [workspace settings](/features#workspace-settings)
-4. Otherwise, the default from **Settings → Profiles → New tabs use**
+3. Otherwise, the workspace's default profile
+4. Otherwise, the default from Settings › Profiles › **New tabs use**
+5. Otherwise, the plain settings
 
-A step that names a profile that no longer exists is skipped, and the next one decides. The settings pages warn about rules and a default that point at a missing profile.
+A step that names a profile that no longer exists is skipped, and the next one decides.
 
-Pick a profile by hand from:
-
-- the tab's right-click menu → **Profile** (**Auto** returns the tab to rules and the default; **Edit Profiles…** opens the settings page)
-- the [command palette](/features#command-palette) with the `:` prefix, which lists themes and profiles
-
-A profile picked by hand is saved with the session and stays until you choose **Auto**. The first line of the **Profile** menu says why the tab runs its profile: picked by hand, the id of the rule that matched, the workspace default, or the default.
-
-## Shaders
-
-Shaders post-process the whole terminal image through Ghostty's `custom-shader` support.
-
-- **Global**: **Settings → Terminal → Look → Shader** applies to every terminal
-- **Per profile**: a profile's `shader` replaces the global one; `""` turns it off
-
-Boo bundles three presets: `crt`, `bloom` and `scanlines`. To use your own Shadertoy-style GLSL file (a `mainImage` function that samples `iChannel0`), pick it with **Choose File…** or put its path in a profile. A missing file is ignored.
-
-Boo doesn't watch shader files. After editing one, choose **View → Reload Shaders and Ghostty Config**.
+A profile is picked by hand only for helper agents: `boo run --profile <name>` and the `profile` argument of `new_agent_task`. Boo saves the pick with the session. There is no menu to pick a profile for a tab yourself.
 
 ## Rules
 
@@ -99,9 +86,9 @@ Rules are stored in `~/.boo/rules.json`, either as `{"rules": [...]}` or as a ba
 {
   "rules": [
     {
-      "id": "prod-ssh",
-      "when": { "host": "*.prod.example.com" },
-      "then": { "profile": "Production" }
+      "id": "work-folder",
+      "when": { "cwd": "~/work/**" },
+      "then": { "profile": "Work" }
     },
     {
       "id": "tests-failed",
@@ -116,27 +103,27 @@ Rules are stored in `~/.boo/rules.json`, either as `{"rules": [...]}` or as a ba
 | Field | Default | Description |
 | --- | --- | --- |
 | `id` | `rule-N` | Names the rule in notifications and settings. A duplicate id is renamed `id#N` |
-| `when` | — | Conditions; every field you set must match |
-| `then` | — | A profile, or one or more actions |
-| `cooldown` | `5` | Output rules only: seconds before the rule can fire again |
+| `when` | none | Conditions. Set at least one. Every key you set must match |
+| `then` | none | A profile, or one or more actions |
+| `cooldown` | `5` | Output rules only: seconds before the rule can fire again. Must not be negative |
 | `altScreen` | `false` | Output rules only: also match output of full-screen programs (vim, less, htop) |
 | `enabled` | `true` | Set to `false` to keep a rule without running it |
 
-A rule with errors is skipped and reported on the settings page; the other rules still load. If the file doesn't parse, Boo keeps the last good rules.
+A rule with errors is skipped and reported on the settings page. The other rules still load. If the file does not parse, Boo keeps the last good rules.
 
 ### Conditions
 
 | Key | Matches |
 | --- | --- |
-| `host` | The remote host, by real hostname or by ssh alias |
-| `cwd` | The working directory (the remote one in a remote tab) |
+| `host` | The remote host |
+| `cwd` | The working folder |
 | `container` | The container the tab is attached to |
 | `kubeContext` | The `current-context` of your kubeconfig |
 | `process` | The foreground process |
 | `workspace` | The workspace's name |
 | `workspaceFolder` | The workspace's folder. A path pattern, like `cwd` |
-| `gitBranch` | The checked-out branch of the repository around the tab's folder. Local tabs only; a detached HEAD gives the first 7 characters of the commit |
-| `user` | Your macOS user name in a local tab. In an ssh tab, the user of `user@host`; an ssh tab without a user name and a container tab never match |
+| `gitBranch` | The checked-out branch of the repository around the tab's folder. Local tabs only |
+| `user` | Your user name (`$USER`, else `$LOGNAME`) |
 | `time` | A daily window in local time, `"HH:MM-HH:MM"`. The end is exclusive, and `"22:00-06:00"` crosses midnight |
 | `output` | A regex, matched against each line of output |
 
@@ -144,13 +131,15 @@ A rule with errors is skipped and reported on the settings page; the other rules
 { "id": "release-evenings", "when": { "gitBranch": "release/*", "time": "18:00-23:00" }, "then": { "profile": "Careful" } }
 ```
 
-A `time` window opens and closes on the full minute, without anything happening in the tab. A key that isn't in this table is reported on the settings page and ignored; the rule still loads with its other conditions.
+All keys except `output` and `time` take glob patterns with `*` and `?`. Most keys ignore case. `cwd` and `workspaceFolder` are path patterns: `*` stops at `/`, `**` crosses it, and a leading `~` is your home folder. A path pattern also matches every folder below it, and case counts.
 
-All keys except `output` and `time` take glob patterns: `*` and `?`, case-insensitive. In `cwd` and `workspaceFolder`, `*` stops at `/` and `**` crosses it, a leading `~` is your home folder, and a pattern for a folder also matches everything below it. So `"cwd": "~/work/client"` matches `~/work/client/api` too.
+:::note
+In a tab that runs `ssh`, `mosh` or a container shell, `host` and `container` match the detected session and `cwd` sees the remote folder (see [Remote Sessions](/remote-sessions#ssh-mosh-and-containers-in-a-tab)).
+:::
 
 ### Profile rules
 
-`"then": {"profile": "Name"}` gives a matching tab that profile. The profile follows the tab: `ssh` to a matching host and the tab switches to it; exit and it switches back. A profile rule can't use `output`.
+`"then": {"profile": "Name"}` gives a matching tab that profile. When the tab leaves the matching context, for example after `cd` to another folder, it goes back to the next profile in line. A profile rule cannot use `output`.
 
 ### Action rules
 
@@ -158,35 +147,62 @@ All keys except `output` and `time` take glob patterns: `*` and `?`, case-insens
 
 | Action | What it does |
 | --- | --- |
-| `notify` | Posts a notification. Takes a body string, or `{"title": …, "body": …}`. The title defaults to the rule id, the body to the matched line |
-| `markTab` | `{}`. Marks the tab with activity, unless it is the focused tab |
-| `run` | Runs a command with `/bin/sh -c` in the tab's folder. It gets `BOO_MATCH_0` to `BOO_MATCH_9`, `BOO_RULE_ID` and `BOO_TAB_ID`. It is stopped after 30 seconds; its output goes to Boo's log |
+| `notify` | Posts a notification. Takes `{"title": …, "body": …}`. The title defaults to the rule id, the body to the matched line |
+| `markTab` | Marks the tab with activity |
+| `run` | Runs a command with `/bin/sh -c` (on Windows `cmd /C`) in the tab's folder. It gets `BOO_MATCH_0` to `BOO_MATCH_9`, `BOO_RULE_ID` and `BOO_TAB_ID`. Boo stops it after 30 seconds. Its output goes to Boo's log, prefixed `boo: [Rules]` |
 | `sendText` | Types text into the tab |
-| `openLink` | Opens the first link in the text |
+| `openLink` | Opens the first link in its text: an `http`, `https` or `file` URL, an absolute path or a `~/` path |
 
-Text in actions can use `$0` (the whole match) to `$9` (capture groups); `$$` is a literal `$`.
+`run`, `sendText` and `openLink` need a non-empty string. Text in actions can use `$0` (the whole match) to `$9` (capture groups).
 
-- An **output** rule fires on a matching line, then waits `cooldown` seconds. `sendText` fires at most once per command.
-- A rule **without** `output` fires when a tab enters the matching context (for example, `cd` into a folder), and again only after the tab leaves and comes back.
+An **output** rule fires on a matching line, then waits `cooldown` seconds. `sendText` fires at most once per command.
 
 ### Safety
 
-- **`sendText` asks first.** The first time a `sendText` rule fires, Boo shows a toast with **Allow**. The approval is remembered until you edit that rule or choose **Settings → Rules → Reset Approvals**.
+An output line passes these checks before a rule types into the terminal:
+
+```yuhwa
+direction: down
+
+.check [diamond, amber]
+
+line "Output line" [pill, blue]
+match "Matches, cooldown over?" .check
+guard "Over 10 runs in 10 s?" .check
+paused "Rule paused" [pill, red]
+actions "Run the actions" [green]
+prompt "Password prompt?" .check
+approved "Approved before?" .check
+type "Type the text" [pill, green]
+ask "Ask: Allow" [pill, purple]
+
+line -> match
+match -> guard: yes
+guard -> paused: yes
+guard -> actions: no
+actions -> prompt: sendText
+prompt -> approved: no
+approved -> type: yes
+approved -> ask: no
+```
+
+- **`sendText` asks first.** The first time a `sendText` rule fires, Boo asks "Rule “…” wants to type into this terminal" with an **Allow** button. Boo keeps approvals in `~/.boo/rule-approvals.json`. **Reset Approvals** in Settings › Rules forgets them all.
 - **`sendText` never types into password prompts.** It skips `sudo`, `su`, `doas`, `ssh`, `gpg`, `passwd` and `pinentry`, and any prompt with hidden input.
-- **Loop guard.** A rule that fires more than 10 times in 10 seconds is suspended. A toast offers **Resume**, and suspended rules are listed in **Settings → Rules** with a **Resume** button. Saving the file clears all suspensions.
+- **Loop guard.** A rule that fires more than 10 times in 10 seconds is paused. Boo says "Rule “…” fired too often and was paused" with a **Resume** button. Reloading `rules.json` clears all pauses.
 
-### Settings → Rules
+### Settings › Rules
 
-The page edits `rules.json` in two views, switched at the top. Problems in the file are listed above both.
+The page lists your rules. Click one to edit it, or press **Add Rule**. **Open rules.json** opens the file. An entry that is not a rule shows "Not a rule — Edit rules.json by hand."
 
-- **Form**: the rules as a list. Turn a rule on or off, move it up or down, or click it to edit its conditions, its profile or actions, and for output rules the cooldown and the full-screen option. **Add Rule** starts a new one
-- **JSON**: an editor for the file with **Save** (**Cmd+S**), **Revert** and **Open in Editor**, and the number of rules loaded
+The rule form has:
 
-The form keeps keys it has no field for, and a rule you don't change keeps its `sendText` approval. Saving from the form rewrites the whole file with its own indentation and key order, and it also saves unsaved edits from the JSON view. While the file is not valid JSON, the form is unavailable; fix the file in the JSON view first. An action the form has no fields for is shown as a custom action and stays as written.
+- **Name** and **Enabled**
+- one field per condition, with help text
+- **Then**: **Use a profile** with a profile list, or **Run actions** with an action editor, **Cooldown** and **Full-screen apps**
 
-Below both views:
+Two rules cannot have the same name.
 
-- A **Regex Tester**: enter a pattern and some sample lines to see which lines match and what `$0`…`$9` capture
+Below the list:
+
+- **Regex Tester**: enter a pattern and a sample line to see what `$0`…`$9` capture
 - **Confirmations**: **Reset Approvals** forgets every approved `sendText`
-
-Rules and profiles are part of [Sync](/history-and-sync#sync).

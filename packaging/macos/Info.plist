@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Boo</string>
+	<key>CFBundleExecutable</key>
+	<string>boo-gui</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.boo.app</string>
+	<key>CFBundleName</key>
+	<string>Boo</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running within Boo would like to use AppleScript.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>A program running within Boo would like to access your system's audio.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A program running within Boo would like to use Bluetooth.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program running within Boo would like to access your Calendar.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program running within Boo would like to use the camera.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program running within Boo would like to access your Contacts.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A program running within Boo would like to access your Desktop folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A program running within Boo would like to access your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>A program running within Boo would like to access your Downloads folder.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>A program running within Boo would like to access the local network.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program running within Boo would like to access your location information.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running within Boo would like to use your microphone.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>A program running within Boo would like to access motion data.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>A program running within Boo would like to access your Photo Library.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program running within Boo would like to access your reminders.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>A program running within Boo would like to use speech recognition.</string>
+	<key>NSSystemAdministrationUsageDescription</key>
+	<string>A program running within Boo requires elevated privileges.</string>
+	<key>NSUserNotificationAlertStyle</key>
+	<string>alert</string>
+</dict>
+</plist>

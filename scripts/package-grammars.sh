@@ -1,0 +1,36 @@
+#!/bin/bash
+# Builds each downloadable grammar package as a library and copies it into
+# dist as a release asset of its own:
+#   dist/boo-grammar-<package>-<version>-<target>.<dylib|so|dll> plus .sha256
+# Boo leaves these grammars out of the app and downloads one the first time
+# a file needs it (crates/plugins/viewer-editor/src/grammars.rs).
+# Usage: scripts/package-grammars.sh [package...]
+# Without arguments it packages DOWNLOADABLE. BOO_VERSION overrides the
+# version. Runs on bash 3.2.
+set -eu
+
+. "$(dirname "$0")/lib.sh"
+
+cd "$(dirname "$0")/.."
+
+# The packages the viewer-editor plugin does not build in; keep in step with
+# its boo-grammars features (a test there checks).
+DOWNLOADABLE="cpp ruby php swift kotlin sql"
+
+packages="${*:-$DOWNLOADABLE}"
+target="$(host_triple)"
+version="$(crate_version)"
+case "$(uname -s)" in
+  Darwin) ext=dylib; built=libboo_grammar_dylib.dylib ;;
+  MINGW* | MSYS* | CYGWIN*) ext=dll; built=boo_grammar_dylib.dll ;;
+  *) ext=so; built=libboo_grammar_dylib.so ;;
+esac
+
+mkdir -p dist
+for package in $packages; do
+  cargo build --release -p boo-grammar-dylib --features "$package"
+  name="boo-grammar-$package-$version-$target.$ext"
+  cp "target/release/$built" "dist/$name"
+  write_sha256 "dist/$name"
+  echo "dist/$name"
+done

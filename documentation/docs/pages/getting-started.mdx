@@ -1,33 +1,104 @@
 ---
-description: First steps in Boo. Open a folder as a workspace, split panes, use the command palette and start a coding agent.
+description: First steps in Boo on macOS, Linux and Windows. Open a folder as a workspace, split panes, use the command palette and start a coding agent.
 ---
 
 # Getting Started
 
-See [Installation](/installation) to download or build Boo.
+Boo is a terminal for coding agents. You open a folder, split it into panes and run your shell, your dev server and your agents side by side. Boo watches the agents and tells you when one is done or waits for you.
 
-## First Launch
+This page takes about five minutes. You need Boo installed: see [Installation](/installation).
 
-1. Open Boo. It starts with a workspace in your home folder, and the **Welcome to Boo** window lets you pick a theme. Reopen it with **Help → Welcome to Boo**.
-2. **Cmd+Shift+O** opens a folder as a workspace.
-3. **Cmd+B** shows or hides the sidebar.
-4. **Cmd+D** / **Cmd+Shift+D** split the pane right / down.
-5. **Cmd+Shift+P** opens the command palette.
-6. **Cmd+,** opens Settings.
+## Keys on each system
 
-## Key Concepts
+Most shortcuts use **Cmd** on macOS and **Ctrl+Shift** on Linux and Windows. Plain **Ctrl** stays with the shell, so **Ctrl+C** and **Ctrl+D** reach your program. This page writes both: macOS / Linux and Windows. See [Keyboard Shortcuts](/keyboard-shortcuts) for the full list.
 
-- **Workspaces** are folders, each with its own color and state
-- **Panes** are splits inside a workspace, each with its own tab bar
-- **Tabs** live inside a pane. Most are terminals, but a tab can also hold a browser, editor, image viewer or markdown preview ([Multi-Content Tabs](/multi-content-tabs))
-- **Windows** each hold their own workspaces; **Cmd+N** opens a new one
-- **Sidebar** shows plugins (files, git, agents, hosts, notes and more) for the active tab
+On macOS and Windows, Boo has a menu bar. Linux has none, so use the command palette there.
 
-**Cmd+W** closes the tab, then the pane, then the workspace.
+## How Boo is organized
+
+```yuhwa
+direction: down
+
+.tab [pill]
+
+group window "Window" [slate] {
+  ws "Workspace" [blue, sub: "a folder, e.g. ~/code/app"]
+  group panes "Panes" [blue] {
+    left "Pane" [sub: "own tab bar"]
+    right "Pane" [sub: "own tab bar"]
+  }
+  shell "zsh" .tab [green]
+  agent "Claude Code" .tab [purple]
+  web "Browser" .tab [green]
+  server "Dev server" .tab [green]
+}
+
+ws -> left: split
+ws -> right
+left -> shell
+left -> agent
+right -> web
+right -> server
+```
+
+- **Windows** hold workspaces. **Cmd+N** / **Ctrl+Shift+Alt+N** opens a new one.
+- **Workspaces** are folders, each with its own panes, tabs and state. The sidebar lists them.
+- **Panes** split a workspace. Each pane has its own tab bar.
+- **Tabs** live in a pane. Most are terminals, but a tab can also hold a browser, an editor, an image, a PDF, a markdown preview or a recording. See [Multi-Content Tabs](/multi-content-tabs).
+- **The sidebar** shows plugins: files, git, agents, Docker, Kubernetes, hosts, notes and more.
+
+## Your first five minutes
+
+1. **Start Boo** (`boo-gui`). On the first launch, a welcome card opens and a short tour points at the sidebar, the tab bar and the panes. Replay it later with **Show Welcome Tour** in the command palette.
+2. **Open a project.** **Cmd+Shift+O** / **Ctrl+Shift+O** opens a folder as a workspace. Its terminals start in that folder.
+3. **Split the view.** **Cmd+D** / **Ctrl+Shift+D** splits the pane to the right. **Cmd+Shift+D** / **Ctrl+Shift+E** splits it down. Run a dev server in one pane and keep your shell in the other.
+4. **Find any command.** **Cmd+Shift+P** / **Ctrl+Shift+P** opens the command palette. Every command is there, with its shortcut.
+5. **Jump anywhere.** **Cmd+P** / **Ctrl+Shift+G** opens Go to Anything: workspaces, agents, files, tabs and commands in one list.
+6. **Start an agent** in a terminal, for example `claude` or `codex`. Boo sets up hooks for the agents it finds, so the agent reports its state to the sidebar and the status bar. Boo tells you when it is done or waits for you.
+
+Three more keys worth knowing:
+
+| Key                                | Opens                                 |
+| ---------------------------------- | ------------------------------------- |
+| **Cmd+B** / **Ctrl+Shift+B**       | Show or hide the sidebar              |
+| **Cmd+,** / **Ctrl+Shift+,**       | Settings                              |
+| **Cmd+Shift+H** / **Ctrl+Shift+H** | A cheatsheet of the shortcuts         |
+| **Ctrl+R** at a shell prompt       | Search your command history           |
+
+## Work with helper agents
+
+An agent in Boo can start more agents. Each helper runs in its own tab next to yours, so you can watch it and talk to it. When it finishes or has a question, Boo types its answer into the prompt of the agent that started it.
+
+```yuhwa
+direction: right
+
+.agent [pill]
+
+you "You" [shape: circle, purple]
+lead "Your agent" .agent [blue, sub: "t1"]
+helper "Helper" .agent [green, sub: "t2, own tab"]
+inbox "Agent inbox" [slate, sub: "sidebar, status bar"]
+
+you -> lead: prompt
+lead -> helper: boo run
+helper -> lead: "<boo state=done>"
+helper -> inbox: state
+```
+
+From any terminal in Boo, you or your agent can run:
+
+```sh
+boo run "fix the failing test"   # a helper agent in a tab next to this one
+boo agents                       # every agent, its handle (t1, t2, ...) and its state
+boo wait t2                      # wait for t2's answer
+boo close t2                     # close it when you are done
+```
+
+Boo does not create branches or worktrees. Git stays with you. See [Agents](/agents) for crews, review and the MCP server.
 
 ## Next Steps
 
 - [Features](/features): everything Boo does, in short
-- [Windows & Splits](/windows-and-splits): windows, tab tear-off, pane layout, session restore
-- [Agents](/agents): agent inbox, worktree tasks, review mode, timeline, MCP server
-- [Keyboard Shortcuts](/keyboard-shortcuts): every shortcut
+- [Windows & Splits](/windows-and-splits): floating and detached panes, session restore
+- [Agents](/agents): agent inbox, helper agents, crews, review, timeline
+- [Theming](/theming): themes, fonts and the look of the terminal

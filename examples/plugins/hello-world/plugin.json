@@ -1,9 +1,0 @@
-{
-  "id": "hello-world",
-  "name": "Hello World",
-  "version": "1.0.0",
-  "icon": "hand.wave",
-  "description": "Minimal example - a JS plugin in two files",
-  "runtime": "js",
-  "capabilities": { "sidebarTab": true }
-}

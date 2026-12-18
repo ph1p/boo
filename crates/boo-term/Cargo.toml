@@ -1,0 +1,24 @@
+[package]
+name = "boo-term"
+description = "Terminal layer for Boo: cross-platform PTY, terminal emulation (alacritty_terminal or libghostty-vt) and sessions"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+alacritty_terminal = { version = "0.26", optional = true }
+base64.workspace = true
+boo-server = { path = "../boo-server" }
+portable-pty = "0.9"
+
+[features]
+default = ["ghostty"]
+# The terminal core. libghostty-vt is the default, built from Vendor/ghostty
+# with zig (see build.rs).
+ghostty = []
+# Fallback core without zig: `alacritty` wins when both are on, so
+# `--features boo-term/alacritty` swaps it in.
+alacritty = ["dep:alacritty_terminal"]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

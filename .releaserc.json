@@ -8,33 +8,6 @@
       }
     ],
     "@semantic-release/release-notes-generator",
-    [
-      "@semantic-release/exec",
-      {
-        "prepareCmd": "bash scripts/prepare-release.sh ${nextRelease.version}"
-      }
-    ],
-    [
-      "@semantic-release/git",
-      {
-        "assets": ["Boo/App/Info.plist"],
-        "message": "chore(release): ${nextRelease.version} [skip ci]"
-      }
-    ],
-    [
-      "@semantic-release/github",
-      {
-        "assets": [
-          {
-            "path": ".build/Boo-*[0-9].zip",
-            "label": "Boo-${nextRelease.version}.zip"
-          },
-          {
-            "path": ".build/Boo-*.dSYM.zip",
-            "label": "Boo-${nextRelease.version}.dSYM.zip"
-          }
-        ]
-      }
-    ]
+    "@semantic-release/github"
   ]
 }

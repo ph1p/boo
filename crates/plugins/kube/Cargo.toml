@@ -1,0 +1,10 @@
+[package]
+name = "boo-plugin-kube"
+description = "Boo plugin: kubernetes contexts, pods and logs panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-core = { path = "../../boo-core" }
+boo-plugin = { path = "../../boo-plugin" }

@@ -1,0 +1,22 @@
+[package]
+name = "boo-plugin-viewer-browser"
+description = "Boo plugin: browser tab content viewer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+raw-window-handle = "0.6"
+# Page icons: ICO beside the usual web formats.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+
+# The embedded web view: WKWebView on macOS, WebView2 on Windows. Linux keeps
+# the address-only tab (wry's default features pull in GTK).
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+wry = { version = "0.58", default-features = false }
+
+# Moving a page to another window (`embed::reparent`) needs its NSWindow.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }

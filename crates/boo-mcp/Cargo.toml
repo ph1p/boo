@@ -1,0 +1,17 @@
+[package]
+name = "boo-mcp"
+description = "MCP server over stdio: lets a coding agent in a Boo terminal drive panes, agents and the browser"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "boo-mcp"
+path = "src/main.rs"
+
+[dependencies]
+boo-ipc = { path = "../boo-ipc" }
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }

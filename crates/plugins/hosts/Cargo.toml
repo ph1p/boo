@@ -1,0 +1,9 @@
+[package]
+name = "boo-plugin-hosts"
+description = "Boo plugin: SSH hosts from ~/.ssh/config panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }

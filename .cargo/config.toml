@@ -1,0 +1,4 @@
+[alias]
+# Cargo does not expand `~` in an alias. For the dev socket pass it yourself:
+#   cargo gui --socket ~/.boo/boo-dev.sock
+gui = "run --bin boo-gui --"

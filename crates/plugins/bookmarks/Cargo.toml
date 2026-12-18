@@ -1,0 +1,10 @@
+[package]
+name = "boo-plugin-bookmarks"
+description = "Boo plugin: bookmarked folders panel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+boo-core = { path = "../../boo-core" }

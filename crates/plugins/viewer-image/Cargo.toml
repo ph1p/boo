@@ -1,0 +1,12 @@
+[package]
+name = "boo-plugin-viewer-image"
+description = "Boo plugin: image content viewer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# SVG: vector files rendered to pixels; text uses the system fonts.
+resvg = { version = "0.51", default-features = false, features = ["svgz", "text", "system-fonts", "memmap-fonts"] }

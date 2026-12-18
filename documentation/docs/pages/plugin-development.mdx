@@ -1,336 +1,412 @@
 ---
-description: Write a Boo plugin in JavaScript or Swift. Manifest, context, elements, actions, settings, menu items and status bar segments.
+description: Write a Boo plugin in Rust. The boo-plugin crate, the Plugin trait, registering a plugin, background work, settings, commands, status items, theme colors and tests.
 ---
 
 # Plugin Development
 
-You can write a plugin in two ways:
+A Boo plugin is a Rust crate in `crates/plugins/`. It implements the `Plugin` trait from the `boo-plugin` crate and draws its UI with [egui](https://github.com/emilk/egui). Boo compiles every plugin into the app.
 
-- **JavaScript**: two files in `~/.boo/plugins/`. There is no build step, and Boo reloads the plugin when you save. Start here.
-- **Swift**: a built-in plugin compiled into Boo, with full SwiftUI and AppKit access.
+:::note
+Boo has no runtime plugin loading. A plugin outside the Boo source tree cannot run. To add one, add its crate to the workspace and build Boo. For scripts that react to Boo without a plugin, see [Third-Party Plugins](/plugins#third-party-plugins).
+:::
 
-[Plugin System](/plugins) explains how plugins are shown and refreshed.
+## Crate Layout
 
-## JavaScript Plugins
+```
+crates/plugins/hello/
+├── Cargo.toml
+└── src/
+    └── lib.rs
+```
 
-### Quick Start
+`Cargo.toml` takes its version, edition and license from the workspace and depends on `boo-plugin`:
 
-Create a folder with a manifest and a script:
+```toml
+[package]
+name = "boo-plugin-hello"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 
-**`~/.boo/plugins/hello-world/plugin.json`**
+[dependencies]
+boo-plugin = { path = "../../boo-plugin" }
+```
 
-```json
-{
-  "id": "hello-world",
-  "name": "Hello World",
-  "version": "1.0.0",
-  "icon": "hand.wave",
-  "runtime": "js"
+`boo-plugin` re-exports `egui` and `serde_json`, so most plugins need no other dependency. Plugins that read Boo's models also depend on `boo-core`.
+
+Larger plugins split into three layers:
+
+- **model**: plain data and pure functions. No egui. Unit-tested.
+- **fetch**: running processes and reading files. Runs on a background thread.
+- **view**: egui drawing only.
+
+## Registering a Plugin
+
+Every plugin crate exports one function:
+
+```rust
+pub fn register(registry: &mut Registry) {
+    registry.add_plugin(HelloPlugin::default());
 }
 ```
 
-**`~/.boo/plugins/hello-world/main.js`**
+`Registry` has three methods:
 
-```javascript
-function render(ctx) {
-  var dir = ctx.cwd.split("/").pop();
-  return {
-    type: "vstack",
-    children: [
-      { type: "label", text: "Hello from " + dir, style: "bold" },
-      { type: "button", label: "Open in Finder", action: { type: "reveal", path: ctx.cwd } },
-    ],
-  };
-}
-```
+| Method | Adds |
+| --- | --- |
+| `add_plugin(impl Plugin)` | A plugin: sidebar panel, islands, status items, commands, settings |
+| `add_viewer(impl ContentViewer)` | A content viewer for content tabs |
+| `add_window(impl Window)` | A window, such as Settings or the command palette |
 
-A new sidebar tab appears. External plugins always get a sidebar tab.
+A later registration with the same id replaces the earlier one.
 
-`render(ctx)` runs on every [plugin cycle](/plugins#how-it-works) and returns elements as an object or a JSON string. The entry function can also be named `transform`. Scripts run in JavaScriptCore inside Boo, with no Node.js and no shell.
+The workspace in `Cargo.toml` already includes every crate under `crates/plugins/`. Wire the crate into the app in two places:
+
+1. In `crates/boo-gui/Cargo.toml`, add the crate as an optional dependency and a feature, and add the feature to `all-plugins`:
+
+   ```toml
+   [dependencies]
+   boo-plugin-hello = { path = "../plugins/hello", optional = true }
+
+   [features]
+   hello = ["dep:boo-plugin-hello"]
+   ```
+
+2. In `crates/boo-gui/src/plugins.rs`, call `register`:
+
+   ```rust
+   #[cfg(feature = "hello")]
+   boo_plugin_hello::register(registry);
+   ```
+
+## The Plugin Trait
+
+`manifest` is the only required method. Every other method has a default that does nothing.
+
+| Method | Purpose |
+| --- | --- |
+| `manifest()` | Id, name, icon, description, sidebar order and settings |
+| `is_available(&TerminalContext)` | Whether the panel shows for the focused terminal. Default `true` |
+| `activate(cx)` / `deactivate()` | The plugin was turned on (also at launch when it is on) or off |
+| `on_event(event, cx)` | A terminal or app event (see below) |
+| `update(cx)` | Runs every frame before drawing while the plugin is on, even while its panel is hidden. Keep it cheap |
+| `sidebar_header(ui, cx)` | A fixed header above the panel |
+| `sidebar(ui, cx)` | The panel body, drawn into a scroll area |
+| `sidebar_title(cx)` | A dynamic panel title, such as the current branch |
+| `islands()` / `island(id, ui, cx)` | Extra parts of the panel the user can keep open on their own |
+| `status(cx)` | Status bar items |
+| `status_popover(key, ui, cx)` | The popover of a status item |
+| `commands()` / `run_command(id, cx)` | Palette and menu commands |
+| `settings_ui(ui, cx)` | Extra settings UI, drawn below the declared settings fields |
 
 ### Manifest
 
-| Field          | Required | Description                                                                      |
-| -------------- | -------- | -------------------------------------------------------------------------------- |
-| `id`           | Yes      | Unique identifier                                                                |
-| `name`         | Yes      | Display name                                                                     |
-| `version`      | Yes      | Version string                                                                   |
-| `icon`         | Yes      | [SF Symbol](https://developer.apple.com/sf-symbols/) name                        |
-| `description`  | No       | Shown in Settings → Plugins                                                      |
-| `runtime`      | No       | `"js"` (the only runtime)                                                        |
-| `when`         | No       | [When-clause](#when-clauses) that controls visibility. Omit to always show       |
-| `capabilities` | No       | `{ "statusBarSegment": true }` adds a [status bar segment](#status-bar)          |
-| `statusBar`    | No       | `position` (`"left"`/`"right"`), `priority` (lower = closer to edge), `template`, `onClick` |
-| `settings`     | No       | [Settings](#settings) shown in Settings → Plugins                                |
-| `menus`        | No       | [Menu items](#menu-items) in the Plugins menu                                    |
+```rust
+Manifest::new(ID, "Hello", "folder")
+    .description("Counts the entries of the terminal's folder")
+    .order(80)
+    .settings(SETTINGS)
+```
 
-### Context
+`Manifest::new` sets the plugin as enabled, with a sidebar panel, at order 100. Lower orders come first in the sidebar. `.no_sidebar()` declares a plugin without a panel.
 
-`ctx` holds the state of the focused terminal:
+The icon is an SF Symbol name such as `folder` or `arrow.triangle.branch`. Boo maps it to a bundled [Lucide](https://lucide.dev) icon, so it looks the same on every platform. Add new names to `Icon::from_symbol` in `boo-plugin/src/style/icon.rs`.
 
-| Field                                | Description                                                      |
-| ------------------------------------ | ---------------------------------------------------------------- |
-| `cwd`, `remoteCwd`                   | Working directory; remote directory in a remote session          |
-| `processName`                        | Foreground process, e.g. `"node"`                                |
-| `isRemote`, `envType`, `remoteHost`  | Session type: `envType` is `"local"`, `"ssh"`, `"mosh"` or the container tool, such as `"docker"` or `"kubectl"` |
-| `environmentLabel`                   | Session label, e.g. `"local"`                                    |
-| `terminalID`, `paneCount`, `tabCount` | Terminal UUID, panes in the workspace, tabs in the pane          |
-| `git`                                | Only in a repo: `branch`, `repoRoot`, `isDirty`, `changedFileCount`, `stagedCount`, `aheadCount`, `behindCount`, `lastCommitShort` |
-| `settings`                           | Your plugin's [settings](#settings)                              |
-| `enrichedData`                       | Data other plugins published                                     |
+## A Complete Plugin
 
-### Host Functions
+This plugin counts the entries of the terminal's folder. It has a sidebar panel, a setting, a status item and a command. It builds and passes its test against the current `boo-plugin`.
 
-Paths are relative to `ctx.cwd`. Absolute paths must be inside `ctx.cwd`.
+```rust
+use std::time::Duration;
 
-| Function           | Returns                                                          |
-| ------------------ | ---------------------------------------------------------------- |
-| `readFile(path)`   | File contents, or `null`                                         |
-| `readJSON(path)`   | Parsed JSON, or `null`                                           |
-| `fileExists(path)` | `true` / `false`                                                 |
-| `listDir(path)`    | `[{ name, isDirectory }]` (max 500), or `null`                   |
-| `getEnv(name)`     | Only `HOME`, `USER`, `SHELL`, `TERM`, `LANG`, `PATH`, `EDITOR`, `VISUAL`, `XDG_CONFIG_HOME` |
-| `log(message)`     | Writes a debug message to Boo's log (subsystem `com.boo`, category `JSCRuntime`) |
+use boo_plugin::poll::{self, Poller};
+use boo_plugin::style::Icon;
+use boo_plugin::{
+    egui, ui, Command, Manifest, Plugin, PluginContext, Registry, SettingField, StatusItem,
+};
 
-### Elements
+pub const ID: &str = "hello";
+const SHOW_HIDDEN: &str = "showHidden";
+const REFRESH: &str = "hello.refresh";
 
-| Type      | Properties                                                                                   |
-| --------- | -------------------------------------------------------------------------------------------- |
-| `vstack`  | `children`                                                                                   |
-| `hstack`  | `children`. Type alias: `row`                                                              |
-| `label`   | `text`, `style` (`bold`, `muted`, `mono`), `tint`. Type alias: `text`                       |
-| `button`  | `label`, `action`, `style` (`primary`, `secondary`, `destructive`), `contextMenu`            |
-| `list`    | `items`: each has `label`, `detail`, `icon`, `tint`, `action`, `contextMenu`                 |
-| `badge`   | `text` (or a number in `count`), `tint`                                                      |
-| `divider` | none                                                                                         |
-| `spacer`  | none                                                                                         |
+const SETTINGS: &[SettingField] = &[SettingField::bool(SHOW_HIDDEN, "Count hidden files", false)];
 
-Tints are `success`, `error`, `warning`, `accent` and `muted`. They follow the theme. A `contextMenu` is an array of `{ label, action, icon?, style? }` and opens on right-click.
-
-### Actions
-
-Buttons, list items and menu entries take an `action` object:
-
-| `type`         | Fields            | Effect                                   |
-| -------------- | ----------------- | ---------------------------------------- |
-| `cd`           | `path`            | `cd` in the terminal                     |
-| `exec`         | `command`         | Runs the command in the terminal         |
-| `paste`        | `text`            | Types text at the cursor without running it |
-| `open`         | `path` (absolute) | Opens the file in its default app        |
-| `reveal`       | `path`            | Shows the file in Finder                 |
-| `copy`         | `text` or `path`  | Copies to the clipboard                  |
-| `url`          | `url`             | Opens an `http(s)` URL in the browser    |
-| `newTab`       | `path` (optional) | Opens a terminal tab                     |
-| `newPane`      | `path` (optional) | Opens a split pane                       |
-| `notification` | `text`, `title`   | Shows a macOS notification               |
-
-Example: list the npm scripts of the current project.
-
-```javascript
-function render(ctx) {
-  var pkg = readJSON("package.json");
-  var names = pkg && pkg.scripts ? Object.keys(pkg.scripts) : [];
-  if (!names.length) return { type: "label", text: "No npm scripts", style: "muted" };
-  return {
-    type: "list",
-    items: names.map(function (name) {
-      return { label: name, detail: pkg.scripts[name], icon: "play.circle",
-               action: { type: "exec", command: "npm run " + name } };
-    }),
-  };
+pub fn register(registry: &mut Registry) {
+    registry.add_plugin(HelloPlugin::default());
 }
-```
 
-### Settings
-
-Declare settings in the manifest. Boo renders the controls in **Settings → Plugins** and passes the values to `ctx.settings`.
-
-```json
-"settings": [
-  { "key": "showHidden", "type": "bool", "label": "Show hidden files", "default": false },
-  { "key": "limit", "type": "double", "label": "Max items", "default": 20, "min": 5, "max": 100, "step": 5 },
-  { "key": "sort", "type": "string", "label": "Sort", "default": "name",
-    "choices": [{ "value": "name", "label": "Name" }, { "value": "size", "label": "Size" }] }
-]
-```
-
-`type` is `bool`, `string`, `int` or `double`. Optional fields:
-
-- `description`: help text.
-- `group`: a section header.
-- `min`, `max`, `step`: a slider, for `double` only.
-- `choices`: a picker, for `string` only.
-- `options`: `"fontPicker:system"` or `"fontPicker:mono"` shows a font picker, for `string` only.
-
-### Menu Items
-
-Add entries to the **Plugins** menu. Handle them in `onAction(name, ctx)` and return an [action](#actions) or `null`:
-
-```json
-"menus": [
-  { "label": "Run Tests", "action": "runTests", "shortcut": "shift+cmd+t", "icon": "checkmark.circle" },
-  { "separator": true },
-  { "label": "Open Coverage", "action": "openCoverage" }
-]
-```
-
-```javascript
-function onAction(name, ctx) {
-  if (name === "runTests") return { type: "exec", command: "npm test" };
-  if (name === "openCoverage") return { type: "open", path: ctx.cwd + "/coverage/index.html" };
-  return null;
+#[derive(Default)]
+struct HelloPlugin {
+    count: Option<Poller<usize>>,
 }
-```
 
-Shortcuts use the format `modifier+key`, with the modifiers `cmd`, `shift`, `ctrl` and `opt`/`alt`.
+impl HelloPlugin {
+    fn poll(&mut self, cx: &PluginContext, waker: Option<poll::Waker>) {
+        let hidden = cx.setting_bool(SHOW_HIDDEN, false);
+        let cwd = cx.terminal.cwd.clone();
+        // A new key fetches at once: a new folder or a changed setting.
+        let key = format!("{hidden}:{cwd}");
+        let poller = self.count.get_or_insert_with(|| Poller::new(Duration::from_secs(5)));
+        poller.poll(&key, waker, move |_| count_entries(&cwd, hidden));
+    }
+}
 
-### Status Bar
+fn count_entries(dir: &str, hidden: bool) -> usize {
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| hidden || !e.file_name().to_string_lossy().starts_with('.'))
+                .count()
+        })
+        .unwrap_or(0)
+}
 
-Set `capabilities.statusBarSegment` to `true` to add a segment that shows the plugin icon and text. The text is `statusBar.template` or, without a template, the plugin name. Clicking the segment opens the plugin's tab.
+impl Plugin for HelloPlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(ID, "Hello", "folder")
+            .description("Counts the entries of the terminal's folder")
+            .order(80)
+            .settings(SETTINGS)
+    }
 
-```json
-"capabilities": { "statusBarSegment": true },
-"statusBar": { "position": "left", "priority": 45, "template": "{git.branch} ({git.changedCount})" }
-```
+    fn update(&mut self, cx: &mut PluginContext) {
+        let waker = cx.host.waker();
+        self.poll(cx, waker);
+    }
 
-Template tokens: `{cwd}`, `{process.name}`, `{git.branch}`, `{git.changedCount}`, `{remote.host}`.
-
-### When-Clauses
-
-`when` hides the plugin unless the expression is true. For example, `"git.active && !remote"`.
-
-| Kind             | Variables                                                                                     |
-| ---------------- | --------------------------------------------------------------------------------------------- |
-| Boolean          | `remote`, `env.local`, `env.ssh` (SSH or Mosh), `env.mosh`, `env.docker`, `env.container`, `git.active`, `git.dirty`, `process.running`, `process.editor`, `process.vcs`, `process.ai` |
-| String (`==`/`!=`) | `env.type`, `remote.host`, `process.name`, `process.category`, `git.branch`, `cwd`          |
-
-Operators: `!`, `&&`, `||`, `==`, `!=` and `( )`. Quote strings with single quotes: `"env.type == 'kubectl'"`. The process categories are in `Boo/Services/ProcessIcon.swift`.
-
-### Debugging
-
-- If `render` throws, the tab shows the error. If it runs longer than 1 second, the tab shows a timeout.
-- `onAction` also has a 1-second limit.
-- Use `log()` and watch Console.app with debug messages shown, filtered to subsystem `com.boo`.
-
-### Examples
-
-[`examples/plugins/`](https://github.com/ph1p/boo/tree/main/examples/plugins) holds working plugins. Start with `hello-world` and `make-targets`. `node-project`, `project-info` and `terminal-inspector` cover most elements, actions and context fields.
-
-## Swift Plugins
-
-A built-in plugin is a class that conforms to `BooPluginProtocol` (`Boo/Plugin/BooPluginProtocol.swift`). Every method has a default, so you implement only what you need. The properties `actions`, `services`, `hostActions`, `onRequestCycleRerun` and `subscribedEvents` have none, so every plugin declares them. Put it in `Boo/Plugins/<Name>/`. Put its tests in `Tests/BooTests/Plugins/<Name>/`.
-
-### Minimal Plugin
-
-```swift
-import SwiftUI
-
-@MainActor
-final class HelloPlugin: BooPluginProtocol {
-    // Required: the host injects these.
-    var actions: PluginActions?
-    var services: PluginServices?
-    var hostActions: PluginHostActions?
-    var onRequestCycleRerun: (() -> Void)?
-    var subscribedEvents: Set<PluginEvent> { [] }
-
-    let manifest = PluginManifest(
-        id: "hello",
-        name: "Hello",
-        version: "1.0.0",
-        icon: "hand.wave",
-        description: "Shows the current directory",
-        when: "!remote",
-        runtime: nil,
-        capabilities: PluginManifest.Capabilities(statusBarSegment: false, sidebarTab: true),
-        statusBar: nil,
-        settings: nil
-    )
-
-    func makeDetailView(context: PluginContext) -> AnyView? {
-        let t = Tokens.current
-        let scale = context.fontScale
-        return AnyView(
-            VStack(alignment: .leading, spacing: 4) {
-                Text((context.terminal.cwd as NSString).lastPathComponent)
-                    .font(scale.font(.base).weight(.semibold))
-                    .foregroundStyle(t.text)
-                Text(context.terminal.cwd)
-                    .font(scale.font(.sm, design: .monospaced))
-                    .foregroundStyle(t.muted)
-                Button("List files") { self.actions?.exec("ls -la") }
+    fn sidebar(&mut self, ui: &mut egui::Ui, cx: &mut PluginContext) {
+        let theme = cx.theme;
+        ui::section(ui, theme, "Folder");
+        match self.count.as_ref().and_then(|p| p.value()) {
+            Some(n) => {
+                ui::row(ui, theme, Icon::Folder, &cx.terminal.cwd, &n.to_string(), false);
             }
-            .padding(8)
-        )
+            None => ui::empty(ui, theme, "Counting…"),
+        }
+    }
+
+    fn status(&mut self, _cx: &mut PluginContext) -> Vec<StatusItem> {
+        let Some(n) = self.count.as_ref().and_then(|p| p.value()) else { return Vec::new() };
+        vec![StatusItem::new(format!("{} {n}", Icon::Folder)).tooltip("Entries in this folder").on_click(REFRESH)]
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        vec![Command::new(REFRESH, "Hello: Count Again")]
+    }
+
+    fn run_command(&mut self, id: &str, _cx: &mut PluginContext) -> bool {
+        if id != REFRESH {
+            return false;
+        }
+        if let Some(count) = &mut self.count {
+            count.refresh();
+        }
+        true
     }
 }
 ```
 
-Register it in `PluginRegistry.registerBuiltins()` (`Boo/Plugin/PluginRegistry.swift`):
+For a real plugin of the same size, read `crates/plugins/debug/src/lib.rs`.
 
-```swift
-register(HelloPlugin())
+## The Plugin Context
+
+Every hook that can act gets a `PluginContext`:
+
+| Field or method | What it is |
+| --- | --- |
+| `cx.terminal` | The focused terminal: `tab`, `pane`, `cwd`, `local_cwd`, `remote_cwd`, `git_root`, `process`, `title`, `remote`, `last_exit_code`, workspace id, folder and name |
+| `cx.theme` | The theme colors (see [Theme Colors](#theme-colors)) |
+| `cx.host` | Everything the plugin may do to the app |
+| `cx.plugin_id` | The plugin's own id |
+| `cx.setting_bool(key, default)` | Read a plugin setting. Also `setting_string`, `setting_f64`, `setting` |
+| `cx.set_setting(key, value)` | Write a plugin setting |
+
+`cx.terminal.is_remote()` is true inside a remote session: SSH, mosh or a container shell. During such a session, `cwd` is the remote folder once Boo knows it, and `local_cwd` the local one. A plugin that reads the local disk should return `false` from `is_available` then.
+
+## Talking to the App
+
+A plugin never touches app state directly. It calls the `Host` trait on `cx.host`:
+
+| Method | Does |
+| --- | --- |
+| `open_file(path)`, `open_tab(kind, target)`, `new_tab(cwd, command)` | Open files and tabs |
+| `exec(command)`, `send_text(text)`, `cd(path)`, `paste_path(path)` | Type into the focused terminal |
+| `copy(text)`, `open_external(url)`, `reveal(path)`, `open_in_editor(path)` | Clipboard, browser, file manager, editor |
+| `notify(title, body)`, `toast(text)` | System notification, in-window toast |
+| `confirm(…)`, `pick_path(…)` | Dialogs |
+| `open_window(id)`, `open_island(id, direction)`, `run_command(id)` | Windows, islands and other plugins' commands |
+| `app_setting(key)`, `set_app_setting(key, value)` | Global settings from `settings.json` |
+| `control(cmd, args)` | Any command of the [control protocol](/ipc-socket), as the socket serves it. The plugin host also answers `list_fonts`, `search_themes` and `import_theme`, which the socket does not offer |
+| `waker()` | A waker for background work started outside `sidebar()`. `None` in tests |
+
+## Background Work
+
+The UI thread draws every frame. Never block it on a process, the network or the disk. `boo_plugin::poll` has two helpers:
+
+- `Task::spawn(waker, job)` runs one job on a thread. Call `task.take()` each frame to get the result once.
+- `Poller::new(interval)` reruns a fetch for a key, usually the folder. Call `poller.poll(key, waker, fetch)` every frame. It fetches when the key changes, after `interval` and after `poller.refresh()`, but never while a fetch runs. A new key clears `poller.value()`. A timed or forced refresh keeps the last result until the new one arrives, and a result for an old key is dropped.
+
+Pass a waker so the window repaints when the result arrives. In `update()` or `on_event()` use `cx.host.waker()`. In `sidebar()` use `poll::waker(ui.ctx())`.
+
+Each frame, Boo calls the plugins in this order. A fetch result shows on the frame after it arrives:
+
+```yuhwa
+sequence frame "One frame" {
+  participant boo "Boo" [blue], plugin "Your plugin" [green], worker "Background thread" [slate]
+  note boo: diffs the focused terminal into events
+  boo -> plugin: activate / deactivate, if toggled
+  boo -> plugin: on_event
+  boo -> plugin: update
+  plugin -> worker: Poller / Task starts a fetch
+  boo -> plugin: sidebar, status
+  --- next frame ---
+  worker --> boo: waker requests a repaint
+  boo -> plugin: update, sidebar
+  note plugin: poll() takes the result
+}
 ```
 
-`Boo/Plugins/Notes/NotesPlugin.swift` and `Boo/Plugins/SystemInfo/SystemInfoPlugin.swift` are short real plugins to copy from.
+## Events
 
-### Lifecycle
+`on_event` gets a `PluginEvent`:
 
-- **Events.** `subscribedEvents` lists the callbacks your plugin receives: `.cwdChanged`, `.processChanged`, `.remoteSessionChanged`, `.focusChanged`, `.terminalCreated`, `.terminalClosed`, `.remoteDirectoryListed`, `.commandStarted` and `.commandEnded`. Each event has a matching method, such as `cwdChanged(newPath:context:)` or `commandEnded(result:context:)`. Boo skips events you do not subscribe to.
-- **Every cycle.** `enrich(context:)` publishes shared data with `context.setData(_:forKey:)`. Prefix keys with your plugin ID. `react(context:)` reads the frozen `TerminalContext`, including `enrichedData`. Both must be fast, under 2 ms each.
-- **Activation.** `pluginDidActivate()` and `pluginDidDeactivate()` run when your tab is selected or deselected. Start and stop timers and watchers there.
-- **Background data.** Call `onRequestCycleRerun?()` on the main thread to rebuild the sidebar and status bar.
-- **Availability.** Return `false` from `checkAvailability() async` to hide the plugin, for example when a required binary is missing.
+| Event | Fields |
+| --- | --- |
+| `CwdChanged` | `tab`, `cwd` |
+| `RemoteSessionChanged` | `tab`, `session` |
+| `ProcessChanged` | `tab`, `process` |
+| `TerminalCreated`, `TerminalClosed`, `FocusChanged` | `tab` |
+| `CommandStarted` | `tab`, `command` |
+| `CommandEnded` | `tab`, `command`, `exit_code`, `seconds`, `cwd` |
+| `WorkspaceChanged` | `folder` |
 
-```swift
-var subscribedEvents: Set<PluginEvent> { [.cwdChanged] }
+:::note
+`PluginEvent` also declares `SettingChanged` and `ThemeChanged`, but the app does not send them yet. Read settings and `cx.theme` again in each call instead. The sample above puts the setting into the poller key, so a changed setting starts a new fetch.
+:::
 
-func cwdChanged(newPath: String, context: TerminalContext) {
-    if FileManager.default.fileExists(atPath: newPath + "/.envrc") {
-        actions?.exec("direnv allow .")
+## Settings
+
+Declare settings in the manifest. Boo draws them in **Settings → Plugins** and stores them under `pluginSettings.<plugin id>.<key>` in `~/.boo/settings.json`.
+
+```rust
+const SETTINGS: &[SettingField] = &[
+    SettingField::bool("showHidden", "Count hidden files", false),
+    SettingField::text("prefix", "Prefix", ""),
+    SettingField::number("interval", "Refresh every (s)", 5.0, 1.0, 60.0),
+    SettingField::choice("sort", "Sort by", "name", &["name", "size"]),
+];
+```
+
+Add help text with `.with_help("…")`.
+
+## Commands and Shortcuts
+
+```rust
+Command::new("hello.refresh", "Hello: Count Again")
+    .menu("View")
+    .shortcut("Primary+Shift+H")
+```
+
+Prefix command ids with the plugin id. Commands show in the command palette. `.menu` also puts one in a menu bar menu. In a shortcut, `Primary` is Cmd on macOS and Ctrl+Shift elsewhere, so plain Ctrl stays with the shell. The key matches the typed character or the physical key, so shortcuts work on layouts like QWERTZ.
+
+## Status Items
+
+```rust
+StatusItem::new("3 running")
+    .icon(Icon::Container)
+    .tooltip("Running containers")
+    .right()
+    .tone(Tone::Warning)
+    .on_click("docker.refresh")
+```
+
+A status item can run a command on click, open a menu with `.menu(vec![MenuItem::action("Refresh", "docker.refresh")])`, or open a popover with `.popover(key)`. Boo draws the popover with `status_popover(key, ui, cx)`.
+
+## Islands
+
+An island is a part of a plugin's panel that the user can keep open on its own, in the sidebar column or as a pane tab. The main panel is always one island. Offer more:
+
+```rust
+fn islands(&self) -> Vec<IslandSpec> {
+    vec![IslandSpec::new("branches", "Branches").icon("arrow.triangle.branch")]
+}
+
+fn island(&mut self, id: &str, ui: &mut egui::Ui, cx: &mut PluginContext) {
+    if id == "branches" {
+        self.draw_branches(ui, cx);
     }
 }
 ```
 
-### Sidebar Sections
+The full island id is `<plugin id>/<island id>`. Open one with `cx.host.open_island("git-panel/branches", None)`.
 
-With `sidebarTab: true`, the default `makeSidebarTab(context:)` puts `makeDetailView` in a single section. Override these to change the section:
+## Content Viewers and Windows
 
-- `sectionTitle(context:)`: a dynamic header. Return `nil` to use `manifest.name`.
-- `sidebarSizing`: `.outerScroll` (default) puts the view in a scroll view. Return `.scrollsItself` if your view scrolls itself (a lazy list, an editor), or `.fitted` to size the section to its content.
-- `sectionGeneration(context:)`: by default the view is rebuilt every cycle. To reuse it, return `SidebarSection.generation(for: [keys])` over the values your view depends on.
-- `sectionIdentity(context:)`: return a new value to reset the view's `@State`, for example on a workspace switch.
+A `ContentViewer` draws a content tab. Its `handles(ContentType)` says which tabs it takes; the first registered viewer that handles a type wins. It can report unsaved changes with `is_dirty` and save with `save`.
 
-For several collapsible sections, override `makeSidebarTab(context:)` and return a `SidebarTab` with more than one `SidebarSection`.
+A `Window` draws a separate window. Boo adds a command `window.<id>` for each window, so the palette and menus can open it. See the `windows` plugin crate for Settings, the palette and History.
 
-### Theme and Fonts
+## Theme Colors
 
-- **Colors.** Use the semantic tokens from `Tokens.current` in sidebar views, such as `t.text`, `t.muted`, `t.textSecondary`, `t.accent`, `t.success`, `t.error` and `t.hoverFill`. Views opened in a content tab get the same tokens through `@Environment(\.tokens)`. [Theming](/theming#tokens) lists every token.
-- **Fonts.** `context.fontScale.font(.xs | .sm | .base | .lg | .xl)` follows the sidebar font setting. Do not hardcode point sizes.
+`cx.theme` is a `boo_plugin::Theme`. Use the role tokens, not the raw terminal colors:
 
-### Settings
+| Token | Use for |
+| --- | --- |
+| `text` | Primary text |
+| `text_secondary` | Labels and metadata |
+| `text_tertiary` | Placeholders and disabled text |
+| `muted` | Secondary text, icons and other quiet marks |
+| `surface`, `raised`, `backdrop` | Panel, card and window backgrounds |
+| `border`, `separator`, `border_pane` | Lines |
+| `hover_fill`, `row_hover`, `subtle_fill`, `control_fill` | Fills for hover, rows and controls |
+| `accent`, `accent_emphasis`, `accent_selection_fill` | Selection and primary actions |
+| `focus_ring`, `focus_border` | Keyboard focus |
+| `success`, `warning`, `error`, `info` | Status colors |
+| `ansi` | The 16 terminal colors, for terminal-like output |
 
-Declare settings in the manifest and read them through `context.settings`:
+`theme.dark` says whether the theme is dark. `cx.theme` is current in every call, so read colors from it each frame instead of caching them. See [Theming](/theming) for how Boo derives these tokens.
 
-```swift
-settings: [
-    PluginManifest.SettingManifest(
-        key: "greeting", type: .string, label: "Greeting",
-        defaultValue: AnyCodableValue("Hello"), options: nil)
-]
+Take sizes, spacing and fonts from `boo_plugin::style`, never from literals: `Type::Body.font()`, `Space::MD`, `Size::ROW`, `Radius::CONTROL`, `Icon::Folder`. A test fails on literal font sizes.
 
-let greeting = context.settings.string("greeting", default: "Hello")
+`boo_plugin::ui` has ready-made parts that use these tokens: `section`, `row`, `rows`, `two_line_row`, `tree_row`, `empty`, `error`, `search`, `tool_button` and `Header`.
+
+## Testing
+
+Test plugins without a window. `TerminalContext::local(path)` builds a terminal, `Theme::default()` a dark theme, and `RecordingHost` records every host call:
+
+```rust
+use boo_plugin::{RecordingHost, TerminalContext, Theme};
+
+#[test]
+fn counts_after_the_fetch() {
+    let terminal = TerminalContext::local("/tmp");
+    let theme = Theme::default();
+    let mut host = RecordingHost::default();
+    host.plugin_settings.insert((ID.into(), SHOW_HIDDEN.into()), true.into());
+    let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+
+    let mut plugin = HelloPlugin::default();
+    while plugin.count.as_ref().and_then(|p| p.value()).is_none() {
+        plugin.update(&mut cx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(plugin.status(&mut cx).len(), 1);
+}
 ```
 
-### Status Bar and Menus
+Run the checks CI runs, for your crate only:
 
-- **Status bar.** Set `statusBarSegment: true` and `statusBar: PluginManifest.StatusBarManifest(position: "right", priority: 25, template: nil)`. Then return a `StatusBarContent(text:icon:tint:accessibilityLabel:)` from `makeStatusBarContent(context:)`.
-- **Menus.** Declare `menus` in the manifest and handle them in `handleMenuAction(_:context:)`.
+```bash
+cargo test -p boo-plugin-hello
+cargo clippy -p boo-plugin-hello --all-targets -- -D warnings
+cargo fmt -p boo-plugin-hello
+```
 
-### Actions
+## Rules
 
-`actions` (`Boo/Plugin/PluginActions.swift`) sends work to the terminal and the app:
-
-- Terminal: `exec`, `cd(to:)`, `pastePath`.
-- Clipboard and Finder: `copy`, `reveal`, `openInEditor`.
-- Tabs and panes: `openDirectoryInNewTab`, `openDirectoryInNewPane`, `openFile`, `openTab`, `registerMultiContentTab` and `openMultiContentTab`.
+- Never block the UI thread. Use `Task` or `Poller`.
+- Reach the app only through `cx.host`.
+- Build on macOS, Linux and Windows. Gate OS-specific calls with `cfg`, and show a message where a feature is missing.
+- No emoji or text glyphs as icons. Use `Icon`.
+- Keep the model free of egui so it stays testable.

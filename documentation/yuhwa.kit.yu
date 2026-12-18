@@ -1,0 +1,53 @@
+// Boo's own look for every diagram in the docs: the Boo Light and Boo Dark
+// terminal themes (crates/boo-app/src/themes/builtin.rs). Diagrams use the
+// color names below, so they follow the ANSI colors of each theme.
+
+theme boo-light extends paper
+  background: #f7f7f7
+  node-fill: #ffffff
+  node-stroke: #dcdcdc
+  node-text: #0a0a0a
+  node-sub: #737373
+  group-fill: #efefef
+  group-stroke: #e2e2e2
+  group-text: #525252
+  edge-color: #8c8c8c
+  edge-text: #525252
+  label-fill: #f7f7f7
+  title-color: #0a0a0a
+  accent: #5d48bd
+  shadow: rgba(10, 10, 10, 0.08)
+  series: blue green amber purple cyan red
+  color red: #a73e37
+  color green: #1a763f
+  color amber: #976400
+  color blue: #2760a8
+  color purple: #7f4391
+  color cyan: #00757c
+  color slate: #737373
+
+theme boo-dark extends midnight
+  background: #0c0c0c
+  node-fill: #171717
+  node-stroke: #2e2e2e
+  node-text: #f5f5f5
+  node-sub: #a3a3a3
+  group-fill: #121212
+  group-stroke: #262626
+  group-text: #a3a3a3
+  edge-color: #6b6b6b
+  edge-text: #b5b5b5
+  label-fill: #0c0c0c
+  title-color: #f5f5f5
+  accent: #a7a0ff
+  shadow: rgba(0, 0, 0, 0.5)
+  series: blue green amber purple cyan red
+  color red: #f38d82
+  color green: #7fd096
+  color amber: #f4bc69
+  color blue: #82b4f6
+  color purple: #ce9bdf
+  color cyan: #6bd0d8
+  color slate: #737373
+
+theme: boo-light, boo-dark
