@@ -142,3 +142,27 @@ fn settings_every_page() {
     }
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The About window at its fixed size, under a macOS title band, in Boo Dark
+/// and Boo Light.
+#[test]
+#[ignore = "needs a GPU adapter; run with --ignored"]
+fn about_window() {
+    use boo_plugin_windows::about::About;
+    for (theme_name, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+        let mut host = host(&[]);
+        let (applied, _) = snapshot::theme(theme_name);
+        let theme = applied.plugin.clone();
+        let terminal = TerminalContext::local("/tmp");
+        let native = About.native().expect("a native window");
+        let frame = NativeFrame { title_bar: 28.0, leading_inset: 72.0, ..NativeFrame::default() };
+        let name = format!("about-{suffix}");
+        let shot = Shot { name: &name, theme: theme_name, size: vec2(native.size[0], native.size[1]), pointer: None };
+        let path = shot.render(&snapshot::model(), |ui, _| {
+            let mut open = true;
+            let mut cx = PluginContext::new("windows", &terminal, &theme, &mut host);
+            About.show_native(ui, frame, &mut open, &mut cx);
+        });
+        eprintln!("{}", path.display());
+    }
+}

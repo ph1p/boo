@@ -290,7 +290,7 @@ fn predefined(item: NativeItem) -> PredefinedMenuItem {
             Some("About Boo"),
             Some(muda::AboutMetadata {
                 name: Some("Boo".into()),
-                version: Some(env!("CARGO_PKG_VERSION").into()),
+                version: Some(option_env!("BOO_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")).into()),
                 ..Default::default()
             }),
         ),

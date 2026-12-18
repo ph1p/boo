@@ -611,6 +611,7 @@ version = "0.1.0"
 dependencies = [
  "boo-core",
  "boo-plugin",
+ "image",
  "regex",
 ]
 

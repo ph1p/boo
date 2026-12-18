@@ -9,3 +9,4 @@ version.workspace = true
 boo-core = { path = "../../boo-core" }
 boo-plugin = { path = "../../boo-plugin" }
 regex.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
