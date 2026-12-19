@@ -34,15 +34,14 @@
     });
   }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..800&family=JetBrains+Mono:wght@400..600&display=swap" rel="stylesheet">
+<link rel="preload" as="font" type="font/woff2" href="/boo/fonts/manrope-latin.woff2" crossorigin>
+<link rel="stylesheet" href="/boo/fonts/fonts.css">
 <style>
 /* Monochrome palette from the app icon, plus the three agent states. */
 :root {
   --bg: #fafafa; --bg2: #f0f0f0; --card: #ffffff;
   --line: rgba(0, 0, 0, .1); --line2: rgba(0, 0, 0, .2); --soft: rgba(0, 0, 0, .035);
-  --text: #0a0a0a; --muted: #525252; --dim: #8a8a8a;
+  --text: #0a0a0a; --muted: #525252; --dim: #6b6b6b;
   --accent: #0a0a0a; --on-accent: #ffffff; --accent-hover: #262626;
   --warn: #976400; --ok: #1a763f; --busy: #5d48bd; --err: #a73e37;
   --nav: rgba(250, 250, 250, .8); --shadow: rgba(0, 0, 0, .16); --glow: rgba(0, 0, 0, .05);
@@ -52,14 +51,14 @@
   --sans: Manrope, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   /* Terminal snippets stay black, like the app icon, in both modes. */
   --term-bg: #0a0a0a; --term-bar: #171717; --term-line: rgba(255, 255, 255, .1);
-  --term-text: #f5f5f5; --term-dim: #8a8a8a; --term-key: #ffd79e; --term-str: #a7e2b6; --term-tag: #a9cdff;
+  --term-text: #f5f5f5; --term-dim: #8a8a8a; --term-dot: #3a3a3a; --term-key: #ffd79e; --term-str: #a7e2b6; --term-tag: #a9cdff;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0a0a0a; --bg2: #111111; --card: #151515;
     --line: rgba(255, 255, 255, .1); --line2: rgba(255, 255, 255, .2); --soft: rgba(255, 255, 255, .04);
-    --text: #f5f5f5; --muted: #a6a6a6; --dim: #737373;
+    --text: #f5f5f5; --muted: #a6a6a6; --dim: #8c8c8c;
     --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5;
     --warn: #f4bc69; --ok: #7fd096; --busy: #a7a0ff; --err: #f38d82;
     --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6); --glow: rgba(255, 255, 255, .07);
@@ -71,7 +70,7 @@
 :root[data-theme="dark"] {
   --bg: #0a0a0a; --bg2: #111111; --card: #151515;
   --line: rgba(255, 255, 255, .1); --line2: rgba(255, 255, 255, .2); --soft: rgba(255, 255, 255, .04);
-  --text: #f5f5f5; --muted: #a6a6a6; --dim: #737373;
+  --text: #f5f5f5; --muted: #a6a6a6; --dim: #8c8c8c;
   --accent: #ffffff; --on-accent: #0a0a0a; --accent-hover: #e5e5e5;
   --warn: #f4bc69; --ok: #7fd096; --busy: #a7a0ff; --err: #f38d82;
   --nav: rgba(10, 10, 10, .78); --shadow: rgba(0, 0, 0, .6); --glow: rgba(255, 255, 255, .07);
@@ -148,7 +147,7 @@ nav .wrap { display: flex; align-items: center; gap: 28px; height: 60px; }
 .eyebrow:hover { border-color: var(--line2); }
 .eyebrow b { font-weight: 700; color: var(--text); }
 h1 {
-  font: 800 clamp(40px, 6.4vw, 76px)/1.02 var(--sans); letter-spacing: -.045em;
+  font: 800 clamp(38px, 5.4vw, 64px)/1.04 var(--sans); letter-spacing: -.04em;
   margin: 26px auto 22px; max-width: 900px; text-wrap: balance;
 }
 h1 em { font-style: normal; color: var(--dim); }
@@ -180,12 +179,11 @@ h1 em { font-style: normal; color: var(--dim); }
 /* sections */
 section { padding: 112px 0; }
 section.band { background: var(--bg2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.kicker { font: 700 12.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 0 0 16px; }
 h2 { font: 800 clamp(30px, 4vw, 46px)/1.08 var(--sans); letter-spacing: -.035em; margin: 0 0 18px; text-wrap: balance; }
 h3 { font: 750 19px/1.3 var(--sans); letter-spacing: -.015em; margin: 0 0 8px; }
 .head { max-width: 760px; margin-bottom: 56px; }
-.head p { color: var(--muted); font-size: 18px; margin: 0; }
-p { margin: 0 0 12px; }
+.head p { color: var(--muted); font-size: 18px; margin: 0; max-width: 62ch; }
+p { margin: 0 0 12px; text-wrap: pretty; }
 .muted { color: var(--muted); }
 
 /* agent workflow */
@@ -205,7 +203,7 @@ p { margin: 0 0 12px; }
 .stage { min-width: 0; }
 .panel[hidden] { display: none; }
 .panel .shot { margin: 0 0 24px; }
-.panel ul { margin: 0; padding-left: 20px; color: var(--muted); }
+.panel ul { margin: 0; padding-left: 20px; color: var(--muted); max-width: 68ch; }
 .panel li { margin: 6px 0; }
 .panel li strong { color: var(--text); }
 .state { display: inline-flex; align-items: center; gap: 6px; font: 600 13px/1 var(--sans); padding: 4px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); }
@@ -217,9 +215,9 @@ p { margin: 0 0 12px; }
   position: relative; border-radius: 12px; overflow: hidden; background: var(--term-bg);
   border: 1px solid var(--line2); color: var(--term-text); text-align: left;
 }
-.term .bar { display: flex; align-items: center; gap: 7px; padding: 10px 14px; background: var(--term-bar); border-bottom: 1px solid var(--term-line); }
-.term .bar i { width: 10px; height: 10px; border-radius: 50%; background: #3a3a3a; }
-.term .bar span { margin-left: 8px; font: 500 12px/1 var(--mono); color: var(--term-dim); }
+.term .bar { display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 6px 8px 6px 14px; background: var(--term-bar); border-bottom: 1px solid var(--term-line); }
+.term .bar i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--term-dot); }
+.term .bar span { min-width: 0; margin-left: 8px; font: 500 12px/1.3 var(--mono); color: var(--term-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term pre { margin: 0; padding: 16px 18px; font-size: 13.5px; line-height: 1.7; overflow-x: auto; }
 .term .p { color: var(--term-dim); user-select: none; }
 .term .c { color: var(--term-dim); }
@@ -227,7 +225,7 @@ p { margin: 0 0 12px; }
 .term .s { color: var(--term-str); }
 .term .t { color: var(--term-tag); }
 .copy {
-  position: absolute; top: 4px; right: 8px; font: 600 11.5px/1 var(--mono); padding: 5px 9px; border-radius: 7px; cursor: pointer;
+  flex: none; margin-left: auto; font: 600 12px/1 var(--mono); padding: 6px 10px; border-radius: 7px; cursor: pointer;
   color: var(--term-dim); background: transparent; border: 1px solid var(--term-line);
 }
 .copy:hover, .copy.done { color: var(--term-text); }
@@ -238,8 +236,9 @@ p { margin: 0 0 12px; }
 .grid.two { grid-template-columns: repeat(2, 1fr); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; }
 .card p { color: var(--muted); font-size: 15.5px; margin: 0; }
-.card .ico { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 18px; border: 1px solid var(--line); background: var(--soft); }
-.card .ico svg { width: 19px; height: 19px; }
+/* Workbench: a ruled list, not a wall of boxes. */
+.feats { gap: 40px 44px; }
+.feats .card { background: none; border: 0; border-top: 1px solid var(--line2); border-radius: 0; padding: 22px 0 0; }
 .split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 56px; align-items: center; }
 .split.rev { grid-template-columns: 1.25fr 1fr; }
 .split.rev > :first-child { order: 2; }
@@ -259,21 +258,21 @@ p { margin: 0 0 12px; }
 .tctl { display: flex; flex-wrap: wrap; gap: 10px; }
 .tp { margin: 0; }
 .tp-win {
-  display: grid; grid-template-rows: 40px 1fr 28px; height: 500px; border-radius: 12px; overflow: hidden;
+  display: grid; grid-template-rows: 40px 1fr 28px; grid-template-columns: minmax(0, 1fr); height: 500px; border-radius: 12px; overflow: hidden;
   background: var(--bd); color: var(--tx); font: 500 12px/1 var(--sans);
   box-shadow: 0 0 0 1px var(--bc), 0 30px 70px -30px var(--shadow); transition: background .25s, color .25s;
 }
 .tp-win svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.tp-bar { display: flex; align-items: center; gap: 4px; padding: 0 10px 0 14px; min-width: 0; }
+.tp-bar { display: flex; align-items: center; gap: 4px; padding: 0 10px 0 14px; min-width: 0; overflow: hidden; }
 .tp-dots { display: flex; gap: 8px; margin-right: 12px; }
 .tp-dots i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--mu) 35%, transparent); }
 .tp-wsp { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; border-radius: 7px; white-space: nowrap; }
 .tp-wsp i { width: 7px; height: 7px; border-radius: 50%; }
-.tp-wsp em { font-style: normal; color: var(--mu); opacity: .6; font-size: 11px; }
+.tp-wsp em { font-style: normal; color: var(--mu); font-size: 12px; }
 .tp-wsp.on { background: color-mix(in srgb, var(--mu) 18%, transparent); }
 .tp-grow { flex: 1; }
 .tp-kbd { display: inline-flex; align-items: center; gap: 6px; color: var(--mu); padding: 0 6px; }
-.tp-kbd b { font: 500 10.5px/1 var(--sans); padding: 3px 5px; border-radius: 4px; background: color-mix(in srgb, var(--mu) 15%, transparent); }
+.tp-kbd b { font: 500 12px/1 var(--sans); padding: 3px 5px; border-radius: 4px; background: color-mix(in srgb, var(--mu) 15%, transparent); }
 .tp-body { display: grid; grid-template-columns: 1fr 1fr 188px; grid-template-rows: 1.45fr 1fr; gap: 8px; padding: 0 8px; min-height: 0; }
 .tp-pane, .tp-files { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 10px; overflow: hidden; }
 .tp-pane { background: var(--bg); color: var(--fg); box-shadow: inset 0 0 0 1px var(--bp); }
@@ -284,26 +283,26 @@ p { margin: 0 0 12px; }
 .tp-tab { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 7px; white-space: nowrap; overflow: hidden; }
 .tp-tab.on { color: var(--tx); background: color-mix(in srgb, var(--mu) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mu) 18%, transparent); }
 .tp-tab i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.tp-tab .x { opacity: .7; font-size: 11px; }
+.tp-tab .x { font-size: 12px; }
 .tp-ico { display: inline-flex; gap: 10px; margin-left: auto; padding-right: 4px; opacity: .85; }
-.tp-term { flex: 1; margin: 0; padding: 2px 10px 8px; font: 500 11.5px/1.55 var(--mono); overflow: hidden; white-space: pre; }
+.tp-term { flex: 1; margin: 0; padding: 2px 10px 8px; font: 500 12px/1.55 var(--mono); overflow: hidden; white-space: pre; }
 .tp-term b { font-weight: 700; }
-.tp-term s { text-decoration: none; opacity: .62; }
+.tp-term s { text-decoration: none; color: var(--mu); }
 .tp-cur { display: inline-block; width: .62em; height: 1.2em; vertical-align: text-bottom; box-shadow: inset 0 0 0 1px var(--fg); }
 .focus .tp-cur { background: var(--fg); }
 .tp-fh { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; flex: none; }
 .tp-fh b { font-weight: 650; }
 .tp-fh span { color: var(--mu); }
-.tp-filter { margin: 2px 8px 8px; height: 24px; border-radius: 7px; padding: 0 8px; display: flex; align-items: center; color: var(--mu); opacity: .8; background: color-mix(in srgb, var(--mu) 15%, transparent); }
+.tp-filter { margin: 2px 8px 8px; height: 24px; border-radius: 7px; padding: 0 8px; display: flex; align-items: center; color: var(--mu); background: color-mix(in srgb, var(--mu) 15%, transparent); }
 .tp-tree { flex: 1; padding: 0 6px; }
 .tp-tree p { display: flex; align-items: center; gap: 7px; margin: 0; height: 24px; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
 .tp-tree p svg { color: var(--mu); }
 .tp-tree p.sel { background: color-mix(in srgb, var(--ac) 15%, transparent); }
 .tp-tree .chev { width: 8px; color: var(--mu); font-size: 9px; }
-.tp-tree em { font-style: normal; margin-left: auto; font: 600 10px/1 var(--mono); }
+.tp-tree em { font-style: normal; margin-left: auto; font: 600 12px/1 var(--mono); }
 .tp-rail { display: flex; justify-content: space-between; padding: 8px 10px; color: var(--mu); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mu) 20%, transparent); }
 .tp-rail svg:first-child { color: var(--ac); }
-.tp-status { display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--mu); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+.tp-status { display: flex; align-items: center; gap: 14px; min-width: 0; padding: 0 14px; color: var(--mu); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .tp-status span { display: inline-flex; align-items: center; gap: 5px; }
 .tp-status svg { width: 12px; height: 12px; }
 .tp-status .hi { color: var(--tx); }
@@ -332,9 +331,10 @@ p { margin: 0 0 12px; }
 
 /* shortcuts */
 .kbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 22px; }
-.seg { display: inline-flex; padding: 3px; border-radius: 11px; border: 1px solid var(--line); background: var(--card); }
+.seg { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 3px; border-radius: 11px; border: 1px solid var(--line); background: var(--card); }
+.seg::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
 .seg button {
-  font: 600 13.5px/1 var(--sans); padding: 8px 13px; border-radius: 8px; border: 0; cursor: pointer; color: var(--muted); background: transparent;
+  flex: none; white-space: nowrap; font: 600 13.5px/1 var(--sans); padding: 8px 13px; border-radius: 8px; border: 0; cursor: pointer; color: var(--muted); background: transparent;
 }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .kfilter {
@@ -361,18 +361,18 @@ p { margin: 0 0 12px; }
 .knone { color: var(--dim); }
 
 /* install */
-.tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); margin-bottom: 18px; }
-.tabs button { font: 650 14px/1 var(--sans); padding: 9px 14px; border-radius: 9px; border: 0; cursor: pointer; color: var(--muted); background: transparent; }
+.tabs { display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; gap: 4px; padding: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); margin-bottom: 18px; }
+.tabs button { flex: none; white-space: nowrap; font: 650 14px/1 var(--sans); padding: 9px 14px; border-radius: 9px; border: 0; cursor: pointer; color: var(--muted); background: transparent; }
 .tabs button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
 .install .term { max-width: 820px; }
-.install .note { color: var(--dim); font-size: 14px; margin-top: 14px; max-width: 820px; }
+.install .note { color: var(--muted); font-size: 14px; margin-top: 14px; max-width: 75ch; }
 
 /* faq */
 details { border-bottom: 1px solid var(--line); padding: 18px 0; }
 summary { cursor: pointer; font: 700 17px/1.4 var(--sans); list-style: none; display: flex; justify-content: space-between; gap: 16px; }
 summary::after { content: "+"; color: var(--dim); font-weight: 500; }
 details[open] summary::after { content: "–"; }
-details p { color: var(--muted); margin: 10px 0 0; max-width: 780px; }
+details p { color: var(--muted); margin: 10px 0 0; max-width: 68ch; }
 
 footer { border-top: 1px solid var(--line); padding: 34px 0 48px; color: var(--dim); font-size: 14px; }
 footer .wrap { display: flex; gap: 22px; flex-wrap: wrap; align-items: center; }
@@ -471,19 +471,18 @@ footer .sp { margin-left: auto; }
 <section id="agents">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Agents</p>
       <h2>Many agents, one place to answer them</h2>
       <p>A terminal app sees every keystroke an agent waits for. Boo uses that: it tracks each agent's state, brings the ones that need you to the front, and gives you the tools to hand work out and check it.</p>
     </div>
     <div class="flow">
-      <ol class="steps" role="tablist" aria-label="Agent workflow">
-        <li><button class="step" role="tab" aria-selected="true" aria-controls="p-see" id="t-see"><span class="n">01</span><b>See every agent</b><small>Working, waiting or done, in the tab, the sidebar and the status bar.</small></button></li>
-        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-answer" id="t-answer"><span class="n">02</span><b>Answer from anywhere</b><small>Approve, deny or jump to the next agent that waits.</small></button></li>
-        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-crew" id="t-crew"><span class="n">03</span><b>Run a crew</b><small>An agent starts helpers next to it and gets their reports back.</small></button></li>
-        <li><button class="step" role="tab" aria-selected="false" aria-controls="p-review" id="t-review"><span class="n">04</span><b>Review the changes</b><small>A diff of the folder, with comments that go back to the agent.</small></button></li>
+      <ol class="steps" role="tablist" aria-label="Agent workflow" aria-orientation="vertical">
+        <li role="presentation"><button type="button" class="step" role="tab" aria-selected="true" aria-controls="p-see" id="t-see"><span class="n">01</span><b>See every agent</b><small>Working, waiting or done, in the tab, the sidebar and the status bar.</small></button></li>
+        <li role="presentation"><button type="button" class="step" role="tab" aria-selected="false" tabindex="-1" aria-controls="p-answer" id="t-answer"><span class="n">02</span><b>Answer from anywhere</b><small>Approve, deny or jump to the next agent that waits.</small></button></li>
+        <li role="presentation"><button type="button" class="step" role="tab" aria-selected="false" tabindex="-1" aria-controls="p-crew" id="t-crew"><span class="n">03</span><b>Run a crew</b><small>An agent starts helpers next to it and gets their reports back.</small></button></li>
+        <li role="presentation"><button type="button" class="step" role="tab" aria-selected="false" tabindex="-1" aria-controls="p-review" id="t-review"><span class="n">04</span><b>Review the changes</b><small>A diff of the folder, with comments that go back to the agent.</small></button></li>
       </ol>
       <div class="stage">
-        <div class="panel" role="tabpanel" id="p-see" aria-labelledby="t-see">
+        <div class="panel" role="tabpanel" id="p-see" aria-labelledby="t-see" tabindex="0">
           <div class="shot"><picture class="themed"><source srcset="/boo/landing/img/agents-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/agents-light.webp" width="1720" height="1075" loading="lazy" decoding="async" alt="The Agents panel beside a dev server: Codex is waiting with Approve and Deny buttons, Claude is working"></picture></div>
           <ul>
             <li><strong>States at a glance</strong>: <span class="state busy">Working</span> <span class="state wait">Waiting</span> <span class="state done">Done</span> on the tab, in the <strong>Agents</strong> panel and in the status bar.</li>
@@ -491,7 +490,7 @@ footer .sp { margin-left: auto; }
             <li><strong>Go to Anything</strong> (<kbd data-mac="⌘P" data-pc="Ctrl+Shift+G">⌘P</kbd>) lists the agents that need you first. Type <code>@</code> for agents only.</li>
           </ul>
         </div>
-        <div class="panel" role="tabpanel" id="p-answer" aria-labelledby="t-answer" hidden>
+        <div class="panel" role="tabpanel" id="p-answer" aria-labelledby="t-answer" tabindex="0" hidden>
           <div class="term"><div class="bar"><i></i><i></i><i></i><span>status bar</span></div><pre><span class="k">○ Codex needs your input</span>   <span class="c">4 panes · 00:17 ·</span> <span class="s">3 running</span></pre></div>
           <ul style="margin-top:24px">
             <li><strong>Approve or Deny</strong> straight from the Agents panel when an agent asks for a yes or no.</li>
@@ -499,7 +498,7 @@ footer .sp { margin-left: auto; }
             <li><strong>Remote Control</strong> serves the inbox and your terminals as a web page for your phone, on your own network, with a fresh token each time.</li>
           </ul>
         </div>
-        <div class="panel" role="tabpanel" id="p-crew" aria-labelledby="t-crew" hidden>
+        <div class="panel" role="tabpanel" id="p-crew" aria-labelledby="t-crew" tabindex="0" hidden>
           <div class="term"><div class="bar"><i></i><i></i><i></i><span>claude · parser</span></div><pre><span class="p">❯ </span>boo run --agent codex --name tests <span class="s">"Write property tests for the AND operator"</span>
 <span class="c">started t3 tests</span>
 <span class="p">❯ </span>boo agents
@@ -514,7 +513,7 @@ footer .sp { margin-left: auto; }
             <li>Git stays with you: Boo creates no branches or worktrees.</li>
           </ul>
         </div>
-        <div class="panel" role="tabpanel" id="p-review" aria-labelledby="t-review" hidden>
+        <div class="panel" role="tabpanel" id="p-review" aria-labelledby="t-review" tabindex="0" hidden>
           <div class="shot"><picture class="themed"><source srcset="/boo/landing/img/git-dark.webp" media="(prefers-color-scheme: dark)"><img src="/boo/landing/img/git-light.webp" width="1720" height="1075" loading="lazy" decoding="async" alt="The Git panel beside a dev server, with two changed files ready to commit"></picture></div>
           <ul>
             <li><strong>Review Changes…</strong> opens a diff of the workspace folder. Comment on lines and send all comments to the agent as one message.</li>
@@ -530,7 +529,6 @@ footer .sp { margin-left: auto; }
 <section class="band" id="mcp">
   <div class="wrap split">
     <div>
-      <p class="kicker">For the agents themselves</p>
       <h2>Agents can drive Boo, too</h2>
       <p class="muted">Every Boo terminal has the <code>boo</code> command and an MCP server, <code>boo-mcp</code>. An agent can open a pane for a dev server and read its output later, start a helper, message another agent, or open a saved layout.</p>
       <ul class="checks">
@@ -556,17 +554,16 @@ footer .sp { margin-left: auto; }
 <section id="workbench">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Workbench</p>
       <h2>Still a fast terminal first</h2>
       <p>Workspaces per project, splits, tabs for more than shells, and a sidebar of tools. Everything an agent session needs around it.</p>
     </div>
-    <div class="grid three">
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M12 12h9"/></svg></div><h3>Workspaces and splits</h3><p>A workspace per folder, with its own panes, tabs and color. Split, zoom, float, minimise or detach panes into their own window.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"/><path d="M3 7V5h6"/></svg></div><h3>Tabs for more than shells</h3><p>Terminal, browser, editor, Markdown preview, image and PDF viewer, all as tabs in the same panes. Group and color them.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div><h3>Go to Anything</h3><p>One picker for workspaces, agents, files, tabs, closed tabs and commands. A command palette for everything else.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M18 10.5c0 4-6 3-11.5 5.5"/></svg></div><h3>Files and git</h3><p>A file tree with git badges, a Git panel and a branch picker. Browse files over SSH, Mosh, Docker, Kubernetes and more.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal tools</h3><p>Command blocks, copy last output, quick select, vi copy mode, compose script, asciicast recording and a quick terminal.</p></div>
-      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/></svg></div><h3>Survives a quit</h3><p>On macOS and Linux, shells and agents keep running in <code>boo-server</code> when Boo quits, updates or crashes. Boo reconnects on the next launch.</p></div>
+    <div class="grid three feats">
+      <div class="card"><h3>Workspaces and splits</h3><p>A workspace per folder, with its own panes, tabs and color. Split, zoom, float, minimise or detach panes into their own window.</p></div>
+      <div class="card"><h3>Tabs for more than shells</h3><p>Terminal, browser, editor, Markdown preview, image and PDF viewer, all as tabs in the same panes. Group and color them.</p></div>
+      <div class="card"><h3>Go to Anything</h3><p>One picker for workspaces, agents, files, tabs, closed tabs and commands. A command palette for everything else.</p></div>
+      <div class="card"><h3>Files and git</h3><p>A file tree with git badges, a Git panel and a branch picker. Browse files over SSH, Mosh, Docker, Kubernetes and more.</p></div>
+      <div class="card"><h3>Terminal tools</h3><p>Command blocks, copy last output, quick select, vi copy mode, compose script, asciicast recording and a quick terminal.</p></div>
+      <div class="card"><h3>Survives a quit</h3><p>On macOS and Linux, shells and agents keep running in <code>boo-server</code> when Boo quits, updates or crashes. Boo reconnects on the next launch.</p></div>
     </div>
   </div>
 </section>
@@ -575,7 +572,6 @@ footer .sp { margin-left: auto; }
   <div class="wrap">
     <div class="split tp-intro">
       <div>
-        <p class="kicker">Themes</p>
         <h2>One palette colors the whole app</h2>
         <p class="muted">Pick a theme and Boo builds the panes, tabs, borders, panels and status bar from its colors. Try the twelve built-in themes here; the preview derives its colors the way Boo does.</p>
       </div>
@@ -702,7 +698,6 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 <section id="plugins">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Plugins</p>
       <h2>Every panel is a plugin</h2>
       <p>The sidebar, the viewers and most windows are plugins written in Rust. Turn off the ones you do not need, or open any panel as a tab with <code>boo panel git</code>.</p>
     </div>
@@ -759,7 +754,6 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 <section class="band" id="make-it-yours">
   <div class="wrap split rev">
     <div>
-      <p class="kicker">Make it yours</p>
       <h2>Profiles, recipes and hooks</h2>
       <p class="muted">Profiles give a tab its own theme, font, shell and environment. Rules pick one by host, folder, container or Kubernetes context.</p>
       <ul class="checks">
@@ -785,7 +779,6 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 <section id="platforms">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Cross-platform</p>
       <h2>One app on three systems</h2>
       <p>Boo is written in Rust and draws its own interface, so it looks and works the same everywhere. Only the shortcut keys follow each system.</p>
     </div>
@@ -800,7 +793,6 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 <section class="band" id="shortcuts">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Keyboard</p>
       <h2>Shortcuts for every system</h2>
       <p>Every command can be rebound in Settings → Shortcuts. Keys that other layouts move, like <code>[</code> and <code>]</code>, match by position, so they work on QWERTZ and AZERTY too.</p>
     </div>
@@ -824,30 +816,29 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 <section class="install" id="install">
   <div class="wrap">
     <div class="head">
-      <p class="kicker">Install</p>
       <h2>Get Boo</h2>
       <p>Free and open source under Apache-2.0. Every release has archives for each system, Linux packages and checksums. Release builds update themselves.</p>
     </div>
     <div class="tabs" role="tablist" aria-label="System" id="itabs">
-      <button type="button" role="tab" data-i="mac" aria-selected="true">macOS</button>
-      <button type="button" role="tab" data-i="linux" aria-selected="false">Linux</button>
-      <button type="button" role="tab" data-i="win" aria-selected="false">Windows</button>
-      <button type="button" role="tab" data-i="src" aria-selected="false">From source</button>
+      <button type="button" role="tab" id="it-mac" data-i="mac" aria-controls="ip-mac" aria-selected="true">macOS</button>
+      <button type="button" role="tab" id="it-linux" data-i="linux" aria-controls="ip-linux" aria-selected="false" tabindex="-1">Linux</button>
+      <button type="button" role="tab" id="it-win" data-i="win" aria-controls="ip-win" aria-selected="false" tabindex="-1">Windows</button>
+      <button type="button" role="tab" id="it-src" data-i="src" aria-controls="ip-src" aria-selected="false" tabindex="-1">From source</button>
     </div>
-    <div class="term" data-i="mac"><div class="bar"><i></i><i></i><i></i><span>macOS</span></div><pre><span class="c"># download boo-&lt;version&gt;-aarch64-apple-darwin.tar.gz from the releases page</span>
+    <div class="term" data-i="mac" id="ip-mac" role="tabpanel" aria-labelledby="it-mac" tabindex="0"><div class="bar"><i></i><i></i><i></i><span>macOS</span></div><pre><span class="c"># download boo-&lt;version&gt;-aarch64-apple-darwin.tar.gz from the releases page</span>
 <span class="p">❯ </span>tar xzf boo-*-aarch64-apple-darwin.tar.gz
 <span class="p">❯ </span>xattr -dr com.apple.quarantine boo-*-aarch64-apple-darwin
 <span class="p">❯ </span>./boo-*-aarch64-apple-darwin/boo-gui</pre></div>
-    <div class="term" data-i="linux" hidden><div class="bar"><i></i><i></i><i></i><span>Linux</span></div><pre><span class="c"># Debian, Ubuntu</span>
+    <div class="term" data-i="linux" id="ip-linux" role="tabpanel" aria-labelledby="it-linux" tabindex="0" hidden><div class="bar"><i></i><i></i><i></i><span>Linux</span></div><pre><span class="c"># Debian, Ubuntu</span>
 <span class="p">❯ </span>sudo apt install ./boo_&lt;version&gt;_amd64.deb
 <span class="c"># Fedora, RHEL</span>
 <span class="p">❯ </span>sudo dnf install ./boo-&lt;version&gt;-1.x86_64.rpm
 <span class="c"># anywhere</span>
 <span class="p">❯ </span>chmod +x boo-&lt;version&gt;-x86_64.AppImage &amp;&amp; ./boo-&lt;version&gt;-x86_64.AppImage</pre></div>
-    <div class="term" data-i="win" hidden><div class="bar"><i></i><i></i><i></i><span>PowerShell</span></div><pre><span class="c"># download boo-&lt;version&gt;-x86_64-pc-windows-msvc.zip from the releases page</span>
+    <div class="term" data-i="win" id="ip-win" role="tabpanel" aria-labelledby="it-win" tabindex="0" hidden><div class="bar"><i></i><i></i><i></i><span>PowerShell</span></div><pre><span class="c"># download boo-&lt;version&gt;-x86_64-pc-windows-msvc.zip from the releases page</span>
 <span class="p">❯ </span>Expand-Archive boo-*-x86_64-pc-windows-msvc.zip -DestinationPath $HOME\boo
 <span class="p">❯ </span>&amp; $HOME\boo\boo-gui.exe</pre></div>
-    <div class="term" data-i="src" hidden><div class="bar"><i></i><i></i><i></i><span>Rust 1.85+</span></div><pre><span class="p">❯ </span>git clone https://github.com/ph1p/boo.git
+    <div class="term" data-i="src" id="ip-src" role="tabpanel" aria-labelledby="it-src" tabindex="0" hidden><div class="bar"><i></i><i></i><i></i><span>Rust 1.85+</span></div><pre><span class="p">❯ </span>git clone https://github.com/ph1p/boo.git
 <span class="p">❯ </span>cd boo
 <span class="p">❯ </span>cargo run --release -p boo-gui</pre></div>
     <p class="note">Put the unpacked folder on your <code>PATH</code> so <code>boo</code> and <code>boo-mcp</code> work in every shell, and keep <code>boo-server</code> next to <code>boo-gui</code>. Details in <a href="/boo/installation">Installation</a>.</p>
@@ -860,7 +851,7 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
 
 <section class="band" id="faq">
   <div class="wrap">
-    <div class="head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
+    <div class="head"><h2>Questions</h2></div>
     <details><summary>Which agents does Boo work with?</summary><p>Boo detects Claude Code, Codex, opencode, Copilot, Pi and Hermes in its terminals without setup. Any other tool can report its state with <code>boo status working|blocked|done|error</code> or the OSC 7501 escape sequence.</p></details>
     <details><summary>Does Boo send my code or prompts anywhere?</summary><p>No. Boo watches its own terminals on your machine. The agents talk to their own services as they always do. Remote Control serves a page on your local network only.</p></details>
     <details><summary>What is a crew?</summary><p>The helpers an agent starts with <code>boo run</code> or the MCP server. Each runs in its own tab in the same folder, reports back to the lead on its own, and closes when the lead's tab closes. The lead's tab shows a badge with each helper's state. See <a href="/boo/agents#crews-and-messages">Crews and messages</a>.</p></details>
@@ -998,23 +989,34 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
   const sys = /mac/i.test(ua) ? 'mac' : /win/i.test(ua) ? 'win' : /linux|x11|cros/i.test(ua) ? 'linux' : null;
   if (sys) document.getElementById('dl-os').textContent = { mac: 'macOS', win: 'Windows', linux: 'Linux' }[sys];
 
-  // Agent workflow steps.
-  const steps = [...document.querySelectorAll('.step')];
-  steps.forEach((s) => s.addEventListener('click', () => {
-    steps.forEach((x) => {
-      x.setAttribute('aria-selected', x === s);
-      document.getElementById(x.getAttribute('aria-controls')).hidden = x !== s;
+  // Tablists, per the ARIA tabs pattern: click selects; arrows, Home and End move
+  // and select; only the selected tab is in the Tab order.
+  function tablist(tabs) {
+    const select = (tab, focus) => {
+      tabs.forEach((t) => {
+        const on = t === tab;
+        t.setAttribute('aria-selected', on);
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+      if (focus) tab.focus();
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => select(t));
+      t.addEventListener('keydown', (e) => {
+        const n = tabs.length;
+        const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        select(tabs[(to + n) % n], true);
+      });
     });
-  }));
-
-  // Install tabs.
-  const itabs = [...document.querySelectorAll('#itabs button')];
-  function showInstall(id) {
-    itabs.forEach((b) => b.setAttribute('aria-selected', b.dataset.i === id));
-    document.querySelectorAll('.install .term').forEach((t) => { t.hidden = t.dataset.i !== id; });
+    return select;
   }
-  itabs.forEach((b) => b.addEventListener('click', () => showInstall(b.dataset.i)));
-  if (sys) showInstall(sys);
+  tablist([...document.querySelectorAll('.step')]);
+  const itabs = [...document.querySelectorAll('#itabs button')];
+  const showInstall = tablist(itabs);
+  if (sys) showInstall(itabs.find((b) => b.dataset.i === sys));
 
   // Copy buttons on terminal snippets: the commands only, without prompts and comments.
   document.querySelectorAll('.term').forEach((term) => {
@@ -1028,7 +1030,7 @@ test result: <span style="color:var(--c1)">FAILED</span>. 4 passed; 1 failed
       catch { btn.textContent = 'failed'; }
       setTimeout(() => { btn.textContent = 'copy'; btn.classList.remove('done'); }, 1400);
     });
-    term.appendChild(btn);
+    term.querySelector('.bar').appendChild(btn);
   });
 
   // Shortcuts, from /boo/keyboard-shortcuts: [action, macOS keys, Linux & Windows keys].
