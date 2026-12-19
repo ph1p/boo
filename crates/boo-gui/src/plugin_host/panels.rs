@@ -199,33 +199,157 @@ impl PluginHost {
         std::mem::take(&mut self.requests.refresh)
     }
 
-    /// Draws the open confirm dialog; returns the command to run on yes.
+    /// Draws the open confirm dialog; returns the command to run on yes, or
+    /// the alternate button's command.
     fn show_confirm(&mut self, ctx: &egui::Context) -> Option<String> {
         let confirm = self.requests.confirm.as_mut()?;
         let (title, message, action) = (confirm.title.clone(), confirm.message.clone(), confirm.action.clone());
-        let icon = if confirm.destructive { Icon::TriangleAlert } else { Icon::CircleHelp };
-        let dialog = Dialog::alert("plugin-confirm", &title)
+        let notes = confirm.notes.clone();
+        let alternate = confirm.alternate.clone();
+        let cancel = if confirm.cancel.is_empty() { "Cancel".to_string() } else { confirm.cancel.clone() };
+        let icon = confirm.icon.unwrap_or(if confirm.destructive { Icon::TriangleAlert } else { Icon::CircleHelp });
+        let mut dialog = Dialog::alert("plugin-confirm", &title)
             .icon(icon)
             .message(&message)
             .primary(&action)
+            .cancel(Some(&cancel))
             .destructive(confirm.destructive)
             .enabled(confirm.can_confirm());
-        let outcome = match &mut confirm.input {
-            Some(input) => dialog.show(ctx, |ui, _theme| {
-                let field = text_field(ui, &mut input.value, &input.hint);
-                if !field.has_focus() && !field.lost_focus() {
-                    field.request_focus();
+        if let Some((label, _)) = &alternate {
+            dialog = dialog.alternate(label);
+        }
+        if !notes.is_empty() {
+            dialog = dialog.width(NOTES_WIDTH);
+        }
+        let mut links = Vec::new();
+        let outcome = if notes.is_empty() && confirm.input.is_none() {
+            dialog.ask(ctx)
+        } else {
+            dialog.show(ctx, |ui, theme| {
+                if !notes.is_empty() {
+                    links = notes_box(ui, theme, &notes);
                 }
-            }),
-            None => dialog.ask(ctx),
+                if let Some(input) = &mut confirm.input {
+                    if !notes.is_empty() {
+                        ui.add_space(Space::LG);
+                    }
+                    let field = text_field(ui, &mut input.value, &input.hint);
+                    if !field.has_focus() && !field.lost_focus() {
+                        field.request_focus();
+                    }
+                }
+            })
         };
+        for link in links {
+            if link.starts_with("https://") || link.starts_with("http://") {
+                let _ = crate::content_view::open_externally(&link);
+            }
+        }
         match outcome {
             DialogOutcome::Open => None,
             DialogOutcome::Confirm => self.requests.confirm.take().map(|confirm| confirm.answer()),
-            DialogOutcome::Alternate | DialogOutcome::Cancel => {
+            DialogOutcome::Alternate => {
+                self.requests.confirm.take().and_then(|confirm| confirm.alternate).map(|(_, command)| command)
+            }
+            DialogOutcome::Cancel => {
                 self.requests.confirm = None;
                 None
             }
+        }
+    }
+}
+
+/// The content width of a confirm dialog with notes.
+const NOTES_WIDTH: f32 = 460.0;
+
+/// The tallest the notes box grows before it scrolls.
+const NOTES_HEIGHT: f32 = 300.0;
+
+/// A confirm dialog's Markdown notes in an inset box that scrolls. Returns
+/// the links clicked; a code block's copy button copies on its own.
+fn notes_box(ui: &mut egui::Ui, theme: &Theme, notes: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    egui::Frame::new()
+        .fill(theme.surface)
+        .stroke(Stroke::new(1.0, theme.separator))
+        .corner_radius(boo_plugin::style::Radius::CONTROL)
+        .inner_margin(egui::Margin::symmetric(Space::LG as i8, Space::MD as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt("plugin-confirm-notes")
+                .max_height(NOTES_HEIGHT)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    links = notes_markdown(ui, theme, notes);
+                });
+        });
+    links
+}
+
+#[cfg(feature = "viewer-markdown")]
+fn notes_markdown(ui: &mut egui::Ui, theme: &Theme, notes: &str) -> Vec<String> {
+    use boo_plugin_viewer_markdown::{show_notes, Action};
+    let mut links = Vec::new();
+    for action in show_notes(ui, theme, notes) {
+        match action {
+            Action::Link(href) => links.push(href),
+            Action::Copy(text) => ui.ctx().copy_text(text),
+        }
+    }
+    links
+}
+
+/// Without the Markdown viewer the notes show as they are written.
+#[cfg(not(feature = "viewer-markdown"))]
+fn notes_markdown(ui: &mut egui::Ui, theme: &Theme, notes: &str) -> Vec<String> {
+    ui.add(egui::Label::new(boo_plugin::style::Type::Body.rich(notes).color(theme.text)).wrap());
+    Vec::new()
+}
+
+/// Pictures of a confirm dialog with release notes, in Boo Dark and Boo
+/// Light. `#[ignore]`d (they need a GPU); see [`crate::chrome::snapshot`]:
+///
+/// ```sh
+/// BOO_SNAPSHOT_DIR=/some/dir cargo test -p boo-gui confirm_snapshots -- --ignored
+/// ```
+#[cfg(test)]
+mod confirm_snapshots {
+    use super::*;
+    use crate::chrome::snapshot::{self, Shot};
+
+    const NOTES: &str = "### Features\n\n* **agents:** start a crew from the palette ([#412](https://github.com/ph1p/boo/issues/412))\n* **updater:** show release notes as Markdown\n\n### Bug Fixes\n\n* **agents:** wait longer for the line editor before typing a long launch ([9d7cfa0](https://github.com/ph1p/boo/commit/9d7cfa0))\n* keep `~/.boo/session.json` when the dev build quits\n";
+
+    #[test]
+    #[ignore = "needs a GPU; writes PNGs to BOO_SNAPSHOT_DIR"]
+    fn confirm_snapshots() {
+        let model = snapshot::model();
+        for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+            let shot = Shot { name: &format!("update-{suffix}"), theme, size: vec2(620.0, 560.0), pointer: None };
+            let path = shot.render(&model, |ui, _cx| {
+                let _ = Dialog::alert("update", "Boo 1.80.0 is available")
+                    .icon(Icon::CircleArrowDown)
+                    .message("You have 1.79.2. Download: 14.2 MB, SHA-256 from GitHub.")
+                    .primary("Install")
+                    .cancel(Some("Later"))
+                    .alternate("Skip This Version")
+                    .width(NOTES_WIDTH)
+                    .show(ui.ctx(), |ui, theme| {
+                        notes_box(ui, theme, NOTES);
+                    });
+            });
+            eprintln!("{}", path.display());
+            let shot = Shot { name: &format!("relaunch-{suffix}"), theme, size: vec2(480.0, 260.0), pointer: None };
+            let path = shot.render(&model, |ui, _cx| {
+                let _ = Dialog::alert("relaunch", "Boo 1.80.0 is ready")
+                    .icon(Icon::CircleCheck)
+                    .message("Boo quits and opens the new version. Archive check: SHA-256 from GitHub.")
+                    .primary("Relaunch Now")
+                    .cancel(Some("Later"))
+                    .ask(ui.ctx());
+            });
+            eprintln!("{}", path.display());
         }
     }
 }

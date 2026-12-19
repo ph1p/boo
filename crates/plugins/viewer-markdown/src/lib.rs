@@ -185,9 +185,40 @@ struct MarkdownTab {
 }
 
 /// What a click in the document asked for.
-enum Action {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// A link's target, as written.
     Link(String),
+    /// A code block's text, from its copy button.
     Copy(String),
+}
+
+/// Draws short Markdown such as release notes in `ui`: smaller headings
+/// without rules, and remote or relative images as links. The text is parsed
+/// once and kept in egui's memory. Returns the clicks to act on.
+pub fn show_notes(ui: &mut Ui, theme: &Theme, source: &str) -> Vec<Action> {
+    let id = egui::Id::unique(("boo-markdown-notes", source));
+    let blocks = ui.ctx().memory_mut(|m| m.data.get_temp::<std::sync::Arc<Vec<Block>>>(id)).unwrap_or_else(|| {
+        let blocks = std::sync::Arc::new(parse(source));
+        ui.ctx().memory_mut(|m| m.data.insert_temp(id, blocks.clone()));
+        blocks
+    });
+    let (mut pictures, mut goto_anchor, mut actions) = (HashMap::new(), None, Vec::new());
+    let mut view = View {
+        theme,
+        document: Path::new(""),
+        pictures: &mut pictures,
+        goto_anchor: &mut goto_anchor,
+        actions: &mut actions,
+        compact: true,
+    };
+    ui.push_id(id, |ui| {
+        for (index, block) in blocks.iter().enumerate() {
+            let joined = blocks.get(index + 1).is_some_and(Block::quoted);
+            view.block(ui, index, block, joined);
+        }
+    });
+    actions
 }
 
 impl MarkdownTab {
@@ -315,6 +346,7 @@ impl MarkdownTab {
                 pictures: &mut self.pictures,
                 goto_anchor: &mut self.goto_anchor,
                 actions: &mut actions,
+                compact: false,
             };
             let output = area.show(ui, |ui| {
                 let width = ui.available_width().min(CONTENT_MAX_WIDTH);
@@ -393,6 +425,8 @@ struct View<'a> {
     pictures: &'a mut HashMap<PathBuf, Picture>,
     goto_anchor: &'a mut Option<String>,
     actions: &'a mut Vec<Action>,
+    /// Dialog-sized: smaller headings without rules, no local images.
+    compact: bool,
 }
 
 impl View<'_> {
@@ -400,15 +434,22 @@ impl View<'_> {
         let theme = self.theme;
         match block {
             Block::Heading { level, spans, anchor } => {
-                let role = match level {
-                    1 => Type::Display,
-                    2 => Type::Title,
-                    3 => Type::ControlStrong,
-                    _ => Type::BodyStrong,
+                let role = match (self.compact, level) {
+                    (true, 1 | 2) => Type::Headline,
+                    (true, _) => Type::BodyStrong,
+                    (false, 1) => Type::Display,
+                    (false, 2) => Type::Title,
+                    (false, 3) => Type::ControlStrong,
+                    (false, _) => Type::BodyStrong,
                 };
-                ui.add_space(if *level <= 2 { Space::XL } else { Space::MD });
+                let above = match (self.compact, *level <= 2) {
+                    (true, _) if index == 0 => 0.0,
+                    (false, true) => Space::XL,
+                    _ => Space::MD,
+                };
+                ui.add_space(above);
                 let response = self.spans(ui, spans, role, theme.foreground);
-                if *level <= 2 {
+                if *level <= 2 && !self.compact {
                     ui.add_space(Space::XXS);
                     ui.separator();
                 }
@@ -613,7 +654,8 @@ impl View<'_> {
 
     fn image(&mut self, ui: &mut Ui, src: &str, alt: &str) {
         let theme = self.theme;
-        let Some(path) = local_path(src, self.document) else {
+        let local = if self.compact { None } else { local_path(src, self.document) };
+        let Some(path) = local else {
             let label = if alt.is_empty() { src } else { alt };
             if ui
                 .link(Type::Control.rich(format!("{} {label}", Icon::Image.char())).color(theme.accent))

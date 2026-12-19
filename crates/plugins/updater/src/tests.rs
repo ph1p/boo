@@ -217,7 +217,8 @@ fn manual_check_finds_update_and_installs_then_relaunches() {
     let ask = host.confirms.last().expect("install confirm");
     assert_eq!(ask.title, "Boo 1.2.0 is available");
     assert_eq!(ask.command, CMD_INSTALL);
-    assert!(ask.message.contains("faster"));
+    assert!(ask.notes.contains("faster"));
+    assert_eq!(ask.alternate.as_ref().map(|(_, command)| command.as_str()), Some(CMD_SKIP));
     assert!(ask.message.contains("2.0 MB"));
     assert_eq!(p.available().map(|u| u.version.to_string()), Some("1.2.0".into()));
     let items = status(&mut p, &mut host);
@@ -230,7 +231,7 @@ fn manual_check_finds_update_and_installs_then_relaunches() {
     assert!(p.is_busy());
     settle(&mut p, &mut host);
     let ask = host.confirms.last().unwrap();
-    assert_eq!(ask.title, "Boo 1.2.0 is installed");
+    assert_eq!(ask.title, "Boo 1.2.0 is ready");
     assert_eq!(ask.command, CMD_RELAUNCH);
     assert!(status(&mut p, &mut host)[0].text.contains("Relaunch"));
 

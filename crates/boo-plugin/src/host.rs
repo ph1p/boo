@@ -400,6 +400,14 @@ pub struct Confirm {
     /// typed text appended (`kube.scale:deploy/web:` then `3`), so the plugin
     /// reads the answer from the id like any parameterized command.
     pub input: Option<ConfirmInput>,
+    /// Markdown under the message, in a scrolling box (release notes).
+    pub notes: String,
+    /// The symbol beside the title; `None` for the host's default.
+    pub icon: Option<crate::style::Icon>,
+    /// A third button on the footer's left: its label and the command it runs.
+    pub alternate: Option<(String, String)>,
+    /// The cancel button's label; empty for "Cancel".
+    pub cancel: String,
 }
 
 /// The text field of a [`Confirm`].
@@ -434,7 +442,35 @@ impl Confirm {
             command: command.into(),
             destructive: false,
             input: None,
+            notes: String::new(),
+            icon: None,
+            alternate: None,
+            cancel: String::new(),
         }
+    }
+
+    /// Markdown shown under the message, in a box that scrolls.
+    pub fn notes(mut self, markdown: impl Into<String>) -> Self {
+        self.notes = markdown.into();
+        self
+    }
+
+    /// The symbol beside the title.
+    pub fn icon(mut self, icon: crate::style::Icon) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// A third button, on the footer's left, that runs `command`.
+    pub fn alternate(mut self, label: impl Into<String>, command: impl Into<String>) -> Self {
+        self.alternate = Some((label.into(), command.into()));
+        self
+    }
+
+    /// The cancel button's label ("Later").
+    pub fn cancel(mut self, label: impl Into<String>) -> Self {
+        self.cancel = label.into();
+        self
     }
 
     pub fn message(mut self, message: impl Into<String>) -> Self {

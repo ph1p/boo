@@ -192,27 +192,27 @@ impl UpdaterPlugin {
     fn prompt(&mut self, cx: &mut PluginContext) {
         match &self.phase {
             Phase::Available(update) => {
-                let notes = update.notes_summary(8);
-                let mut message = format!("You have Boo {}.", self.current);
-                if !notes.is_empty() {
-                    message.push_str("\n\n");
-                    message.push_str(&notes);
-                }
-                message.push_str(&format!(
-                    "\n\n{} ({}), {}.",
-                    update.asset.name,
+                let message = format!(
+                    "You have {}. Download: {}, {}.",
+                    self.current,
                     megabytes(update.asset.size),
                     update.checksum.describe()
-                ));
+                );
                 cx.host.confirm(
                     Confirm::new(format!("Boo {} is available", update.version), "Install", CMD_INSTALL)
-                        .message(message),
+                        .icon(Icon::CircleArrowDown)
+                        .message(message)
+                        .notes(update.notes_markdown())
+                        .alternate("Skip This Version", CMD_SKIP)
+                        .cancel("Later"),
                 );
             }
             Phase::Installed(installed) => {
                 cx.host.confirm(
-                    Confirm::new(format!("Boo {} is installed", installed.version), "Relaunch", CMD_RELAUNCH)
-                        .message(format!("Relaunch Boo to use it. Archive check: {}.", installed.verified)),
+                    Confirm::new(format!("Boo {} is ready", installed.version), "Relaunch Now", CMD_RELAUNCH)
+                        .icon(Icon::CircleCheck)
+                        .message(format!("Boo quits and opens the new version. Archive check: {}.", installed.verified))
+                        .cancel("Later"),
                 );
             }
             Phase::Installing { update, .. } => cx.host.toast(&format!("Installing Boo {}...", update.version)),

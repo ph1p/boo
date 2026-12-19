@@ -101,14 +101,16 @@ pub struct Update {
 }
 
 impl Update {
-    /// The first lines of the notes, for a dialog.
-    pub fn notes_summary(&self, max_lines: usize) -> String {
-        let lines: Vec<&str> = self.notes.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
-        let mut text = lines.iter().take(max_lines).copied().collect::<Vec<_>>().join("\n");
-        if lines.len() > max_lines {
-            text.push_str("\n...");
+    /// The notes as Markdown for a dialog, without a first heading that only
+    /// repeats the version (release-please writes `## [1.2.3](compare) (date)`).
+    pub fn notes_markdown(&self) -> String {
+        let notes = self.notes.trim();
+        let (first, rest) = notes.split_once('\n').unwrap_or((notes, ""));
+        if first.starts_with('#') && first.contains(&self.version.to_string()) {
+            rest.trim().to_string()
+        } else {
+            notes.to_string()
         }
-        text
     }
 }
 
@@ -263,7 +265,10 @@ mod tests {
         assert_eq!(update.version, Version::new(1, 78, 0));
         assert_eq!(update.asset.name, "boo-1.78.0-aarch64-apple-darwin.tar.gz");
         assert!(matches!(update.checksum, ChecksumSource::Digest(_)));
-        assert_eq!(update.notes_summary(2), "## Features\n* one\n...");
+        assert_eq!(update.notes_markdown(), "## Features\n\n* one\n* two\n* three");
+        let mut headed = update.clone();
+        headed.notes = "## [1.78.0](https://example.invalid/compare) (2026-12-19)\n\n\n### Bug Fixes\n\n* fix".into();
+        assert_eq!(headed.notes_markdown(), "### Bug Fixes\n\n* fix");
 
         let CheckResult::Available(beta) = check(&releases, &query(&current, &mac, true)) else { panic!() };
         assert_eq!(beta.tag, "v1.79.0-beta.1");
