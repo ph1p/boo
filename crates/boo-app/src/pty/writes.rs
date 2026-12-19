@@ -11,6 +11,16 @@ use std::time::{Duration, Instant};
 /// The longest a launch command waits for the shell's line editor.
 const LAUNCH_WAIT: Duration = Duration::from_secs(1);
 
+/// The longest a launch command too long for a cooked line waits. Typed before
+/// the line editor runs, the terminal keeps at most `MAX_CANON` bytes of a line
+/// (1024 on macOS): the rest, return included, is dropped and the command sits
+/// cut off and unsent. A shell slow to start (a crew opening many tabs) needs
+/// longer than [`LAUNCH_WAIT`], and waiting can only beat typing it early.
+const LONG_LAUNCH_WAIT: Duration = Duration::from_secs(10);
+
+/// The longest line a cooked terminal keeps whole on every platform.
+const COOKED_LINE_MAX: usize = 1000;
+
 /// Polls for readiness start this far apart and back off to [`POLL_MAX`]: a
 /// daemon terminal answers each one with a socket round trip.
 const POLL_MIN: Duration = Duration::from_millis(10);
@@ -91,14 +101,16 @@ impl Writer {
     /// then shows twice, once echoed and once redrawn. Bracketed paste turned
     /// on also marks the line editor, and costs no daemon round trip. A shell
     /// without a line editor keeps echoing, so the wait ends after
-    /// [`LAUNCH_WAIT`]; where echo is unknown (Windows) the command goes at once.
+    /// [`LAUNCH_WAIT`], or [`LONG_LAUNCH_WAIT`] for a command too long to type
+    /// into a cooked line; where echo is unknown (Windows) the command goes at once.
     /// Keys the user types meanwhile go after it, not before.
     pub(super) fn launch(&self, command: &str) {
         // The leading space keeps it out of history.
-        let bytes = Bytes::Raw(format!(" {command}\n").into_bytes());
+        let line = format!(" {command}\n");
+        let within = launch_wait(line.len());
         let ready = |s: &Session| s.bracketed_paste() || s.echoes() != Some(true);
         self.session.hold_input();
-        self.enqueue(Job { bytes, ready: Some(ready), within: LAUNCH_WAIT, holds_input: true });
+        self.enqueue(Job { bytes: Bytes::Raw(line.into_bytes()), ready: Some(ready), within, holds_input: true });
     }
 
     fn enqueue(&self, job: Job) {
@@ -110,6 +122,15 @@ impl Writer {
         drop(queue);
         let (session, queue) = (Arc::clone(&self.session), Arc::clone(&self.queue));
         std::thread::spawn(move || drain(&session, &queue));
+    }
+}
+
+/// How long a launch line of `len` bytes waits for the line editor.
+fn launch_wait(len: usize) -> Duration {
+    if len > COOKED_LINE_MAX {
+        LONG_LAUNCH_WAIT
+    } else {
+        LAUNCH_WAIT
     }
 }
 
@@ -140,5 +161,17 @@ fn drain(session: &Session, queue: &Mutex<Queue>) {
         if job.holds_input {
             session.release_input();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_too_long_for_a_cooked_line_waits_longer_for_the_line_editor() {
+        assert_eq!(launch_wait(80), LAUNCH_WAIT);
+        assert_eq!(launch_wait(COOKED_LINE_MAX), LAUNCH_WAIT);
+        assert_eq!(launch_wait(COOKED_LINE_MAX + 1), LONG_LAUNCH_WAIT);
     }
 }
