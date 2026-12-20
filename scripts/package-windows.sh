@@ -63,7 +63,9 @@ file_version="${version%%-*}"
 name="boo-$version-$target-setup"
 mkdir -p dist
 
-"$iscc" /Q \
+# Git Bash rewrites arguments that start with / into Windows paths, which
+# turns /Q and /D... into extra script names. Pass them through untouched.
+MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1 "$iscc" /Q \
   "/DBooVersion=$version" \
   "/DFileVersion=$file_version" \
   "/DBinDir=$(winpath "$(pwd)/$dir")" \
