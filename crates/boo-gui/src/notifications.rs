@@ -10,7 +10,6 @@
 //! [`run`] touches the system (off the UI thread, except the dock badge).
 
 use std::collections::HashMap;
-#[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
 use boo_core::agents::State;
