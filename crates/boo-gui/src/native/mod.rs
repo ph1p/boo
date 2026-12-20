@@ -5,7 +5,8 @@
 //!   traffic lights, and window dragging from the top bar.
 //! - [`fonts`]: the system UI font for egui's proportional family.
 //! - [`vibrancy`]: the window material, a blur behind a translucent window.
-//! - [`menu`]: the native menu bar on macOS and Windows.
+//! - [`menu`]: the native menu bar on macOS, the menu button's menu on Windows.
+//! - [`caption`]: the Windows title bar in theme colors, and its menu button.
 //! - [`context_menu`]: right-click menus, native where the platform has them.
 //! - [`motion`]: the system's Reduce Motion setting.
 //! - [`beep`]: the system alert sound.
@@ -18,6 +19,8 @@
 
 pub mod app_icon;
 pub mod beep;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod caption;
 pub mod clicks;
 pub mod context_menu;
 pub mod dock;

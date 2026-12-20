@@ -3,11 +3,22 @@ use super::*;
 /// The segments in the order the bar draws them, and the default order of
 /// everything the bar can show. The default is the built-in order (by
 /// `order`; the right side reversed so the lowest order sits nearest the
-/// right edge, as in Swift); built-in segments not shown now keep their slot
-/// in it. The saved layout reorders it and hides segments. Left chips run
-/// left to right, right chips left to right up to the edge.
-pub(super) fn arranged(segments: Vec<Segment>, layout: &Layout) -> (Arrangement, Vec<Segment>) {
+/// right edge, as in Swift); built-in segments and the `known` items not
+/// shown now keep their slot in it, so it does not change with what shows.
+/// The saved layout reorders it and hides segments. Left chips run left to
+/// right, right chips left to right up to the edge.
+pub(super) fn arranged(
+    segments: Vec<Segment>,
+    known: &[(StatusEntry, i32)],
+    layout: &Layout,
+) -> (Arrangement, Vec<Segment>) {
     let mut slots: Vec<(String, StatusSide, i32)> = segments.iter().map(|s| (s.key.clone(), s.side, s.order)).collect();
+    for (entry, order) in known {
+        if !slots.iter().any(|(key, ..)| *key == entry.key) {
+            let side = if entry.left { StatusSide::Left } else { StatusSide::Right };
+            slots.push((entry.key.clone(), side, *order));
+        }
+    }
     for built_in in status_layout::BUILT_IN {
         if !slots.iter().any(|(key, ..)| key == built_in.id) {
             let side = if built_in.left { StatusSide::Left } else { StatusSide::Right };
@@ -58,18 +69,28 @@ fn display_name(id: &str, names: &std::collections::HashMap<String, String>) -> 
         .unwrap_or_else(|| id.to_string())
 }
 
-/// Every segment in `defaults` as (key, name, on the left), left side first,
-/// for [`boo_plugin::Host::status_items`].
-pub(super) fn catalog(
-    defaults: &Arrangement,
-    names: &std::collections::HashMap<String, String>,
-) -> Vec<(String, String, bool)> {
+/// Every segment in `defaults`, left side first, named and with the icon
+/// of its `known` entry, for [`boo_plugin::Host::status_items`].
+pub(super) fn catalog(defaults: &Arrangement, known: &[(StatusEntry, i32)]) -> Vec<StatusEntry> {
+    let names = names(known);
     let side = |ids: &[String], left: bool| {
-        ids.iter().map(|id| (id.clone(), display_name(id, names), left)).collect::<Vec<_>>()
+        ids.iter()
+            .map(|id| StatusEntry {
+                key: id.clone(),
+                name: display_name(id, &names),
+                icon: known.iter().find(|(entry, _)| entry.key == *id).and_then(|(entry, _)| entry.icon),
+                left,
+            })
+            .collect::<Vec<_>>()
     };
     let mut items = side(&defaults.left, true);
     items.extend(side(&defaults.right, false));
     items
+}
+
+/// The names of the `known` items by key.
+pub(super) fn names(known: &[(StatusEntry, i32)]) -> std::collections::HashMap<String, String> {
+    known.iter().map(|(entry, _)| (entry.key.clone(), entry.name.clone())).collect()
 }
 
 /// The right-click menu: every segment in the user's order, checked when it

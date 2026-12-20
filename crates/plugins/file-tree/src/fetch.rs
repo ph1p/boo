@@ -66,8 +66,8 @@ pub fn list_many(dirs: Vec<(String, Option<SystemTime>)>) -> Vec<(String, Fetche
 pub fn quick_look(path: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
-        use std::process::{Command, Stdio};
-        let child = Command::new("qlmanage")
+        use std::process::Stdio;
+        let child = boo_plugin::process::command("qlmanage")
             .args(["-p", path])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

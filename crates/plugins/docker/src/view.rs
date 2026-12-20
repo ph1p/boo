@@ -213,9 +213,9 @@ pub fn draw(ui: &mut Ui, theme: &Theme, panel: &Panel, state: &mut ViewState, ou
 
 /// The panel when the daemon cannot be reached.
 pub fn disconnected(ui: &mut Ui, theme: &Theme, error: &str, out: &mut Vec<Intent>) {
-    ui.add_space(Space::MD);
-    let body = format!("{error}\nSet the socket path in Settings > Plugins > Docker");
-    if ui::notice(ui, theme, "Docker Disconnected", &body, Some("Retry")) {
+    let body = format!("{error}\nSet the socket path in Settings > Plugins > Docker.");
+    let state = ui::EmptyState::new(Icon::Container, "Docker is not running").error().body(&body);
+    if state.action_icon("Retry", Icon::RefreshCw).show(ui, theme).action {
         out.push(Intent::Refresh);
     }
 }

@@ -197,16 +197,16 @@ pub fn open_externally(target: &str) -> std::io::Result<()> {
 
 fn opener(target: &str) -> std::process::Command {
     if cfg!(target_os = "macos") {
-        let mut command = std::process::Command::new("open");
+        let mut command = boo_core::process::command("open");
         command.arg(target);
         command
     } else if cfg!(windows) {
         // `start` is a cmd built-in; the empty string is the window title.
-        let mut command = std::process::Command::new("cmd");
+        let mut command = boo_core::process::command("cmd");
         command.args(["/C", "start", ""]).arg(target);
         command
     } else {
-        let mut command = std::process::Command::new("xdg-open");
+        let mut command = boo_core::process::command("xdg-open");
         command.arg(target);
         command
     }

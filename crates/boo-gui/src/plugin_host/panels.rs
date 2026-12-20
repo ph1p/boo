@@ -82,9 +82,25 @@ impl PluginHost {
         self.requests.refresh = true;
     }
 
-    /// Remembers the items on the bar, for [`Host::status_items`].
-    pub fn set_status_items(&mut self, items: Vec<(String, String, bool)>) {
+    /// Remembers every item the bar can show, for [`Host::status_items`].
+    pub fn set_status_items(&mut self, items: Vec<boo_plugin::StatusEntry>) {
         self.status = items;
+    }
+
+    /// Adds the plugin and script items the bar shows now to the ones it
+    /// showed before, by key; a known key takes the new name and order.
+    pub fn remember_status(&mut self, items: Vec<(boo_plugin::StatusEntry, i32)>) {
+        for item in items {
+            match self.status_seen.iter_mut().find(|(seen, _)| seen.key == item.0.key) {
+                Some(seen) => *seen = item,
+                None => self.status_seen.push(item),
+            }
+        }
+    }
+
+    /// Every plugin and script item the bar showed this session.
+    pub fn seen_status(&self) -> &[(boo_plugin::StatusEntry, i32)] {
+        &self.status_seen
     }
 
     /// The plugins' status items for this frame, sorted per side.

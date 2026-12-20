@@ -78,7 +78,7 @@ impl Host for GuiHost<'_> {
         self.core.read_settings(|s| s.plugin_value(plugin, key))
     }
 
-    fn status_items(&self) -> Vec<(String, String, bool)> {
+    fn status_items(&self) -> Vec<boo_plugin::StatusEntry> {
         self.status.to_vec()
     }
 

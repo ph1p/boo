@@ -51,6 +51,12 @@ A profile with an empty or duplicate name, or an out-of-range `fontSize`, is ski
 `profiles.json` may also hold `shader` and `linkTarget`. Boo keeps them in the file but does not apply them. Settings › Profiles shows a **Shader** field, which has no effect yet.
 :::
 
+### Built-in Windows profiles
+
+On Windows, Boo adds three profiles after yours: **PowerShell** (the default shell: `pwsh.exe` when it is on your `PATH`, else `powershell.exe`), **Command Prompt** (`cmd.exe`) and **WSL** (`wsl.exe ~`, only when WSL is installed). Pick one in Settings › Profiles › **New tabs use**, or name it in a rule. A profile of yours with the same name replaces the built-in one. They are not in `profiles.json`, so `basedOn` cannot name them.
+
+On Windows, `shell` is a program and its arguments, not a shell command line: `"pwsh -NoLogo"` works, a pipe or `&&` does not.
+
 ### Building on another profile
 
 `basedOn` lets a profile start from another one, so shared values live in one place:

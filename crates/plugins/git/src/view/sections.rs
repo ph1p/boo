@@ -192,10 +192,13 @@ pub(super) fn commit_box(
     }
 }
 
-/// A calm, centred note for a clean working tree.
+/// A calm, centred note for a clean working tree, in place: sections may
+/// follow it.
 pub(super) fn clean_state(ui: &mut Ui, theme: &Theme) {
-    boo_plugin::ui::empty_state(ui, theme, Icon::CircleCheck, "Working tree clean", "No changes to commit.");
-    ui.add_space(Space::XL);
+    boo_plugin::ui::EmptyState::new(Icon::CircleCheck, "Working tree clean")
+        .body("No changes to commit.")
+        .inline()
+        .show(ui, theme);
 }
 
 /// A remote as one caption line: `origin · github.com`, with a link mark

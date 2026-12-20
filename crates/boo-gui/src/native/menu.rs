@@ -1,5 +1,5 @@
-//! The native menu bar (macOS, Windows): Boo, File, Edit, View, Workspace,
-//! Pane, Window and Help, built with `muda`.
+//! The native menus (the macOS menu bar, the Windows menu button): Boo,
+//! File, Edit, View, Workspace, Pane, Window and Help, built with `muda`.
 //!
 //! The layout is plain data ([`menus`]) so it is tested on every platform;
 //! [`MenuBar::install`] turns it into native menus where there are any. Linux
@@ -242,8 +242,8 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
-    /// Builds the menu bar and attaches it to the app (macOS) or the main
-    /// window (Windows). Call once the event loop runs: from the eframe
+    /// Builds the menu bar and attaches it to the app (macOS). Windows shows
+    /// no bar: [`MenuBar::popup`] opens the menus from the menu button. Call once the event loop runs: from the eframe
     /// creation context. Elsewhere this is an empty bar.
     pub fn install(cc: &eframe::CreationContext<'_>) -> Self {
         #[cfg(any(target_os = "macos", windows))]
@@ -352,6 +352,16 @@ impl MenuBar {
         if let Some(native) = &self.native {
             native.refresh_shortcuts();
         }
+    }
+
+    /// Opens the menus under the menu button at `at` (points from the top-left
+    /// of the active window), on Windows. Returns once the menu closed.
+    #[cfg(windows)]
+    pub fn popup(&self, ctx: &eframe::egui::Context, at: eframe::egui::Pos2) {
+        let Some(native) = &self.native else { return };
+        let Some(window) = super::os_window::OsWindow::key() else { return };
+        let at = at * ctx.zoom_factor();
+        native.popup(&window, (f64::from(at.x), f64::from(at.y)));
     }
 
     pub fn native(&self) -> bool {

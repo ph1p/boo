@@ -50,10 +50,25 @@ pub struct Pty {
     pid: Option<u32>,
 }
 
-/// The user's default shell: `$SHELL` (else `/bin/sh`) on Unix, `COMSPEC` (else `powershell.exe`) on Windows.
+/// The user's default shell: `$SHELL` (else `/bin/sh`) on Unix. On Windows
+/// PowerShell 7 (`pwsh.exe`) when it is on `PATH`, else Windows PowerShell.
+/// `COMSPEC` is ignored there: it always names cmd.exe.
 pub fn default_shell() -> String {
-    let (var, fallback) = if cfg!(windows) { ("COMSPEC", "powershell.exe") } else { ("SHELL", "/bin/sh") };
-    std::env::var(var).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| fallback.to_string())
+    if cfg!(windows) {
+        static SHELL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return SHELL.get_or_init(|| windows_shell(std::env::var_os("PATH").as_deref())).clone();
+    }
+    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
+}
+
+/// `pwsh.exe` when a folder on `path` holds it, else `powershell.exe`.
+fn windows_shell(path: Option<&std::ffi::OsStr>) -> String {
+    let pwsh =
+        path.into_iter().flat_map(std::env::split_paths).map(|dir| dir.join("pwsh.exe")).find(|exe| exe.is_file());
+    match pwsh {
+        Some(_) => "pwsh.exe".to_string(),
+        None => "powershell.exe".to_string(),
+    }
 }
 
 /// The flag that starts `shell` as a login shell on macOS, as Terminal and
@@ -152,7 +167,7 @@ impl Drop for Pty {
 
 #[cfg(test)]
 mod tests {
-    use super::login_flag;
+    use super::{login_flag, windows_shell};
 
     #[test]
     fn known_shells_log_in_on_macos_only() {
@@ -161,5 +176,17 @@ mod tests {
         assert_eq!(login_flag("/opt/homebrew/bin/fish"), flag);
         assert_eq!(login_flag("/usr/bin/elvish"), None);
         assert_eq!(login_flag(""), None);
+    }
+
+    #[test]
+    fn windows_prefers_powershell_7() {
+        let dir = std::env::temp_dir().join(format!("boo-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = std::env::join_paths([&dir]).expect("path");
+        assert_eq!(windows_shell(Some(&path)), "powershell.exe");
+        assert_eq!(windows_shell(None), "powershell.exe");
+        std::fs::write(dir.join("pwsh.exe"), b"").expect("write");
+        assert_eq!(windows_shell(Some(&path)), "pwsh.exe");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

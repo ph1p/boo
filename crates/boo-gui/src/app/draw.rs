@@ -127,6 +127,12 @@ impl BooApp {
             let cx = Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
             actions.extend(self.chrome.parts[index].show(ui, rect, &cx, &mut self.plugins));
         }
+        // Windows has no menu strip: the menus open from a button in the top
+        // bar's leading inset, where macOS keeps its traffic lights.
+        #[cfg(windows)]
+        if let Some(at) = crate::native::caption::menu_button(ui, full, header, &self.tokens) {
+            self.menu.popup(&ctx, at);
+        }
 
         // Minimised panes wait as chips in a strip under the layout.
         let chips: Vec<(Id, String)> = self

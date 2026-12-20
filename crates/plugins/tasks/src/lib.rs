@@ -14,7 +14,7 @@ use boo_plugin::egui::{self, Ui};
 use boo_plugin::menu::ActionMenu;
 use boo_plugin::poll::Waker;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::{Icon, IconSize, Space, Type};
+use boo_plugin::style::{Icon, IconSize, Space};
 use boo_plugin::{ui, Id, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry, Theme};
 
 use runs::{format_duration, RunStore};
@@ -243,19 +243,16 @@ impl Plugin for TasksPlugin {
         let cwd = Self::scan_cwd(cx);
         let groups = self.scan.value().cloned().unwrap_or_default();
         if groups.is_empty() {
-            ui.add_space(Space::XL);
-            ui.vertical_centered(|ui| {
-                if self.scan.loading() {
-                    ui::empty(ui, theme, "Scanning…");
-                    return;
-                }
-                ui::empty(ui, theme, if cwd.is_empty() { "Tasks run in local terminals" } else { "No tasks found" });
-                ui.label(
-                    Type::Caption
-                        .rich("package.json, Makefile, justfile, Cargo.toml, Package.swift")
-                        .color(theme.text_secondary),
-                );
-            });
+            let state = if self.scan.loading() {
+                ui::EmptyState::loading("Scanning for tasks…")
+            } else if cwd.is_empty() {
+                ui::EmptyState::new(Icon::ListChecks, "No local terminal")
+                    .body("Tasks run in local terminals. Focus one to see its project's tasks.")
+            } else {
+                ui::EmptyState::new(Icon::ListChecks, "No tasks found")
+                    .body("Boo reads package.json, Makefile, justfile, Cargo.toml and Package.swift.")
+            };
+            state.show(ui, theme);
             return;
         }
         let mut action = None;

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -705,7 +705,7 @@ fn run_tunnel(host: &Arc<Host>, local: &Path) -> Tunnel {
         }
     }
     let _ = std::fs::remove_file(local);
-    let mut command = Command::new("ssh");
+    let mut command = boo_core::process::command("ssh");
     command
         .args(ssh_args(&host.name, Some((local, &remote)), TUNNEL_COMMAND))
         .stdin(Stdio::piped())
@@ -801,7 +801,7 @@ impl Output {
 /// for it. Fails when ssh cannot start, the host is detached, or `timeout`
 /// passes; the child's pid sits in `ssh_pid` meanwhile, so detaching kills it.
 fn run_ssh(host: &Host, command: &str, input: Option<Vec<u8>>, timeout: Duration) -> Result<Output, String> {
-    let mut child = Command::new("ssh")
+    let mut child = boo_core::process::command("ssh")
         .args(ssh_args(&host.name, None, command))
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())

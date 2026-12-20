@@ -103,7 +103,8 @@ impl Sidebar {
                 (shared.rows(), workspaces)
             };
             if rows.is_empty() {
-                if empty_state(ui, theme, "No agents are running") {
+                if empty_state(ui, theme, "No agents running", "Start a task and its agent shows here.", only.is_none())
+                {
                     intent = Some(Intent::NewTask);
                 }
             } else {
@@ -134,7 +135,9 @@ impl Sidebar {
         if shows(Part::Board) {
             let boards = self.shared.borrow().inbox().map(|inbox| inbox.boards.clone()).unwrap_or_default();
             if only.is_some() && boards.is_empty() {
-                ui::empty(ui, theme, "No crew board yet: boo card add <title>");
+                ui::EmptyState::new(Icon::LayoutGrid, "No crew board yet")
+                    .body("Plan work for helpers with boo card add <title>.")
+                    .show(ui, theme);
             }
             if !boards.is_empty() && only.is_none() {
                 ui.add_space(Space::SM);
@@ -182,7 +185,13 @@ impl Sidebar {
                             }
                         };
                         if open && scan.worktrees.is_empty() {
-                            ui::empty(ui, theme, "No linked worktrees in this project");
+                            if only.is_some() {
+                                ui::EmptyState::new(Icon::GitBranch, "No linked worktrees")
+                                    .body("Worktrees of this project show here.")
+                                    .show(ui, theme);
+                            } else {
+                                ui::empty(ui, theme, "No linked worktrees in this project");
+                            }
                         }
                         if open {
                             worktree_rows(ui, cx, scan, home.as_deref(), &mut intent);
@@ -192,7 +201,13 @@ impl Sidebar {
                         let open = only.is_some()
                             || ui::collapsible_folded(ui, theme, "agents.config", "Config", Some(scan.config.len()));
                         if open && scan.config.is_empty() {
-                            ui::empty(ui, theme, "No agent config in this project");
+                            if only.is_some() {
+                                ui::EmptyState::new(Icon::Settings, "No agent config")
+                                    .body("Agent files and settings of this project show here.")
+                                    .show(ui, theme);
+                            } else {
+                                ui::empty(ui, theme, "No agent config in this project");
+                            }
                         }
                         if open {
                             config_rows(ui, cx, scan, home.as_deref(), &mut intent);

@@ -13,10 +13,16 @@
 //!   stays full width and only the lead moves.
 //!   [`tree_row_with`] adds a mono prefix, dim secondary text, a badge and
 //!   hover actions.
-//! - Empty and failed states are one line: [`empty`] or [`error`]. A load in
-//!   flight is [`loading`]; a failure to keep on screen is an [`error_card`]
-//!   (dismissible); a titled message with an optional button is a [`notice`];
-//!   any other framed block is a [`card`].
+//! - A panel, island or viewer with nothing to show (no items yet, no
+//!   source, a load in flight, a failure that replaces the body) shows an
+//!   [`EmptyState`]: icon, title, one line of help and an optional primary
+//!   button, centred in the height left. Inside one section of a longer
+//!   panel, use [`EmptyState::inline`].
+//! - A one-line note inside a list (no search matches, a folder without
+//!   entries) is [`empty`]; a one-line failure is [`error`]. A small load in
+//!   a row is [`loading`]; a failure to keep on screen over content is an
+//!   [`error_card`] (dismissible); a titled message beside content with an
+//!   optional button is a [`notice`]; any other framed block is a [`card`].
 //! - A row with a trailing widget (a run button) is a [`row_with_trailing`];
 //!   a name over a muted caption is a [`two_line_row`].
 //! - Under a list in a scroll area that does not shrink, [`fill_remaining`]
@@ -24,7 +30,8 @@
 //! - Per-row buttons stay [`tool_button`]s; header-sized ones are only for
 //!   the header and the toolbar.
 //! - Content viewers (image, PDF, Markdown...) open with a viewer [`bar`]
-//!   and show [`viewer_loading`] and [`viewer_failed`] in place of the body.
+//!   and show [`viewer_loading`] and [`viewer_failed`] (both [`EmptyState`]s)
+//!   in place of the body.
 
 use std::sync::Arc;
 
@@ -39,17 +46,19 @@ use crate::theme::Theme;
 
 mod cards;
 mod dialog;
+mod empty_state;
 pub mod form;
 mod grip;
 mod header;
 mod native_window;
 mod split_stack;
 mod viewer;
-pub use cards::{card, empty_state, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
+pub use cards::{card, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{
     card_frame, decide, enter_pressed, label as field_label, scrim, sheet, swatch, text_area, text_field, Dialog,
     Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
+pub use empty_state::{EmptyResponse, EmptyState, EMPTY_STATE_MAX_WIDTH};
 pub use grip::{move_grip, resize_grip, MOVE_ACTIVE, MOVE_REST};
 pub use header::{
     action, offer_row, toolbar, Header, HeaderActions, HeaderResponse, ACTION_GAP, HEADER_HEIGHT, HEADER_MAX_ACTIONS,

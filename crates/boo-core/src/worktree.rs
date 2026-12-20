@@ -7,7 +7,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// Each git call gets this long.
@@ -36,7 +36,7 @@ pub struct GitOutput {
 /// Runs `git -C dir args`, any exit status; nil when it timed out or could
 /// not start. No prompts, no editor.
 pub fn run_git(dir: &str, args: &[&str], env: &[(&str, &str)]) -> Option<GitOutput> {
-    let mut command = Command::new("git");
+    let mut command = crate::process::command("git");
     command.arg("-C").arg(dir).args(args);
     command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
     for (key, value) in env {

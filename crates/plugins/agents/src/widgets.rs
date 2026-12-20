@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use boo_plugin::egui::{self, Color32, Painter, Response, Sense, Stroke, Ui};
-use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::style::{Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::ui::EmptyState;
 use boo_plugin::Theme;
 
 use crate::marks;
@@ -196,20 +197,11 @@ fn one_line(painter: &Painter, text: String, font: egui::FontId, color: Color32,
     painter.layout_job(job)
 }
 
-/// The empty state of an agent list: a robot, one line, and the one large
-/// button that starts a task. Returns whether the button was clicked.
-pub fn empty_state(ui: &mut Ui, theme: &Theme, text: &str) -> bool {
-    let mut clicked = false;
-    ui.vertical_centered(|ui| {
-        ui.add_space(Space::XL);
-        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(IconSize::HERO), Sense::hover());
-        paint_icon(ui.painter(), rect.center(), Icon::Bot, IconSize::HERO, theme.text_tertiary);
-        ui.add_space(Space::MD);
-        ui.label(Type::Body.rich(text).color(theme.text_secondary));
-        ui.add_space(Space::LG);
-        let button = Button::primary("New agent task").size(ButtonSize::Lg).icon(Icon::Plus);
-        clicked = ui.add(button).clicked();
-        ui.add_space(Space::XL);
-    });
-    clicked
+/// The empty state of an agent list: a robot, `title`, one line of help and
+/// the one large button that starts a task. `inline` draws it in place, for
+/// a list with sections after it. Returns whether the button was clicked.
+pub fn empty_state(ui: &mut Ui, theme: &Theme, title: &str, body: &str, inline: bool) -> bool {
+    let state = EmptyState::new(Icon::Bot, title).body(body).action_icon("New agent task", Icon::Plus);
+    let state = if inline { state.inline() } else { state };
+    state.show(ui, theme).action
 }

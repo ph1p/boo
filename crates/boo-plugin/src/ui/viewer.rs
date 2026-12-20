@@ -3,8 +3,9 @@
 //! (or bottom), a centred [`viewer_loading`] or [`viewer_failed`] state, and
 //! a [`paint_page`] frame for a picture or page on the canvas.
 
-use egui::{pos2, vec2, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, Ui, UiBuilder};
+use egui::{vec2, Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, Ui, UiBuilder};
 
+use super::EmptyState;
 use crate::host::{Host, ToastKind};
 use crate::style::{Icon, IconSize, Radius, Size, Space, Type, UiExt};
 use crate::theme::Theme;
@@ -100,49 +101,20 @@ pub fn file_actions(ui: &mut Ui, host: &mut dyn Host, path: &str) {
     }
 }
 
-/// A spinner over a muted line, centred in the space left.
+/// A spinner over a muted line, centred in the space left: an
+/// [`EmptyState::loading`].
 pub fn viewer_loading(ui: &mut Ui, theme: &Theme, text: &str) {
-    centred(ui, |ui| {
-        ui.add(egui::Spinner::new().size(IconSize::HERO).color(theme.text_tertiary));
-        ui.add_space(Space::SM);
-        ui.label(Type::Body.rich(text).color(theme.text_secondary));
-    });
+    EmptyState::loading(text).show(ui, theme);
 }
 
-/// A file that could not be shown, centred: an alert icon, `title` and the
-/// wrapped `reason`. The caller may add buttons under it in `then`.
+/// A file that could not be shown, centred: an error [`EmptyState`] with an
+/// alert icon, `title` and the wrapped `reason`. The caller may add buttons
+/// under it in `then`.
 pub fn viewer_failed(ui: &mut Ui, theme: &Theme, title: &str, reason: &str, then: impl FnOnce(&mut Ui)) {
-    centred(ui, |ui| {
-        let icon = egui::RichText::new(Icon::CircleAlert.char().to_string())
-            .font(Icon::font(IconSize::HERO))
-            .color(theme.error.gamma_multiply(0.85));
-        ui.label(icon);
-        ui.add_space(Space::SM);
-        ui.label(Type::BodyStrong.rich(title).color(theme.text));
-        if !reason.is_empty() {
-            ui.add_space(Space::XXS);
-            ui.add(egui::Label::new(Type::Caption.rich(reason).color(theme.text_secondary)).wrap());
-        }
-        ui.add_space(Space::MD);
+    EmptyState::new(Icon::CircleAlert, title).error().body(reason).show_with(ui, theme, |ui| {
+        ui.add_space(Space::LG);
         then(ui);
     });
-}
-
-/// Lays `add` out top-down and centred, a little above the middle of the
-/// space left, and takes all of that space.
-fn centred(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    let rect = ui.available_rect_before_wrap();
-    let top = rect.top() + (rect.height() * 0.4 - 2.0 * Space::XXL).max(Space::XL);
-    let width = (rect.width() - 2.0 * Space::XL).clamp(0.0, 420.0);
-    let area = Rect::from_min_max(
-        pos2(rect.center().x - width / 2.0, top),
-        pos2(rect.center().x + width / 2.0, rect.bottom()),
-    );
-    ui.scope_builder(UiBuilder::new().max_rect(area).layout(Layout::top_down(Align::Center)), |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add(ui);
-    });
-    ui.advance_cursor_after_rect(rect);
 }
 
 /// A soft shadow and a hairline around a picture or page at `rect`. Paint

@@ -93,7 +93,7 @@ struct GuiHost<'a> {
     requests: &'a mut Requests,
     manifests: &'a [Manifest],
     commands: &'a [Command],
-    status: &'a [(String, String, bool)],
+    status: &'a [boo_plugin::StatusEntry],
 }
 
 /// The workspace list's card, in the column or a pane: its header, with an
@@ -154,8 +154,11 @@ pub struct PluginHost {
     published: Vec<PanelInfo>,
     /// The theme `theme` was cloned from.
     applied: Option<std::sync::Arc<crate::visuals::Applied>>,
-    /// The plugin status items drawn last frame, for the settings lists.
-    status: Vec<(String, String, bool)>,
+    /// Every item the status bar can show, for Settings › Status Bar.
+    status: Vec<boo_plugin::StatusEntry>,
+    /// Every plugin and script item the bar showed this session, with its
+    /// order, so the catalog keeps it while it shows nothing.
+    status_seen: Vec<(boo_plugin::StatusEntry, i32)>,
     /// The tabs of the active workspace last frame.
     tabs: HashSet<Id>,
     command_seq: u64,
@@ -236,6 +239,7 @@ impl PluginHost {
             published: Vec::new(),
             applied: None,
             status: Vec::new(),
+            status_seen: Vec::new(),
             tabs: HashSet::new(),
             command_seq: 0,
             started: false,

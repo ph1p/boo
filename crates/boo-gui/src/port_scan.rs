@@ -184,7 +184,7 @@ fn listeners(_pids: &HashSet<i32>) -> Vec<PortServer> {
 
 #[cfg(target_os = "macos")]
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new(program)
+    let output = boo_core::process::command(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

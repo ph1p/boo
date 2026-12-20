@@ -49,7 +49,7 @@ impl Signature {
         static CURRENT: OnceLock<Signature> = OnceLock::new();
         CURRENT.get_or_init(|| {
             let Ok(exe) = std::env::current_exe() else { return Self::parse("") };
-            let output = std::process::Command::new("/usr/bin/codesign").arg("-dvv").arg(exe).output();
+            let output = boo_plugin::process::command("/usr/bin/codesign").arg("-dvv").arg(exe).output();
             match output {
                 Ok(out) => Self::parse(&String::from_utf8_lossy(&out.stderr)),
                 Err(_) => Self::parse(""),

@@ -18,7 +18,7 @@ use boo_core::status_layout::{self, Arrangement, Layout};
 use boo_ipc::command::StatusBarPosition;
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Size, Space, Type};
-use boo_plugin::{StatusItem, StatusSide, Theme, Tone};
+use boo_plugin::{StatusEntry, StatusItem, StatusSide, Theme, Tone};
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Frame, Sense, Stroke};
 
 use super::drag::{paint_ghost, DragController, Step};
@@ -33,12 +33,11 @@ mod segments;
 mod tests;
 mod text;
 
-use arrange::{arranged, bar_action, bar_menu, catalog, finish_drag, paint_chip, Drawn};
-pub use segments::live_keys;
+use arrange::{arranged, bar_action, bar_menu, catalog, finish_drag, names, paint_chip, Drawn};
 pub(super) use segments::popover_frame;
 use segments::{
-    connection_segment, external_segments, folder_action, folder_menu, lift, plugin_menu, plugin_segment, port_action,
-    ports_menu, terminal_shell_pids,
+    connection_segment, entry, external_segments, folder_action, folder_menu, lift, plugin_menu, plugin_segment,
+    port_action, ports_menu, terminal_shell_pids,
 };
 use text::{
     clock_text, display_path, fit_end, fit_left, fit_middle, pane_info_text, shown_process, styled_path, until_tick,

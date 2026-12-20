@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -174,7 +174,7 @@ fn is_runnable(path: &Path) -> bool {
 }
 
 fn run_script(script: &Path, dir: &Path, event: &str, payload: &str, timeout: Duration) {
-    let spawned = Command::new(script)
+    let spawned = boo_core::process::command(script)
         .current_dir(dir)
         .env("BOO_EVENT", event)
         .stdin(Stdio::piped())

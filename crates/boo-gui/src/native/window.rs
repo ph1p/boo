@@ -376,9 +376,13 @@ mod mac {
     }
 }
 
-/// Room the top bar leaves on its left for the traffic lights: none outside
-/// macOS and in full screen, where the buttons are hidden.
+/// Room the top bar leaves on its left: for the traffic lights on macOS
+/// (none in full screen, where they are hidden), for the menu button on
+/// Windows, none on Linux.
 pub fn leading_inset(ctx: &egui::Context) -> f32 {
+    if cfg!(windows) {
+        return super::caption::MENU_BUTTON_INSET;
+    }
     let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
     if custom_title_bar() && !fullscreen {
         TRAFFIC_LIGHT_INSET
@@ -410,7 +414,7 @@ impl DoubleClick {
     pub fn system() -> Self {
         static CHOICE: OnceLock<DoubleClick> = OnceLock::new();
         *CHOICE.get_or_init(|| {
-            let read = std::process::Command::new("defaults")
+            let read = boo_core::process::command("defaults")
                 .args(["read", "-g", "AppleActionOnDoubleClick"])
                 .stderr(std::process::Stdio::null())
                 .output()
@@ -587,9 +591,16 @@ mod tests {
     }
 
     #[test]
-    fn no_inset_without_a_custom_title_bar() {
+    fn the_inset_holds_the_traffic_lights_or_the_menu_button() {
         let ctx = egui::Context::default();
         let inset = leading_inset(&ctx);
-        assert_eq!(inset, if custom_title_bar() { TRAFFIC_LIGHT_INSET } else { 0.0 });
+        let expected = if cfg!(windows) {
+            crate::native::caption::MENU_BUTTON_INSET
+        } else if custom_title_bar() {
+            TRAFFIC_LIGHT_INSET
+        } else {
+            0.0
+        };
+        assert_eq!(inset, expected);
     }
 }

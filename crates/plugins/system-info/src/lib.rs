@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use boo_plugin::egui::{self, Color32, Sense, Stroke};
 use boo_plugin::poll::Waker;
-use boo_plugin::style::{Radius, Size, Space, Type};
+use boo_plugin::style::{Icon, Radius, Size, Space, Type};
 use boo_plugin::{
     poll, ui, Manifest, Plugin, PluginContext, Poller, Registry, SettingField, StatusItem, TerminalContext, Theme, Tone,
 };
@@ -61,6 +61,16 @@ impl Default for SystemInfoPlugin {
             last_at: None,
             panel_shown: None,
         }
+    }
+}
+
+/// What Settings › Status Bar calls the item of a part.
+fn status_name(id: &str) -> &'static str {
+    match id {
+        "cpu" => "CPU Usage",
+        "memory" => "Memory Usage",
+        "disk" => "Free Disk Space",
+        _ => "Battery",
     }
 }
 
@@ -306,11 +316,13 @@ impl Plugin for SystemInfoPlugin {
         self.sample(true, Some(poll::waker(ui.ctx())));
         let theme = cx.theme;
         if cfg!(not(unix)) {
-            ui::empty(ui, theme, "System info is not available on this platform");
+            ui::EmptyState::new(Icon::Cpu, "Not available here")
+                .body("System info is not available on this platform.")
+                .show(ui, theme);
             return;
         }
         if self.stats.samples() == 0 {
-            ui::loading(ui, theme, "Loading…");
+            ui::EmptyState::loading("Reading system stats…").show(ui, theme);
             return;
         }
         if let Some(command) = draw(ui, theme, &self.stats) {
@@ -331,8 +343,9 @@ impl Plugin for SystemInfoPlugin {
         model::status_parts(&self.stats, status_parts(cx))
             .into_iter()
             .enumerate()
-            .map(|(i, (text, level))| {
+            .map(|(i, (id, text, level))| {
                 StatusItem::new(text)
+                    .named(id, status_name(id))
                     .tooltip("System")
                     .right()
                     .order(STATUS_ORDER + i as i32)

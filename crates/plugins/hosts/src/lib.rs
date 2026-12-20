@@ -462,11 +462,13 @@ impl Plugin for HostsPlugin {
         self.confirm_ui(ui, cx);
 
         if self.config.loading() {
-            ui::loading(ui, theme, "Loading…");
+            ui::EmptyState::loading("Reading ~/.ssh/config…").show(ui, theme);
             return;
         }
         if self.hosts().is_empty() {
-            ui::empty(ui, theme, "No hosts in ~/.ssh/config");
+            ui::EmptyState::new(Icon::Server, "No SSH hosts")
+                .body("Add a Host entry to ~/.ssh/config and it shows here.")
+                .show(ui, theme);
             return;
         }
 

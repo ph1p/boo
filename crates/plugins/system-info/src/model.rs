@@ -326,7 +326,7 @@ impl StatusParts {
 }
 
 /// The status bar parts in order, each with whether it warns.
-pub fn status_parts(stats: &Stats, parts: StatusParts) -> Vec<(String, Level)> {
+pub fn status_parts(stats: &Stats, parts: StatusParts) -> Vec<(&'static str, String, Level)> {
     let mut out = Vec::new();
     if parts.cpu {
         let pct = whole_percent(stats.cpu);
@@ -337,13 +337,13 @@ pub fn status_parts(stats: &Stats, parts: StatusParts) -> Vec<(String, Level)> {
         } else {
             Level::Normal
         };
-        out.push((format!("CPU {pct}%"), level));
+        out.push(("cpu", format!("CPU {pct}%"), level));
     }
     if parts.memory {
-        out.push((format!("Mem {}%", whole_percent(stats.memory)), usage_level(stats.memory)));
+        out.push(("memory", format!("Mem {}%", whole_percent(stats.memory)), usage_level(stats.memory)));
     }
     if parts.disk {
-        out.push((format!("Disk {:.0}G", stats.disk_free_gb), Level::Normal));
+        out.push(("disk", format!("Disk {:.0}G", stats.disk_free_gb), Level::Normal));
     }
     if let (true, Some(battery)) = (parts.battery, stats.battery) {
         let pct = whole_percent(battery.level);
@@ -355,7 +355,7 @@ pub fn status_parts(stats: &Stats, parts: StatusParts) -> Vec<(String, Level)> {
         } else {
             Level::Normal
         };
-        out.push((format!("Bat {label}"), level));
+        out.push(("battery", format!("Bat {label}"), level));
     }
     out
 }
@@ -463,9 +463,11 @@ mod tests {
         assert!(status_parts(&stats, StatusParts::default()).is_empty());
         let all = StatusParts { cpu: true, memory: true, disk: true, battery: true };
         let parts = status_parts(&stats, all);
-        let texts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
+        let ids: Vec<&str> = parts.iter().map(|p| p.0).collect();
+        assert_eq!(ids, ["cpu", "memory", "disk", "battery"]);
+        let texts: Vec<&str> = parts.iter().map(|p| p.1.as_str()).collect();
         assert_eq!(texts, ["CPU 65%", "Mem 90%", "Disk 124G", "Bat 20%+"]);
-        let levels: Vec<Level> = parts.iter().map(|p| p.1).collect();
+        let levels: Vec<Level> = parts.iter().map(|p| p.2).collect();
         assert_eq!(levels, [Level::Warning, Level::Error, Level::Normal, Level::Warning]);
         stats.battery = None;
         assert_eq!(status_parts(&stats, all).len(), 3);

@@ -7,7 +7,7 @@ use boo_core::recipe::{self, Recipe};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const USAGE: &str = "usage: boo recipe list
        boo recipe export <name> [file|-]   Print a recipe, or write it to a file
@@ -200,7 +200,7 @@ fn default_name(source: &str) -> String {
 /// Downloads with the system `curl`: http(s) only, small, and bounded in
 /// time. Using curl keeps a TLS stack out of this tiny binary.
 fn curl(url: &str) -> Result<String, String> {
-    let output = Command::new("curl")
+    let output = boo_core::process::command("curl")
         .args(["-fsSL", "--proto", "=http,https", "--max-time", "20", "--max-filesize", "1000000", "--", url])
         .stdin(Stdio::null())
         .output()

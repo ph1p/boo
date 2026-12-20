@@ -37,6 +37,7 @@ fn confirm(command: &str) -> bool {
 }
 
 #[cfg(unix)]
+#[allow(clippy::disallowed_methods)] // The resumed program takes over this console.
 fn exec(program: &str, args: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
     let error = std::process::Command::new(program).args(args).exec();
@@ -45,6 +46,7 @@ fn exec(program: &str, args: &[String]) -> i32 {
 }
 
 #[cfg(not(unix))]
+#[allow(clippy::disallowed_methods)] // The resumed program shares this console.
 fn exec(program: &str, args: &[String]) -> i32 {
     match std::process::Command::new(program).args(args).status() {
         Ok(status) => status.code().unwrap_or(1),

@@ -112,7 +112,7 @@ impl SettingsWindow {
                 }
             }
         });
-        let profiles: Vec<String> = self.pages.profiles.profiles().iter().map(|p| p.name.clone()).collect();
+        let profiles: Vec<String> = self.pages.profiles.names();
         for manifest in plugins {
             let tasks = manifest.id == "agents";
             if manifest.settings.is_empty() && !tasks {

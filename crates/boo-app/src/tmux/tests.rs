@@ -203,10 +203,9 @@ fn more_windows_than_the_limit_wait_for_a_choice() {
 #[test]
 fn a_real_tmux_attaches_through_the_gateway() {
     use boo_term::{Session, SpawnOptions, TermSize};
-    use std::process::Command;
     use std::time::{Duration, Instant};
 
-    if Command::new("tmux").arg("-V").output().is_err() {
+    if boo_core::process::command("tmux").arg("-V").output().is_err() {
         return;
     }
     let socket = format!("boo-test-{}", std::process::id());
@@ -231,7 +230,7 @@ fn a_real_tmux_attaches_through_the_gateway() {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let _ = Command::new("tmux").args(["-L", &socket, "kill-server"]).status();
+        let _ = boo_core::process::command("tmux").args(["-L", &socket, "kill-server"]).status();
         panic!("no {what}");
     };
     let mut pane = None;
@@ -251,7 +250,7 @@ fn a_real_tmux_attaches_through_the_gateway() {
     gateway.write_input(b"\x1b").unwrap();
     wait("end", &mut |action| matches!(action, HostAction::Ended));
     assert!(!super::is_gateway(tab));
-    let _ = Command::new("tmux").args(["-L", &socket, "kill-server"]).status();
+    let _ = boo_core::process::command("tmux").args(["-L", &socket, "kill-server"]).status();
 }
 
 #[test]

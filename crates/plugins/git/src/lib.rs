@@ -16,8 +16,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use boo_plugin::poll::{self, Waker};
+use boo_plugin::style::Icon;
 use boo_plugin::{
-    process, ui, Command, Host, IslandSpec, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry,
+    process, ui::EmptyState, Command, Host, IslandSpec, Manifest, Plugin, PluginContext, PluginEvent, Poller, Registry,
     SettingField, StatusItem, Task, TerminalContext, Tone,
 };
 
@@ -124,13 +125,18 @@ impl GitPlugin {
         let Some(snapshot) = self.snapshot.clone() else {
             match &self.fetch_error {
                 Some(e) => {
-                    if ui::notice(ui, cx.theme, "Could not read git status", e, Some("Retry")) {
+                    let state = EmptyState::new(Icon::CircleAlert, "Could not read git status").error().body(e);
+                    if state.action_icon("Retry", Icon::RefreshCw).show(ui, cx.theme).action {
                         self.refresh();
                     }
                 }
-                None if self.root.is_some() => ui::loading(ui, cx.theme, "Reading repository\u{2026}"),
+                None if self.root.is_some() => {
+                    EmptyState::loading("Reading repository\u{2026}").show(ui, cx.theme);
+                }
                 None => {
-                    ui::notice(ui, cx.theme, "Not a git repository", "Open a terminal inside a repository.", None);
+                    EmptyState::new(Icon::GitBranch, "Not a git repository")
+                        .body("Open a terminal inside a repository.")
+                        .show(ui, cx.theme);
                 }
             }
             return;
@@ -428,6 +434,7 @@ impl Plugin for GitPlugin {
             }
         };
         vec![StatusItem::new(text)
+            .named("branch", "Git Branch")
             .icon(boo_plugin::style::Icon::GitBranch)
             .tooltip(format!("{}\nClick to switch branches", snapshot.root))
             .order(15)
@@ -444,7 +451,7 @@ impl Plugin for GitPlugin {
             self.waker = Some(poll::waker(ui.ctx()));
         }
         let Some(snapshot) = self.snapshot.clone() else {
-            ui::empty(ui, cx.theme, "Not a git repository");
+            EmptyState::new(Icon::GitBranch, "Not a git repository").inline().show(ui, cx.theme);
             return;
         };
         let running = self.running.as_ref().map(|a| a.label().to_string());

@@ -3,8 +3,10 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
+
+pub use boo_core::process::{command, hide_window};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
@@ -33,7 +35,7 @@ pub fn run_env(
     env: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<Output, String> {
-    let mut command = Command::new(program);
+    let mut command = boo_core::process::command(program);
     command.envs(env.iter().copied());
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {

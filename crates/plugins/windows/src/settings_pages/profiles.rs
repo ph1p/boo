@@ -234,6 +234,11 @@ impl Page {
         &self.profiles
     }
 
+    /// Every profile a tab can use: the file's, then the ones Boo brings.
+    pub fn names(&self) -> Vec<String> {
+        boo_core::profile::with_builtins(self.profiles.clone()).into_iter().map(|p| p.name).collect()
+    }
+
     fn write(&mut self, list: Vec<Profile>) -> Result<(), String> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -288,7 +293,7 @@ impl Page {
             "A profile overrides parts of the global settings for one tab. Rules switch profiles by host, \
              folder, container or Kubernetes context.",
         );
-        let names: HashSet<String> = self.profiles.iter().map(|p| p.name.clone()).collect();
+        let names: HashSet<String> = self.names().into_iter().collect();
         let default = default_profile(host);
         let mut all = self.problems.clone();
         all.extend(default_profile_problems(default.as_deref(), &names));
@@ -298,7 +303,7 @@ impl Page {
             g.row("New tabs use", "Used when no rule matches.", |ui| {
                 let mut current = default.clone().unwrap_or_default();
                 let options = std::iter::once((String::new(), "None".to_string()))
-                    .chain(self.profiles.iter().map(|p| (p.name.clone(), p.name.clone())));
+                    .chain(self.names().into_iter().map(|name| (name.clone(), name)));
                 let select = Select::new("boo.settings.profiles.default", &mut current).options(options).width(180.0);
                 if ui.add(select).changed() {
                     let value = if current.is_empty() { Value::Null } else { Value::from(current) };

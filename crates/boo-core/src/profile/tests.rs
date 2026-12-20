@@ -213,3 +213,24 @@ fn load_parses_and_resolves() {
     assert!(problems[0].contains("Gone"));
     assert!(ProfileFile::load("nope").is_err());
 }
+
+#[test]
+fn windows_brings_shell_profiles() {
+    let names = |profiles: &[Profile]| profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&windows_builtins(false)), ["PowerShell", "Command Prompt"]);
+    let all = windows_builtins(true);
+    assert_eq!(names(&all), ["PowerShell", "Command Prompt", "WSL"]);
+    assert_eq!(all[0].launch_spec(None, "/home"), None, "PowerShell is the default shell");
+    assert_eq!(all[2].launch_spec(None, "/home").and_then(|s| s.program).as_deref(), Some("wsl.exe ~"));
+}
+
+#[test]
+fn builtins_never_replace_the_users_profiles() {
+    let mine = Profile { shell: Some("pwsh -NoLogo".into()), ..Profile::new("PowerShell") };
+    let all = with_builtins(vec![mine.clone()]);
+    assert_eq!(all[0], mine);
+    assert_eq!(all.iter().filter(|p| p.name == "PowerShell").count(), 1);
+    if !cfg!(windows) {
+        assert_eq!(all.len(), 1, "only Windows brings profiles");
+    }
+}

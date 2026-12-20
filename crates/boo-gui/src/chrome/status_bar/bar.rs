@@ -116,20 +116,26 @@ impl Part for StatusBar {
                 });
             }
         }
-        // Display names of the items that are not built in, for the menu
-        // and Settings.
-        let mut names: std::collections::HashMap<String, String> =
-            live_keys(&items).into_iter().map(|(key, name, _)| (key, name)).collect();
-        names.extend(external.iter().map(|s| (format!("ipc/{}", s.id), s.id.clone())));
+        // The items that are not built in, remembered with their names so
+        // the menu and Settings list them while they show nothing.
+        let mut seen = Vec::new();
         let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for item in items {
             let count = counts.entry(item.plugin.clone()).or_insert(0);
-            segments.push(plugin_segment(*count, item, &theme));
+            let name = if item.name.is_empty() { item.plugin.clone() } else { item.name.clone() };
+            let segment = plugin_segment(*count, item, &theme);
+            seen.push(entry(&segment, name));
+            segments.push(segment);
             *count += 1;
         }
-        segments.extend(external_segments(external, &theme));
-        let (defaults, segments) = arranged(segments, &look.layout);
-        plugins.set_status_items(catalog(&defaults, &names));
+        let scripts = external_segments(external, &theme);
+        seen.extend(scripts.iter().map(|s| entry(s, s.key.trim_start_matches("ipc/").to_string())));
+        segments.extend(scripts);
+        plugins.remember_status(seen);
+        let known = plugins.seen_status().to_vec();
+        let names = names(&known);
+        let (defaults, segments) = arranged(segments, &known, &look.layout);
+        plugins.set_status_items(catalog(&defaults, &known));
 
         let mut actions = Vec::new();
         let mut open = None;

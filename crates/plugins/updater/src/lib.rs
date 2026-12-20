@@ -329,7 +329,7 @@ impl Plugin for UpdaterPlugin {
                 .tone(Tone::Success),
             Phase::Idle | Phase::Checking { .. } => return Vec::new(),
         };
-        vec![item.right().order(950).on_click(CMD_SHOW)]
+        vec![item.named("update", "Boo Update").right().order(950).on_click(CMD_SHOW)]
     }
 
     fn commands(&self) -> Vec<Command> {

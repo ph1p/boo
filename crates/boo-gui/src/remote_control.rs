@@ -79,6 +79,7 @@ impl Plugin for RemoteControlPlugin {
             return Vec::new();
         }
         vec![StatusItem::new("\u{25c9} Remote")
+            .named("remote", "Remote Control")
             .tone(Tone::Warning)
             .right()
             .tooltip("Remote Control is reachable on your network \u{2014} click to copy the URL or stop it")

@@ -514,7 +514,9 @@ impl Plugin for RemoteExplorer {
         self.poll(cx);
         let follow = setting_bool(cx, "followTerminal", true);
         let Some(here) = self.here(cx.terminal, follow) else {
-            ui::empty(ui, cx.theme, "Not a remote session");
+            ui::EmptyState::new(Icon::Server, "Not a remote session")
+                .body("Focus a terminal connected over SSH to browse its files.")
+                .show(ui, cx.theme);
             return;
         };
         self.ensure(&here);

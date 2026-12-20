@@ -22,9 +22,6 @@ const SIZE: [f32; 2] = [1040.0, 680.0];
 const MIN_SIZE: [f32; 2] = [760.0, 460.0];
 /// The sidebar island with the tasks and changed files.
 const SIDEBAR_WIDTH: f32 = 260.0;
-/// About the height of the empty state, to center it in the window.
-const EMPTY_HEIGHT: f32 = 160.0;
-
 const LINE_HEIGHT: f32 = 16.0;
 const GUTTER: f32 = 38.0;
 /// A changed file in the list: its name over its folder.
@@ -505,8 +502,7 @@ impl Window for ReviewWindow {
         if no_tasks {
             ui::island(ui, body, theme.surface, theme);
             ui::in_rect(ui, body.shrink(Space::CONTENT_INSET), |ui| {
-                ui.add_space((ui.available_height() / 2.0 - EMPTY_HEIGHT / 2.0).max(0.0));
-                if empty_state(ui, theme, "No agent tasks to review") {
+                if empty_state(ui, theme, "Nothing to review", "Agent tasks show here once they change files.", false) {
                     cx.host.open_window(NEW_TASK_WINDOW);
                 }
             });
@@ -521,7 +517,9 @@ impl Window for ReviewWindow {
 
         ui::in_rect(ui, main.shrink(Space::CONTENT_INSET), |ui| {
             if self.task().is_none() {
-                ui::empty(ui, theme, "Select a task");
+                ui::EmptyState::new(Icon::GitCompare, "No task selected")
+                    .body("Pick a task on the left to review its changes.")
+                    .show(ui, theme);
                 return;
             }
             self.header(ui, cx);
@@ -529,18 +527,21 @@ impl Window for ReviewWindow {
             separator(ui, theme);
             let changes = match changes {
                 None => {
-                    ui::empty(ui, theme, "Loading changes\u{2026}");
+                    ui::EmptyState::loading("Loading changes\u{2026}").show(ui, theme);
                     return;
                 }
                 Some(Err(error)) => {
-                    ui::error(ui, theme, error);
+                    ui::EmptyState::new(Icon::CircleAlert, "Could not load changes")
+                        .error()
+                        .body(error)
+                        .show(ui, theme);
                     return;
                 }
                 Some(Ok(changes)) => changes,
             };
             if changes.files.is_empty() {
-                ui.add_space(Space::LG);
-                ui::empty(ui, theme, &format!("No changes against {}.", changes.base));
+                let body = format!("The task matches {}.", changes.base);
+                ui::EmptyState::new(Icon::CircleCheck, "No changes").body(&body).show(ui, theme);
                 return;
             }
             if self.file.as_ref().is_none_or(|path| !changes.files.iter().any(|file| &file.path == path)) {
@@ -557,7 +558,11 @@ impl Window for ReviewWindow {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
                 match changes.files.iter().find(|file| Some(&file.path) == self.file.as_ref()) {
                     Some(file) => self.diff(ui, theme, file),
-                    None => ui::empty(ui, theme, "Select a file"),
+                    None => {
+                        ui::EmptyState::new(Icon::FileDiff, "No file selected")
+                            .body("Pick a file to see its diff.")
+                            .show(ui, theme);
+                    }
                 }
             });
         });

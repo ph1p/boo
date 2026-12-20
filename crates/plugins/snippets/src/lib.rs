@@ -207,8 +207,8 @@ impl Plugin for SnippetsPlugin {
             return;
         }
         if self.store().snippets().is_empty() {
-            ui.add_space(Space::MD);
-            if ui::notice(ui, theme, "No snippets yet", "Add commands you use often", Some("Add snippet")) {
+            let state = ui::EmptyState::new(Icon::CodeXml, "No snippets yet").body("Save commands you use often.");
+            if state.action_icon("Add snippet", Icon::Plus).show(ui, theme).action {
                 self.begin_add();
             }
             return;

@@ -1,5 +1,8 @@
-# Every modal goes through `boo_plugin::ui::Dialog` or `boo_plugin::ui::sheet`,
-# so they all share one card, scrim and button footer.
 disallowed-methods = [
+    # Every modal goes through `boo_plugin::ui::Dialog` or `boo_plugin::ui::sheet`,
+    # so they all share one card, scrim and button footer.
     { path = "egui::Modal::new", reason = "use boo_plugin::ui::Dialog, or boo_plugin::ui::sheet for a sheet without buttons" },
+    # The GUI on Windows has no console: a plain Command::new opens a console
+    # window for every git, ssh or cmd it starts.
+    { path = "std::process::Command::new", reason = "use boo_core::process::command, which opens no console window on Windows" },
 ]

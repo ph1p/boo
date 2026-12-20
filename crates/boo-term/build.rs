@@ -34,6 +34,7 @@ fn main() {
     let prefix = out.join("ghostty");
     let optimize = env::var("BOO_GHOSTTY_OPTIMIZE").unwrap_or_else(|_| optimize_mode().into());
 
+    #[allow(clippy::disallowed_methods)] // A build script: no GUI involved.
     let mut zig = Command::new("zig");
     zig.current_dir(&source)
         .arg("build")

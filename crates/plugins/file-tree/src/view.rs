@@ -174,11 +174,15 @@ impl FileTreePlugin {
             actions.push(action);
         }
         if terminal.is_remote() {
-            widgets::empty(ui, theme, "Files are not available in a remote session.");
+            widgets::EmptyState::new(Icon::FolderTree, "Remote session")
+                .body("Files are not available in a remote session. Use the remote explorer.")
+                .show(ui, theme);
             return actions;
         }
         if terminal.cwd.is_empty() {
-            widgets::empty(ui, theme, "No folder yet.");
+            widgets::EmptyState::new(Icon::FolderTree, "No folder yet")
+                .body("Focus a terminal to see the files of its folder.")
+                .show(ui, theme);
             return actions;
         }
         let root = self.root(terminal);

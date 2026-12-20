@@ -64,6 +64,9 @@ impl eframe::App for BooApp {
         // Embedded native views (web pages) are child views of this window.
         crate::plugins::native_window(boo_plugin::NativeWindowEvent::Main(frame));
         self.tokens = Tokens::from_theme(self.plugins.theme()).with_material(material);
+        // Windows: every Boo window's caption takes the theme's colors.
+        #[cfg(windows)]
+        crate::native::caption::theme(&self.tokens);
         // The pane fill carries a translucent terminal's background.
         style.background_alpha = material.terminal_alpha();
         use crate::main_windows::Queued;

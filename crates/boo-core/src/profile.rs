@@ -153,6 +153,32 @@ pub fn resolve(
     })
 }
 
+/// `profiles` plus the profiles Boo brings on this platform, after them. On
+/// Windows that is PowerShell, Command Prompt and, when it is installed, WSL;
+/// elsewhere none. A profile of the user's with the same name replaces one.
+pub fn with_builtins(mut profiles: Vec<Profile>) -> Vec<Profile> {
+    if cfg!(windows) {
+        let wsl = std::env::var_os("SystemRoot")
+            .map(|root| std::path::Path::new(&root).join("System32").join("wsl.exe"))
+            .is_some_and(|exe| exe.is_file());
+        let builtins = windows_builtins(wsl);
+        let taken: HashSet<String> = profiles.iter().map(|p| p.name.clone()).collect();
+        profiles.extend(builtins.into_iter().filter(|p| !taken.contains(&p.name)));
+    }
+    profiles
+}
+
+/// The Windows profiles: PowerShell is the default shell, so it needs none.
+fn windows_builtins(wsl: bool) -> Vec<Profile> {
+    let shell = |name: &str, shell: &str| Profile { shell: Some(shell.to_string()), ..Profile::new(name) };
+    let mut profiles = vec![Profile::new("PowerShell"), shell("Command Prompt", "cmd.exe")];
+    if wsl {
+        // `~` starts in the Linux home, not the Windows folder.
+        profiles.push(shell("WSL", "wsl.exe ~"));
+    }
+    profiles
+}
+
 /// A warning when the global default names a profile that is gone.
 pub fn default_profile_problems(name: Option<&str>, known: &HashSet<String>) -> Vec<String> {
     match name {

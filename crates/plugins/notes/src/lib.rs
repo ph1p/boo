@@ -493,8 +493,12 @@ impl NotesPlugin {
     fn draw_preview(&mut self, ui: &mut Ui, theme: &Theme) {
         let text = self.editor().text.clone();
         if text.trim().is_empty() {
-            ui.add_space(Space::MD);
-            ui::empty(ui, theme, "This note is empty.");
+            let state = ui::EmptyState::new(Icon::StickyNote, "This note is empty")
+                .body("Write it in the editor; the preview shows it here.")
+                .action_icon("Edit note", Icon::Pencil);
+            if state.show(ui, theme).action {
+                self.preview = false;
+            }
             return;
         }
         preview::show(ui, theme, &preview::parse(&text));

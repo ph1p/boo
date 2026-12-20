@@ -342,7 +342,15 @@ impl PtyFrontend {
             }
             (Some("/usr/bin/env".to_string()), args, Vec::new())
         } else {
-            (shell, Vec::new(), env)
+            // Windows has no `/bin/sh -c`: run the launch line's program with
+            // its arguments, so a profile's `wsl.exe` or `pwsh -NoLogo` runs.
+            match launch.map(split_command_line).filter(|words| !words.is_empty()) {
+                Some(mut words) => {
+                    let program = words.remove(0);
+                    (Some(program), words, env)
+                }
+                None => (shell, Vec::new(), env),
+            }
         }
     }
 }
@@ -832,4 +840,53 @@ fn log_readiness(tab: Id, session: &Session) {
         let ms = boo_core::log::since_start().saturating_sub(at.elapsed().as_millis());
         boo_core::debug_log!("terminal", "tab {tab} {} at {ms}ms since start", milestone.label());
     });
+}
+
+/// Splits a Windows command line into words: whitespace separates them and
+/// double quotes group a word with spaces (`"C:\Program Files\x.exe" -l`).
+/// Backslashes stay as they are, since they are path separators there.
+fn split_command_line(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            c => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+#[cfg(test)]
+mod command_line_tests {
+    use super::split_command_line;
+
+    #[test]
+    fn splits_windows_command_lines() {
+        assert_eq!(split_command_line("wsl.exe"), ["wsl.exe"]);
+        assert_eq!(split_command_line("  wsl.exe  -d Ubuntu "), ["wsl.exe", "-d", "Ubuntu"]);
+        assert_eq!(
+            split_command_line(r#""C:\Program Files\Git\bin\bash.exe" --login"#),
+            [r"C:\Program Files\Git\bin\bash.exe", "--login"]
+        );
+        assert_eq!(split_command_line(r#"pwsh -Command """#), ["pwsh", "-Command", ""]);
+        assert!(split_command_line("   ").is_empty());
+    }
 }

@@ -60,6 +60,7 @@ fn process_table() -> Vec<(u32, u32, String)> {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
+#[allow(clippy::disallowed_methods)] // Unix only: no console windows there.
 fn process_table() -> Vec<(u32, u32, String)> {
     let Ok(output) = std::process::Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,comm="]).output() else {
         return Vec::new();

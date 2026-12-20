@@ -68,6 +68,13 @@ pub enum StatusSide {
 /// One status bar segment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusItem {
+    /// Names the item among its plugin's items, so the saved layout finds
+    /// it whatever the plugin shows now (`branch`, `cpu`). Empty: its
+    /// position among the plugin's items.
+    pub id: String,
+    /// What Settings › Status Bar and the bar's menu call it (`Git Branch`).
+    /// Empty: the plugin's name.
+    pub name: String,
     pub text: String,
     pub tooltip: String,
     pub side: StatusSide,
@@ -86,6 +93,19 @@ pub struct StatusItem {
     pub popover: Option<String>,
     /// The plugin that made it, stamped by the registry.
     pub plugin: String,
+}
+
+/// One item the status bar can show, as [`crate::Host::status_items`] lists
+/// it for Settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusEntry {
+    /// The key the saved status bar layout uses.
+    pub key: String,
+    pub name: String,
+    /// Its icon, when it has one; the text never carries a glyph.
+    pub icon: Option<crate::style::Icon>,
+    /// On the left side by default.
+    pub left: bool,
 }
 
 /// The color of a status item's text.
@@ -127,6 +147,8 @@ impl MenuItem {
 impl StatusItem {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
+            id: String::new(),
+            name: String::new(),
             text: text.into(),
             tooltip: String::new(),
             side: StatusSide::Left,
@@ -142,6 +164,13 @@ impl StatusItem {
 
     pub fn icon(mut self, icon: crate::style::Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Its stable id and its name in Settings: see [`StatusItem::id`].
+    pub fn named(mut self, id: impl Into<String>, name: impl Into<String>) -> Self {
+        self.id = id.into();
+        self.name = name.into();
         self
     }
 

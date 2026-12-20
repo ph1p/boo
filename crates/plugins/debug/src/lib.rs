@@ -188,6 +188,7 @@ impl Plugin for DebugPlugin {
 
     fn status(&mut self, _cx: &mut PluginContext) -> Vec<StatusItem> {
         vec![StatusItem::new(format!("{} {}", Icon::Bug, self.events))
+            .named("events", "Plugin Events")
             .tooltip("Plugin events since start")
             .right()
             .order(900)

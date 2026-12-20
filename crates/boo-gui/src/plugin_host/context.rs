@@ -175,15 +175,14 @@ pub fn theme_from(palette: &Palette) -> Theme {
 
 /// Shows `path` in the system file manager.
 pub(crate) fn reveal(path: &str) -> std::io::Result<()> {
-    use std::process::Command;
     #[cfg(target_os = "macos")]
-    let child = Command::new("open").args(["-R", path]).spawn();
+    let child = boo_core::process::command("open").args(["-R", path]).spawn();
     #[cfg(target_os = "windows")]
-    let child = Command::new("explorer").arg(format!("/select,{path}")).spawn();
+    let child = boo_core::process::command("explorer").arg(format!("/select,{path}")).spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let child = {
         let folder = std::path::Path::new(path).parent().map_or(path.to_string(), |p| p.to_string_lossy().into_owned());
-        Command::new("xdg-open").arg(folder).spawn()
+        boo_core::process::command("xdg-open").arg(folder).spawn()
     };
     child.map(|_| ())
 }

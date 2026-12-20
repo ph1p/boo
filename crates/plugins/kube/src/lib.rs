@@ -132,7 +132,16 @@ pub fn status_item(config: &ConfigState, namespaces: &[String]) -> Option<Status
     } else {
         (Tone::Normal, "Kubernetes context / namespace")
     };
-    Some(StatusItem::new(text).tooltip(tooltip).right().order(54).tone(tone).menu(menu).on_click(SWITCH))
+    Some(
+        StatusItem::new(text)
+            .named("context", "Kubernetes Context")
+            .tooltip(tooltip)
+            .right()
+            .order(54)
+            .tone(tone)
+            .menu(menu)
+            .on_click(SWITCH),
+    )
 }
 
 impl KubePlugin {
@@ -654,12 +663,17 @@ impl Plugin for KubePlugin {
         let theme = cx.theme;
 
         let Some(state) = self.state().cloned() else {
-            ui::loading(ui, theme, "Loading…");
+            ui::EmptyState::loading("Reading kubeconfig…").show(ui, theme);
             return;
         };
         if state.context().is_none() {
-            let text = if state.kubectl.is_none() { "kubectl not found" } else { "No current kube context" };
-            ui::empty(ui, theme, text);
+            let empty = if state.kubectl.is_none() {
+                ui::EmptyState::new(Icon::Ship, "kubectl not found").body("Install kubectl and put it on your PATH.")
+            } else {
+                ui::EmptyState::new(Icon::Ship, "No current kube context")
+                    .body("Pick one with kubectl config use-context.")
+            };
+            empty.show(ui, theme);
             return;
         }
         let k = self.command_builder();

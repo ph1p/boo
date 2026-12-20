@@ -10,7 +10,7 @@ use boo_core::content::{ContentState, ContentType};
 use boo_core::id::Id;
 
 use crate::files;
-use crate::plugin::{Command, Manifest};
+use crate::plugin::{Command, Manifest, StatusEntry};
 
 /// What a toast reports, which sets its icon and color.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -59,9 +59,9 @@ pub trait Host {
     fn set_app_setting(&mut self, key: &str, value: Value);
 
     /// Every item the status bar can show, built-ins included, in default
-    /// visual order, as (order key, display name, on the left side). Keys
-    /// are the ones the saved status bar layout uses.
-    fn status_items(&self) -> Vec<(String, String, bool)> {
+    /// visual order: each one the bar showed this session stays listed when
+    /// it shows nothing now. Keys are the ones the saved layout uses.
+    fn status_items(&self) -> Vec<StatusEntry> {
         Vec::new()
     }
 

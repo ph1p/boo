@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 #[cfg(not(windows))]
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use boo_core::agents::State;
@@ -324,15 +323,16 @@ fn play(error: bool) {
     #[cfg(target_os = "macos")]
     {
         let file = if error { "Basso" } else { "Glass" };
-        let _ = Command::new("afplay").arg(format!("/System/Library/Sounds/{file}.aiff")).status();
+        let _ = boo_core::process::command("afplay").arg(format!("/System/Library/Sounds/{file}.aiff")).status();
     }
     #[cfg(target_os = "windows")]
     let _ = error;
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let id = if error { "dialog-error" } else { "message" };
-        if Command::new("canberra-gtk-play").args(["-i", id]).status().is_err() {
-            let _ = Command::new("paplay").arg("/usr/share/sounds/freedesktop/stereo/message.oga").status();
+        if boo_core::process::command("canberra-gtk-play").args(["-i", id]).status().is_err() {
+            let _ =
+                boo_core::process::command("paplay").arg("/usr/share/sounds/freedesktop/stereo/message.oga").status();
         }
     }
 }

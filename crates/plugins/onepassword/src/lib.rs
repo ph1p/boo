@@ -17,7 +17,8 @@ use boo_plugin::process::{self, Output};
 use boo_plugin::serde_json::Value;
 use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Type};
 use boo_plugin::{
-    ui, Command, ContentType, Host, Manifest, Plugin, PluginContext, Registry, SettingField, Task, TerminalContext,
+    ui, ui::EmptyState, Command, ContentType, Host, Manifest, Plugin, PluginContext, Registry, SettingField, Task,
+    TerminalContext,
 };
 
 use crate::cli::Loaded;
@@ -428,28 +429,27 @@ impl OnePasswordPlugin {
             ui::error_card(ui, theme, error, false);
             return;
         }
-        ui::empty_state(ui, theme, Icon::Lock, SIGN_IN_TITLE, SIGN_IN_HELP);
-        ui.add_space(Space::LG);
-        let sign_in = Button::primary("Sign in").size(ButtonSize::Lg).full_width().tooltip("Open the 1Password app");
-        if ui.add(sign_in).clicked() {
+        let details = &mut self.error_details;
+        let state = EmptyState::new(Icon::Lock, SIGN_IN_TITLE).body(SIGN_IN_HELP).action("Sign in").secondary("Retry");
+        let (response, ()) = state.show_with(ui, theme, |ui| {
+            ui.add_space(Space::MD);
+            let chevron = if *details { Icon::ChevronDown } else { Icon::ChevronRight };
+            let toggle = Button::plain("Details").icon(chevron).size(ButtonSize::Sm).tooltip("The op CLI's error");
+            if ui.add(toggle).clicked() {
+                *details = !*details;
+            }
+            if *details {
+                ui::card(ui, theme, |ui| {
+                    let text = Type::MonoCaption.rich(error.trim()).color(theme.text_secondary);
+                    ui.add(egui::Label::new(text).wrap().selectable(true));
+                });
+            }
+        });
+        if response.action {
             self.open_app(cx);
         }
-        ui.add_space(Space::XS);
-        let retry = Button::secondary("Retry").icon(Icon::RefreshCw).size(ButtonSize::Lg).full_width();
-        if ui.add(retry).clicked() {
+        if response.secondary {
             self.reload(cx);
-        }
-        ui.add_space(Space::MD);
-        let chevron = if self.error_details { Icon::ChevronDown } else { Icon::ChevronRight };
-        let toggle = Button::plain("Details").icon(chevron).size(ButtonSize::Sm).tooltip("The op CLI's error");
-        if ui.add(toggle).clicked() {
-            self.error_details = !self.error_details;
-        }
-        if self.error_details {
-            ui::card(ui, theme, |ui| {
-                let text = Type::MonoCaption.rich(error.trim()).color(theme.text_secondary);
-                ui.add(egui::Label::new(text).wrap().selectable(true));
-            });
         }
     }
 
@@ -580,15 +580,22 @@ impl Plugin for OnePasswordPlugin {
             return;
         }
         let Some(loaded) = &self.loaded else {
-            ui::loading(ui, theme, "Loading…");
+            EmptyState::loading("Loading items…").show(ui, theme);
             return;
         };
+        if loaded.items.is_empty() {
+            let state = EmptyState::new(Icon::Key, "No items").body("Items from your 1Password vaults show here.");
+            if state.action_icon("Reload", Icon::RefreshCw).show(ui, theme).action {
+                self.reload(cx);
+            }
+            return;
+        }
         let query = self.query.trim().to_lowercase();
         let vault = Self::vault(cx);
         let recent = Self::recent(cx);
         let groups = model::groups(&loaded.items, vault.as_deref(), &recent, &query);
         if groups.is_empty() {
-            ui::empty(ui, theme, if loaded.items.is_empty() { "No items" } else { "No matches" });
+            ui::empty(ui, theme, "No matches");
         }
         let mut request = None;
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {

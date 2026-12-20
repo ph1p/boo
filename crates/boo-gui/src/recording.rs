@@ -349,20 +349,22 @@ fn open_recording(host: &mut dyn boo_plugin::Host) {
 
 /// Shows `path` in the file manager: selected when `select`, else opened.
 fn open_in_file_manager(path: &Path, select: bool) -> std::io::Result<()> {
-    use std::process::Command;
     #[cfg(target_os = "macos")]
-    let child =
-        if select { Command::new("open").arg("-R").arg(path).spawn() } else { Command::new("open").arg(path).spawn() };
+    let child = if select {
+        boo_core::process::command("open").arg("-R").arg(path).spawn()
+    } else {
+        boo_core::process::command("open").arg(path).spawn()
+    };
     #[cfg(target_os = "windows")]
     let child = if select {
-        Command::new("explorer").arg(format!("/select,{}", path.display())).spawn()
+        boo_core::process::command("explorer").arg(format!("/select,{}", path.display())).spawn()
     } else {
-        Command::new("explorer").arg(path).spawn()
+        boo_core::process::command("explorer").arg(path).spawn()
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let child = {
         let target = if select { path.parent().unwrap_or(path) } else { path };
-        Command::new("xdg-open").arg(target).spawn()
+        boo_core::process::command("xdg-open").arg(target).spawn()
     };
     child.map(|_| ())
 }
@@ -406,6 +408,7 @@ impl Plugin for RecordingStatus {
         menu.push(MenuItem::Separator);
         menu.push(MenuItem::action("Show Recordings Folder", "app.show_recordings_folder"));
         vec![StatusItem::new(format!("\u{25cf} {} recording", shared.live.len()))
+            .named("recording", "Recordings")
             .tone(Tone::Error)
             .order(-100)
             .tooltip("Session recordings")

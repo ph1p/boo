@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -131,8 +131,12 @@ fn check(target: &str, socket: Option<&str>) -> bool {
 /// open); true when it exits with 0 in time.
 fn run(args: &[&str], timeout: Duration) -> bool {
     let Some(ssh) = super::transport::find_binary("ssh") else { return false };
-    let Ok(mut child) =
-        Command::new(ssh).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    let Ok(mut child) = boo_plugin::process::command(ssh)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
     else {
         return false;
     };

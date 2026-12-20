@@ -496,7 +496,7 @@ pub fn shell_command(command: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut process = Command::new("cmd");
+        let mut process = boo_core::process::command("cmd");
         // raw_arg: cmd parses its own command line, so Rust's quoting of
         // the argument would reach the command as literal quotes.
         process.arg("/C").raw_arg(command);
@@ -504,7 +504,7 @@ pub fn shell_command(command: &str) -> Command {
     }
     #[cfg(not(windows))]
     {
-        let mut process = Command::new("/bin/sh");
+        let mut process = boo_core::process::command("/bin/sh");
         process.arg("-c").arg(command);
         process
     }

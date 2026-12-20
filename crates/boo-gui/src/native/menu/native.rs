@@ -31,6 +31,22 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// Opens the menus as a popup at `at` (logical points from the
+    /// window's top-left), for the menu button that stands in for the menu
+    /// bar on Windows. Returns once the menu closed; its click arrives
+    /// through the event handler like a menu bar click.
+    #[cfg(windows)]
+    pub fn popup(&self, window: &impl raw_window_handle::HasWindowHandle, at: (f64, f64)) -> bool {
+        use muda::ContextMenu as _;
+        use raw_window_handle::RawWindowHandle;
+        let Ok(handle) = window.window_handle() else { return false };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else { return false };
+        let position = muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(at.0, at.1));
+        // SAFETY: the handle is a live Boo window, on its thread.
+        unsafe { self._menu.show_context_menu_for_hwnd(win32.hwnd.get(), Some(position)) };
+        true
+    }
+
     /// The commands chosen since the last call, and the ids of other
     /// chosen items.
     pub fn take(&self) -> (Vec<MenuCommand>, Vec<String>) {
@@ -257,18 +273,10 @@ pub fn install(cc: &eframe::CreationContext<'_>) -> Option<Installed> {
         }
         validate_edit_items();
     }
+    // Windows gets no menu strip under the title bar: the menu button in
+    // the top bar opens the same menus (`Installed::popup`).
     #[cfg(windows)]
-    {
-        let _ = (&window_menu, &help_menu);
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = cc.window_handle() else { return None };
-        let RawWindowHandle::Win32(win32) = handle.as_raw() else { return None };
-        // SAFETY: the handle is eframe's live main window, on its thread.
-        if let Err(error) = unsafe { bar.init_for_hwnd(win32.hwnd.get()) } {
-            eprintln!("boo-gui: menu bar: {error}");
-            return None;
-        }
-    }
+    let _ = (&window_menu, &help_menu);
     Some(Installed {
         _menu: bar,
         commands,

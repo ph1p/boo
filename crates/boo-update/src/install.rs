@@ -319,6 +319,8 @@ pub fn current_exe() -> Result<(PathBuf, PathBuf), String> {
 
 /// Starts `exe` again with this process's arguments, detached. The caller
 /// then quits. An app bundle opens through Launch Services, as from Finder.
+// The relaunched exe is the GUI, which opens no console window of its own.
+#[allow(clippy::disallowed_methods)]
 pub fn relaunch(exe: &Path) -> Result<(), String> {
     let mut command = match app_bundle(exe) {
         Some(bundle) if cfg!(target_os = "macos") => {

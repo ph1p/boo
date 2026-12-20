@@ -155,6 +155,7 @@ impl Plugin for AgentsPlugin {
             let text = scan::status_text(&item.name(), files, widgets::now() - item.started_at);
             items.push(
                 StatusItem::new(format!("{} {text}", Icon::Bot))
+                    .named("agent", "Agent in This Tab")
                     .tooltip("The agent in this tab \u{2014} click to open its timeline")
                     .right()
                     .order(60)
@@ -165,6 +166,7 @@ impl Plugin for AgentsPlugin {
         let Some((label, _tone)) = inbox.status_label() else { return items };
         items.push(
             StatusItem::new(format!("{} {label}", Icon::Circle))
+                .named("inbox", "Agent Inbox")
                 .tooltip("Agents \u{2014} click to open the inbox")
                 .right()
                 .order(61)

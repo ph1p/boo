@@ -334,6 +334,7 @@ pub fn connect_or_start(socket: &Path, daemon_exe: &Path, wait: Duration) -> io:
 
 /// [`connect_or_start`] with the daemon's idle timeout set to `idle` (when given):
 /// how long it lives with no terminal and no client.
+#[allow(clippy::disallowed_methods)] // Unix only: no console windows there.
 pub fn connect_or_start_idle(
     socket: &Path,
     daemon_exe: &Path,

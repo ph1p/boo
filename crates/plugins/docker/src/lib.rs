@@ -228,7 +228,9 @@ impl Plugin for DockerPlugin {
         let Some(snapshot) = self.snapshot.clone() else {
             match &self.connect_error {
                 Some(e) => view::disconnected(ui, cx.theme, e, &mut intents),
-                None => ui::loading(ui, cx.theme, "Loading…"),
+                None => {
+                    ui::EmptyState::loading("Connecting to Docker…").show(ui, cx.theme);
+                }
             }
             for intent in intents {
                 self.handle(intent, cx);
@@ -276,6 +278,7 @@ impl Plugin for DockerPlugin {
     fn status(&mut self, _cx: &mut PluginContext) -> Vec<StatusItem> {
         if let Some(error) = &self.connect_error {
             return vec![StatusItem::new("disconnected")
+                .named("containers", "Docker Containers")
                 .tooltip(format!("Docker: {error}"))
                 .right()
                 .order(10)
@@ -286,6 +289,7 @@ impl Plugin for DockerPlugin {
         let Some(text) = model::status_text(&snapshot.containers) else { return Vec::new() };
         let tone = if model::running_count(&snapshot.containers) > 0 { Tone::Success } else { Tone::Normal };
         vec![StatusItem::new(text)
+            .named("containers", "Docker Containers")
             .tooltip("Docker containers\nClick to open the Docker panel")
             .right()
             .order(10)

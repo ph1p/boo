@@ -439,7 +439,6 @@ impl BrowserTab {
             }
             self.failed = true;
         }
-        ui.add_space(Space::XL);
         self.body(ui, &theme, cx);
     }
 
@@ -526,32 +525,47 @@ impl BrowserTab {
         }
     }
 
+    /// The page summary in place of a web view: the shared empty state with
+    /// the page's title, why it is not drawn here and the way out.
     fn body(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(BODY_MAX_WIDTH);
-            if let Some(title) = &self.title {
-                ui.label(Type::Display.rich(title).color(theme.foreground));
+        let title = match &self.title {
+            Some(title) => title.clone(),
+            None if self.url.is_empty() => "New tab".to_string(),
+            None => "Web page".to_string(),
+        };
+        let note = self.note(ui.ctx());
+        let url = self.url.clone();
+        let source = file_path(&url);
+        let mut state = kit::EmptyState::new(Icon::Globe, &title).body(note);
+        if !url.is_empty() {
+            state = state.action_icon("Open in system browser", Icon::ExternalLink);
+        }
+        if source.is_some() {
+            state = state.secondary("Edit source");
+        }
+        let (response, reveal) = state.show_with(ui, theme, |ui| {
+            let mut reveal = false;
+            if source.is_some() {
+                ui.add_space(Space::XS);
+                reveal = ui.add(Button::plain("Reveal")).clicked();
             }
-            if !self.url.is_empty() {
-                ui.label(Type::MonoBody.rich(&self.url).color(theme.text_secondary));
-                ui.add_space(Space::LG);
-                ui.horizontal(|ui| {
-                    if ui.add(Button::primary("Open in system browser").icon(Icon::ExternalLink)).clicked() {
-                        cx.host.open_external(&self.url);
-                    }
-                    if let Some(path) = file_path(&self.url) {
-                        if ui.add(Button::secondary("Edit source")).clicked() {
-                            cx.host.open_in_editor(&path);
-                        }
-                        if ui.add(Button::secondary("Reveal")).clicked() {
-                            cx.host.reveal(&path);
-                        }
-                    }
-                });
-                ui.add_space(Space::XL);
+            if !url.is_empty() {
+                ui.add_space(Space::MD);
+                ui.add(egui::Label::new(Type::MonoCaption.rich(&url).color(theme.text_tertiary)).wrap());
             }
-            ui.label(Type::Body.rich(self.note(ui.ctx())).color(theme.text_secondary));
+            reveal
         });
+        if response.action {
+            cx.host.open_external(&url);
+        }
+        if let Some(path) = source {
+            if response.secondary {
+                cx.host.open_in_editor(&path);
+            }
+            if reveal {
+                cx.host.reveal(&path);
+            }
+        }
     }
 }
 
@@ -559,8 +573,6 @@ impl BrowserTab {
 const URL_BAR_MIN_WIDTH: f32 = 120.0;
 /// The find in page field.
 const FIND_FIELD_WIDTH: f32 = 220.0;
-/// The widest the centred page summary grows.
-const BODY_MAX_WIDTH: f32 = 520.0;
 
 /// The address a tab shows for the URL the host gave it: blank for a new tab,
 /// else a full URL. A web view refuses a bare host such as `example.com`, which

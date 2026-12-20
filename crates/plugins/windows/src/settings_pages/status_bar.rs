@@ -6,7 +6,7 @@
 use boo_core::status_layout::{self, Arrangement, Cell, Layout};
 use boo_plugin::egui::{self, pos2, vec2, Align2, CursorIcon, Rect, Sense, Stroke, Ui};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Space, Switch, Type};
-use boo_plugin::{Host, Theme};
+use boo_plugin::{Host, StatusEntry, Theme};
 
 use crate::form;
 
@@ -40,32 +40,49 @@ pub struct Item {
 }
 
 /// Every item the bar can show, and its default arrangement: what the bar
-/// last published, else the built-in segments alone.
+/// published, else the built-in segments alone. Items keep the names the
+/// plugins gave them, never what they show now, so the list stays put.
 pub fn catalog(host: &dyn Host) -> (Arrangement, Vec<Item>) {
     let mut published = host.status_items();
     if published.is_empty() {
-        published = status_layout::BUILT_IN.iter().map(|b| (b.id.to_string(), b.name.to_string(), b.left)).collect();
+        published = status_layout::BUILT_IN
+            .iter()
+            .map(|b| StatusEntry { key: b.id.to_string(), name: b.name.to_string(), icon: None, left: b.left })
+            .collect();
     }
-    let manifests = host.plugins();
+    list(published, &host.plugins())
+}
+
+/// The items of `published`, named for the list.
+fn list(published: Vec<StatusEntry>, manifests: &[boo_plugin::Manifest]) -> (Arrangement, Vec<Item>) {
     let mut defaults = Arrangement::default();
-    let mut items = Vec::new();
-    for (key, name, left) in published {
-        if left { &mut defaults.left } else { &mut defaults.right }.push(key.clone());
-        // A plugin item is named "<id> <what it shows now>": list it under
-        // the plugin's name, with the live text in the description.
-        let (name, description) = match plugin_of(&key) {
+    let mut items: Vec<Item> = Vec::new();
+    for entry in published {
+        if entry.left { &mut defaults.left } else { &mut defaults.right }.push(entry.key.clone());
+        let (mut name, description) = match plugin_of(&entry.key) {
             Some(id) => {
                 let title = manifests.iter().find(|m| m.id == id).map_or(id, |m| m.name).to_string();
-                let live = name.strip_prefix(id).unwrap_or(&name).trim();
-                let description = match live {
-                    "" => format!("Shown by the {title} plugin."),
-                    live => format!("Shown by the {title} plugin: {live}"),
-                };
-                (title, description)
+                // An item the plugin did not name goes by the plugin's.
+                let name = if entry.name.is_empty() || entry.name == id { title.clone() } else { entry.name };
+                (name, format!("Shown by the {title} plugin."))
             }
-            None => (name, describe(&key)),
+            None => (entry.name, describe(&entry.key)),
         };
-        items.push(Item { description, icon: icon(&key), key, name });
+        // Two items never share a name.
+        let base = name.clone();
+        let mut n = 1;
+        while items.iter().any(|item| item.name == name) {
+            n += 1;
+            name = format!("{base} {n}");
+        }
+        // Else the plugin's own glyph, as its sidebar tab shows it.
+        let glyph = || {
+            let manifest = manifests.iter().find(|m| Some(m.id) == plugin_of(&entry.key))?;
+            let first = manifest.icon.chars().next()?;
+            Icon::ALL.iter().copied().find(|icon| icon.char() == first)
+        };
+        let icon = entry.icon.or_else(glyph).unwrap_or_else(|| icon(&entry.key));
+        items.push(Item { description, icon, key: entry.key, name });
     }
     (defaults, items)
 }
@@ -423,6 +440,24 @@ mod tests {
         assert_eq!(defaults, status_layout::built_in_defaults());
         assert_eq!(items[0].name, "Connection");
         assert_eq!(items.iter().find(|i| i.key == "time").map(|i| i.icon), Some(Icon::Clock));
+    }
+
+    #[test]
+    fn plugin_items_keep_distinct_names_and_their_icons() {
+        let entry = |key: &str, name: &str, icon| StatusEntry { key: key.into(), name: name.into(), icon, left: false };
+        let published = vec![
+            entry("plugin/agents/agent", "Agent in This Tab", Some(Icon::Bot)),
+            entry("plugin/agents/inbox", "Agent Inbox", Some(Icon::Circle)),
+            entry("plugin/probe/0", "probe", None),
+            entry("plugin/probe/1", "probe", None),
+        ];
+        let (defaults, items) = list(published, &[]);
+        let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["Agent in This Tab", "Agent Inbox", "probe", "probe 2"]);
+        assert_eq!(items[0].icon, Icon::Bot);
+        assert_eq!(items[2].icon, Icon::Puzzle);
+        assert!(items[1].description.contains("agents"));
+        assert_eq!(defaults.right.len(), 4);
     }
 
     #[test]

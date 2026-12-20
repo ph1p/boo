@@ -5,7 +5,6 @@
 
 use crate::{Id, SplitDirection, SplitTree};
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CellSize {
@@ -631,7 +630,7 @@ pub fn remember_host(hosts: &[String], host: &str) -> Vec<String> {
 /// The sessions on the local tmux server: empty when tmux is missing or not
 /// running. Blocks; call it off the UI thread.
 pub fn local_sessions() -> Vec<Session> {
-    match Command::new("tmux").args(["list-sessions", "-F", LIST_FORMAT]).output() {
+    match crate::process::command("tmux").args(["list-sessions", "-F", LIST_FORMAT]).output() {
         Ok(output) if output.status.success() => parse_sessions(&String::from_utf8_lossy(&output.stdout)),
         _ => Vec::new(),
     }

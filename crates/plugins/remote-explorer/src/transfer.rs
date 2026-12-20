@@ -5,7 +5,7 @@
 //! Blocking: call from a background task.
 
 use std::io::Read;
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -65,9 +65,9 @@ fn stream(
     let socket = session_socket(session);
     let invocation = stream_invocation(session, remote_script, socket.as_deref(), find_binary)
         .ok_or("File transfer isn't supported for this session")?;
-    let mut remote = Command::new(&invocation.program);
+    let mut remote = boo_plugin::process::command(&invocation.program);
     remote.args(&invocation.args).stderr(Stdio::piped());
-    let mut local = Command::new(local_tar());
+    let mut local = boo_plugin::process::command(local_tar());
     local.args(&local_args).env("COPYFILE_DISABLE", "1").stderr(Stdio::piped());
 
     let (mut remote, mut local) = if remote_is_source {

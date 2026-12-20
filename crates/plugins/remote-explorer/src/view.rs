@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use boo_core::remote::RemoteSessionType;
 use boo_plugin::egui::{self, vec2, Color32, Key, RichText, Sense, Stroke, StrokeKind, Ui};
 use boo_plugin::menu::ActionMenu;
-use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Motion, Radius, Space, Type};
+use boo_plugin::style::{Button, ButtonSize, Icon, Motion, Radius, Space, Type};
 use boo_plugin::tree_row::{paint_guides, paint_note, paint_row, RowLook, HAIRLINE, ROW};
 use boo_plugin::{file_icons, ui, Theme};
 
@@ -180,7 +180,7 @@ impl Rows<'_> {
                 let visible: Vec<&Entry> = entries.iter().filter(|e| view.show_hidden || !e.is_hidden()).collect();
                 if visible.is_empty() {
                     if depth == 0 {
-                        ui::empty(ui, theme, "Empty folder");
+                        ui::EmptyState::new(Icon::FolderOpen, "Empty folder").inline().show(ui, theme);
                     } else {
                         note(ui, theme, depth, "Empty", theme.text_tertiary);
                     }
@@ -340,37 +340,17 @@ pub fn connecting(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType, elaps
     } else {
         format!("{step}… {}s\n{}", elapsed.as_secs(), session.access_hint())
     };
-    state_screen(ui, theme, &format!("Connecting to {}", session.display_name()), &body, |ui| {
-        ui.add(egui::Spinner::new().size(IconSize::HERO).color(theme.text_tertiary));
-    });
+    let title = format!("Connecting to {}", session.display_name());
+    ui::EmptyState::loading(&title).body(&body).show(ui, theme);
     ui.ctx().request_repaint_after(Duration::from_secs(1));
 }
 
 pub fn failed(ui: &mut Ui, theme: &Theme, session: &RemoteSessionType, out: &mut Vec<Intent>) {
     let title = format!("Could not connect to {}", session.display_name());
-    state_screen(ui, theme, &title, session.access_hint(), |ui| {
-        let glyph = RichText::new(Icon::Server.char().to_string()).font(Icon::font(IconSize::HERO));
-        ui.label(glyph.color(theme.text_tertiary));
-    });
-    ui.add_space(Space::MD);
-    ui.vertical_centered(|ui| {
-        if ui.add(Button::primary("Retry").icon(Icon::RefreshCw)).clicked() {
-            out.push(Intent::Retry);
-        }
-    });
-}
-
-/// The styleguide empty state with any hero: centred, a `BodyStrong` title
-/// and a wrapped `Caption` body.
-fn state_screen(ui: &mut Ui, theme: &Theme, title: &str, body: &str, hero: impl FnOnce(&mut Ui)) {
-    ui.add_space(Space::XL);
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = Space::XS;
-        hero(ui);
-        ui.add_space(Space::XS);
-        ui.add(egui::Label::new(Type::BodyStrong.rich(title).color(theme.text)).wrap());
-        ui.add(egui::Label::new(Type::Caption.rich(body).color(theme.text_secondary)).wrap());
-    });
+    let state = ui::EmptyState::new(Icon::Server, &title).error().body(session.access_hint());
+    if state.action_icon("Retry", Icon::RefreshCw).show(ui, theme).action {
+        out.push(Intent::Retry);
+    }
 }
 
 pub fn toast(ui: &mut Ui, theme: &Theme, toast: &Toast, out: &mut Vec<Intent>) {

@@ -1,5 +1,6 @@
 //! Framed blocks and one-line states: [`loading`], [`card`], [`notice`],
-//! [`error_card`] and [`empty_state`].
+//! and [`error_card`]. A whole-panel placeholder is an
+//! [`EmptyState`](super::EmptyState).
 
 use egui::{vec2, Frame, RichText, Stroke, Ui};
 
@@ -85,22 +86,4 @@ pub fn error_card(ui: &mut Ui, theme: &Theme, text: &str, dismissible: bool) -> 
             });
         });
     dismiss
-}
-
-/// A centred empty state (styleguide "Empty state"): a hero icon in
-/// `text_tertiary`, a `BodyStrong` title and one short `Caption` line of
-/// help, wrapped. The caller adds the buttons under it: a large primary
-/// first, then a secondary.
-pub fn empty_state(ui: &mut Ui, theme: &Theme, icon: Icon, title: &str, body: &str) {
-    ui.add_space(Space::XL);
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = Space::XS;
-        let glyph = RichText::new(icon.char().to_string()).font(Icon::font(IconSize::HERO)).color(theme.text_tertiary);
-        ui.label(glyph);
-        ui.add_space(Space::XS);
-        ui.label(Type::BodyStrong.rich(title).color(theme.text));
-        if !body.is_empty() {
-            ui.add(egui::Label::new(Type::Caption.rich(body).color(theme.text_secondary)).wrap());
-        }
-    });
 }

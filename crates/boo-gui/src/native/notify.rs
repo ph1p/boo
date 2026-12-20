@@ -19,7 +19,6 @@ pub fn send(title: &str, body: &str) -> std::io::Result<()> {
 /// center does, so the caller plays its own otherwise.
 #[cfg(not(target_os = "windows"))]
 pub fn send_with_sound(title: &str, body: &str, sound: bool) -> std::io::Result<bool> {
-    use std::process::Command;
     #[cfg(target_os = "macos")]
     let child = {
         if center::send(title, body, sound) {
@@ -27,12 +26,12 @@ pub fn send_with_sound(title: &str, body: &str, sound: bool) -> std::io::Result<
         }
         let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!("display notification \"{}\" with title \"{}\"", quote(body), quote(title));
-        Command::new("osascript").args(["-e", &script]).spawn()
+        boo_core::process::command("osascript").args(["-e", &script]).spawn()
     };
     #[cfg(not(target_os = "macos"))]
     let child = {
         let _ = sound;
-        Command::new("notify-send").args([title, body]).spawn()
+        boo_core::process::command("notify-send").args([title, body]).spawn()
     };
     child.map(|_| false)
 }

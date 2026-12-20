@@ -124,9 +124,13 @@ they paint with egui's visuals, not the theme.
     you", with the attention part in `warning`.
   - An icon button with the primary action sits on the right.
   - Show it only when the list has items.
-- **Empty state** (`ui::empty_state`): a centred icon, a title and one
+- **Empty state** (`ui::EmptyState`): a centred icon, a title and one
   sentence of help, then a large primary button. The large button appears
   only here. Once items exist, the action moves to the list header's "+".
+  Use `EmptyState::loading` while waiting and `.error()` for failures, so
+  loading, empty and failed screens share one layout. Use `.inline()` inside
+  one section of a longer panel. A one-line note inside a list stays
+  `ui::empty`.
 - **Stable order**: never reorder a list because focus or the active workspace
   changed. Group by a stable key, such as workspace-bar order, and mark the
   active group instead of moving it.

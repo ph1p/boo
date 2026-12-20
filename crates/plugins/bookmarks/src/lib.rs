@@ -265,7 +265,13 @@ impl Plugin for BookmarksPlugin {
         let mut actions = Vec::new();
         let list = self.visible(cx);
         if list.is_empty() {
-            widgets::empty(ui, cx.theme, "No bookmarks yet");
+            let state = widgets::EmptyState::new(Icon::Bookmark, "No bookmarks yet")
+                .body("Bookmark folders you visit often to jump back in one click.");
+            let state =
+                if cx.terminal.cwd.is_empty() { state } else { state.action_icon("Bookmark this folder", Icon::Plus) };
+            if state.show(ui, cx.theme).action {
+                actions.push(Action::ToggleCurrent);
+            }
         }
         widgets::rows(ui, |ui| {
             for (index, bookmark) in list.iter().enumerate() {

@@ -343,7 +343,9 @@ impl Window for TimelineWindow {
 
         ui::in_rect(ui, main.shrink(Space::CONTENT_INSET), |ui| {
             let Some(row) = row else {
-                ui::empty(ui, theme, "Pick an agent to see what it did.");
+                ui::EmptyState::new(Icon::History, "No agent selected")
+                    .body("Pick an agent to see what it did.")
+                    .show(ui, theme);
                 return;
             };
             let timeline = match loaded.as_deref() {
@@ -371,8 +373,7 @@ impl Window for TimelineWindow {
                         self.events(ui, theme, &row.item.tab_id);
                     }
                     None => {
-                        ui.add_space(Space::SM);
-                        ui::empty(ui, theme, "Reading the transcript\u{2026}");
+                        ui::EmptyState::loading("Reading the transcript\u{2026}").show(ui, theme);
                     }
                 }
             });

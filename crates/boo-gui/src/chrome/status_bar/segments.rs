@@ -109,20 +109,20 @@ fn tone_color(theme: &Theme, tone: Tone) -> Color32 {
     }
 }
 
-/// The bar key, display name and default side of each plugin item, keyed as
-/// [`plugin_segment`] does.
-pub fn live_keys(items: &[StatusItem]) -> Vec<(String, String, bool)> {
-    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    items
-        .iter()
-        .map(|item| {
-            let count = counts.entry(item.plugin.as_str()).or_insert(0);
-            let key = format!("plugin/{}/{count}", item.plugin);
-            *count += 1;
-            let name = format!("{} {}", item.plugin, item.text).trim().to_string();
-            (key, name, item.side == StatusSide::Left)
-        })
-        .collect()
+/// The layout key of a plugin item: `plugin/<plugin>/<id>`, or its position
+/// among the plugin's items when it has no id.
+pub(super) fn plugin_key(item: &StatusItem, index: usize) -> String {
+    match item.id.as_str() {
+        "" => format!("plugin/{}/{index}", item.plugin),
+        id => format!("plugin/{}/{id}", item.plugin),
+    }
+}
+
+/// A shown segment as Settings lists it, named `name`, with its order.
+pub(super) fn entry(segment: &Segment, name: String) -> (StatusEntry, i32) {
+    let entry =
+        StatusEntry { key: segment.key.clone(), name, icon: segment.icon, left: segment.side == StatusSide::Left };
+    (entry, segment.order)
 }
 
 /// Takes an icon glyph that leads `text` (as in `format!("{} 3", Icon::Bug)`)
@@ -137,6 +137,7 @@ fn split_icon(text: String) -> (Option<Icon>, String) {
 }
 
 pub(super) fn plugin_segment(index: usize, item: StatusItem, theme: &Theme) -> Segment {
+    let key = plugin_key(&item, index);
     let click = if let Some(key) = item.popover {
         Click::Popover { plugin: item.plugin.clone(), key }
     } else if !item.menu.is_empty() {
@@ -151,7 +152,7 @@ pub(super) fn plugin_segment(index: usize, item: StatusItem, theme: &Theme) -> S
         None => split_icon(item.text),
     };
     Segment {
-        key: format!("plugin/{}/{index}", item.plugin),
+        key,
         icon,
         text,
         tooltip: item.tooltip,

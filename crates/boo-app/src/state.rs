@@ -218,13 +218,13 @@ impl AppState {
         match fs::read_to_string(self.paths.profiles_file()) {
             Ok(text) => match ProfileFile::load(&text) {
                 Ok((profiles, problems)) => {
-                    self.profiles = profiles;
+                    self.profiles = boo_core::profile::with_builtins(profiles);
                     self.problems.extend(problems);
                 }
                 // A broken file keeps the profiles last read.
                 Err(error) => self.problems.push(format!("profiles.json: {error}")),
             },
-            Err(_) => self.profiles.clear(),
+            Err(_) => self.profiles = boo_core::profile::with_builtins(Vec::new()),
         }
         match fs::read_to_string(self.paths.rules_file()) {
             Ok(text) => match RuleSet::parse(&text) {

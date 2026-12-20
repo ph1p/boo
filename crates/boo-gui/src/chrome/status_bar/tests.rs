@@ -101,7 +101,7 @@ fn the_default_layout_puts_the_lowest_right_order_at_the_edge() {
         chip("environment", StatusSide::Left, ENVIRONMENT_ORDER),
         chip("time", StatusSide::Right, TIME_ORDER),
     ];
-    let (defaults, out) = arranged(segments, &Layout::default());
+    let (defaults, out) = arranged(segments, &[], &Layout::default());
     assert_eq!(keys(&out, StatusSide::Left), ["environment", "process"]);
     assert_eq!(keys(&out, StatusSide::Right), ["ports", "pane-info", "time"]);
     // The folder is not shown but keeps its default slot.
@@ -120,7 +120,7 @@ fn a_saved_layout_moves_chips_across_sides() {
         right: vec!["time".to_string(), "path".to_string()],
         hidden: Vec::new(),
     };
-    let (_, out) = arranged(segments, &layout);
+    let (_, out) = arranged(segments, &[], &layout);
     assert_eq!(keys(&out, StatusSide::Left), ["process"]);
     assert_eq!(keys(&out, StatusSide::Right), ["time", "path"]);
 }
@@ -133,21 +133,47 @@ fn hidden_segments_leave_the_bar_but_not_the_defaults() {
         chip("ipc/build", StatusSide::Right, 1990),
     ];
     let layout = Layout { hidden: vec!["path".into(), "ipc/build".into()], ..Layout::default() };
-    let (defaults, out) = arranged(segments, &layout);
+    let (defaults, out) = arranged(segments, &[], &layout);
     assert_eq!(keys(&out, StatusSide::Left), ["plugin/git/0"]);
     assert!(keys(&out, StatusSide::Right).is_empty());
     assert_eq!(defaults.left, ["environment", "plugin/git/0", "path", "process"]);
     assert_eq!(defaults.right, ["ipc/build", "ports", "pane-info", "time"]);
 }
 
+fn known(key: &str, name: &str, left: bool, order: i32) -> (StatusEntry, i32) {
+    (StatusEntry { key: key.into(), name: name.into(), icon: Some(Icon::GitBranch), left }, order)
+}
+
 #[test]
 fn the_catalog_names_every_segment_in_default_order() {
-    let defaults = Arrangement { left: vec!["path".into(), "plugin/git/0".into()], right: vec!["ipc/x".into()] };
-    let names = std::collections::HashMap::from([("plugin/git/0".to_string(), "git main".to_string())]);
-    let items = catalog(&defaults, &names);
-    let expected = [("path", "Folder", true), ("plugin/git/0", "git main", true), ("ipc/x", "ipc/x", false)];
-    let items: Vec<(&str, &str, bool)> = items.iter().map(|(k, n, l)| (k.as_str(), n.as_str(), *l)).collect();
-    assert_eq!(items, expected);
+    let defaults = Arrangement { left: vec!["path".into(), "plugin/git/branch".into()], right: vec!["ipc/x".into()] };
+    let items = catalog(&defaults, &[known("plugin/git/branch", "Git Branch", true, 15)]);
+    let expected = [("path", "Folder", true), ("plugin/git/branch", "Git Branch", true), ("ipc/x", "ipc/x", false)];
+    let names: Vec<(&str, &str, bool)> = items.iter().map(|e| (e.key.as_str(), e.name.as_str(), e.left)).collect();
+    assert_eq!(names, expected);
+    assert_eq!(items[1].icon, Some(Icon::GitBranch));
+}
+
+#[test]
+fn known_items_keep_their_slot_while_they_show_nothing() {
+    let segments = vec![chip("path", StatusSide::Left, PATH_ORDER)];
+    let known =
+        [known("plugin/git/branch", "Git Branch", true, 15), known("plugin/docker/containers", "Docker", false, 10)];
+    let (defaults, out) = arranged(segments, &known, &Layout::default());
+    assert_eq!(keys(&out, StatusSide::Left), ["path"]);
+    assert_eq!(defaults.left, ["environment", "plugin/git/branch", "path", "process"]);
+    assert!(defaults.right.contains(&"plugin/docker/containers".to_string()));
+}
+
+#[test]
+fn a_named_item_keys_by_its_id_not_its_position() {
+    let theme = crate::plugin_host::theme_from(&crate::palette::Palette::default());
+    let mut item = StatusItem::new("CPU 5%").named("cpu", "CPU Usage");
+    item.plugin = "system-info".into();
+    assert_eq!(plugin_segment(3, item, &theme).key, "plugin/system-info/cpu");
+    let mut item = StatusItem::new("x");
+    item.plugin = "debug".into();
+    assert_eq!(plugin_segment(2, item, &theme).key, "plugin/debug/2");
 }
 
 #[test]
