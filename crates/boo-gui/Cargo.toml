@@ -90,7 +90,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = { version = "0.8", optional = true }
 # The focused window of a second viewport (`native::os_window`).
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Console", "Win32_UI_Input_KeyboardAndMouse"] }
 
 # The native menu bar (`native::menu`). Not on Linux: muda needs GTK there.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
@@ -151,3 +151,7 @@ update = ["dep:boo-plugin-updater"]
 # Offscreen wgpu rendering for the chrome snapshot tests (`chrome::snapshot`):
 # ignored by default, run with `cargo test -p boo-gui snapshot -- --ignored`.
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+
+# Embeds the icon in boo-gui.exe (build.rs); a no-op for other targets.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }

@@ -132,11 +132,22 @@ impl Integration {
 
     fn install_launchers(&self) -> std::io::Result<()> {
         let Some(programs) = &self.programs else { return Ok(()) };
-        for (launcher, program) in [(self.cli_launcher(), "boo"), (self.mcp_launcher(), "boo-mcp")] {
-            let exe = programs.join(if cfg!(windows) { format!("{program}.exe") } else { program.to_string() });
-            if exe.exists() {
-                write_if_changed(&launcher, launcher_script(&exe).as_bytes(), true)?;
-            }
+        let exe =
+            |program: &str| programs.join(if cfg!(windows) { format!("{program}.exe") } else { program.to_string() });
+        let (boo, boo_mcp) = (exe("boo"), exe("boo-mcp"));
+        if boo.exists() {
+            write_if_changed(&self.cli_launcher(), launcher_script(&boo, "").as_bytes(), true)?;
+        }
+        // Windows ships no boo-mcp.exe: `boo mcp` serves MCP there.
+        let mcp = if boo_mcp.exists() {
+            Some(launcher_script(&boo_mcp, ""))
+        } else if boo.exists() {
+            Some(launcher_script(&boo, "mcp "))
+        } else {
+            None
+        };
+        if let Some(script) = mcp {
+            write_if_changed(&self.mcp_launcher(), script.as_bytes(), true)?;
         }
         Ok(())
     }
@@ -344,12 +355,13 @@ pub fn with_rc_line(rc: &str, script: &Path) -> Option<String> {
 }
 
 /// A launcher that runs `exe` with its arguments.
-fn launcher_script(exe: &Path) -> String {
+/// `args` go before the caller's arguments: empty, or words that each end in a space.
+fn launcher_script(exe: &Path, args: &str) -> String {
     let exe = exe.to_string_lossy();
     if cfg!(windows) {
-        format!("@echo off\r\nrem Written by Boo on every launch.\r\n\"{exe}\" %*\r\n")
+        format!("@echo off\r\nrem Written by Boo on every launch.\r\n\"{exe}\" {args}%*\r\n")
     } else {
-        format!("#!/bin/sh\n# Written by Boo on every launch.\nexec {} \"$@\"\n", shell_word(&exe))
+        format!("#!/bin/sh\n# Written by Boo on every launch.\nexec {} {args}\"$@\"\n", shell_word(&exe))
     }
 }
 
@@ -508,7 +520,12 @@ mod tests {
 
         let launcher = std::fs::read_to_string(integration.cli_launcher()).unwrap();
         assert!(launcher.contains(&programs.join(exe).to_string_lossy().to_string()));
-        assert!(!integration.mcp_launcher().exists(), "no boo-mcp next to the app");
+        let mcp = std::fs::read_to_string(integration.mcp_launcher()).unwrap();
+        assert!(mcp.contains(" mcp "), "no boo-mcp next to the app: `boo mcp` serves MCP");
+        std::fs::write(programs.join(if cfg!(windows) { "boo-mcp.exe" } else { "boo-mcp" }), "").unwrap();
+        assert!(integration.sync(true).is_empty());
+        let mcp = std::fs::read_to_string(integration.mcp_launcher()).unwrap();
+        assert!(mcp.contains("boo-mcp") && !mcp.contains(" mcp "), "a boo-mcp next to the app wins");
         let claude = std::fs::read_to_string(home.join(".claude/settings.json")).unwrap();
         assert!(claude.contains("hook claude"));
         let codex = std::fs::read_to_string(home.join(".codex/hooks.json")).unwrap();

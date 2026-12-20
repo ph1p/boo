@@ -9,6 +9,7 @@
 
 pub mod dispatcher;
 pub mod process;
+pub mod stdio;
 pub mod tools;
 
 use boo_ipc::{Failure, Message, MessageExt};

@@ -110,7 +110,11 @@ Workspace
 Remote
   remote status [host]         SSH hosts with a Boo Server tunnel and their state
   remote install <host>        Copy Boo Server to the host (~/.local/bin) and connect
-  remote uninstall <host>      End the host's Boo terminals and remove Boo Server"#,
+  remote uninstall <host>      End the host's Boo terminals and remove Boo Server
+
+MCP
+  mcp                          Serve Boo's MCP tools on stdin and stdout, for an
+                               agent's MCP config (same as boo-mcp)"#,
         AGENT_KINDS.join("|")
     )
 }

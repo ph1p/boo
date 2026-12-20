@@ -72,7 +72,7 @@ pub struct Installed {
     pub version: Version,
     /// The running exe, now replaced: relaunch this.
     pub exe: std::path::PathBuf,
-    /// Every file replaced.
+    /// Every file replaced, and on Windows the retired ones removed.
     pub replaced: Vec<std::path::PathBuf>,
     /// How the archive was verified ("SHA-256 from GitHub", ...).
     pub verified: String,
@@ -131,12 +131,11 @@ pub fn install_update(
         let extracted = install::extract_binaries(&archive, kind, &wanted, &work.join("bin"))?;
         let pairs = install::plan(&dir, &running, &extracted)?;
         install::replace(&pairs)?;
-        Ok(Installed {
-            version: update.version.clone(),
-            exe: exe.clone(),
-            replaced: pairs.into_iter().map(|(_, dest)| dest).collect(),
-            verified,
-        })
+        let mut replaced: Vec<std::path::PathBuf> = pairs.into_iter().map(|(_, dest)| dest).collect();
+        if target.os == "windows" {
+            replaced.extend(install::retire(&dir, &wanted, &extracted));
+        }
+        Ok(Installed { version: update.version.clone(), exe: exe.clone(), replaced, verified })
     })();
     let _ = std::fs::remove_dir_all(&work);
     result

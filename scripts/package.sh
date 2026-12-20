@@ -2,7 +2,9 @@
 # Packs the release binaries of one target into dist:
 #   boo-<version>-<target>.tar.gz (.zip for Windows targets). On macOS the
 #   archive holds a signed Boo.app (scripts/package-macos.sh) in place of
-#   loose binaries; the updater swaps that bundle as a whole.
+#   loose binaries; the updater swaps that bundle as a whole. Windows gets
+#   only boo-gui.exe and boo.exe (scripts/package-windows.sh builds the
+#   installer).
 # Usage: scripts/package.sh [target]  (default: the host). Build first with
 # `make rust-release RUST_TARGET=<target>`. BOO_VERSION overrides the version.
 # Also writes <archive>.sha256 in the sha256sum format.
@@ -43,6 +45,11 @@ case "$target" in
     BINS=""
     found=1
     ;;
+  *windows*)
+    # Two exes on Windows: boo-gui.exe also runs `--headless`, boo.exe also
+    # `boo mcp`. boo-server only runs on Unix.
+    BINS="$WINDOWS_BINS"
+    ;;
 esac
 for bin in $BINS; do
   if [ -f "$dir/$bin$exe" ]; then
@@ -55,7 +62,22 @@ if [ "$found" -eq 0 ]; then
   exit 1
 fi
 cp LICENSE "$stage/" 2>/dev/null || true
-cat > "$stage/README.txt" <<EOF
+case "$target" in
+  *windows*)
+    cat > "$stage/README.txt" <<EOF
+Boo $version for $target
+
+boo-gui.exe   the Boo window (terminal panes, tabs, workspaces)
+              boo-gui.exe --headless: Boo without a window, serving the
+              socket for scripts and agents
+boo.exe       the CLI (boo help); boo mcp is the MCP server for coding agents
+
+The installer (boo-$version-$target-setup.exe) puts both in
+%LOCALAPPDATA%\\Programs\\Boo, adds a Start menu entry and puts boo on PATH.
+EOF
+    ;;
+  *)
+    cat > "$stage/README.txt" <<EOF
 Boo $version for $target
 
 boo-gui       the Boo window (terminal panes, tabs, workspaces)
@@ -66,6 +88,8 @@ boo-server    background server that keeps terminals running after the window cl
 
 Not every build has every program: static musl builds have no boo-gui.
 EOF
+    ;;
+esac
 case "$target" in
   *apple-darwin*)
     cat >> "$stage/README.txt" <<EOF

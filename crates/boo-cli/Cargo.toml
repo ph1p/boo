@@ -12,4 +12,5 @@ path = "src/main.rs"
 [dependencies]
 boo-ipc = { path = "../boo-ipc" }
 boo-core = { path = "../boo-core" }
+boo-mcp = { path = "../boo-mcp" }
 serde_json.workspace = true

@@ -5,6 +5,9 @@
 
 # Every program a package ships.
 BINS="boo boo-gui boo-mcp boo-headless boo-server"
+# What Windows ships: boo-gui.exe runs `--headless`, boo.exe runs `boo mcp`,
+# and boo-server runs only on Unix.
+WINDOWS_BINS="boo boo-gui"
 
 # host_triple: the host target of the Rust toolchain.
 host_triple() {

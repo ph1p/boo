@@ -21,7 +21,7 @@ When you install an update, Boo:
 1. Asks you to confirm.
 2. Downloads the release archive for your platform.
 3. Checks its SHA-256 checksum. Boo looks for the `.sha256` file next to the archive first. Then it tries a sums file (`SHA256SUMS`, `SHA256SUMS.txt`, `sha256sums.txt` or `checksums.txt`), then the digest GitHub publishes. Without a checksum, Boo refuses to install, unless you allow it in the settings.
-4. Reads only the Boo programs out of the archive, by name: `boo-gui`, `boo`, `boo-mcp`, `boo-server` and `boo-headless`. It replaces the ones installed in the same folder as the running Boo.
+4. Reads only the Boo programs out of the archive, by name: `boo-gui`, `boo`, `boo-mcp`, `boo-server` and `boo-headless`. It replaces the ones installed in the same folder as the running Boo. Windows releases ship only `boo-gui.exe` and `boo.exe`: an update from an older release removes the `boo-mcp.exe`, `boo-headless.exe` and `boo-server.exe` next to them.
 5. Swaps them in all at once. If one replacement fails, Boo puts the old programs back.
 6. Asks you to relaunch.
 

@@ -25,9 +25,11 @@ Download the file for your system from [GitHub Releases](https://github.com/ph1p
 | macOS (Apple Silicon) | `boo-<version>-aarch64-apple-darwin.tar.gz`                                  |
 | Linux (x86_64)        | `boo-<version>-x86_64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage`  |
 | Linux (arm64)         | `boo-<version>-aarch64-unknown-linux-gnu.tar.gz`, `.deb`, `.rpm`, `.AppImage` |
-| Windows (x86_64)      | `boo-<version>-x86_64-pc-windows-msvc.zip`                                   |
+| Windows (x86_64)      | `boo-<version>-x86_64-pc-windows-msvc-setup.exe` (installer), `.zip`        |
 
-On Linux and Windows, unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-server` (keeps terminals alive when Boo quits) and `boo-headless`.
+On Linux, unpack the archive, put the folder on your `PATH` and run `boo-gui`. The archive also holds `boo` (the command line tool), `boo-mcp` (the MCP server), `boo-server` (keeps terminals alive when Boo quits) and `boo-headless`.
+
+On Windows, run the installer: it installs Boo for your user, adds it to the Start menu and puts `boo` on your `PATH`. Windows has two programs, `boo-gui.exe` and `boo.exe`; `boo mcp` is the MCP server there. The `.zip` holds the same two.
 
 On macOS, the archive holds a signed `Boo.app` with the same programs. Move it to `/Applications` and open it.
 

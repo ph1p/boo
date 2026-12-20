@@ -100,6 +100,28 @@ pub fn plan(dir: &Path, running: &str, extracted: &[(String, PathBuf)]) -> Resul
         .collect())
 }
 
+/// Moves aside the Boo binaries in `dir` that the archive no longer holds
+/// (`names`: every binary's file name, exe suffix included), so no stale
+/// one stays next to the new ones. Windows releases dropped boo-mcp.exe,
+/// boo-headless.exe and boo-server.exe. A renamed file that still runs is
+/// deleted by [`cleanup`] on a later start. Returns the retired paths.
+pub fn retire(dir: &Path, names: &[String], extracted: &[(String, PathBuf)]) -> Vec<PathBuf> {
+    let mut retired = Vec::new();
+    for name in names {
+        let path = dir.join(name);
+        if extracted.iter().any(|(kept, _)| kept == name) || !path.is_file() {
+            continue;
+        }
+        let backup = sibling(&path, "old");
+        let _ = fs::remove_file(&backup);
+        if fs::rename(&path, &backup).is_ok() {
+            let _ = fs::remove_file(&backup);
+            retired.push(path);
+        }
+    }
+    retired
+}
+
 fn sibling(dest: &Path, suffix: &str) -> PathBuf {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     dest.with_file_name(format!(".{name}.{suffix}"))
@@ -434,6 +456,24 @@ mod tests {
         assert!(bin.join(".other.old").exists());
 
         assert_eq!(plan(&bin, "boo-headless", &extracted).unwrap_err(), "the archive has no boo-headless");
+    }
+
+    #[test]
+    fn retires_binaries_the_archive_no_longer_holds() {
+        let s = Scratch::new("retire");
+        fs::create_dir_all(&s.0).unwrap();
+        for name in ["boo-gui.exe", "boo.exe", "boo-mcp.exe", "boo-headless.exe", "notes.txt"] {
+            fs::write(s.0.join(name), b"old").unwrap();
+        }
+        let extracted: Vec<(String, PathBuf)> =
+            ["boo-gui.exe", "boo.exe"].iter().map(|name| (name.to_string(), s.0.join("staged").join(name))).collect();
+        let names: Vec<String> = BINARIES.iter().map(|b| format!("{b}.exe")).collect();
+        let retired = retire(&s.0, &names, &extracted);
+        assert_eq!(retired, [s.0.join("boo-mcp.exe"), s.0.join("boo-headless.exe")]);
+        assert!(!s.0.join("boo-mcp.exe").exists() && !s.0.join("boo-headless.exe").exists());
+        assert!(!s.0.join(".boo-mcp.exe.old").exists(), "a file that does not run is deleted at once");
+        assert!(s.0.join("boo-gui.exe").exists() && s.0.join("boo.exe").exists(), "the archive keeps these");
+        assert!(s.0.join("notes.txt").exists(), "only Boo binaries go");
     }
 
     #[test]

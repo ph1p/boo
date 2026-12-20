@@ -223,6 +223,16 @@ jobs:
           scripts/package-linux.sh rpm
           APPIMAGETOOL="$tool" scripts/package-linux.sh appimage
 
+      # Per-user installer with a Start menu entry and boo on PATH. The zip
+      # stays: the updater swaps the exes from it.
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v iscc >/dev/null 2>&1 && [ ! -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]; then
+            choco install innosetup -y --no-progress
+          fi
+          scripts/package-windows.sh
+
       # A loose boo-server per target, which Boo copies to SSH hosts that run
       # Boo Server for remote sessions. Linux gets a static musl build so it
       # runs on any distribution; macOS-15 runners build aarch64.

@@ -63,7 +63,7 @@ term -> server
 ```
 
 - `boo-core`, `boo-ipc`, `boo-server` and `boo-update` depend on no other Boo crate.
-- `boo-cli` uses `boo-ipc` and `boo-core`. `boo-mcp` uses only `boo-ipc`.
+- `boo-cli` uses `boo-ipc`, `boo-core` and `boo-mcp` (for `boo mcp`). `boo-mcp` uses only `boo-ipc`.
 - Every plugin crate depends on `boo-plugin`. Some also use `boo-core`. The media viewer uses `boo-term` and the updater uses `boo-update`.
 - `boo-gui` turns each plugin on with a cargo feature. `all-plugins` turns on all of them and is on by default.
 

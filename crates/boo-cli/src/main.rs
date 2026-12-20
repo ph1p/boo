@@ -13,6 +13,10 @@ fn main() {
             std::process::exit(resume_exec::run(file));
         }
     }
+    if arguments.first().map(String::as_str) == Some("mcp") {
+        boo_mcp::stdio::serve();
+        std::process::exit(0);
+    }
     let env: HashMap<String, String> = std::env::vars().collect();
     if arguments.first().map(String::as_str) == Some("hook") {
         hook(&arguments[1..], &env);

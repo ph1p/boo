@@ -10,6 +10,7 @@ pub mod control;
 pub mod events;
 pub mod frontend;
 pub mod handler;
+pub mod headless;
 pub mod hooks;
 pub mod integration;
 pub mod launch;

@@ -13,7 +13,7 @@ use boo_app::BooPaths;
 use boo_gui::app::BooApp;
 use boo_gui::core::{GuiCore, Options};
 
-const USAGE: &str = "usage: boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <program>]";
+const USAGE: &str = "usage: boo-gui [--socket <path>] [--session <file>] [--save | --no-save] [--shell <program>]\n       boo-gui --headless [boo-headless arguments]";
 
 /// Whether this exe runs from a cargo build folder (`target/debug`, ...,
 /// marked by cargo's `CACHEDIR.TAG`). Such a dev build leaves the installed
@@ -74,6 +74,13 @@ fn log_panics(log: PathBuf) {
 }
 
 fn main() -> ExitCode {
+    // `boo-gui --headless ...` is `boo-headless ...`: Windows ships Boo as
+    // two exes, boo-gui.exe and boo.exe, without a boo-headless.exe.
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("--headless") {
+        attach_parent_console();
+        return boo_app::headless::main(args.skip(1));
+    }
     let Some(paths) = BooPaths::from_env() else {
         eprintln!("boo-gui: HOME is not set");
         return ExitCode::FAILURE;
@@ -138,3 +145,17 @@ fn root_viewport(core: &GuiCore) -> eframe::egui::ViewportBuilder {
     }
     viewport
 }
+
+/// A release boo-gui.exe has no console of its own: for `--headless`, print
+/// to the console of the shell that started it, if any.
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    // SAFETY: no preconditions; fails harmlessly without a parent console.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(all(windows, not(debug_assertions))))]
+fn attach_parent_console() {}
