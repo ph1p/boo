@@ -16,7 +16,7 @@ use boo_ipc::server::{ok_reply, ClientId, EventSink, Handler, Responder};
 use boo_ipc::{Message, MessageExt};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -246,16 +246,29 @@ impl AppHandler {
         core.rules.reset_approvals(&core.state);
     }
 
-    /// Ticks every [`TICK_INTERVAL`] until the handler is dropped.
+    /// Ticks every [`TICK_INTERVAL`], and at once when the frontend asks for a
+    /// poll, until the handler is dropped.
     pub fn start_ticker(self: &Arc<Self>) {
         if self.ticking.swap(true, Ordering::SeqCst) {
             return;
         }
         let weak: Weak<Self> = Arc::downgrade(self);
-        thread::spawn(move || loop {
-            thread::sleep(TICK_INTERVAL);
-            let Some(handler) = weak.upgrade() else { return };
-            handler.tick();
+        let (wake, woken) = mpsc::sync_channel::<()>(1);
+        let waker = wake.clone();
+        self.with_frontend(|_, frontend| {
+            frontend.set_poll_waker(Arc::new(move || {
+                // A full channel already has a tick due.
+                let _ = waker.try_send(());
+            }));
+        });
+        thread::spawn(move || {
+            // Held so the wait times out, not fails, with a frontend that drops its waker.
+            let _wake = wake;
+            loop {
+                let _ = woken.recv_timeout(TICK_INTERVAL);
+                let Some(handler) = weak.upgrade() else { return };
+                handler.tick();
+            }
         });
     }
 

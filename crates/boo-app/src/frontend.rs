@@ -209,6 +209,10 @@ pub trait Frontend: Send {
         false
     }
 
+    /// Calls `wake` when a [`poll`](Self::poll) is due before the next tick: a
+    /// terminal opened off the UI thread is up and waits to be registered.
+    fn set_poll_waker(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
+
     /// Title and directory changes and exits since the last call.
     fn poll(&mut self) -> Vec<TerminalEvent> {
         Vec::new()

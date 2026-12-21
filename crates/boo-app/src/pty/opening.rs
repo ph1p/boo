@@ -94,7 +94,7 @@ impl PtyFrontend {
     ) -> bool {
         let job =
             Job { tab, client, known: terminal_id_of(tab), options, token, size: self.size, waker: self.waker.clone() };
-        let (results, waker) = (self.opened.0.clone(), self.waker.clone());
+        let (results, waker) = (self.opened.0.clone(), self.poll_waker.clone());
         let worker = std::thread::Builder::new().name("boo-open".to_string()).spawn(move || {
             let started = std::time::Instant::now();
             let opened = job.run();
@@ -126,6 +126,7 @@ impl PtyFrontend {
     /// Registers the terminals the workers opened. A tab that closed meanwhile
     /// takes its terminal along; a failed one opens again on the next sync.
     pub(super) fn finish_opening(&mut self) {
+        let mut registered = false;
         while let Ok(Opened { tab, session, stale }) = self.opened.1.try_recv() {
             let Some(pending) = self.pending.remove(&tab) else {
                 if let Some((session, _, _)) = session {
@@ -146,12 +147,18 @@ impl PtyFrontend {
             self.resumes.started(tab, resume_token, reattached, resumable);
             // A reattached shell already ran its command.
             self.register(tab, pane, session, token, None, command.filter(|_| !reattached));
+            registered = true;
             for early in early {
                 match early {
                     Early::Text { text, submit } => self.send_text(tab, &text, submit),
                     Early::Paste(text) => self.paste(tab, &text),
                 };
             }
+        }
+        // Output that came before the terminal was registered woke a window that
+        // could not draw it, and a session not drawn yet does not wake it again.
+        if let Some(waker) = self.waker.as_ref().filter(|_| registered) {
+            waker();
         }
     }
 }

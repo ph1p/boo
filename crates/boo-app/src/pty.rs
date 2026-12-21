@@ -146,6 +146,9 @@ pub struct PtyFrontend {
     shell: Option<String>,
     size: TermSize,
     waker: Option<Waker>,
+    /// Asks the ticker to poll now, see [`Frontend::set_poll_waker`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    poll_waker: Option<Waker>,
     /// How the next terminal of a tab starts (its profile).
     launches: HashMap<Id, LaunchSpec>,
     /// Whether output is copied for the output rules.
@@ -192,6 +195,7 @@ impl PtyFrontend {
             shell: None,
             size: TermSize::default(),
             waker: None,
+            poll_waker: None,
             launches: HashMap::new(),
             watching: Arc::new(AtomicBool::new(false)),
             retired: HashMap::new(),
@@ -735,6 +739,10 @@ impl Frontend for PtyFrontend {
 
     fn adopt_session(&mut self, tab: Id, pane: Id, session: Arc<Session>) {
         self.register_shared(tab, Some(pane), session, format!("tmux-{}", Id::new()), None, None);
+    }
+
+    fn set_poll_waker(&mut self, wake: Waker) {
+        self.poll_waker = Some(wake);
     }
 
     fn poll(&mut self) -> Vec<TerminalEvent> {

@@ -9,6 +9,10 @@ impl Frontend for GuiFrontend {
         self.prepare() && self.inner.open_terminal_in(tab, pane, cwd, command)
     }
 
+    fn set_poll_waker(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.inner.set_poll_waker(wake);
+    }
+
     fn close_terminal(&mut self, tab: Id) {
         self.inner.close_terminal(tab);
     }
