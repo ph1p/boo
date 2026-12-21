@@ -110,6 +110,8 @@ Manifest::new(ID, "Hello", "folder")
 
 `Manifest::new` sets the plugin as enabled, with a sidebar panel, at order 100. Lower orders come first in the sidebar. `.no_sidebar()` declares a plugin without a panel.
 
+A plugin runs on every system unless its manifest says otherwise. `.only_on(SYSTEMS)` limits it to the systems you name, and `.not_on(SYSTEMS)` turns it off on some. Name them in a constant: `const SYSTEMS: &[Platform] = &[Platform::os("macos"), Platform::new("windows", "x86_64")];`. The names are those of `std::env::consts::OS` and `ARCH`. Boo never starts the plugin elsewhere, and **Settings → Plugins** shows it as not available.
+
 The icon is an SF Symbol name such as `folder` or `arrow.triangle.branch`. Boo maps it to a bundled [Lucide](https://lucide.dev) icon, so it looks the same on every platform. Add new names to `Icon::from_symbol` in `boo-plugin/src/style/icon.rs`.
 
 ## A Complete Plugin

@@ -7,6 +7,36 @@ use crate::context::{PluginContext, TerminalContext};
 use crate::event::PluginEvent;
 use crate::settings::SettingField;
 
+/// A system a plugin names: an operating system, a CPU architecture or both,
+/// as `std::env::consts` spells them (`windows`, `aarch64`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Platform {
+    /// Empty: any.
+    pub os: &'static str,
+    /// Empty: any.
+    pub arch: &'static str,
+}
+
+impl Platform {
+    /// `os` on every architecture.
+    pub const fn os(os: &'static str) -> Self {
+        Self { os, arch: "" }
+    }
+
+    /// `arch` on every operating system.
+    pub const fn arch(arch: &'static str) -> Self {
+        Self { os: "", arch }
+    }
+
+    pub const fn new(os: &'static str, arch: &'static str) -> Self {
+        Self { os, arch }
+    }
+
+    fn matches(&self, os: &str, arch: &str) -> bool {
+        (self.os.is_empty() || self.os == os) && (self.arch.is_empty() || self.arch == arch)
+    }
+}
+
 /// What a plugin is, independent of its state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
@@ -25,11 +55,26 @@ pub struct Manifest {
     pub order: i32,
     /// Plain settings the settings window draws for it.
     pub settings: &'static [SettingField],
+    /// The systems it runs on; empty: all of them.
+    pub only_on: &'static [Platform],
+    /// The systems it is off on, whatever `only_on` says.
+    pub not_on: &'static [Platform],
 }
 
 impl Manifest {
     pub const fn new(id: &'static str, name: &'static str, icon: &'static str) -> Self {
-        Self { id, name, icon, description: "", default_enabled: true, sidebar: true, order: 100, settings: &[] }
+        Self {
+            id,
+            name,
+            icon,
+            description: "",
+            default_enabled: true,
+            sidebar: true,
+            order: 100,
+            settings: &[],
+            only_on: &[],
+            not_on: &[],
+        }
     }
 
     pub const fn description(mut self, description: &'static str) -> Self {
@@ -55,6 +100,29 @@ impl Manifest {
     pub const fn settings(mut self, settings: &'static [SettingField]) -> Self {
         self.settings = settings;
         self
+    }
+
+    /// Runs only on these systems. Elsewhere it stays off, and Settings says so.
+    pub const fn only_on(mut self, platforms: &'static [Platform]) -> Self {
+        self.only_on = platforms;
+        self
+    }
+
+    /// Stays off on these systems.
+    pub const fn not_on(mut self, platforms: &'static [Platform]) -> Self {
+        self.not_on = platforms;
+        self
+    }
+
+    /// Whether it runs on `os` and `arch`, named as in `std::env::consts`.
+    pub fn runs_on(&self, os: &str, arch: &str) -> bool {
+        let named = |list: &[Platform]| list.iter().any(|p| p.matches(os, arch));
+        (self.only_on.is_empty() || named(self.only_on)) && !named(self.not_on)
+    }
+
+    /// Whether it runs on the system this Boo was built for.
+    pub fn runs_here(&self) -> bool {
+        self.runs_on(std::env::consts::OS, std::env::consts::ARCH)
     }
 }
 

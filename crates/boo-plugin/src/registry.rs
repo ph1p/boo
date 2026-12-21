@@ -105,8 +105,9 @@ impl Registry {
     /// it once per frame before the other dispatches.
     pub fn sync_enabled(&mut self, frame: &mut Frame) {
         for plugin in &mut self.plugins {
-            let id = plugin.manifest().id;
-            let enabled = frame.host.is_plugin_enabled(id);
+            let manifest = plugin.manifest();
+            let id = manifest.id;
+            let enabled = manifest.runs_here() && frame.host.is_plugin_enabled(id);
             if enabled && self.active.insert(id) {
                 plugin.activate(&mut frame.cx(id));
             } else if !enabled && self.active.remove(id) {
@@ -408,7 +409,7 @@ impl Registry {
 mod tests {
     use super::*;
     use crate::host::RecordingHost;
-    use crate::plugin::StatusSide;
+    use crate::plugin::{Platform, StatusSide};
 
     #[derive(Default)]
     struct Probe {
@@ -503,6 +504,43 @@ mod tests {
         assert!(registry.is_active("a"));
         assert!(!registry.is_active("b"));
         assert_eq!(registry.sidebar_panels(&terminal).iter().map(|m| m.id).collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn a_plugin_stays_off_where_it_does_not_run() {
+        struct Elsewhere;
+        impl Plugin for Elsewhere {
+            fn manifest(&self) -> Manifest {
+                const HERE: &[Platform] = &[Platform::new(std::env::consts::OS, std::env::consts::ARCH)];
+                Manifest::new("elsewhere", "Elsewhere", "gear").not_on(HERE)
+            }
+        }
+        let mut registry = registry();
+        registry.add_plugin(Elsewhere);
+        let terminal = TerminalContext::local("/tmp");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        assert!(host.is_plugin_enabled("elsewhere"));
+        registry.sync_enabled(&mut Frame { terminal: &terminal, theme: &theme, host: &mut host });
+        assert!(!registry.is_active("elsewhere"));
+        assert!(registry.is_active("a"));
+        // Settings still lists it.
+        assert!(registry.manifests().iter().any(|m| m.id == "elsewhere"));
+    }
+
+    #[test]
+    fn manifests_name_systems_and_architectures() {
+        let m = Manifest::new("x", "X", "gear");
+        assert!(m.runs_on("linux", "x86_64"));
+        const MAC: &[Platform] = &[Platform::os("macos")];
+        const ARM: &[Platform] = &[Platform::new("windows", "aarch64"), Platform::arch("arm")];
+        let mac = m.clone().only_on(MAC);
+        assert!(mac.runs_on("macos", "aarch64"));
+        assert!(!mac.runs_on("windows", "x86_64"));
+        let arm = m.clone().not_on(ARM);
+        assert!(!arm.runs_on("windows", "aarch64"));
+        assert!(!arm.runs_on("linux", "arm"));
+        assert!(arm.runs_on("windows", "x86_64"));
     }
 
     #[test]

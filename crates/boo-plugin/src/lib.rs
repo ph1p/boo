@@ -57,7 +57,9 @@ pub use event::PluginEvent;
 pub use hooks::{Hooks, NativeWindowEvent};
 pub use host::{Capture, Confirm, ConfirmInput, ToastKind};
 pub use host::{Host, RecordingHost};
-pub use plugin::{Command, IslandSpec, Manifest, MenuItem, Plugin, StatusEntry, StatusItem, StatusSide, Tone};
+pub use plugin::{
+    Command, IslandSpec, Manifest, MenuItem, Platform, Plugin, StatusEntry, StatusItem, StatusSide, Tone,
+};
 pub use poll::{Poller, Task};
 pub use registry::Registry;
 pub use serde_json;

@@ -99,14 +99,20 @@ impl SettingsWindow {
                 g.note("No plugins");
             }
             for manifest in &plugins {
-                let mut enabled = host.is_plugin_enabled(manifest.id);
+                let runs = manifest.runs_here();
+                let mut enabled = runs && host.is_plugin_enabled(manifest.id);
                 let row = form::Row {
                     icon: (!manifest.icon.is_empty()).then(|| boo_plugin::icons::icon(manifest.icon)),
                     label: manifest.name,
-                    help: manifest.description,
+                    help: if runs { manifest.description } else { "Not available on this system." },
                     ..form::Row::default()
                 };
-                let changed = g.row_with(row, |ui| form::switch(ui, &mut enabled, manifest.name).changed());
+                let changed = g.row_with(row, |ui| {
+                    if !runs {
+                        ui.disable();
+                    }
+                    form::switch(ui, &mut enabled, manifest.name).changed()
+                });
                 if changed {
                     host.set_plugin_enabled(manifest.id, enabled);
                 }
@@ -115,7 +121,7 @@ impl SettingsWindow {
         let profiles: Vec<String> = self.pages.profiles.names();
         for manifest in plugins {
             let tasks = manifest.id == "agents";
-            if manifest.settings.is_empty() && !tasks {
+            if (manifest.settings.is_empty() && !tasks) || !manifest.runs_here() {
                 continue;
             }
             // A disabled plugin keeps its group, greyed: its settings stay

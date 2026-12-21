@@ -67,7 +67,11 @@ The smallest complete example is `debug/`. Start a new plugin by copying it.
    literal font sizes (a test checks), no emoji or text glyphs as icons, no
    faux bold.
 7. **Platforms.** Code must build on macOS, Linux and Windows. Gate OS-specific
-   calls with `cfg`, and degrade to a message rather than fail.
+   calls with `cfg`, and degrade to a message rather than fail. A plugin that
+   cannot work on a system or architecture says so in its manifest:
+   `.only_on(SYSTEMS)` or `.not_on(SYSTEMS)`, with
+   `const SYSTEMS: &[Platform] = &[Platform::new("windows", "aarch64")];`.
+   Boo keeps it off there.
 8. **Build only your crate.** Use `cargo test -p boo-plugin-<name>`,
    `cargo clippy -p boo-plugin-<name> --all-targets -- -D warnings` and
    `cargo fmt -p boo-plugin-<name>`. Do not run `cargo clean` or release
