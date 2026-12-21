@@ -15,9 +15,9 @@
   },
   "devDependencies": {
     "@types/react": "latest",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "waku": "1.0.0-rc.5",
-    "yuhwa": "^2.2.3"
+    "yuhwa": "^2.3.0"
   }
 }

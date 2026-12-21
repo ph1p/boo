@@ -60,7 +60,7 @@ dockerfile = ["dep:tree-sitter-containerfile"]
 
 [dependencies]
 tree-sitter-language = "0.1"
-libloading = { version = "0.8", optional = true }
+libloading = { version = "0.9", optional = true }
 tree-sitter-rust = { version = "0.24", optional = true }
 tree-sitter-javascript = { version = "0.25", optional = true }
 tree-sitter-typescript = { version = "0.23", optional = true }

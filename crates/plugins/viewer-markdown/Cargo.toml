@@ -9,4 +9,4 @@ version.workspace = true
 boo-plugin = { path = "../../boo-plugin" }
 boo-plugin-viewer-editor = { path = "../viewer-editor" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-ironmark = { version = "3.3", default-features = false, features = ["html"] }
+ironmark = { version = "3.4", default-features = false, features = ["html"] }
