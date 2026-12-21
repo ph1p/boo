@@ -446,10 +446,11 @@ fn a_reopened_workspace_keeps_a_group_together() {
 fn a_server_leads_back_to_its_pane() {
     let app = App::start();
     let pane = app.layout().str("active_pane").unwrap().to_string();
-    // Only the output has it at the start of a line, not the typed command.
-    app.control("send_text", json!({"pane_id": pane, "text": "echo \"shell=$$.\"", "submit": true}));
-    let screen = app.wait_for_screen(&pane, "\nshell=");
-    let shell = screen.split("\nshell=").nth(1).and_then(|rest| rest.split('.').next()).unwrap().to_string();
+    // Only the output has the colon, not the typed command. The output may
+    // follow a prompt on its line: a slow shell prints that after the typing.
+    app.control("send_text", json!({"pane_id": pane, "text": "echo \"shell=$$.\" | tr = :", "submit": true}));
+    let screen = app.wait_for_screen(&pane, "shell:");
+    let shell = screen.split("shell:").nth(1).and_then(|rest| rest.split('.').next()).unwrap().to_string();
     assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
     assert_ne!(app.layout().str("active_pane"), Some(pane.as_str()));
 
