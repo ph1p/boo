@@ -1,5 +1,14 @@
 use super::*;
 
+/// The shell of a local terminal tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalShell {
+    pub tab: Id,
+    pub pid: i32,
+    /// The name of the workspace the tab is in.
+    pub workspace: String,
+}
+
 /// Screen lines searched for the last command's output.
 const CAPTURE_LINES: usize = 5000;
 
@@ -85,6 +94,21 @@ impl GuiCore {
             }
         });
         self.shared.wake();
+    }
+
+    /// The shells of every local terminal, in all windows and workspaces.
+    pub fn terminal_shells(&self) -> Vec<TerminalShell> {
+        self.handler.with_frontend(|state, frontend| {
+            let mut shells = Vec::new();
+            for workspace in state.windows.iter().flat_map(|window| &window.workspaces) {
+                for tab in workspace.panes().values().flat_map(|pane| pane.tabs()) {
+                    let Some(pid) = frontend.shell_pid(tab.id) else { continue };
+                    shells.push(TerminalShell { tab: tab.id, pid, workspace: workspace.display_name() });
+                }
+            }
+            shells.sort_by_key(|shell| shell.pid);
+            shells
+        })
     }
 
     /// Shows tab `tab`: its window, workspace, pane and the tab itself.

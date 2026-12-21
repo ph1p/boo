@@ -98,11 +98,12 @@ impl Part for StatusBar {
                 segments.push(connection_segment(remote, &theme));
             }
         }
-        // Listening ports of the workspace's terminals. The scan runs on its
-        // own thread, only while this setting is on.
+        // Listening ports of every terminal, so a server in another
+        // workspace is not forgotten. The scan runs on its own thread, only
+        // while this setting is on.
         if shown("ports") {
-            let roots = terminal_shell_pids(cx);
-            let servers = port_scan::monitor().request(roots, &ctx);
+            let shells = cx.core.terminal_shells();
+            let servers = port_scan::monitor().request(shells.iter().map(|shell| shell.pid).collect(), &ctx);
             if !servers.is_empty() {
                 segments.push(Segment {
                     key: "ports".into(),
@@ -112,7 +113,7 @@ impl Part for StatusBar {
                     color: theme.text_secondary,
                     side: StatusSide::Right,
                     order: PORTS_ORDER,
-                    click: Click::Ports(servers),
+                    click: Click::Ports(listening(servers, &shells)),
                 });
             }
         }
@@ -284,7 +285,7 @@ impl Part for StatusBar {
                         ports_menu(servers).show_for(&ctx, id, &response);
                     }
                     if let Some(action) = ActionMenu::<PortAction>::take(&ctx, id) {
-                        port_action(action, &ctx);
+                        actions.extend(port_action(action, &ctx));
                     }
                 }
                 Click::Popover { plugin, key } => {

@@ -36,15 +36,17 @@ mod text;
 use arrange::{arranged, bar_action, bar_menu, catalog, finish_drag, names, paint_chip, Drawn};
 pub(super) use segments::popover_frame;
 use segments::{
-    connection_segment, entry, external_segments, folder_action, folder_menu, lift, plugin_menu, plugin_segment,
-    port_action, ports_menu, terminal_shell_pids,
+    connection_segment, entry, external_segments, folder_action, folder_menu, lift, listening, plugin_menu,
+    plugin_segment, port_action, ports_menu,
 };
 use text::{
     clock_text, display_path, fit_end, fit_left, fit_middle, pane_info_text, shown_process, styled_path, until_tick,
     Look,
 };
 
+use crate::core::TerminalShell;
 use crate::port_scan::{self, PortServer};
+use boo_core::Id;
 
 /// A segment's chip.
 const CHIP_HEIGHT: f32 = Size::CONTROL_SM - Space::XS;
@@ -90,8 +92,8 @@ enum Click {
     Folder,
     Command(String),
     Menu(Vec<boo_plugin::MenuItem>),
-    /// The ports menu: open, copy or stop each listening server.
-    Ports(Vec<PortServer>),
+    /// The ports menu: show, open, copy or stop each listening server.
+    Ports(Vec<Listening>),
     Popover {
         plugin: String,
         key: String,
@@ -111,9 +113,18 @@ struct Segment {
     click: Click,
 }
 
+/// A server and the terminal it was started in.
+#[derive(Clone, Debug, PartialEq)]
+struct Listening {
+    server: PortServer,
+    shell: TerminalShell,
+}
+
 /// The ports menu's choices.
 #[derive(Clone, Debug, PartialEq)]
 enum PortAction {
+    /// Go to the tab the server runs in.
+    Show(Id),
     Open(PortServer),
     Copy(PortServer),
     Stop(PortServer),

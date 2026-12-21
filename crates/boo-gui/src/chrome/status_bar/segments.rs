@@ -1,20 +1,14 @@
 use super::*;
 
-/// The shell pids of the active workspace's terminal tabs.
-pub(super) fn terminal_shell_pids(cx: &Cx) -> Vec<i32> {
-    let mut pids: Vec<i32> = cx
-        .model
-        .ws
-        .panes()
-        .values()
-        .flat_map(|pane| pane.tabs())
-        .filter(|tab| tab.state.content_type == boo_core::content::ContentType::Terminal)
-        .map(|tab| tab.state.shell_pid)
-        .filter(|pid| *pid > 0)
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
-    pids
+/// The servers with the terminal each one was started in.
+pub(super) fn listening(servers: Vec<PortServer>, shells: &[TerminalShell]) -> Vec<Listening> {
+    servers
+        .into_iter()
+        .filter_map(|server| {
+            let shell = shells.iter().find(|shell| shell.pid == server.shell)?.clone();
+            Some(Listening { server, shell })
+        })
+        .collect()
 }
 
 /// The connection chip: a coloured dot and `ssh: host` or `docker: web`.
@@ -38,15 +32,20 @@ pub(super) fn connection_segment(remote: &RemoteSessionType, theme: &Theme) -> S
     }
 }
 
-/// The ports menu: for each server a header, then open, copy and stop.
-pub(super) fn ports_menu(servers: &[PortServer]) -> ActionMenu<PortAction> {
+/// The ports menu: for each server a header with its workspace, then show,
+/// open, copy and stop.
+pub(super) fn ports_menu(servers: &[Listening]) -> ActionMenu<PortAction> {
     let mut menu = ActionMenu::new();
-    for (index, server) in servers.iter().enumerate() {
+    for (index, Listening { server, shell }) in servers.iter().enumerate() {
         if index > 0 {
             menu.separator();
         }
-        let title = format!("localhost:{}  {}", server.port, server.process);
+        let title = format!("localhost:{}  {}  \u{00B7}  {}", server.port, server.process, shell.workspace);
         menu.add(MenuItem::new(format!("label-{index}"), title).enabled(false), PortAction::Open(server.clone()));
+        menu.add(
+            MenuItem::new(format!("show-{index}"), "Go to Pane").icon(Icon::SquareTerminal),
+            PortAction::Show(shell.tab),
+        );
         menu.add(
             MenuItem::new(format!("open-{index}"), "Open in Browser").icon(Icon::ExternalLink),
             PortAction::Open(server.clone()),
@@ -60,8 +59,9 @@ pub(super) fn ports_menu(servers: &[PortServer]) -> ActionMenu<PortAction> {
     menu
 }
 
-pub(super) fn port_action(action: PortAction, ctx: &egui::Context) {
+pub(super) fn port_action(action: PortAction, ctx: &egui::Context) -> Option<ChromeAction> {
     match action {
+        PortAction::Show(tab) => return Some(ChromeAction::ShowTab(tab)),
         PortAction::Open(server) => {
             let _ = crate::content_view::open_externally(&server.url());
         }
@@ -77,6 +77,7 @@ pub(super) fn port_action(action: PortAction, ctx: &egui::Context) {
             });
         }
     }
+    None
 }
 
 /// The frame of popovers: the menus' floating surface.

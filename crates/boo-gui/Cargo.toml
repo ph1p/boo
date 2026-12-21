@@ -90,7 +90,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = { version = "0.8", optional = true }
 # The focused window of a second viewport (`native::os_window`).
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_System_Console", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_NetworkManagement_IpHelper", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 # The native menu bar (`native::menu`). Not on Linux: muda needs GTK there.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

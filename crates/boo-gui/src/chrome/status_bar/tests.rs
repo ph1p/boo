@@ -214,3 +214,16 @@ fn a_leading_icon_glyph_moves_to_the_icon_slot() {
     let segment = plugin_segment(1, StatusItem::new("main"), &theme);
     assert_eq!((segment.icon, segment.text.as_str()), (None, "main"));
 }
+
+#[test]
+fn a_port_names_the_workspace_it_was_started_in() {
+    let shell = |pid: i32, workspace: &str| TerminalShell { tab: Id::new(), pid, workspace: workspace.into() };
+    let shells = [shell(10, "web"), shell(20, "db")];
+    let server = |port, shell| PortServer { port, pid: 99, process: "node".into(), shell };
+    // A server of a terminal that closed meanwhile has no pane to go to.
+    let found = listening(vec![server(3000, 20), server(5173, 30)], &shells);
+    assert_eq!(found, [Listening { server: server(3000, 20), shell: shells[1].clone() }]);
+    let ctx = egui::Context::default();
+    let action = port_action(PortAction::Show(found[0].shell.tab), &ctx);
+    assert!(matches!(action, Some(ChromeAction::ShowTab(tab)) if tab == shells[1].tab));
+}

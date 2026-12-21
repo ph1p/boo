@@ -33,6 +33,7 @@ mod windows;
 mod workspace_ops;
 
 use tabs::list_shortcuts;
+pub use tabs::TerminalShell;
 use workspace_ops::shows;
 
 /// The window-only command that starts and stops Remote Control.

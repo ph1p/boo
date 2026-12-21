@@ -143,7 +143,12 @@ pub const BUILT_IN: &[BuiltIn] = &[
         description: "The program running in the pane, when it is not the shell.",
         left: true,
     },
-    BuiltIn { id: "ports", name: "Ports", description: "Servers listening in this pane.", left: false },
+    BuiltIn {
+        id: "ports",
+        name: "Ports",
+        description: "Servers started in any terminal, and the way back to their pane.",
+        left: false,
+    },
     BuiltIn { id: "pane-info", name: "Pane Info", description: "Pane number and terminal size.", left: false },
     BuiltIn { id: "time", name: "Clock", description: "The current time.", left: false },
 ];

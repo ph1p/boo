@@ -93,6 +93,10 @@ impl BooApp {
             }
             ChromeAction::CancelClose => self.model.confirm_close = None,
             ChromeAction::JumpTo(tab) => self.control("agent_jump", json!({ "tab_id": tab.to_string() })),
+            ChromeAction::ShowTab(tab) => {
+                self.core.focus_tab(tab);
+                self.refresh();
+            }
             ChromeAction::SelectTab { pane, index } => {
                 self.core.select_tab(pane, index);
                 self.refresh();

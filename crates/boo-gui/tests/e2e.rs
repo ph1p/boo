@@ -439,3 +439,41 @@ fn a_reopened_workspace_keeps_a_group_together() {
     assert_eq!(names[api + 1], "web", "{names:?}");
     assert!(names.contains(&"docs".to_string()));
 }
+
+/// A server started in one workspace is found from another, and its tab leads
+/// back to the pane.
+#[test]
+fn a_server_leads_back_to_its_pane() {
+    let app = App::start();
+    let pane = app.layout().str("active_pane").unwrap().to_string();
+    // Only the output has it at the start of a line, not the typed command.
+    app.control("send_text", json!({"pane_id": pane, "text": "echo \"shell=$$.\"", "submit": true}));
+    let screen = app.wait_for_screen(&pane, "\nshell=");
+    let shell = screen.split("\nshell=").nth(1).and_then(|rest| rest.split('.').next()).unwrap().to_string();
+    assert!(ok(&app.control("new_workspace", json!({"path": "/"}))));
+    assert_ne!(app.layout().str("active_pane"), Some(pane.as_str()));
+
+    let shells = app.core.terminal_shells();
+    let started = shells.iter().find(|s| s.pid.to_string() == shell).expect("the shell of the first workspace");
+
+    // macOS always has nc; other systems may not.
+    #[cfg(target_os = "macos")]
+    {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let text = format!("/usr/bin/nc -l 127.0.0.1 {port}");
+        app.control("send_text", json!({"pane_id": pane, "text": text, "submit": true}));
+        let start = Instant::now();
+        let roots: Vec<i32> = shells.iter().map(|s| s.pid).collect();
+        let server = loop {
+            if let Some(server) = boo_gui::port_scan::scan(&roots).into_iter().find(|s| s.port == port) {
+                break server;
+            }
+            assert!(start.elapsed() < SHELL_TIMEOUT, "port {port} was never found");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(server.shell, started.pid);
+    }
+
+    app.core.focus_tab(started.tab);
+    assert_eq!(app.layout().str("active_pane"), Some(pane.as_str()));
+}

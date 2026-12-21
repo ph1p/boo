@@ -129,6 +129,8 @@ pub enum ChromeAction {
     CancelClose,
     /// Focus an agent's tab.
     JumpTo(Id),
+    /// Show a tab, wherever it is: its window, workspace and pane.
+    ShowTab(Id),
     SelectTab {
         pane: Id,
         index: usize,

@@ -1,13 +1,14 @@
-//! The listening TCP ports of a workspace's terminals, for the status bar's
+//! The listening TCP ports of every terminal in Boo, for the status bar's
 //! ports chip.
 //!
 //! A [`PortMonitor`] polls on its own thread, only while the status bar keeps
 //! asking for it: the bar hands it the shell pids of the terminal tabs each
 //! frame, and the thread walks their descendants and collects every process
 //! that listens. Linux reads `/proc`; macOS asks `lsof` and `ps` (libc has no
-//! socket-info structs); other systems report nothing.
+//! socket-info structs); Windows asks Toolhelp and the IP helper.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ pub struct PortServer {
     pub port: u16,
     pub pid: i32,
     pub process: String,
+    /// The shell it was started from, one of the roots of the scan.
+    pub shell: i32,
 }
 
 impl PortServer {
@@ -51,18 +54,21 @@ pub fn dedup(mut servers: Vec<PortServer>) -> Vec<PortServer> {
     servers
 }
 
-/// `pid` and everything below it in the process tree, from `(pid, parent)`
-/// pairs.
-pub fn descendants(roots: &[i32], parents: &[(i32, i32)]) -> HashSet<i32> {
+/// The `roots` and everything below them in the process tree, from `(pid,
+/// parent)` pairs, each with its nearest root.
+pub fn descendants(roots: &[i32], parents: &[(i32, i32)]) -> HashMap<i32, i32> {
     let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
     for &(pid, parent) in parents {
         children.entry(parent).or_default().push(pid);
     }
-    let mut found: HashSet<i32> = HashSet::new();
-    let mut stack: Vec<i32> = roots.iter().copied().filter(|pid| *pid > 0).collect();
-    while let Some(pid) = stack.pop() {
-        if found.insert(pid) {
-            stack.extend(children.get(&pid).into_iter().flatten().copied());
+    let mut found: HashMap<i32, i32> = roots.iter().filter(|pid| **pid > 0).map(|pid| (*pid, *pid)).collect();
+    let mut stack: Vec<(i32, i32)> = found.iter().map(|(pid, root)| (*pid, *root)).collect();
+    while let Some((pid, root)) = stack.pop() {
+        for &child in children.get(&pid).into_iter().flatten() {
+            if let Entry::Vacant(slot) = found.entry(child) {
+                slot.insert(root);
+                stack.push((child, root));
+            }
         }
     }
     found
@@ -139,48 +145,69 @@ fn process_parents() -> Vec<(i32, i32)> {
         .collect()
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+fn process_parents() -> Vec<(i32, i32)> {
+    windows::processes().into_iter().map(|(pid, parent, _)| (pid, parent)).collect()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn process_parents() -> Vec<(i32, i32)> {
     Vec::new()
 }
 
-/// The listening servers among `pids`.
+/// The listening servers among `pids`, which name the shell of each process.
 #[cfg(target_os = "macos")]
-fn listeners(pids: &HashSet<i32>) -> Vec<PortServer> {
-    let Some(text) = run("lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]) else { return Vec::new() };
+fn listeners(pids: &HashMap<i32, i32>) -> Vec<PortServer> {
+    // Only these processes: lsof is slow over the whole machine.
+    let list: Vec<String> = pids.keys().map(i32::to_string).collect();
+    let args = ["-nP", "-a", "-p", &list.join(","), "-iTCP", "-sTCP:LISTEN", "-Fpcn"];
+    let Some(text) = run("lsof", &args) else { return Vec::new() };
     parse_lsof(&text)
         .into_iter()
-        .filter(|(pid, _, _)| pids.contains(pid))
-        .map(|(pid, process, port)| PortServer { port, pid, process })
+        .filter_map(|(pid, process, port)| Some(PortServer { port, pid, process, shell: *pids.get(&pid)? }))
         .collect()
 }
 
 #[cfg(target_os = "linux")]
-fn listeners(pids: &HashSet<i32>) -> Vec<PortServer> {
+fn listeners(pids: &HashMap<i32, i32>) -> Vec<PortServer> {
     let mut by_inode: HashMap<u64, u16> = HashMap::new();
     for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         by_inode.extend(parse_proc_net_tcp(&text).into_iter().map(|(port, inode)| (inode, port)));
     }
     let mut found = Vec::new();
-    for &pid in pids {
+    for (&pid, &shell) in pids {
         let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
         let process = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default().trim().to_string();
         for fd in fds.flatten() {
             let Ok(link) = std::fs::read_link(fd.path()) else { continue };
             let inode = link.to_str().and_then(|s| s.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok());
             if let Some(port) = inode.and_then(|inode| by_inode.get(&inode)) {
-                found.push(PortServer { port: *port, pid, process: process.clone() });
+                found.push(PortServer { port: *port, pid, process: process.clone(), shell });
             }
         }
     }
     found
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn listeners(_pids: &HashSet<i32>) -> Vec<PortServer> {
+#[cfg(windows)]
+fn listeners(pids: &HashMap<i32, i32>) -> Vec<PortServer> {
+    let found: Vec<(u16, i32)> = windows::listening().into_iter().filter(|(_, pid)| pids.contains_key(pid)).collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let names: HashMap<i32, String> = windows::processes().into_iter().map(|(pid, _, name)| (pid, name)).collect();
+    let name = |pid: i32| names.get(&pid).map(|name| name.trim_end_matches(".exe").to_string()).unwrap_or_default();
+    found.into_iter().map(|(port, pid)| PortServer { port, pid, process: name(pid), shell: pids[&pid] }).collect()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn listeners(_pids: &HashMap<i32, i32>) -> Vec<PortServer> {
     Vec::new()
 }
+
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "macos")]
 fn run(program: &str, args: &[&str]) -> Option<String> {
@@ -203,7 +230,7 @@ pub fn scan(roots: &[i32]) -> Vec<PortServer> {
     dedup(listeners(&pids))
 }
 
-/// Stops a server with SIGTERM, after checking `pid` still listens on `port`
+/// Stops a server (SIGTERM; Windows ends the process), after checking `pid` still listens on `port`
 /// under one of `roots` (the pid may have been reused since the last scan).
 pub fn stop(server: &PortServer, roots: &[i32]) -> bool {
     if !scan(roots).iter().any(|s| s.pid == server.pid && s.port == server.port) {
@@ -218,10 +245,8 @@ fn terminate(pid: i32) -> bool {
     pid > 1 && unsafe { libc::kill(pid, libc::SIGTERM) } == 0
 }
 
-#[cfg(not(unix))]
-fn terminate(_pid: i32) -> bool {
-    false
-}
+#[cfg(windows)]
+use windows::terminate;
 
 #[derive(Default)]
 struct Shared {
@@ -253,15 +278,9 @@ impl PortMonitor {
         let shared = &self.shared;
         *shared.asked.lock().unwrap() = Some(Instant::now());
         *shared.ctx.lock().unwrap() = Some(ctx.clone());
-        let changed = {
-            let mut current = shared.roots.lock().unwrap();
-            let changed = *current != roots;
-            *current = roots;
-            changed
-        };
-        if changed {
-            shared.servers.lock().unwrap().clear();
-        }
+        // Servers of closed terminals go at once, new ones wait for the scan.
+        shared.servers.lock().unwrap().retain(|server| roots.contains(&server.shell));
+        *shared.roots.lock().unwrap() = roots;
         if !shared.running.swap(true, Ordering::SeqCst) {
             let shared = Arc::clone(shared);
             std::thread::spawn(move || poll(&shared));
@@ -276,24 +295,25 @@ impl PortMonitor {
 }
 
 fn poll(shared: &Shared) {
-    let mut last: BTreeMap<u16, i32> = BTreeMap::new();
-    let mut seen_roots: Vec<i32> = Vec::new();
     loop {
         let roots = shared.roots.lock().unwrap().clone();
         let found = scan(&roots);
-        let now: BTreeMap<u16, i32> = found.iter().map(|s| (s.port, s.pid)).collect();
-        if now != last || roots != seen_roots {
-            last = now;
-            seen_roots = roots;
-            *shared.servers.lock().unwrap() = found;
+        let changed = {
+            let mut servers = shared.servers.lock().unwrap();
+            let changed = *servers != found;
+            *servers = found;
+            changed
+        };
+        if changed {
             if let Some(ctx) = shared.ctx.lock().unwrap().as_ref() {
                 ctx.request_repaint();
             }
         }
         std::thread::sleep(POLL);
         let idle = shared.asked.lock().unwrap().is_none_or(|at| at.elapsed() > IDLE);
+        // The last answer stays, so the chip does not blink out until the
+        // next scan.
         if idle {
-            shared.servers.lock().unwrap().clear();
             shared.running.store(false, Ordering::SeqCst);
             return;
         }
@@ -305,7 +325,7 @@ mod tests {
     use super::*;
 
     fn server(port: u16, pid: i32) -> PortServer {
-        PortServer { port, pid, process: "node".into() }
+        PortServer { port, pid, process: "node".into(), shell: 1 }
     }
 
     #[test]
@@ -349,7 +369,9 @@ mod tests {
     fn descendants_walk_the_tree_below_the_roots() {
         let parents = [(2, 1), (3, 2), (4, 2), (5, 99), (6, 3)];
         let got = descendants(&[2], &parents);
-        assert_eq!(got, HashSet::from([2, 3, 4, 6]));
+        assert_eq!(got, HashMap::from([(2, 2), (3, 2), (4, 2), (6, 2)]));
+        // A shell below another shell keeps its own children.
+        assert_eq!(descendants(&[2, 3], &parents)[&6], 3);
         assert!(descendants(&[0, -1], &parents).is_empty());
     }
 }
