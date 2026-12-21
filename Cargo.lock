@@ -533,6 +533,7 @@ version = "0.1.0"
 dependencies = [
  "boo-plugin",
  "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

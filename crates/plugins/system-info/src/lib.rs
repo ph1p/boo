@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use boo_plugin::egui::{self, Color32, Sense, Stroke};
 use boo_plugin::poll::Waker;
-use boo_plugin::style::{Icon, Radius, Size, Space, Type};
+use boo_plugin::style::{Radius, Size, Space, Type};
 use boo_plugin::{
-    poll, ui, Manifest, Plugin, PluginContext, Poller, Registry, SettingField, StatusItem, TerminalContext, Theme, Tone,
+    poll, ui, Manifest, Platform, Plugin, PluginContext, Poller, Registry, SettingField, StatusItem, TerminalContext,
+    Theme, Tone,
 };
 
 use model::{Battery, Level, Stats, StatusParts};
@@ -26,6 +27,9 @@ pub const STATUS_DISK: &str = "statusBarDisk";
 pub const STATUS_BATTERY: &str = "statusBarBattery";
 /// Swift's status bar segment priority.
 const STATUS_ORDER: i32 = 35;
+
+/// The systems this plugin can read figures on.
+const SYSTEMS: &[Platform] = &[Platform::os("macos"), Platform::os("linux"), Platform::os("windows")];
 
 const SETTINGS: &[SettingField] = &[
     SettingField::bool(STATUS_CPU, "CPU", false),
@@ -95,12 +99,27 @@ fn level_color(theme: &Theme, level: Level) -> Option<Color32> {
 struct TileCommands {
     top: &'static str,
     net: &'static str,
+    disk: &'static str,
+    uptime: &'static str,
 }
 
 const COMMANDS: TileCommands = if cfg!(target_os = "macos") {
-    TileCommands { top: "top -l 1 -n 10 -stats pid,command,cpu,mem", net: "netstat -ib" }
+    TileCommands {
+        top: "top -l 1 -n 10 -stats pid,command,cpu,mem",
+        net: "netstat -ib",
+        disk: "df -h",
+        uptime: "uptime",
+    }
+} else if cfg!(windows) {
+    // Spelled so that PowerShell, cmd.exe and Git Bash all run them.
+    TileCommands {
+        top: "powershell -NoProfile -Command \"Get-Process | Sort-Object CPU -Descending | Select-Object -First 10 Id, ProcessName, CPU, WorkingSet\"",
+        net: "netstat -e",
+        disk: "powershell -NoProfile -Command \"Get-PSDrive -PSProvider FileSystem\"",
+        uptime: "powershell -NoProfile -Command \"(Get-CimInstance Win32_OperatingSystem).LastBootUpTime\"",
+    }
 } else {
-    TileCommands { top: "top -b -n 1 | head -20", net: "ip -s link" }
+    TileCommands { top: "top -b -n 1 | head -20", net: "ip -s link", disk: "df -h", uptime: "uptime" }
 };
 
 impl SystemInfoPlugin {
@@ -226,9 +245,9 @@ fn draw(ui: &mut egui::Ui, theme: &Theme, s: &Stats) -> Option<String> {
     let memory: Vec<f64> = s.memory_history.iter().copied().collect();
 
     ui.spacing_mut().item_spacing.y = Space::SM;
-    let cpu_tile = Tile::new("CPU", model::percent(s.cpu), format!("Load {:.2}", s.load))
-        .color(level(s.cpu))
-        .command(COMMANDS.top);
+    // Windows keeps no load average.
+    let load = if cfg!(windows) { String::new() } else { format!("Load {:.2}", s.load) };
+    let cpu_tile = Tile::new("CPU", model::percent(s.cpu), load).color(level(s.cpu)).command(COMMANDS.top);
     run = run.or(tile(ui, theme, cpu_tile, |ui| sparkline(ui, &[(&cpu, graph(s.cpu))])));
     let memory_tile = Tile::new(
         "Memory",
@@ -253,7 +272,7 @@ fn draw(ui: &mut egui::Ui, theme: &Theme, s: &Stats) -> Option<String> {
         format!("{} used", model::percent(s.disk)),
     )
     .color(level(s.disk))
-    .command("df -h");
+    .command(COMMANDS.disk);
     run = run.or(tile(ui, theme, disk_tile, |ui| bar(ui, theme, s.disk, graph(s.disk))));
     if let Some(battery) = s.battery {
         let color = if battery.charging {
@@ -270,7 +289,7 @@ fn draw(ui: &mut egui::Ui, theme: &Theme, s: &Stats) -> Option<String> {
             Tile::new("Battery", model::percent(battery.level), battery.state_label()).color(value_color);
         run = run.or(tile(ui, theme, battery_tile, |ui| bar(ui, theme, battery.level, color)));
     }
-    let uptime_tile = Tile::new("Uptime", model::uptime_label(s.uptime), "").command("uptime");
+    let uptime_tile = Tile::new("Uptime", model::uptime_label(s.uptime), "").command(COMMANDS.uptime);
     run.or(tile(ui, theme, uptime_tile, |_| {}))
 }
 
@@ -288,6 +307,7 @@ impl Plugin for SystemInfoPlugin {
         Manifest::new(ID, "System", "gauge.with.dots.needle.33percent")
             .description("System resource usage (CPU, memory, disk)")
             .settings(SETTINGS)
+            .only_on(SYSTEMS)
     }
 
     fn is_available(&self, terminal: &TerminalContext) -> bool {
@@ -315,12 +335,6 @@ impl Plugin for SystemInfoPlugin {
         self.panel_shown = Some(Instant::now());
         self.sample(true, Some(poll::waker(ui.ctx())));
         let theme = cx.theme;
-        if cfg!(not(unix)) {
-            ui::EmptyState::new(Icon::Cpu, "Not available here")
-                .body("System info is not available on this platform.")
-                .show(ui, theme);
-            return;
-        }
         if self.stats.samples() == 0 {
             ui::EmptyState::loading("Reading system stats…").show(ui, theme);
             return;

@@ -2,11 +2,9 @@
 //! battery reading starts `pmset` on macOS.
 
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::model::Reading;
-
-const PMSET_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Seconds since the first call, on a monotonic clock.
 fn now() -> f64 {
@@ -15,7 +13,8 @@ fn now() -> f64 {
 }
 
 fn home() -> String {
-    std::env::var("HOME").unwrap_or_else(|_| "/".into())
+    let (key, root) = if cfg!(windows) { ("USERPROFILE", "C:\\") } else { ("HOME", "/") };
+    std::env::var(key).unwrap_or_else(|_| root.into())
 }
 
 /// `(free, total)` bytes of the volume holding `path`.
@@ -54,8 +53,12 @@ pub fn battery() -> Option<crate::model::Battery> {
 
 #[cfg(target_os = "macos")]
 mod platform {
+    use std::time::Duration;
+
     use super::*;
     use crate::model::{self, Ticks};
+
+    const PMSET_TIMEOUT: Duration = Duration::from_secs(3);
 
     fn sysctl_u64(name: &str) -> Option<u64> {
         let c_name = std::ffi::CString::new(name).ok()?;
@@ -219,7 +222,6 @@ mod platform {
         let (memory_used, memory_total) = model::parse_meminfo(&file("/proc/meminfo")).unwrap_or((0, 0));
         let (disk_free, disk_total) = disk(&home());
         let (net_in, net_out) = model::parse_net_dev(&file("/proc/net/dev"));
-        let _ = PMSET_TIMEOUT;
         Reading {
             at: now(),
             ticks: model::parse_proc_stat(&file("/proc/stat")),
@@ -236,25 +238,110 @@ mod platform {
     }
 }
 
-/// No counters off unix: the panel says so.
-#[cfg(not(unix))]
+#[cfg(windows)]
 mod platform {
-    use super::*;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows_sys::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::Threading::GetSystemTimes;
 
-    pub fn read() -> Reading {
-        let _ = (PMSET_TIMEOUT, home());
-        Reading { at: now(), ..Default::default() }
+    use super::*;
+    use crate::model::{self, Ticks};
+
+    /// Bit 0 of an interface's flags, `HardwareInterface`. The table also
+    /// lists filters and virtual adapters, which count the same bytes again.
+    const HARDWARE: u8 = 1;
+
+    /// Ticks summed over all cores.
+    fn ticks() -> Option<Ticks> {
+        let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: three live out-structs.
+        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+            return None;
+        }
+        let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+        Some(model::windows_ticks(ticks(idle), ticks(kernel), ticks(user)))
     }
 
-    pub fn battery() -> Option<crate::model::Battery> {
-        None
+    /// `(used, total)` bytes, as the Task Manager counts "In use".
+    fn memory() -> (u64, u64) {
+        let mut status =
+            MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: a live struct with its length set, as the call wants.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+            return (0, 0);
+        }
+        (status.ullTotalPhys.saturating_sub(status.ullAvailPhys), status.ullTotalPhys)
+    }
+
+    /// `(free, total)` bytes of the volume holding `path`.
+    fn disk(path: &str) -> (u64, u64) {
+        let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+        let (mut free, mut total) = (0u64, 0u64);
+        // SAFETY: the path is NUL-terminated; the last out-pointer may be null.
+        if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) } == 0 {
+            return (0, 0);
+        }
+        (free, total)
+    }
+
+    /// Bytes in and out over the hardware interfaces.
+    fn network() -> (u64, u64) {
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        // SAFETY: on success the call allocates `NumEntries` rows that start at
+        // `Table`; they are read within that count and freed once.
+        unsafe {
+            if GetIfTable2(&mut table) != 0 || table.is_null() {
+                return (0, 0);
+            }
+            let first = std::ptr::addr_of!((*table).Table).cast();
+            let rows: &[windows_sys::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2] =
+                std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+            let sum = rows
+                .iter()
+                .filter(|row| row.InterfaceAndOperStatusFlags._bitfield & HARDWARE != 0)
+                .fold((0u64, 0u64), |(rx, tx), row| (rx.wrapping_add(row.InOctets), tx.wrapping_add(row.OutOctets)));
+            FreeMibTable(table.cast());
+            sum
+        }
+    }
+
+    pub fn battery() -> Option<model::Battery> {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: a live out-struct.
+        if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+            return None;
+        }
+        model::windows_battery(status.ACLineStatus, status.BatteryFlag, status.BatteryLifePercent)
+    }
+
+    pub fn read() -> Reading {
+        let (memory_used, memory_total) = memory();
+        let (disk_free, disk_total) = disk(&home());
+        let (net_in, net_out) = network();
+        Reading {
+            at: now(),
+            ticks: ticks(),
+            memory_used,
+            memory_total,
+            disk_free,
+            disk_total,
+            // Windows keeps no load average; the panel leaves it out.
+            load: 0.0,
+            // SAFETY: plain call.
+            uptime: unsafe { GetTickCount64() } as f64 / 1000.0,
+            net_in,
+            net_out,
+            battery: None,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    #[cfg(unix)]
     fn reads_this_machine() {
         let reading = super::read();
         assert!(reading.memory_total > 0);

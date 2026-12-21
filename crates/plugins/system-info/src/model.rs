@@ -234,6 +234,24 @@ pub fn linux_battery(capacity: &str, status: &str) -> Option<Battery> {
     })
 }
 
+/// The CPU counters of Windows' `GetSystemTimes`: its kernel time holds the
+/// idle time too.
+pub fn windows_ticks(idle: u64, kernel: u64, user: u64) -> Ticks {
+    let total = kernel.wrapping_add(user);
+    Ticks { busy: total.saturating_sub(idle), total }
+}
+
+/// A battery from the fields of Windows' `SYSTEM_POWER_STATUS`. A desktop
+/// says 128 (no battery) or 255 (unknown); 255 percent is unknown too.
+pub fn windows_battery(ac_line: u8, flag: u8, percent: u8) -> Option<Battery> {
+    const CHARGING: u8 = 8;
+    const NO_BATTERY: u8 = 128;
+    if flag & NO_BATTERY != 0 || percent > 100 {
+        return None;
+    }
+    Some(Battery { level: f64::from(percent) / 100.0, charging: flag & CHARGING != 0, plugged_in: ac_line == 1 })
+}
+
 /// `pmset -g batt`:
 ///
 /// ```text
@@ -471,5 +489,17 @@ mod tests {
         assert_eq!(levels, [Level::Warning, Level::Error, Level::Normal, Level::Warning]);
         stats.battery = None;
         assert_eq!(status_parts(&stats, all).len(), 3);
+    }
+
+    #[test]
+    fn windows_counters_and_battery() {
+        assert_eq!(windows_ticks(60, 80, 20), Ticks { busy: 40, total: 100 });
+        let charging = windows_battery(1, 8 | 1, 72).unwrap();
+        assert_eq!((charging.percent(), charging.charging, charging.plugged_in), (72, true, true));
+        let idle = windows_battery(0, 0, 40).unwrap();
+        assert_eq!(idle.state_label(), "On battery");
+        assert_eq!(windows_battery(1, 128, 255), None);
+        assert_eq!(windows_battery(255, 255, 255), None);
+        assert_eq!(windows_battery(1, 0, 255), None);
     }
 }
