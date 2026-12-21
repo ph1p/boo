@@ -259,9 +259,11 @@ impl<'a> Dialog<'a> {
             })
             .inner;
         // Follows the content, so a nudge or a wrapped message never clips.
-        let wanted = (used + Space::XXL - full.top()).ceil();
-        if (wanted - full.height()).abs() > 0.5 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(full.width(), wanted)));
+        // The width is the dialog's own: the first frame may still report
+        // another one, and keeping that cuts the footer off for good.
+        let wanted = vec2(self.window_width(), (used + Space::XXL - full.top()).ceil());
+        if (wanted - full.size()).abs().max_elem() > 0.5 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(wanted));
         }
         input.dismissed = ctx.input(|i| i.key_pressed(Key::Escape));
         decide(self.enabled, input)
@@ -476,7 +478,10 @@ pub fn swatch(ui: &mut Ui, theme: &Theme, color: Option<Color32>, selected: bool
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, scrim, Input, Outcome};
+    use egui::vec2;
+
+    use super::{decide, scrim, Dialog, Input, Outcome};
+    use crate::style::Space;
     use crate::theme::Theme;
 
     #[test]
@@ -505,5 +510,23 @@ mod tests {
         let dark = scrim(&Theme { dark: true, ..Theme::default() }).a();
         let light = scrim(&Theme { dark: false, ..Theme::default() }).a();
         assert!(light < dark && dark <= 100, "light {light}, dark {dark}");
+    }
+
+    /// A window that starts too narrow must grow, or the footer's buttons
+    /// stay cut off.
+    #[test]
+    fn a_dialog_asks_for_its_own_width() {
+        let ctx = crate::style::context();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 200.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            Dialog::new("wide", "Wide").width(480.0).show_in(ui, 0.0, |_, _| {});
+        });
+        output.textures_delta.clear();
+        let width = output.viewport_output[&egui::ViewportId::ROOT].commands.iter().find_map(|command| match command {
+            egui::ViewportCommand::InnerSize(size) => Some(size.x),
+            _ => None,
+        });
+        assert_eq!(width, Some(480.0 + 2.0 * Space::XXL));
     }
 }

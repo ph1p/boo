@@ -7,7 +7,7 @@
 //! thread; the window modules are thin egui views over both.
 
 mod agent_edit;
-mod crew_edit;
+pub mod crew_edit;
 pub mod fetch;
 mod marks;
 pub mod model;

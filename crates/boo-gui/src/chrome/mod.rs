@@ -20,6 +20,8 @@ pub mod agent_status;
 pub mod aside;
 pub mod ask_agent;
 pub mod cheatsheet;
+#[cfg(all(test, feature = "agents"))]
+mod crew_snapshots;
 pub mod dialogs;
 pub mod dock;
 pub mod drag;

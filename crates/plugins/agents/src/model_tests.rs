@@ -493,8 +493,8 @@ fn crew_rows_count_members_and_warn_about_missing_files() {
     let project = root.join("project");
     for (path, text) in [
         (project.join(".boo/crews/app.md"), "---\ndescription: Ships features\nlead: po\nmembers: [dev, qa]\n---\n"),
-        (project.join(".boo/agents/po.md"), "---\ndescription: plans\n---\n"),
-        (project.join(".boo/agents/dev.md"), "---\ndescription: builds\n---\n"),
+        (project.join(".boo/agents/po.md"), "---\ndescription: plans\nboo:\n  agent: claude\n---\n"),
+        (project.join(".boo/agents/dev.md"), "---\ndescription: builds\nboo:\n  agent: codex\n---\n"),
         (global.join("crews/solo.md"), "---\nlead: po\nmembers: [po2]\n---\n"),
         (global.join("agents/po2.md"), "---\ndescription: helps\n---\n"),
     ] {
@@ -509,6 +509,9 @@ fn crew_rows_count_members_and_warn_about_missing_files() {
     let path = project.join(".boo/crews").join("app.md").display().to_string();
     assert_eq!(rows[0].hover, format!("Ships features\nLead: po\nMembers: dev, qa\nNo agent file: qa\n{path}"));
     assert!(rows[0].warn);
+    assert_eq!(rows[0].line, "No agent file: qa");
+    assert_eq!(rows[0].marks, ["claude", "codex", "claude"]);
+    assert_eq!(rows[1].line, "Led by po \u{b7} 1 member");
     let files: Vec<&str> = rows[0].files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(files, ["po", "dev"]);
     assert_eq!((rows[1].detail.as_str(), rows[1].warn), ("global \u{b7} 1 member", false));

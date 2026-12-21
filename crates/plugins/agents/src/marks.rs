@@ -3,6 +3,7 @@
 //! Pi gets its letter. An agent Boo does not know gets the robot head.
 
 use boo_core::agents::AgentKind;
+use boo_plugin::egui::emath::GuiRounding as _;
 use boo_plugin::egui::{self, vec2, Color32, Painter, Pos2, Shape, Vec2};
 use boo_plugin::style::{paint_icon, Icon};
 use boo_plugin::Theme;
@@ -58,33 +59,46 @@ impl Logo {
             Logo::Copilot => include_str!("../assets/copilot.svg"),
         }
     }
+
+    /// How much of the square the logo fills. OpenCode's solid frame looks
+    /// larger than the others at the same size.
+    fn fill(self) -> f32 {
+        match self {
+            Logo::OpenCode => 0.88,
+            Logo::Claude | Logo::Codex | Logo::Copilot => 1.0,
+        }
+    }
 }
 
 /// Paints `logo` in a `size` square around `center`, multiplied by `tint`.
-/// Each logo is rasterized once per pixel size and kept in the context.
+/// Each logo is rasterized once per pixel size and kept in the context. It
+/// sits on whole pixels, so it stays sharp.
 fn logo(painter: &Painter, center: Pos2, size: f32, logo: Logo, tint: Color32) {
     let ctx = painter.ctx();
-    let px = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let scale = ctx.pixels_per_point();
+    let px = (size * scale).round().max(1.0) as u32;
     let id = egui::Id::unique(("boo.agents.logo", logo, px));
     let texture = ctx.data(|data| data.get_temp::<Option<egui::TextureHandle>>(id)).unwrap_or_else(|| {
-        let texture = rasterize(logo.svg(), px)
+        let texture = rasterize(logo, px)
             .map(|image| ctx.load_texture(format!("agent-logo-{logo:?}-{px}"), image, egui::TextureOptions::LINEAR));
         ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
     });
     let Some(texture) = texture else { return };
-    let rect = egui::Rect::from_center_size(center, Vec2::splat(size));
+    let side = Vec2::splat(px as f32 / scale);
+    let rect = egui::Rect::from_min_size((center - side / 2.0).round_to_pixels(scale), side);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     painter.image(texture.id(), rect, uv, tint);
 }
 
-/// `svg` fitted and centered in a `px` square.
-fn rasterize(svg: &str, px: u32) -> Option<egui::ColorImage> {
+/// `logo` fitted and centered in a `px` square.
+fn rasterize(logo: Logo, px: u32) -> Option<egui::ColorImage> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let tree =
+        usvg::Tree::from_data(logo.svg().as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let (width, height) = (tree.size().width(), tree.size().height());
-    let scale = px as f32 / width.max(height);
+    let scale = px as f32 * logo.fill() / width.max(height);
     let offset = |extent: f32| (px as f32 - extent * scale) / 2.0;
     let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(offset(width), offset(height));
     resvg::render(&tree, transform, &mut pixmap.as_mut());
@@ -106,8 +120,9 @@ mod tests {
     #[test]
     fn the_logos_rasterize() {
         for logo in Logo::ALL {
-            let image = rasterize(logo.svg(), 32).expect("logo renders");
+            let image = rasterize(logo, 32).expect("logo renders");
             assert!(image.pixels().iter().any(|pixel| pixel.a() > 0), "{logo:?} is blank");
+            assert_eq!(image.pixels()[0].a(), 0, "{logo:?} has no tile behind it");
         }
     }
 

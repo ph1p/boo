@@ -1,31 +1,32 @@
-//! New Crew… / Edit Crew…: the form over one crew file. Members are picked
+//! New Crew… / Edit Crew…: the form over one crew file. The team is picked
 //! from what Boo finds: agent files, the agent CLIs on PATH and the agents
-//! running in this project. A CLI or a running agent becomes a new agent
-//! file on Save, so every member has one (the lead reads them).
+//! running in this project. The first one picked leads. A CLI or a running
+//! agent becomes a new agent file on Save, so every member has one (the lead
+//! reads them). The fields are drawn in `crew_edit_view.rs`.
 
 use std::path::{Path, PathBuf};
 
-use boo_core::agents::board::Board;
 use boo_core::agents::catalog::{
     agent_dir, check_name, crew_dir, read_crew, shared_with, AgentDef, Catalog, CrewDef, Opened, Scope, Shadow,
 };
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
-use boo_plugin::style::{Button, ButtonSize, Icon, Select, Space, Switch, Type};
-use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
+use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::ui::{Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, ToastKind, Window};
 
-use crate::agent_edit::{self, place, scope_of, shown_path};
+use crate::agent_edit::{place, scope_of, shown_path};
 use crate::state::Shared;
+
+#[path = "crew_edit_view.rs"]
+mod view;
 
 pub const NEW_TITLE: &str = "New Crew";
 pub const EDIT_TITLE: &str = "Edit Crew";
 const WIDTH: f32 = 480.0;
-const OPEN_HEIGHT: f32 = 720.0;
+const OPEN_HEIGHT: f32 = 760.0;
 /// The form scrolls past this height.
-const BODY_HEIGHT: f32 = 520.0;
-const RULES_ROWS: usize = 4;
-const MAX_CHOICES: u32 = 8;
+const BODY_HEIGHT: f32 = 560.0;
 
 /// The crew the crew editor opens next.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +44,29 @@ struct NewMember {
     description: String,
     /// None: the lead's harness.
     harness: Option<AgentKind>,
+    /// It leads the crew.
+    lead: bool,
+}
+
+/// Someone in the team.
+#[derive(Clone, Debug, PartialEq)]
+enum Member {
+    /// One with an agent file, or one the crew file names that has none.
+    Named(String),
+    /// The index in `Form.added`.
+    New(usize),
+}
+
+/// Someone who can join the team.
+#[derive(Clone, Debug, PartialEq)]
+struct Candidate {
+    name: String,
+    detail: String,
+    /// The harness, as [`crate::marks`] knows it; empty: not set.
+    mark: String,
+    /// The name and harness of the agent file Save writes for it; None:
+    /// `name` has a file.
+    new: Option<(String, AgentKind)>,
 }
 
 /// What the dialog holds while open.
@@ -55,6 +79,7 @@ struct Form {
     scope: Option<Scope>,
     name: String,
     description: String,
+    /// The lead, unless one of `added` leads.
     lead: Option<String>,
     /// The picked members that have (or had) an agent file.
     members: Vec<String>,
@@ -69,6 +94,8 @@ struct Form {
     /// Agents running in this project: a name for them and their harness.
     running: Vec<(String, AgentKind)>,
     asking_delete: bool,
+    /// The whole list of who can join shows.
+    show_all: bool,
     error: Option<String>,
     focus: bool,
 }
@@ -130,6 +157,10 @@ impl Form {
             std::mem::take(&mut self.added).into_iter().partition(|new| agents.iter().any(|a| a.name == new.name));
         self.added = added;
         for new in exist {
+            if new.lead {
+                self.lead = Some(new.name);
+                continue;
+            }
             if !self.members.contains(&new.name) {
                 self.members.push(new.name);
             }
@@ -148,13 +179,19 @@ impl Form {
         if let Some(opened) = &self.opened {
             return Some(opened.path.clone());
         }
+        if self.name.trim().is_empty() {
+            return None;
+        }
         let dir = crew_dir(self.scope?, self.root.as_deref().unwrap_or(Path::new("")), self.boo_dir.as_deref())?;
         Some(dir.join(format!("{}.md", self.name.trim())))
     }
 
-    /// Every name in use: agent files and new members.
+    /// Every name in use: agent files, the team and new members.
     fn taken(&self, name: &str) -> bool {
-        self.agents.iter().any(|agent| agent.name == name) || self.added.iter().any(|new| new.name == name)
+        self.agents.iter().any(|agent| agent.name == name)
+            || self.lead.as_deref() == Some(name)
+            || self.members.iter().any(|member| member == name)
+            || self.added.iter().any(|new| new.name == name)
     }
 
     /// `base`, else `base-2`, `base-3`, ... whichever is free.
@@ -166,36 +203,151 @@ impl Form {
             .unwrap_or_default()
     }
 
-    /// Adds a new member running on `harness`, named after `base`.
+    /// Adds a new member running on `harness`, named after `base`. The first
+    /// one in the team leads.
     fn add(&mut self, base: &str, harness: Option<AgentKind>) {
         let name = self.free_name(base);
-        self.added.push(NewMember { name, description: String::new(), harness });
+        let lead = self.lead_name().is_none();
+        self.added.push(NewMember { name, description: String::new(), harness, lead });
     }
 
-    /// Picks or drops the agent file member `name`.
+    /// Picks or drops the agent file member `name`. The first one in the team
+    /// leads.
     fn toggle(&mut self, name: &str, on: bool) {
         self.members.retain(|member| member != name);
-        if on {
-            self.members.push(name.to_string());
+        if !on {
+            return;
+        }
+        match self.lead_name() {
+            None => self.lead = Some(name.to_string()),
+            Some(lead) if lead != name => self.members.push(name.to_string()),
+            Some(_) => {}
         }
     }
 
-    /// The lead choices: agent files and new members.
-    fn lead_options(&self) -> Vec<(Option<String>, String)> {
-        let mut options: Vec<(Option<String>, String)> =
-            self.agents.iter().map(|agent| (Some(agent.name.clone()), agent.name.clone())).collect();
-        options.extend(self.added.iter().map(|new| (Some(new.name.clone()), format!("{} (new)", new.name))));
-        if let Some(lead) =
-            self.lead.as_ref().filter(|lead| !options.iter().any(|(value, _)| value.as_ref() == Some(*lead)))
-        {
-            options.push((Some(lead.clone()), format!("{lead} (no file)")));
+    fn lead_name(&self) -> Option<String> {
+        match self.added.iter().find(|new| new.lead) {
+            Some(new) => Some(new.name.trim().to_string()),
+            None => self.lead.clone(),
         }
-        options
+    }
+
+    /// Everyone picked: the lead, then the members.
+    fn team(&self) -> Vec<Member> {
+        let new = |lead: bool| {
+            let picked = self.added.iter().enumerate().filter(move |(_, new)| new.lead == lead);
+            picked.map(|(index, _)| Member::New(index))
+        };
+        let lead = self.lead.iter().cloned().map(Member::Named);
+        let members = self.members.iter().filter(|name| Some(*name) != self.lead.as_ref());
+        lead.chain(new(true)).chain(members.cloned().map(Member::Named)).chain(new(false)).collect()
+    }
+
+    fn leads(&self, member: &Member) -> bool {
+        match member {
+            Member::Named(name) => self.lead.as_ref() == Some(name),
+            Member::New(index) => self.added[*index].lead,
+        }
+    }
+
+    /// Makes `member` the lead; the lead so far becomes a member.
+    fn make_lead(&mut self, member: &Member) {
+        for new in &mut self.added {
+            new.lead = false;
+        }
+        if let Some(old) = self.lead.take() {
+            if !self.members.contains(&old) {
+                self.members.insert(0, old);
+            }
+        }
+        match member {
+            Member::Named(name) => {
+                self.members.retain(|other| other != name);
+                self.lead = Some(name.clone());
+            }
+            Member::New(index) => self.added[*index].lead = true,
+        }
+    }
+
+    /// Drops `member` from the team. The next one leads when it was the lead.
+    fn remove(&mut self, member: &Member) {
+        let led = self.leads(member);
+        match member {
+            Member::Named(name) => {
+                self.members.retain(|other| other != name);
+                if led {
+                    self.lead = None;
+                }
+            }
+            Member::New(index) => {
+                self.added.remove(*index);
+            }
+        }
+        if led {
+            if let Some(next) = self.team().first().cloned() {
+                self.make_lead(&next);
+            }
+        }
+    }
+
+    /// Turns a member without an agent file into one Save writes a file for.
+    fn create(&mut self, name: &str) {
+        let lead = self.lead.as_deref() == Some(name);
+        self.members.retain(|member| member != name);
+        if lead {
+            self.lead = None;
+        }
+        self.added.push(NewMember { name: name.to_string(), description: String::new(), harness: None, lead });
+    }
+
+    fn agent(&self, name: &str) -> Option<&AgentDef> {
+        self.agents.iter().find(|agent| agent.name == name)
+    }
+
+    /// Who can still join: agent files, then the agents running here, then a
+    /// new agent per installed CLI.
+    fn candidates(&self) -> Vec<Candidate> {
+        let team = self.team();
+        let files = self.agents.iter().filter(|agent| !team.contains(&Member::Named(agent.name.clone())));
+        let mut found: Vec<Candidate> = files
+            .map(|agent| Candidate {
+                name: agent.name.clone(),
+                detail: about(agent),
+                mark: agent.agent.clone().unwrap_or_default(),
+                new: None,
+            })
+            .collect();
+        for (name, kind) in &self.running {
+            // Not one already picked, nor a second one on the same task.
+            if !self.taken(name) && !found.iter().any(|other| other.name == *name) {
+                found.push(Candidate {
+                    name: name.clone(),
+                    detail: format!("Running here \u{b7} {}", kind.display_name()),
+                    mark: kind.ipc_name().to_string(),
+                    new: Some((name.clone(), *kind)),
+                });
+            }
+        }
+        found.extend(self.installed.iter().map(|kind| Candidate {
+            name: kind.display_name().to_string(),
+            detail: "New agent".to_string(),
+            mark: kind.ipc_name().to_string(),
+            new: Some((kind.ipc_name().to_string(), *kind)),
+        }));
+        found
+    }
+
+    /// Takes `candidate` into the team.
+    fn join(&mut self, candidate: &Candidate) {
+        match &candidate.new {
+            None => self.toggle(&candidate.name, true),
+            Some((base, kind)) => self.add(base, Some(*kind)),
+        }
     }
 
     /// The crew the form holds.
     fn crew(&self) -> Option<CrewDef> {
-        let lead = self.lead.clone()?;
+        let lead = self.lead_name()?;
         let mut members: Vec<String> = self.members.iter().filter(|member| **member != lead).cloned().collect();
         members.extend(self.added.iter().map(|new| new.name.trim().to_string()).filter(|name| *name != lead));
         Some(CrewDef {
@@ -210,32 +362,22 @@ impl Form {
         })
     }
 
-    /// What the crew lacks or risks, one line each.
-    fn problems(&self) -> Vec<String> {
-        let mut problems = Vec::new();
-        let Some(crew) = self.crew() else { return problems };
-        for name in crew.roster() {
-            let new = self.added.iter().any(|new| new.name == *name);
-            match self.agents.iter().find(|agent| agent.name == *name) {
-                None if !new => problems.push(format!("{name} has no agent file.")),
-                Some(agent) if crew.scope == Scope::Global && agent.scope == Scope::Project => {
-                    problems.push(format!("{name} is a file of this project: other projects lack it."))
-                }
-                _ => {}
-            }
-            if let Some(shadow) = self.shadowed.iter().find(|shadow| shadow.name == *name) {
-                problems.push(format!("{name}: {} hides {}.", file_name(&shadow.by), file_name(&shadow.hidden)));
-            }
+    /// What is wrong with the agent file of the member `name`.
+    fn problem(&self, name: &str) -> Option<String> {
+        let Some(agent) = self.agent(name) else { return Some("No agent file".into()) };
+        if self.scope == Some(Scope::Global) && agent.scope == Scope::Project {
+            return Some("A file of this project: other projects lack it".into());
         }
-        problems
+        let shadow = self.shadowed.iter().find(|shadow| shadow.name == name)?;
+        Some(format!("{} hides {}", file_name(&shadow.by), file_name(&shadow.hidden)))
     }
 
     /// Writes the new members' agent files, then the crew file.
-    fn save(&self) -> Result<PathBuf, String> {
+    fn save(&mut self) -> Result<PathBuf, String> {
         if self.name.trim().is_empty() {
             return Err("Name the crew.".into());
         }
-        let crew = self.crew().ok_or("Pick a lead.")?;
+        let crew = self.crew().ok_or("Add an agent to lead the crew.")?;
         let scope = crew.scope;
         let dir = agent_dir(scope, self.root.as_deref().unwrap_or(Path::new("")), self.boo_dir.as_deref())
             .ok_or("No folder for the agent files.")?;
@@ -243,12 +385,14 @@ impl Form {
             let name = new.name.trim();
             check_name(name)?;
             if self.agents.iter().any(|agent| agent.name == name)
+                || self.lead.as_deref() == Some(name)
+                || self.members.iter().any(|member| member == name)
                 || self.added[..index].iter().any(|other| other.name.trim() == name)
             {
                 return Err(format!("An agent named {name} exists already: pick it from the list."));
             }
         }
-        for new in &self.added {
+        let written = self.added.iter().try_for_each(|new| {
             let name = new.name.trim().to_string();
             let agent = AgentDef {
                 path: dir.join(format!("{name}.md")),
@@ -260,8 +404,12 @@ impl Form {
                 body: String::new(),
                 scope,
             };
-            agent.save(None)?;
-        }
+            agent.save(None).map(drop)
+        });
+        // Also when the rest fails: the files written so far are agent files
+        // now, and a second Save must not trip over them.
+        self.read_agents();
+        written?;
         crew.save(self.opened.as_ref())
     }
 }
@@ -274,6 +422,16 @@ fn file_name(path: &Path) -> String {
     }
 }
 
+/// What an agent file says about its agent, on one line.
+fn about(agent: &AgentDef) -> String {
+    if !agent.description.is_empty() {
+        return agent.description.clone();
+    }
+    let harness = agent.agent.as_deref().unwrap_or("The lead's agent");
+    let model = agent.model.as_ref().map(|model| format!(" \u{b7} {model}")).unwrap_or_default();
+    format!("{harness}{model} \u{b7} {}", source(agent))
+}
+
 /// Where an agent file comes from, as a short badge.
 fn source(agent: &AgentDef) -> &'static str {
     match (agent.scope, shared_with(&agent.path)) {
@@ -284,13 +442,25 @@ fn source(agent: &AgentDef) -> &'static str {
     }
 }
 
-/// `text` as an agent name: lowercase words joined by `-`.
+/// The longest name [`slug`] makes.
+const SLUG_MAX: usize = 32;
+
+/// `text` as an agent name: lowercase words joined by `-`, cut between words.
 fn slug(text: &str) -> String {
     let lower = text.to_lowercase();
     let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    let mut slug = words.join("-");
-    slug.truncate(40);
-    slug.trim_end_matches('-').to_string()
+    let mut slug = String::new();
+    for word in words {
+        if !slug.is_empty() && slug.len() + 1 + word.len() > SLUG_MAX {
+            break;
+        }
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push_str(word);
+    }
+    slug.truncate(SLUG_MAX);
+    slug
 }
 
 /// The agents running in `root`: a name for each and its harness.
@@ -384,7 +554,12 @@ impl Window for CrewEditWindow {
                 egui::ScrollArea::vertical()
                     .id_salt("agents.crew_edit.body")
                     .max_height(BODY_HEIGHT)
-                    .show(ui, |ui| body(ui, theme, form, path.as_deref(), cx, &mut ask));
+                    .show(ui, |ui| view::body(ui, theme, form, path.as_deref(), cx, &mut ask));
+                // Under the scrolled fields, so it is never out of sight.
+                if let Some(error) = &form.error {
+                    ui.add_space(Space::LG);
+                    ui.label(Type::Body.rich(error).color(theme.error));
+                }
             });
         if let Some(target) = ask {
             self.shared.borrow_mut().agent_edit = Some(target);
@@ -414,7 +589,10 @@ impl Window for CrewEditWindow {
                 }
                 *open = false;
             }
-            Err(error) => form.error = Some(error),
+            Err(error) => {
+                form.focus = form.name.trim().is_empty();
+                form.error = Some(error);
+            }
         }
     }
 }
@@ -444,177 +622,6 @@ impl CrewEditWindow {
             }
             _ => form.asking_delete = false,
         }
-    }
-}
-
-/// The form's fields, inside the scroll area.
-fn body(
-    ui: &mut egui::Ui,
-    theme: &boo_plugin::Theme,
-    form: &mut Form,
-    path: Option<&str>,
-    cx: &mut PluginContext,
-    ask: &mut Option<agent_edit::Target>,
-) {
-    let width = ui.available_width();
-    field_label(ui, theme, "Name");
-    let name = text_field(ui, &mut form.name, "e.g. app");
-    if form.focus {
-        name.request_focus();
-        form.focus = false;
-    }
-    ui.add_space(Space::LG);
-    field_label(ui, theme, "Description");
-    text_field(ui, &mut form.description, "What this crew is for");
-    ui.add_space(Space::LG);
-    field_label(ui, theme, "Lead");
-    let options = form.lead_options();
-    ui.add(Select::new("agents.crew_edit.lead", &mut form.lead).options(options).width(width));
-    ui.add_space(Space::LG);
-    field_label(ui, theme, "Members");
-    members(ui, theme, form, ask);
-    ui.add_space(Space::LG);
-    field_label(ui, theme, "At once");
-    let default = format!("Default ({})", Board::DEFAULT_MAX_MEMBERS);
-    let choices = std::iter::once((None, default)).chain((1..=MAX_CHOICES).map(|n| (Some(n), format!("{n} members"))));
-    ui.add(Select::new("agents.crew_edit.max", &mut form.max_members).options(choices).width(width));
-    ui.add_space(Space::LG);
-    field_label(ui, theme, "House rules (optional)");
-    text_area(ui, &mut form.rules, "What the lead should know about this project", RULES_ROWS);
-    if form.opened.is_none() && form.root.is_some() {
-        ui.add_space(Space::LG);
-        field_label(ui, theme, "Where");
-        let scopes = [(Some(Scope::Project), "This project"), (Some(Scope::Global), "Every project (~/.boo)")];
-        ui.add(Select::new("agents.crew_edit.scope", &mut form.scope).options(scopes).width(width));
-    }
-    if let Some(path) = path {
-        ui.add_space(Space::SM);
-        ui.label(Type::Caption.rich(path).color(theme.muted));
-    }
-    for problem in form.problems() {
-        ui.add_space(Space::SM);
-        ui.label(Type::Caption.rich(problem).color(theme.warning));
-    }
-    if let Some(error) = &form.error {
-        ui.add_space(Space::SM);
-        ui.label(Type::Caption.rich(error).color(theme.error));
-    }
-    if let Some(opened) = &form.opened {
-        ui.add_space(Space::LG);
-        ui.horizontal(|ui| {
-            if ui.add(Button::secondary("Open File").size(ButtonSize::Sm)).clicked() {
-                cx.host.open_file(&opened.path.display().to_string());
-            }
-            if ui.add(Button::destructive("Delete\u{2026}").size(ButtonSize::Sm)).clicked() {
-                form.asking_delete = true;
-            }
-        });
-    }
-}
-
-/// A member row: its switch, a caption and a small button at the right.
-/// Returns the switch's new state when flipped, and whether the button was
-/// clicked.
-fn member_row(
-    ui: &mut egui::Ui,
-    name: &str,
-    mut on: bool,
-    caption: egui::RichText,
-    button: &str,
-) -> (Option<bool>, bool) {
-    let mut clicked = false;
-    let mut flipped = None;
-    ui.horizontal(|ui| {
-        if ui.add(Switch::new(&mut on).label(name)).changed() {
-            flipped = Some(on);
-        }
-        ui.label(caption);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = ui.add(Button::plain(button).size(ButtonSize::Sm)).clicked();
-        });
-    });
-    (flipped, clicked)
-}
-
-/// The member list: agent files to pick, new members, and the buttons that
-/// add one.
-fn members(ui: &mut egui::Ui, theme: &boo_plugin::Theme, form: &mut Form, ask: &mut Option<agent_edit::Target>) {
-    let lead = form.lead.clone();
-    let mut toggles = Vec::new();
-    for agent in form.agents.iter().filter(|agent| Some(&agent.name) != lead.as_ref()) {
-        let harness = agent.agent.as_deref().unwrap_or("lead's agent");
-        let detail = match &agent.model {
-            Some(model) => format!("{harness} \u{b7} {model} \u{b7} {}", source(agent)),
-            None => format!("{harness} \u{b7} {}", source(agent)),
-        };
-        let on = form.members.contains(&agent.name);
-        let (flipped, edit) = member_row(ui, &agent.name, on, Type::Caption.rich(detail).color(theme.muted), "Edit");
-        if let Some(on) = flipped {
-            toggles.push((agent.name.clone(), on));
-        }
-        if edit {
-            *ask = Some(agent_edit::Target::File(agent.path.clone()));
-        }
-    }
-    // Members named in the file without an agent file.
-    let missing: Vec<String> = form
-        .members
-        .iter()
-        .filter(|name| Some(*name) != lead.as_ref() && !form.agents.iter().any(|agent| agent.name == **name))
-        .cloned()
-        .collect();
-    for name in missing {
-        let caption = Type::Caption.rich("no agent file").color(theme.warning);
-        let (flipped, create) = member_row(ui, &name, true, caption, "Create");
-        if let Some(on) = flipped {
-            toggles.push((name.clone(), on));
-        }
-        if create {
-            toggles.push((name.clone(), false));
-            form.added.push(NewMember { name, description: String::new(), harness: None });
-        }
-    }
-    for (name, on) in toggles {
-        form.toggle(&name, on);
-    }
-    let mut remove = None;
-    for (index, new) in form.added.iter_mut().enumerate() {
-        ui.add_space(Space::SM);
-        ui.horizontal(|ui| {
-            let harness = new.harness.map_or("lead's agent", AgentKind::display_name);
-            ui.label(Type::Caption.rich(format!("New \u{b7} {harness}")).color(theme.accent));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(Button::plain("Remove").size(ButtonSize::Sm)).clicked() {
-                    remove = Some(index);
-                }
-            });
-        });
-        text_field(ui, &mut new.name, "name");
-        text_field(ui, &mut new.description, "What it does, for the lead");
-    }
-    if let Some(index) = remove {
-        form.added.remove(index);
-    }
-    ui.add_space(Space::SM);
-    let mut add = None;
-    ui.horizontal_wrapped(|ui| {
-        for kind in &form.installed {
-            if ui.add(Button::secondary(format!("+ {}", kind.display_name())).size(ButtonSize::Sm)).clicked() {
-                add = Some((kind.ipc_name().to_string(), Some(*kind)));
-            }
-        }
-        for (name, kind) in &form.running {
-            let label = format!("+ {name} (running {})", kind.short_name());
-            if ui.add(Button::secondary(label).size(ButtonSize::Sm)).clicked() {
-                add = Some((name.clone(), Some(*kind)));
-            }
-        }
-        if ui.add(Button::plain("New Agent\u{2026}").size(ButtonSize::Sm)).clicked() {
-            *ask = Some(agent_edit::Target::New);
-        }
-    });
-    if let Some((base, kind)) = add {
-        form.add(&base, kind);
     }
 }
 

@@ -69,7 +69,8 @@ fn the_form_fills_from_a_crew_file() {
     assert_eq!(form.max_members, Some(2));
     assert_eq!(form.rules, "Keep it small.");
     assert_eq!(form.path(), Some(path));
-    assert_eq!(form.problems(), ["tester has no agent file."]);
+    assert_eq!(form.problem("tester").as_deref(), Some("No agent file"));
+    assert_eq!(form.problem("coder"), None);
 }
 
 #[test]
@@ -90,8 +91,7 @@ fn save_writes_the_lead_and_the_members() {
     }
     let mut form = dir.form(&Target::New);
     form.name = "web".into();
-    assert_eq!(form.save(), Err("Pick a lead.".into()));
-    form.lead = Some("planner".into());
+    assert_eq!(form.save(), Err("Add an agent to lead the crew.".into()));
     form.toggle("planner", true);
     form.toggle("coder", true);
     form.toggle("tester", true);
@@ -123,8 +123,7 @@ fn an_installed_cli_becomes_an_agent_file_and_a_member() {
     let (crew, _) = read_crew(&dir.project().join(".boo/crews/web.md"), Scope::Project).unwrap();
     assert_eq!(crew.members, ["claude-2"]);
 
-    // Once its file exists, the new member is an agent file member.
-    form.read_agents();
+    // Its file exists now, so the new member is an agent file member.
     assert!(form.added.is_empty());
     assert_eq!(form.members, ["claude-2"]);
 }
@@ -153,12 +152,107 @@ fn a_global_crew_warns_about_project_agents() {
     form.lead = Some("planner".into());
     form.scope = Some(Scope::Global);
     assert_eq!(form.path(), Some(dir.boo().join("crews/web.md")));
-    assert_eq!(form.problems().len(), 1);
-    assert!(form.problems()[0].contains("other projects lack it"));
+    assert!(form.problem("planner").unwrap().contains("other projects lack it"));
 }
 
 #[test]
 fn running_agents_get_a_name_from_their_task() {
     assert_eq!(slug("Fix the Login bug!"), "fix-the-login-bug");
     assert_eq!(slug("  "), "");
+    assert_eq!(slug("Car textures and track billboards for the night circuit"), "car-textures-and-track");
+    assert_eq!(slug(&"a".repeat(50)).len(), SLUG_MAX);
+}
+
+#[test]
+fn a_crew_without_a_name_has_no_file_yet() {
+    let dir = Dir::new("nameless");
+    let mut form = dir.form(&Target::New);
+    assert_eq!(form.path(), None);
+    assert_eq!(form.save(), Err("Name the crew.".into()));
+}
+
+#[test]
+fn the_first_one_in_the_team_leads() {
+    let dir = Dir::new("lead");
+    for name in ["coder", "tester"] {
+        dir.agent(name);
+    }
+    let mut form = dir.form(&Target::New);
+    form.toggle("coder", true);
+    form.toggle("tester", true);
+    form.add("claude", Some(AgentKind::ClaudeCode));
+    let (coder, tester) = (Member::Named("coder".into()), Member::Named("tester".into()));
+    assert_eq!(form.team(), [coder.clone(), tester.clone(), Member::New(0)]);
+    assert!(form.leads(&coder));
+
+    // A new member can lead, and keeps leading under another name.
+    form.make_lead(&Member::New(0));
+    form.added[0].name = "boss".into();
+    assert_eq!(form.lead_name().as_deref(), Some("boss"));
+    assert_eq!(form.team(), [Member::New(0), coder.clone(), tester.clone()]);
+
+    // The next one leads when the lead goes.
+    form.remove(&Member::New(0));
+    assert_eq!(form.team(), [coder.clone(), tester.clone()]);
+    assert!(form.leads(&coder));
+    form.remove(&coder);
+    form.remove(&tester);
+    assert_eq!((form.team(), form.lead_name()), (Vec::new(), None));
+}
+
+#[test]
+fn a_new_lead_leads_the_saved_crew() {
+    let dir = Dir::new("newlead");
+    dir.agent("coder");
+    let mut form = dir.form(&Target::New);
+    form.name = "web".into();
+    form.add("claude", Some(AgentKind::ClaudeCode));
+    form.toggle("coder", true);
+    let (crew, _) = read_crew(&form.save().unwrap(), Scope::Project).unwrap();
+    assert_eq!((crew.lead.as_str(), crew.members), ("claude", vec!["coder".to_string()]));
+    assert_eq!(form.team(), [Member::Named("claude".into()), Member::Named("coder".into())]);
+}
+
+#[test]
+fn a_member_without_a_file_gets_one() {
+    let dir = Dir::new("create");
+    dir.agent("planner");
+    let path = dir.write(dir.project().join(".boo/crews/app.md"), APP);
+    let mut form = dir.form(&Target::File(path));
+    form.create("tester");
+    assert_eq!(form.added[0].name, "tester");
+    form.save().unwrap();
+    assert!(dir.project().join(".boo/agents/tester.md").exists());
+    assert_eq!(form.problem("tester"), None);
+}
+
+#[test]
+fn a_failed_save_can_be_tried_again() {
+    let dir = Dir::new("again");
+    let path = dir.write(dir.project().join(".boo/crews/web.md"), APP);
+    let mut form = dir.form(&Target::New);
+    form.name = "web".into();
+    form.add("claude", Some(AgentKind::ClaudeCode));
+    assert!(form.save().is_err(), "the crew file exists");
+    std::fs::remove_file(path).unwrap();
+    // The agent file from the first try is no obstacle.
+    form.save().unwrap();
+}
+
+#[test]
+fn everyone_who_can_join_is_listed_once() {
+    let dir = Dir::new("candidates");
+    dir.agent("coder");
+    let mut form = dir.form(&Target::New);
+    let running = |name: &str| (name.to_string(), AgentKind::Codex);
+    form.running = vec![running("fix-login"), running("fix-login"), running("coder")];
+    let names = |form: &Form| form.candidates().into_iter().map(|one| one.name).collect::<Vec<_>>();
+    assert_eq!(names(&form), ["coder", "fix-login", "Claude Code"]);
+    for candidate in form.candidates() {
+        form.join(&candidate);
+    }
+    // A CLI can join again, as another new agent.
+    assert_eq!(names(&form), ["Claude Code"]);
+    assert_eq!(form.lead_name().as_deref(), Some("coder"));
+    assert_eq!(form.added.iter().map(|new| new.name.as_str()).collect::<Vec<_>>(), ["fix-login", "claude"]);
 }

@@ -1071,6 +1071,12 @@ pub struct CrewRow {
     pub name: String,
     /// "project · 3 members".
     pub detail: String,
+    /// The row's second line: what is wrong, else the description, else who
+    /// leads.
+    pub line: String,
+    /// The harness of the lead, then of each member; a member that sets none
+    /// runs on the lead's. Empty: the lead sets none.
+    pub marks: Vec<String>,
     /// The description, lead, members, what is wrong and the path, one per
     /// line.
     pub hover: String,
@@ -1091,6 +1097,18 @@ pub fn crew_rows(catalog: &Catalog, home: Option<&str>) -> Vec<CrewRow> {
             let hides = catalog.shadowed.iter().find(|shadow| shadow.kind == "crew" && shadow.name == crew.name);
             let count = crew.members.len();
             let detail = format!("{} \u{b7} {count} member{}", crew.scope.label(), if count == 1 { "" } else { "s" });
+            let harness = |name: &String| catalog.agent(name).and_then(|def| def.agent.clone());
+            let lead = harness(&crew.lead).unwrap_or_default();
+            let marks = crew.roster().map(|name| harness(name).unwrap_or_else(|| lead.clone())).collect();
+            let line = if !missing.is_empty() {
+                format!("No agent file: {}", missing.join(", "))
+            } else if let Some(shadow) = hides {
+                format!("Hides {}", boo_core::worktree::abbreviate(&shadow.hidden.display().to_string(), home))
+            } else if crew.description.is_empty() {
+                format!("Led by {} \u{b7} {count} member{}", crew.lead, if count == 1 { "" } else { "s" })
+            } else {
+                crew.description.clone()
+            };
             let mut hover = Vec::new();
             if !crew.description.is_empty() {
                 hover.push(crew.description.clone());
@@ -1114,6 +1132,8 @@ pub fn crew_rows(catalog: &Catalog, home: Option<&str>) -> Vec<CrewRow> {
             CrewRow {
                 name: crew.name.clone(),
                 detail,
+                line,
+                marks,
                 hover: hover.join("\n"),
                 warn: !missing.is_empty() || hides.is_some(),
                 path,

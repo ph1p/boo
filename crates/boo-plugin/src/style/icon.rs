@@ -92,6 +92,7 @@ icons! {
     Copy => (0xE09E, "copy"),
     CornerDownLeft => (0xE0A1, "corner-down-left"),
     Cpu => (0xE0A9, "cpu"),
+    Crown => (0xE1D6, "crown"),
     CreditCard => (0xE0AA, "credit-card"),
     Crosshair => (0xE0AC, "crosshair"),
     Database => (0xE0AD, "database"),

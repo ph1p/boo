@@ -12,16 +12,17 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use boo_core::agents::AgentKind;
 use boo_plugin::egui::{self, Ui};
 use boo_plugin::poll::{waker, Poller};
-use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Size, Space, Type};
-use boo_plugin::{ui, PluginContext};
+use boo_plugin::style::{Button, ButtonSize, Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::{ui, PluginContext, Theme};
 
 use crate::crew_edit::Target;
 use crate::model::{by_workspace, crew_summary, AgentRow, AgentState, CrewBoard, CrewRow};
 use crate::scan::{scan, tilde, Scan};
 use crate::state::{Need, Shared};
-use crate::widgets::{agent_row, empty_state, row_fill, tone_color, RowFills};
+use crate::widgets::{agent_row, empty_state, mark_stack, person_row, row_fill, tone_color, Person, RowFills};
 use crate::{show_review, show_timeline, NEW_TASK_WINDOW};
 
 /// How often the folder is scanned again while the panel shows.
@@ -171,8 +172,10 @@ impl Sidebar {
                         let rows = &scan.crews;
                         let open =
                             only.is_some() || ui::collapsible(ui, theme, "agents.crews", "Crews", Some(rows.len()));
-                        if open {
+                        if open && !rows.is_empty() {
                             crew_file_rows(ui, cx, rows, &mut intent);
+                        } else if open && no_crews_card(ui, theme, &scan.installed) {
+                            intent = Some(Intent::EditCrew(Target::New));
                         }
                     }
                     if shows(Part::Worktrees) {
@@ -367,18 +370,78 @@ fn answer_buttons(ui: &mut Ui) -> Option<bool> {
     answer
 }
 
+/// How many member marks a crew row shows; a "+2" counts the rest.
+const CREW_MARKS: usize = 3;
+/// The discs of the empty Crews card.
+const CARD_DISC: f32 = IconSize::HERO;
+
+/// What the Crews section shows before the first crew: a card with the marks
+/// of the agents that could join, what a crew does and the button that makes
+/// one. Returns whether the button was clicked.
+fn no_crews_card(ui: &mut Ui, theme: &Theme, installed: &[AgentKind]) -> bool {
+    let mut marks: Vec<&str> = installed.iter().take(CREW_MARKS).map(|kind| kind.ipc_name()).collect();
+    if marks.len() < 2 {
+        marks = vec!["claude", "codex", "opencode"];
+    }
+    ui.add_space(Space::XS);
+    egui::Frame::new()
+        .fill(theme.subtle_fill)
+        .stroke(egui::Stroke::new(Size::HAIRLINE, theme.separator))
+        .corner_radius(Radius::ISLAND)
+        .inner_margin(Space::margin(Space::LG))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            mark_stack(ui, theme, &marks, CARD_DISC);
+            ui.add_space(Space::MD);
+            ui.label(Type::ControlStrong.rich("Build your first crew").color(theme.text));
+            ui.add_space(Space::XXS);
+            let body = "One agent leads: it plans your goal and hands the work to the others.";
+            ui.add(egui::Label::new(Type::Caption.rich(body).color(theme.text_secondary)).wrap());
+            ui.add_space(Space::LG);
+            ui.add(Button::secondary("New Crew\u{2026}").icon(Icon::Plus).size(ButtonSize::Sm)).clicked()
+        })
+        .inner
+}
+
 /// The crew files of the terminal's project and `~/.boo/crews`, then a
-/// New Crew… row. A click on a crew opens New Task with it picked; a warning
-/// icon marks a crew with a missing agent file or one that hides a global
-/// crew. The context menu edits, duplicates and deletes it.
+/// New Crew… row. A click on a crew opens New Task with it picked; one with a
+/// missing agent file, or that hides a global crew, says so in the warning
+/// color. Under the pointer the members' marks make room for Start and Edit.
+/// The context menu also duplicates and deletes it.
 fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mut Option<Intent>) {
     let theme = cx.theme;
     ui::rows(ui, |ui| {
         for row in rows {
-            let (icon, color) =
-                if row.warn { (Icon::TriangleAlert, theme.warning) } else { (Icon::Users, theme.muted) };
-            let response =
-                ui::row_colored(ui, theme, icon, color, &row.name, &row.detail, false).on_hover_text(&row.hover);
+            let person = Person {
+                mark: Some(row.marks.first().map_or("", String::as_str)),
+                name: &row.name,
+                detail: &row.line,
+                detail_color: if row.warn { theme.warning } else { theme.text_secondary },
+                hover: &row.hover,
+            };
+            let (response, ()) = person_row(ui, theme, &person, true, |ui, over| {
+                if over {
+                    let edit = Button::icon_only(Icon::Pencil).size(ButtonSize::Sm).tooltip("Edit crew");
+                    if ui.add(edit).clicked() {
+                        *intent = Some(Intent::EditCrew(Target::File(row.path.clone().into())));
+                    }
+                    let start = Button::icon_only(Icon::Play).size(ButtonSize::Sm).tooltip("Start crew");
+                    if ui.add(start).clicked() {
+                        *intent = Some(Intent::StartCrew(row.name.clone()));
+                    }
+                    return;
+                }
+                let members = row.marks.get(1..).unwrap_or_default();
+                let shown: Vec<&str> = members.iter().take(CREW_MARKS).map(String::as_str).collect();
+                if members.len() > shown.len() {
+                    let more = format!("+{}", members.len() - shown.len());
+                    ui.label(Type::Caption.rich(more).color(theme.text_tertiary));
+                }
+                if !shown.is_empty() {
+                    mark_stack(ui, theme, &shown, Size::CONTROL_SM - Space::XS);
+                }
+            });
             if response.clicked() {
                 *intent = Some(Intent::StartCrew(row.name.clone()));
             }
@@ -432,9 +495,6 @@ fn crew_file_rows(ui: &mut Ui, cx: &PluginContext, rows: &[CrewRow], intent: &mu
                     ui.close();
                 }
             });
-        }
-        if rows.is_empty() {
-            ui::empty(ui, theme, "No crews yet");
         }
         if ui::row(ui, theme, Icon::Plus, "New Crew\u{2026}", "", false).clicked() {
             *intent = Some(Intent::EditCrew(Target::New));

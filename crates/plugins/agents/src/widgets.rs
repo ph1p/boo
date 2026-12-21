@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use boo_plugin::egui::{self, Color32, Painter, Response, Sense, Stroke, Ui};
-use boo_plugin::style::{Icon, IconSize, Radius, Size, Space, Type};
+use boo_plugin::style::{paint_icon, Icon, IconSize, Radius, Size, Space, Type};
 use boo_plugin::ui::EmptyState;
 use boo_plugin::Theme;
 
@@ -187,6 +187,79 @@ pub fn agent_row(ui: &mut Ui, theme: &Theme, row: &AgentRow) -> Response {
         painter.galley(egui::pos2(x, sub_top + sub_height - state.size().y), state, color);
     }
     painter.galley(egui::pos2(x + state_room, sub_top + sub_height - sub.size().y), sub, theme.text_secondary);
+    response
+}
+
+/// Someone in a list on two lines: a name over a detail.
+pub struct Person<'a> {
+    /// The harness, as [`marks`] knows it (empty: a robot); None draws a
+    /// group icon.
+    pub mark: Option<&'a str>,
+    pub name: &'a str,
+    pub detail: &'a str,
+    pub detail_color: Color32,
+    pub hover: &'a str,
+}
+
+/// A two-line row that never grows past its list: the texts are cut to the
+/// room `trailing` leaves. `trailing` adds its widgets from the right edge to
+/// the left and learns whether the pointer is over the row. Only a `click`
+/// row lights up.
+pub fn person_row<R>(
+    ui: &mut Ui,
+    theme: &Theme,
+    person: &Person,
+    click: bool,
+    trailing: impl FnOnce(&mut Ui, bool) -> R,
+) -> (Response, R) {
+    let sense = if click { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), Size::ROW_TWO_LINE), sense);
+    let over = ui.rect_contains_pointer(rect);
+    if click {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, person.name));
+        if over {
+            ui.painter().rect_filled(rect, Radius::CONTROL, theme.row_hover);
+        }
+    }
+    let inner = rect.shrink2(egui::vec2(Space::SM, 0.0));
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(layout));
+    child.spacing_mut().item_spacing.x = Space::XS;
+    let result = trailing(&mut child, over);
+    let right = child.min_rect().left().min(inner.right()) - Space::SM;
+
+    let painter = ui.painter_at(rect);
+    let center = egui::pos2(inner.left() + IconSize::STANDARD / 2.0, rect.center().y);
+    match person.mark {
+        Some(mark) => marks::paint(&painter, theme, center, IconSize::STANDARD, mark, theme.muted, false),
+        None => {
+            paint_icon(&painter, center, Icon::Users, IconSize::STANDARD, theme.muted);
+        }
+    }
+    let x = inner.left() + IconSize::STANDARD + Space::ICON_GAP;
+    let name = one_line(&painter, person.name.into(), Type::ControlStrong.font(), theme.text, right - x);
+    let detail = one_line(&painter, person.detail.into(), Type::Caption.font(), person.detail_color, right - x);
+    let top = rect.center().y - (name.size().y + Space::XXS + detail.size().y) / 2.0;
+    let below = top + name.size().y + Space::XXS;
+    painter.galley(egui::pos2(x, top), name, theme.text);
+    painter.galley(egui::pos2(x, below), detail, person.detail_color);
+    let response = if person.hover.is_empty() { response } else { response.on_hover_text(person.hover) };
+    (response, result)
+}
+
+/// Harness marks on discs that overlap, the first one in front, from the
+/// left edge of the space it takes.
+pub fn mark_stack(ui: &mut Ui, theme: &Theme, marks: &[&str], disc: f32) -> Response {
+    // Discs overlap, their marks do not.
+    let step = disc * 0.84;
+    let width = disc + step * marks.len().saturating_sub(1) as f32;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, disc), Sense::hover());
+    let painter = ui.painter();
+    for (index, mark) in marks.iter().enumerate().rev() {
+        let center = egui::pos2(rect.left() + disc / 2.0 + step * index as f32, rect.center().y);
+        painter.circle(center, disc / 2.0, theme.raised, Stroke::new(Size::HAIRLINE, theme.border));
+        marks::paint(painter, theme, center, disc * 0.6, mark, theme.muted, false);
+    }
     response
 }
 
