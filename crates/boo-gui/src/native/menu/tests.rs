@@ -193,3 +193,14 @@ fn open_recent_follows_open_folder() {
         assert_eq!(file.entries.get(open.unwrap() + 1), Some(&Entry::OpenRecent));
     }
 }
+
+/// Only macOS has a Boo menu; the others find the update check under Help.
+#[test]
+#[cfg(feature = "update")]
+fn every_system_can_check_for_updates() {
+    for mac in [true, false] {
+        let menus = menus(mac);
+        let found = items(&menus).into_iter().filter(|(_, c, _)| **c == MenuCommand::Command(CHECK_UPDATES)).count();
+        assert_eq!(found, 1, "mac: {mac}");
+    }
+}

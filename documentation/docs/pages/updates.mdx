@@ -9,7 +9,7 @@ The built-in **Updates** plugin checks [GitHub Releases](https://github.com/ph1p
 ## Checking
 
 - Release builds check on their own, once a day by default.
-- To check right away, run **Check for Updates...** from the command palette. On macOS, it is also in the **Boo** menu.
+- To check right away, run **Check for Updates...** from the command palette. It is also in the menu: **Boo** on macOS, **Help** on Windows.
 - When a new version is out, Boo shows a toast and a status bar item. Click the item to install.
 - Boo picks the archive for its own platform, for example `aarch64-apple-darwin` or `x86_64-pc-windows-msvc`. When a release has no build for your platform yet, Boo tells you so.
 - Builds from source never check on their own. They report the crate version. Boo refuses to install over a Cargo build: update it with Cargo instead.

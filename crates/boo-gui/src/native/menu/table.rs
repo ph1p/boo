@@ -12,7 +12,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     let settings = command("Settings\u{2026}", MenuCommand::Command(SETTINGS), Some("Primary+Comma"));
     let quit = command(if mac { "Quit Boo" } else { "Exit" }, MenuCommand::Quit, mac.then_some("Primary+Q"));
 
-    let mut app = vec![about];
+    let mut app = vec![about.clone()];
     if cfg!(feature = "update") {
         app.push(command("Check for Updates\u{2026}", MenuCommand::Command(CHECK_UPDATES), None));
     }
@@ -214,6 +214,14 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     let mut help = vec![titled(mac, "Show Welcome Tour", Action::Welcome { splash: false })];
     help.push(action(mac, Action::ToggleCheatsheet));
     help.push(command("Boo Documentation", MenuCommand::OpenUrl(DOCS_URL), None));
+    // Without a Boo menu, its first two items end the Help menu.
+    if !mac {
+        help.push(Separator);
+        if cfg!(feature = "update") {
+            help.push(command("Check for Updates\u{2026}", MenuCommand::Command(CHECK_UPDATES), None));
+        }
+        help.push(about);
+    }
 
     vec![
         Menu { title: "Boo", entries: if mac { app } else { Vec::new() } },

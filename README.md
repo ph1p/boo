@@ -39,7 +39,7 @@ On macOS, the archive holds a signed `Boo.app` with the same programs. Move it t
 > xattr -dr com.apple.quarantine /Applications/Boo.app
 > ```
 
-Boo checks GitHub Releases for updates (**Boo → Check for Updates...**) and verifies each download against its SHA-256. See [Installation](https://ph1p.github.io/boo/installation) for the Linux packages, data folders and uninstalling.
+Boo checks GitHub Releases for updates (**Boo → Check for Updates...**, on Windows **Help → Check for Updates...**) and verifies each download against its SHA-256. See [Installation](https://ph1p.github.io/boo/installation) for the Linux packages, data folders and uninstalling.
 
 ## Features
 
