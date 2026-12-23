@@ -51,8 +51,8 @@ You are the developer. Run the project's tests before you report a card done.
 | --- | --- |
 | `name` | The role's name, used as a card's `--owner`. Default: the file name without `.md` |
 | `description` | What the role does. The lead sees it when it plans |
-| `model` | The model the role runs on. Default: the harness's own |
-| `boo.agent` | The harness: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the lead's |
+| `model` | The model the role runs on. Default, also for `inherit`: the harness's own |
+| `boo.agent` | The harness: `claude`, `codex`, `opencode`, `copilot`, `pi` or `hermes`. Default: the lead's, or the tool that owns the folder when the file names a `model` |
 | `boo.writes` | The files the role may edit. Boo names them in the card (`Edit only: src/**`) but does not enforce them |
 
 The text after the frontmatter is the role prompt. A member starts with "read your agent file and follow it", so it reads the whole file itself.
@@ -64,7 +64,9 @@ Boo reads crews and agents at the project root: the nearest folder above the ter
 | Files | Project | Global |
 | --- | --- | --- |
 | Crews | `.boo/crews/*.md` | `~/.boo/crews/*.md` |
-| Agents | `.boo/agents`, `.claude/agents`, `.opencode/agents`, `.opencode/agent` | `~/.boo/agents` |
+| Agents | `.boo/agents`, `.claude/agents`, `.opencode/agents`, `.opencode/agent`, `.github/agents` | `~/.boo/agents`, `~/.claude/agents`, `~/.config/opencode/agents`, `~/.config/opencode/agent`, `~/.copilot/agents` |
+
+So the agents you already have for Claude Code, OpenCode and GitHub Copilot can join a crew as they are. Boo reads the `.md` files directly in these folders, not in their subfolders, and skips a `README.md`. A Copilot file whose `name` has spaces goes by its file name.
 
 The first file with a name wins, in the order of the table: a project file hides a global one, and `.boo/agents` hides `.claude/agents`. A global crew can use project agents, so one crew can work in every project. `boo run --crew` lists what is hidden, crews whose lead or members have no agent file, and files that do not parse.
 
@@ -76,7 +78,7 @@ You can also make and change these files in Boo instead of an editor:
 - **Edit Crew…**, **Duplicate…** and **Delete…**: the context menu of a crew row. The pencil that shows when you point at the row also opens the crew. **Edit…** next to the **Crew** field of **New Agent Task** opens the crew picked there.
 - **Edit Agent**: the context menu of a crew row, or the pencil beside a member in the crew window.
 
-The crew window shows the **Team** and, under it, who you can add: every agent file Boo sees, the agents running in this project and the agent CLIs on your `PATH`. Click one to add it. The first agent you add leads; the crown beside another member makes that one the lead. For a running agent or a CLI, Save writes a new agent file in `.boo/agents` (or `~/.boo/agents` for a global crew), then the crew file. Inline warnings name a member without an agent file, a file hidden by another, and a global crew that uses an agent of this project. **Save & Start…** saves and opens **New Agent Task** with the crew picked. **Delete…** moves the crew file to the trash and keeps its agent files: other crews and harnesses may use them.
+The crew window shows the **Team** and, under it, who you can add: every agent file Boo sees, the agents running in this project and the agent CLIs installed on this machine. Boo finds a CLI on its `PATH` and in the usual install folders, such as `~/.local/bin`, Homebrew, pnpm and nvm. A badge names the folder of a file that belongs to another tool. **Show all** opens the whole list, with a filter when it is long. Click one to add it. The first agent you add leads; the crown beside another member makes that one the lead. For a running agent or a CLI, Save writes a new agent file in `.boo/agents` (or `~/.boo/agents` for a global crew), then the crew file. Inline warnings name a member without an agent file, a file hidden by another, and a global crew that uses an agent of this project. **Save & Start…** saves and opens **New Agent Task** with the crew picked. **Delete…** moves the crew file to the trash and keeps its agent files: other crews and harnesses may use them.
 
 Where the members come from, and what Save writes:
 
@@ -87,8 +89,8 @@ direction: right
 .out [pill, blue]
 
 group found "What Boo finds" [slate] {
-  files "Agent files" .src [sub: ".boo, .claude, .opencode, ~/.boo"]
-  clis "Agent CLIs" .src [sub: "on your PATH"]
+  files "Agent files" .src [sub: "project and home folders"]
+  clis "Agent CLIs" .src [sub: "installed here"]
   running "Running agents" .src [sub: "in this project"]
 }
 window "Crew window" [purple, sub: "members + lead"]
@@ -105,7 +107,7 @@ window -> crew
 crew -> task: Save & Start
 ```
 
-Save rewrites only the keys you changed. Comments, key order and the keys of other tools stay. An agent file in `.claude/agents` or `.opencode` stays where it is, even after a rename, and gets a `boo:` block only when it needs one. A rename of an agent also renames it in this project's crews. When a file changed on disk since the window read it, Save refuses: reopen the window to load the new text.
+Save rewrites only the keys you changed. Comments, key order and the keys of other tools stay. An agent file in another tool's folder stays where it is, even after a rename, and gets a `boo:` block only when it needs one. A rename of an agent also renames it in this project's crews. When a file changed on disk since the window read it, Save refuses: reopen the window to load the new text.
 
 ```yuhwa
 direction: down

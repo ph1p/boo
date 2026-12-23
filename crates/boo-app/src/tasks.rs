@@ -189,13 +189,13 @@ impl Tasks<'_> {
         let max_members = crew.max_members();
         let lead = catalog.lead(crew).map_err(fail)?;
         let prompt = catalog.lead_prompt(crew, max_members, message.str("prompt")).map_err(fail)?;
-        let agent = message.str("agent").or(lead.agent.as_deref()).unwrap_or("claude");
+        let agent = message.str("agent").or(lead.harness()).unwrap_or("claude");
         let kind = AgentKind::infer(agent, Some(agent))
             .ok_or_else(|| fail(format!("agent must be one of {}", AgentKind::ipc_name_list())))?;
         let mut launch = message.clone();
         launch.insert("cwd".into(), json!(folder));
         launch.insert("agent".into(), json!(kind.ipc_name()));
-        if let Some(model) = message.str("model").or(lead.model.as_deref()) {
+        if let Some(model) = message.str("model").or(lead.run_model()) {
             launch.insert("model".into(), json!(model));
         }
         let title = message.str("name").filter(|name| !name.is_empty()).unwrap_or(&crew.lead);
@@ -284,10 +284,11 @@ impl Tasks<'_> {
         let name = start
             .agent
             .clone()
-            .or_else(|| member.as_ref().and_then(|member| member.agent.clone()))
+            .or_else(|| member.as_ref().and_then(|member| member.harness().map(str::to_string)))
             .or(lead_agent)
             .unwrap_or_else(|| "claude".into());
-        let model = start.model.clone().or_else(|| member.as_ref().and_then(|member| member.model.clone()));
+        let model =
+            start.model.clone().or_else(|| member.as_ref().and_then(|member| member.run_model().map(str::to_string)));
         let kind = AgentKind::infer(&name, Some(&name))
             .ok_or_else(|| format!("agent must be one of {}", AgentKind::ipc_name_list()))?;
         let mut prompt = start.prompt.clone();
@@ -324,7 +325,7 @@ impl Tasks<'_> {
         Ok(project_root(&folder))
     }
 
-    /// The crew and agent files of `folder` and of `~/.boo`.
+    /// The crew and agent files of `folder`, and the global ones.
     fn catalog(&self, folder: &str) -> Catalog {
         Catalog::load(Path::new(folder), Some(&self.state.paths.config_dir()))
     }

@@ -8,7 +8,7 @@ use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Select, Size, Space, T
 use boo_plugin::ui::{field_label, text_area, text_field};
 use boo_plugin::{PluginContext, Theme};
 
-use super::{about, Candidate, Form, Member};
+use super::{about, Candidate, Form, Member, NEW_HINT};
 use crate::agent_edit;
 use crate::widgets::{badge, person_row, Person};
 
@@ -16,6 +16,8 @@ const RULES_ROWS: usize = 3;
 const MAX_CHOICES: u32 = 8;
 /// More candidates than this wait behind a "Show all" row.
 const SHOWN: usize = 3;
+/// A list longer than this gets a filter field once it shows whole.
+const FILTER_FROM: usize = 8;
 
 /// The form's fields, inside the scroll area.
 pub(super) fn body(
@@ -144,7 +146,7 @@ fn team(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agent_edit
                         name,
                         detail: problem.as_deref().unwrap_or(&detail),
                         detail_color: if problem.is_some() { theme.warning } else { theme.text_secondary },
-                        hover: &detail,
+                        hover: problem.as_deref().unwrap_or(&detail),
                     };
                     person_row(ui, theme, &person, false, |ui, _| {
                         controls(ui, theme, &member, lead, &mut act);
@@ -171,7 +173,7 @@ fn team(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agent_edit
                         name: if new.name.trim().is_empty() { "New agent" } else { &new.name },
                         detail: &detail,
                         detail_color: theme.accent,
-                        hover: "Save writes an agent file for it",
+                        hover: NEW_HINT,
                     };
                     person_row(ui, theme, &person, false, |ui, _| controls(ui, theme, &member, lead, &mut act));
                     if new_fields(ui, form, *index) {
@@ -233,10 +235,23 @@ fn new_fields(ui: &mut Ui, form: &mut Form, index: usize) -> bool {
 
 /// Who can join, one row each: a click takes them into the team.
 fn candidates(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agent_edit::Target>) {
-    let found = form.candidates();
+    let count = form.candidates().len();
+    let all = form.show_all || count <= SHOWN + 1;
+    if form.show_all && count > FILTER_FROM {
+        text_field(ui, &mut form.filter, "Filter by name, description or folder");
+        ui.add_space(Space::SM);
+    } else {
+        form.filter.clear();
+    }
+    let found = form.filtered();
     let mut joins: Option<Candidate> = None;
     list(ui, theme, |ui| {
-        let all = form.show_all || found.len() <= SHOWN + 1;
+        if found.is_empty() && !form.filter.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(Space::SM);
+                ui.label(Type::Caption.rich("No agent matches").color(theme.text_secondary));
+            });
+        }
         let shown = if all { found.len() } else { SHOWN };
         for candidate in &found[..shown] {
             let person = Person {
@@ -244,10 +259,16 @@ fn candidates(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agen
                 name: &candidate.name,
                 detail: &candidate.detail,
                 detail_color: theme.text_secondary,
-                hover: &candidate.detail,
+                hover: &candidate.hover,
             };
-            let (row, plus) =
-                person_row(ui, theme, &person, true, |ui, _| ui.add(icon(Icon::Plus, "Add to the team")).clicked());
+            let (row, plus) = person_row(ui, theme, &person, true, |ui, _| {
+                let plus = ui.add(icon(Icon::Plus, "Add to the team")).clicked();
+                if !candidate.source.is_empty() {
+                    // Its own layout: the row's would stretch the badge to its height.
+                    ui.horizontal(|ui| badge(ui, candidate.source, theme.text_secondary));
+                }
+                plus
+            });
             if row.clicked() || plus {
                 joins = Some(candidate.clone());
             }
@@ -258,7 +279,7 @@ fn candidates(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agen
                 *ask = Some(agent_edit::Target::New);
             }
             if !all {
-                let more = Button::plain(format!("Show all {}", found.len())).size(ButtonSize::Sm);
+                let more = Button::plain(format!("Show all {count}")).size(ButtonSize::Sm);
                 form.show_all |= ui.add(more).clicked();
             }
         });

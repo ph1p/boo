@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use boo_core::agents::catalog::{
-    agent_dir, check_name, crew_dir, read_crew, shared_with, AgentDef, Catalog, CrewDef, Opened, Scope, Shadow,
+    agent_dir, check_name, crew_dir, owner, read_crew, AgentDef, Catalog, CrewDef, Opened, Scope, Shadow,
 };
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
@@ -57,11 +57,18 @@ enum Member {
     New(usize),
 }
 
+/// The tooltip of someone without an agent file.
+const NEW_HINT: &str = "Save writes an agent file for it";
+
 /// Someone who can join the team.
 #[derive(Clone, Debug, PartialEq)]
 struct Candidate {
     name: String,
     detail: String,
+    /// The folder of an agent file in another tool's folder; empty: none to
+    /// show.
+    source: &'static str,
+    hover: String,
     /// The harness, as [`crate::marks`] knows it; empty: not set.
     mark: String,
     /// The name and harness of the agent file Save writes for it; None:
@@ -96,6 +103,8 @@ struct Form {
     asking_delete: bool,
     /// The whole list of who can join shows.
     show_all: bool,
+    /// Narrows the whole list by name, description and folder.
+    filter: String,
     error: Option<String>,
     focus: bool,
 }
@@ -313,7 +322,9 @@ impl Form {
             .map(|agent| Candidate {
                 name: agent.name.clone(),
                 detail: about(agent),
-                mark: agent.agent.clone().unwrap_or_default(),
+                source: if owner(&agent.path).is_some() { source(agent) } else { "" },
+                hover: format!("{}\n{}", about(agent), self.shown(&agent.path)),
+                mark: agent.harness().unwrap_or_default().to_string(),
                 new: None,
             })
             .collect();
@@ -323,6 +334,8 @@ impl Form {
                 found.push(Candidate {
                     name: name.clone(),
                     detail: format!("Running here \u{b7} {}", kind.display_name()),
+                    source: "",
+                    hover: NEW_HINT.to_string(),
                     mark: kind.ipc_name().to_string(),
                     new: Some((name.clone(), *kind)),
                 });
@@ -331,10 +344,30 @@ impl Form {
         found.extend(self.installed.iter().map(|kind| Candidate {
             name: kind.display_name().to_string(),
             detail: "New agent".to_string(),
+            source: "",
+            hover: NEW_HINT.to_string(),
             mark: kind.ipc_name().to_string(),
             new: Some((kind.ipc_name().to_string(), *kind)),
         }));
         found
+    }
+
+    /// The candidates the filter leaves: every word of it in the name, the
+    /// description or the folder.
+    fn filtered(&self) -> Vec<Candidate> {
+        let filter = self.filter.to_lowercase();
+        let mut found = self.candidates();
+        found.retain(|one| {
+            let text = format!("{} {} {}", one.name, one.detail, one.source).to_lowercase();
+            filter.split_whitespace().all(|word| text.contains(word))
+        });
+        found
+    }
+
+    /// `path` relative to the project, else with `~`.
+    fn shown(&self, path: &Path) -> String {
+        let home = self.boo_dir.as_deref().and_then(Path::parent).map(|home| home.display().to_string());
+        shown_path(path, self.root.as_deref(), home.as_deref())
     }
 
     /// Takes `candidate` into the team.
@@ -369,7 +402,7 @@ impl Form {
             return Some("A file of this project: other projects lack it".into());
         }
         let shadow = self.shadowed.iter().find(|shadow| shadow.name == name)?;
-        Some(format!("{} hides {}", file_name(&shadow.by), file_name(&shadow.hidden)))
+        Some(format!("{} hides {}", self.shown(&shadow.by), self.shown(&shadow.hidden)))
     }
 
     /// Writes the new members' agent files, then the crew file.
@@ -414,31 +447,27 @@ impl Form {
     }
 }
 
-fn file_name(path: &Path) -> String {
-    let dir = path.parent().and_then(Path::parent).and_then(Path::file_name);
-    match dir {
-        Some(dir) => format!("{}/{}", dir.to_string_lossy(), path.file_name().unwrap_or_default().to_string_lossy()),
-        None => path.display().to_string(),
-    }
-}
-
 /// What an agent file says about its agent, on one line.
 fn about(agent: &AgentDef) -> String {
     if !agent.description.is_empty() {
         return agent.description.clone();
     }
-    let harness = agent.agent.as_deref().unwrap_or("The lead's agent");
-    let model = agent.model.as_ref().map(|model| format!(" \u{b7} {model}")).unwrap_or_default();
+    let harness = agent.harness().unwrap_or("The lead's agent");
+    let model = agent.run_model().map(|model| format!(" \u{b7} {model}")).unwrap_or_default();
     format!("{harness}{model} \u{b7} {}", source(agent))
 }
 
-/// Where an agent file comes from, as a short badge.
+/// The folder an agent file comes from, as a short badge.
 fn source(agent: &AgentDef) -> &'static str {
-    match (agent.scope, shared_with(&agent.path)) {
-        (Scope::Global, _) => "global",
-        (_, Some("Claude Code")) => ".claude",
-        (_, Some(_)) => ".opencode",
-        _ => ".boo",
+    match (agent.scope, owner(&agent.path)) {
+        (Scope::Global, Some(AgentKind::ClaudeCode)) => "~/.claude",
+        (Scope::Global, Some(AgentKind::OpenCode)) => "~/.config/opencode",
+        (Scope::Global, Some(_)) => "~/.copilot",
+        (Scope::Global, None) => "global",
+        (_, Some(AgentKind::ClaudeCode)) => ".claude",
+        (_, Some(AgentKind::OpenCode)) => ".opencode",
+        (_, Some(_)) => ".github",
+        (_, None) => ".boo",
     }
 }
 

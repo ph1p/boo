@@ -256,3 +256,33 @@ fn everyone_who_can_join_is_listed_once() {
     assert_eq!(form.lead_name().as_deref(), Some("coder"));
     assert_eq!(form.added.iter().map(|new| new.name.as_str()).collect::<Vec<_>>(), ["fix-login", "claude"]);
 }
+
+#[test]
+fn agent_files_of_other_tools_can_join() {
+    let dir = Dir::new("home-agents");
+    let home = dir.root.join("home");
+    dir.agent("coder");
+    dir.write(home.join(".claude/agents/reviewer.md"), "---\nname: reviewer\nmodel: opus\n---\nYou review.\n");
+    dir.write(home.join(".claude/agents/coder.md"), "---\nname: coder\n---\nYou code.\n");
+    dir.write(home.join(".config/opencode/agents/scout.md"), "---\ndescription: Looks around.\n---\nYou look.\n");
+    let mut form = dir.form(&Target::New);
+    form.scope = Some(Scope::Global);
+    let found: Vec<_> = form.candidates().into_iter().map(|one| (one.name, one.source, one.mark)).collect();
+    let row = |name: &str, source, mark: &str| (name.to_string(), source, mark.to_string());
+    let expected = [
+        row("coder", "", ""),
+        row("reviewer", "~/.claude", "claude"),
+        row("scout", "~/.config/opencode", ""),
+        row("Claude Code", "", "claude"),
+    ];
+    assert_eq!(found, expected);
+    assert_eq!(form.problem("reviewer"), None, "every project sees it");
+
+    form.filter = "OPENCODE looks".into();
+    assert_eq!(form.filtered().into_iter().map(|one| one.name).collect::<Vec<_>>(), ["scout"]);
+
+    form.scope = Some(Scope::Project);
+    let hides = std::path::Path::new(".boo/agents/coder.md").display().to_string();
+    let problem = form.problem("coder").unwrap();
+    assert!(problem.starts_with(&hides) && problem.contains("hides ~"), "{problem}");
+}

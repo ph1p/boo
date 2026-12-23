@@ -1097,7 +1097,7 @@ pub fn crew_rows(catalog: &Catalog, home: Option<&str>) -> Vec<CrewRow> {
             let hides = catalog.shadowed.iter().find(|shadow| shadow.kind == "crew" && shadow.name == crew.name);
             let count = crew.members.len();
             let detail = format!("{} \u{b7} {count} member{}", crew.scope.label(), if count == 1 { "" } else { "s" });
-            let harness = |name: &String| catalog.agent(name).and_then(|def| def.agent.clone());
+            let harness = |name: &String| catalog.agent(name).and_then(|def| def.harness().map(str::to_string));
             let lead = harness(&crew.lead).unwrap_or_default();
             let marks = crew.roster().map(|name| harness(name).unwrap_or_else(|| lead.clone())).collect();
             let line = if !missing.is_empty() {

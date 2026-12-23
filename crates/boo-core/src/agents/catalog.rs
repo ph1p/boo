@@ -3,9 +3,9 @@
 //!
 //! Crews live in `.boo/crews/*.md` in the project and in `~/.boo/crews/*.md`;
 //! the project wins on a name clash. Agent files are looked up in
-//! `.boo/agents`, `.claude/agents`, `.opencode/agents` and `.opencode/agent`
-//! in the project, then `~/.boo/agents`; the first file with a name wins and
-//! the ones it hides are listed in [`Catalog::shadowed`].
+//! the project ([`AGENT_DIRS`]), then in `~/.boo/agents` and the home folders
+//! of the other tools ([`global_agent_dirs`]); the first file with a name wins
+//! and the ones it hides are listed in [`Catalog::shadowed`].
 //!
 //! Every file is markdown with a frontmatter block. Agent files keep the
 //! Claude Code subagent format; Boo's own fields sit in a `boo:` block that
@@ -25,6 +25,7 @@
 //!
 //! A broken file is data, not an error: it is listed in [`Catalog::problems`].
 
+use super::AgentKind;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -51,7 +52,12 @@ End your turn with one status line. Boo wakes you when a card is blocked, asks a
 When every card is done, Boo closes the members. End with a short summary for the user: cards done, what is left, which files changed. Do not commit; git stays with the user.";
 
 /// The project folders searched for agent files, in order.
-pub const AGENT_DIRS: &[&str] = &[".boo/agents", ".claude/agents", ".opencode/agents", ".opencode/agent"];
+pub const AGENT_DIRS: &[&str] =
+    &[".boo/agents", ".claude/agents", ".opencode/agents", ".opencode/agent", ".github/agents"];
+/// The folders in the home folder where other tools keep the user's agent
+/// files, searched after `~/.boo/agents`, in order.
+const HOME_AGENT_DIRS: &[&str] =
+    &[".claude/agents", ".config/opencode/agents", ".config/opencode/agent", ".copilot/agents"];
 /// The project folder for crew files.
 pub const CREW_DIR: &str = ".boo/crews";
 /// Files that mark a project's root.
@@ -71,6 +77,14 @@ pub fn project_root(folder: &str) -> String {
         dir = parent;
     }
     folder.to_string()
+}
+
+/// The folders with the agent files every project sees: `boo_dir` (`~/.boo`),
+/// then those of the other tools in the home folder, its parent.
+pub fn global_agent_dirs(boo_dir: &Path) -> Vec<PathBuf> {
+    let home = boo_dir.parent().into_iter();
+    let shared = home.flat_map(|home| HOME_AGENT_DIRS.iter().map(move |dir| home.join(dir)));
+    std::iter::once(boo_dir.join("agents")).chain(shared).collect()
 }
 
 /// Where a file was found.
@@ -133,6 +147,22 @@ pub struct AgentDef {
     pub scope: Scope,
 }
 
+impl AgentDef {
+    /// The harness that runs this role; None: the lead's. A file in another
+    /// tool's folder that names a model runs on that tool: no other one knows
+    /// the model.
+    pub fn harness(&self) -> Option<&str> {
+        let tool = || self.run_model().and(owner(&self.path)).map(AgentKind::ipc_name);
+        self.agent.as_deref().or_else(tool)
+    }
+
+    /// The model to start this role with. Claude Code's `inherit` means the
+    /// default, not a model.
+    pub fn run_model(&self) -> Option<&str> {
+        self.model.as_deref().filter(|model| *model != "inherit")
+    }
+}
+
 /// A file hidden by another one with the same name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shadow {
@@ -154,15 +184,22 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// The catalog for `folder`, with `boo_dir` (`~/.boo`) for the global files.
+    /// The catalog for `folder`, with `boo_dir` (`~/.boo`) for the global files,
+    /// also those of the other tools beside it ([`global_agent_dirs`]).
     pub fn load(folder: &Path, boo_dir: Option<&Path>) -> Catalog {
         let mut catalog = Catalog::default();
         let mut crew_dirs = vec![(folder.join(CREW_DIR), Scope::Project)];
         let mut agent_dirs: Vec<(PathBuf, Scope)> =
             AGENT_DIRS.iter().map(|dir| (folder.join(dir), Scope::Project)).collect();
         if let Some(boo) = boo_dir {
-            crew_dirs.push((boo.join("crews"), Scope::Global));
-            agent_dirs.push((boo.join("agents"), Scope::Global));
+            let crews = boo.join("crews");
+            let agents = global_agent_dirs(boo);
+            // The home folder as the project: its files are the global ones,
+            // and must not hide themselves.
+            crew_dirs.retain(|(dir, _)| *dir != crews);
+            agent_dirs.retain(|(dir, _)| !agents.contains(dir));
+            crew_dirs.push((crews, Scope::Global));
+            agent_dirs.extend(agents.into_iter().map(|dir| (dir, Scope::Global)));
         }
         for (dir, scope) in crew_dirs {
             for path in markdown_files(&dir) {
@@ -249,7 +286,7 @@ impl Catalog {
                 Some(member) => {
                     // Boo starts a member with the harness and model of its
                     // file, so the card needs only the owner.
-                    let runs: Vec<&str> = member.agent.iter().chain(&member.model).map(String::as_str).collect();
+                    let runs: Vec<&str> = member.harness().into_iter().chain(member.run_model()).collect();
                     let runs = if runs.is_empty() { String::new() } else { format!(" Runs on {}.", runs.join(", ")) };
                     let about = if member.description.is_empty() {
                         "no description".to_string()
@@ -322,7 +359,7 @@ impl Catalog {
     }
 }
 
-/// The `.md` files of `dir`, by name; none when it does not exist.
+/// The `.md` files of `dir` but a readme, by name; none when it does not exist.
 fn markdown_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -330,6 +367,7 @@ fn markdown_files(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .filter(|path| !stem(path).eq_ignore_ascii_case("readme"))
         .collect();
     files.sort();
     files
@@ -364,9 +402,23 @@ fn crew_def(path: &Path, scope: Scope, front: &Front, body: String) -> Result<Cr
     })
 }
 
+/// The name of the agent file at `path`: its `name`, else the file name. A
+/// Copilot file (`x.agent.md`) may have a title for a name, which is no use as
+/// a card's `--owner`; the file name is.
+fn agent_name(path: &Path, front: &Front) -> String {
+    let name = front.text("name");
+    if owner(path) != Some(AgentKind::Copilot) {
+        return name.unwrap_or_else(|| stem(path));
+    }
+    name.filter(|name| !name.contains(char::is_whitespace)).unwrap_or_else(|| {
+        let stem = stem(path);
+        stem.strip_suffix(".agent").map(str::to_string).unwrap_or(stem)
+    })
+}
+
 fn agent_def(path: &Path, scope: Scope, front: &Front, body: String) -> AgentDef {
     AgentDef {
-        name: front.text("name").unwrap_or_else(|| stem(path)),
+        name: agent_name(path, front),
         description: front.text("description").unwrap_or_default(),
         agent: front.text("boo.agent"),
         model: front.text("model"),
@@ -539,7 +591,7 @@ fn unquote(raw: &str) -> String {
 #[path = "catalog_write.rs"]
 mod write;
 pub use write::{
-    agent_dir, check_name, crew_dir, patch_front, read_agent, read_crew, rename_member, shared_with, FrontValue,
+    agent_dir, check_name, crew_dir, owner, patch_front, read_agent, read_crew, rename_member, shared_with, FrontValue,
     Opened, CHANGED_ON_DISK,
 };
 

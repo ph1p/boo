@@ -5,6 +5,7 @@
 //! other line (comments, `tools:`, keys of other harnesses) and the body
 //! as they are. A save with no changes leaves the file byte for byte.
 
+use super::super::AgentKind;
 use super::{agent_def, crew_def, read, split, stem, AgentDef, CrewDef, Scope, AGENT_DIRS, CREW_DIR};
 use std::path::{Path, PathBuf};
 
@@ -68,16 +69,22 @@ pub fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// The harness that owns `path` when it sits in another tool's agent folder
-/// (`.claude/agents`, `.opencode/...`). Boo edits such files in place but
-/// never renames or deletes them.
-pub fn shared_with(path: &Path) -> Option<&'static str> {
+/// (`.claude/agents`, `.opencode/...`, `~/.config/opencode/...`). Boo edits
+/// such files in place but never renames or deletes them.
+pub fn owner(path: &Path) -> Option<AgentKind> {
     let dir = path.parent()?;
     let tool = dir.parent()?.file_name()?.to_str()?;
     match tool {
-        ".claude" => Some("Claude Code"),
-        ".opencode" => Some("OpenCode"),
+        ".claude" => Some(AgentKind::ClaudeCode),
+        ".opencode" | "opencode" => Some(AgentKind::OpenCode),
+        ".github" | ".copilot" => Some(AgentKind::Copilot),
         _ => None,
     }
+}
+
+/// The name of the [`owner`] of `path`.
+pub fn shared_with(path: &Path) -> Option<&'static str> {
+    owner(path).map(AgentKind::display_name)
 }
 
 /// The folder new crew files of `scope` go in: `.boo/crews` in `root`, or

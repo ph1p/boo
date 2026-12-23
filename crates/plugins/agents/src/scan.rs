@@ -183,16 +183,79 @@ pub fn detect_worktrees(root: &str) -> Vec<Worktree> {
     worktrees
 }
 
-/// The task agents whose command is a file in one of `path`'s folders.
-pub fn installed_in(path: &std::ffi::OsStr) -> Vec<AgentKind> {
-    let dirs: Vec<PathBuf> = std::env::split_paths(path).collect();
+/// The task agents whose command is a file in one of `dirs`.
+fn installed_in(dirs: &[PathBuf]) -> Vec<AgentKind> {
     AgentKind::TASK_KINDS
         .into_iter()
         .filter(|kind| {
             let Some(binary) = kind.binary() else { return false };
-            dirs.iter().any(|dir| dir.join(binary).is_file() || dir.join(format!("{binary}.exe")).is_file())
+            // npm installs a `.cmd` on Windows.
+            let names = [binary.to_string(), format!("{binary}.exe"), format!("{binary}.cmd")];
+            dirs.iter().any(|dir| names.iter().any(|name| dir.join(name).is_file()))
         })
         .collect()
+}
+
+/// The folders under the home folder that installers put agent CLIs in.
+const HOME_BIN_DIRS: &[&str] = &[
+    ".local/bin",
+    "bin",
+    ".claude/local",
+    ".opencode/bin",
+    ".bun/bin",
+    ".deno/bin",
+    ".cargo/bin",
+    ".volta/bin",
+    ".yarn/bin",
+    ".npm-global/bin",
+    ".npm-packages/bin",
+    "n/bin",
+    "Library/pnpm",
+    "Library/pnpm/bin",
+    ".local/share/pnpm",
+    ".local/share/pnpm/bin",
+    ".local/share/mise/shims",
+    ".asdf/shims",
+    ".nix-profile/bin",
+    "AppData/Roaming/npm",
+    "AppData/Local/pnpm",
+    "AppData/Local/pnpm/bin",
+];
+/// The same for the whole machine.
+const SYSTEM_BIN_DIRS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/home/linuxbrew/.linuxbrew/bin",
+    "/run/current-system/sw/bin",
+    "/snap/bin",
+];
+/// Where Node version managers keep one folder per version, and the `bin`
+/// folder in each.
+const NODE_VERSION_DIRS: &[(&str, &str)] = &[
+    (".nvm/versions/node", "bin"),
+    (".local/share/fnm/node-versions", "installation/bin"),
+    ("Library/Application Support/fnm/node-versions", "installation/bin"),
+];
+
+/// The usual install folders of the agent CLIs.
+fn install_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = HOME_BIN_DIRS.iter().map(|dir| home.join(dir)).collect();
+    for (versions, bin) in NODE_VERSION_DIRS {
+        let entries = std::fs::read_dir(home.join(versions)).into_iter().flatten().flatten();
+        dirs.extend(entries.map(|entry| entry.path().join(bin)));
+    }
+    dirs
+}
+
+/// The task agents installed on this machine: on `PATH` or in one of the
+/// usual install folders. A Boo opened from the Finder or a desktop menu has a
+/// bare `PATH`, though the shells in its terminals find the CLIs.
+pub fn installed_agents(home: Option<&Path>) -> Vec<AgentKind> {
+    let mut dirs: Vec<PathBuf> =
+        std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+    dirs.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
+    dirs.extend(home.map(install_dirs).unwrap_or_default());
+    installed_in(&dirs)
 }
 
 /// Reads config, worktrees, installed CLIs and crews for the project of
@@ -202,7 +265,7 @@ pub fn scan(cwd: &str, home: Option<&str>) -> Scan {
     Scan {
         config: detect_config(&root, home),
         worktrees: detect_worktrees(&root),
-        installed: std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default(),
+        installed: installed_agents(home.map(Path::new)),
         crews: crew_rows(
             &Catalog::load(Path::new(&root), home.map(|home| Path::new(home).join(".boo")).as_deref()),
             home,
@@ -304,14 +367,32 @@ mod tests {
     }
 
     #[test]
-    fn installed_agents_are_found_on_the_path() {
+    fn installed_agents_are_found_in_folders() {
         let bin = temp("bin");
         std::fs::write(bin.join("claude"), "").unwrap();
         std::fs::write(bin.join("codex"), "").unwrap();
-        let path = std::env::join_paths([&bin]).unwrap();
-        assert_eq!(installed_in(&path), [AgentKind::ClaudeCode, AgentKind::Codex]);
-        assert!(installed_in(std::ffi::OsStr::new("")).is_empty());
+        assert_eq!(installed_in(std::slice::from_ref(&bin)), [AgentKind::ClaudeCode, AgentKind::Codex]);
+        assert!(installed_in(&[]).is_empty());
         let _ = std::fs::remove_dir_all(bin);
+    }
+
+    #[test]
+    fn installed_agents_are_found_off_the_path() {
+        let home = temp("install-dirs");
+        for file in [
+            ".local/bin/claude",
+            "Library/pnpm/bin/codex",
+            ".opencode/bin/opencode",
+            ".nvm/versions/node/v24.1.0/bin/pi",
+            "AppData/Roaming/npm/copilot.cmd",
+        ] {
+            let file = home.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let kinds = [AgentKind::ClaudeCode, AgentKind::Codex, AgentKind::OpenCode, AgentKind::Copilot, AgentKind::Pi];
+        assert_eq!(installed_in(&install_dirs(&home)), kinds);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

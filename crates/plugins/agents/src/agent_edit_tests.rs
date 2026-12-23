@@ -147,3 +147,12 @@ fn a_remote_terminal_offers_global_only() {
     let form = Form::load(&Target::New, None, Some(PathBuf::from("/h/.boo")), vec![]);
     assert_eq!(form.scope, Some(Scope::Global));
 }
+
+#[test]
+fn files_in_the_home_folders_of_other_tools_are_global() {
+    let boo = Path::new("/h/.boo");
+    for path in ["/h/.boo/agents/a.md", "/h/.claude/agents/a.md", "/h/.config/opencode/agent/a.md"] {
+        assert_eq!(scope_of(Path::new(path), Some(boo)), Scope::Global, "{path}");
+    }
+    assert_eq!(scope_of(Path::new("/h/app/.claude/agents/a.md"), Some(boo)), Scope::Project);
+}

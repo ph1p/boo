@@ -1,12 +1,13 @@
 //! New Agent… / Edit Agent…: the form over one agent file (a role a crew
 //! can use). Save rewrites only the keys that changed, so comments and the
-//! keys of other tools stay (`catalog::patch_front`). A file in
-//! `.claude/agents` or `.opencode` is edited in place, never moved.
+//! keys of other tools stay (`catalog::patch_front`). A file in another
+//! tool's folder (`catalog::owner`) is edited in place, never moved.
 
 use std::path::{Path, PathBuf};
 
 use boo_core::agents::catalog::{
-    agent_dir, project_root, read_agent, rename_member, shared_with, AgentDef, Catalog, Opened, Scope,
+    agent_dir, global_agent_dirs, project_root, read_agent, rename_member, shared_with, AgentDef, Catalog, Opened,
+    Scope,
 };
 use boo_core::agents::AgentKind;
 use boo_plugin::egui;
@@ -14,7 +15,7 @@ use boo_plugin::style::{Icon, Select, Space, Type};
 use boo_plugin::ui::{field_label, text_area, text_field, Dialog, Outcome};
 use boo_plugin::{NativeFrame, NativeWindow, PluginContext, ToastKind, Window};
 
-use crate::scan::installed_in;
+use crate::scan::installed_agents;
 use crate::state::Shared;
 
 pub const NEW_TITLE: &str = "New Agent";
@@ -48,7 +49,7 @@ struct Form {
     /// `boo.writes`, comma separated.
     writes: String,
     prompt: String,
-    /// The harnesses on PATH.
+    /// The harnesses on this machine.
     installed: Vec<AgentKind>,
     /// Every agent file's name and path, for the name-taken check.
     known: Vec<(String, PathBuf)>,
@@ -229,9 +230,11 @@ pub(crate) fn boo_dir() -> Option<PathBuf> {
     boo_core::path::boo_dir(&|key| std::env::var(key).ok())
 }
 
-/// The scope of a crew or agent file: global inside Boo's folder.
+/// The scope of a crew or agent file: global inside Boo's folder and in the
+/// home folders of the other tools.
 pub(crate) fn scope_of(path: &Path, boo_dir: Option<&Path>) -> Scope {
-    if boo_dir.is_some_and(|boo| path.starts_with(boo)) {
+    let shared = |boo: &Path| path.parent().is_some_and(|dir| global_agent_dirs(boo).iter().any(|known| known == dir));
+    if boo_dir.is_some_and(|boo| path.starts_with(boo) || shared(boo)) {
         Scope::Global
     } else {
         Scope::Project
@@ -239,12 +242,13 @@ pub(crate) fn scope_of(path: &Path, boo_dir: Option<&Path>) -> Scope {
 }
 
 /// Where an editor works: the project of the terminal's folder (None
-/// outside one), Boo's folder and the agent CLIs on PATH.
+/// outside one), Boo's folder and the agent CLIs on this machine.
 pub(crate) fn place(cx: &PluginContext) -> (Option<PathBuf>, Option<PathBuf>, Vec<AgentKind>) {
     let folder = folder(cx);
     let root = (!folder.is_empty()).then(|| PathBuf::from(project_root(&folder)));
-    let installed = std::env::var_os("PATH").map(|path| installed_in(&path)).unwrap_or_default();
-    (root, boo_dir(), installed)
+    let boo = boo_dir();
+    let installed = installed_agents(boo.as_deref().and_then(Path::parent));
+    (root, boo, installed)
 }
 
 impl Window for AgentEditWindow {

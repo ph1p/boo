@@ -221,3 +221,42 @@ fn the_project_root_is_the_nearest_folder_with_a_marker() {
     assert_eq!(project_root(&project.join("src/deep").to_string_lossy()), root);
     assert_eq!(project_root(&root), root);
 }
+
+#[test]
+fn agent_files_of_other_tools_in_the_home_folder_are_global() {
+    let dirs = Dirs::new("home-tools");
+    let home = dirs.root.join("home");
+    dirs.write(dirs.project().join(".github/agents/docs.agent.md"), "---\nname: Docs Writer\n---\nWrite.");
+    dirs.write(dirs.boo().join("agents/qa.md"), "---\nname: qa\n---\nTest.");
+    dirs.write(home.join(".claude/agents/qa.md"), "---\nname: qa\n---\nHidden.");
+    dirs.write(home.join(".claude/agents/review.md"), "---\nname: review\nmodel: opus\n---\nReview.");
+    dirs.write(home.join(".claude/agents/plan.md"), "---\nname: plan\nmodel: inherit\n---\nPlan.");
+    dirs.write(home.join(".claude/agents/README.md"), "Not an agent.");
+    dirs.write(home.join(".config/opencode/agents/scout.md"), "---\ndescription: Looks.\n---\nLook.");
+    let catalog = dirs.load();
+    let names: Vec<(&str, Scope)> = catalog.agents.iter().map(|agent| (agent.name.as_str(), agent.scope)).collect();
+    let global = |name| (name, Scope::Global);
+    let expected = [("docs", Scope::Project), global("qa"), global("plan"), global("review"), global("scout")];
+    assert_eq!(names, expected);
+    assert_eq!(catalog.shadowed.len(), 1, "~/.boo wins: {:?}", catalog.shadowed);
+    assert_eq!(catalog.problems, []);
+
+    // A model belongs to the tool that owns the file.
+    let runs = |name: &str| catalog.agent(name).map(|agent| (agent.harness(), agent.run_model())).unwrap();
+    assert_eq!(runs("review"), (Some("claude"), Some("opus")));
+    assert_eq!(runs("plan"), (None, None));
+    assert_eq!(runs("scout"), (None, None));
+}
+
+#[test]
+fn the_home_folder_as_the_project_does_not_hide_its_own_files() {
+    let dirs = Dirs::new("home-project");
+    let home = dirs.root.join("home");
+    dirs.write(dirs.boo().join("crews/app.md"), CREW);
+    dirs.write(dirs.boo().join("agents/po.md"), "---\nname: po\n---\nPlan.");
+    dirs.write(home.join(".claude/agents/developer.md"), DEVELOPER);
+    let catalog = Catalog::load(&home, Some(&dirs.boo()));
+    assert_eq!(catalog.shadowed, []);
+    assert_eq!((catalog.crews.len(), catalog.agents.len()), (1, 2));
+    assert!(catalog.agents.iter().all(|agent| agent.scope == Scope::Global));
+}

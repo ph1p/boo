@@ -6,7 +6,8 @@
 //! BOO_SNAPSHOT_DIR=/some/dir cargo test -p boo-gui crew_snapshots -- --ignored
 //! ```
 //!
-//! The agent CLIs on your PATH and your own `~/.boo` show in them too.
+//! The agent CLIs on this machine and your own global agent files show in them
+//! too.
 
 use std::path::{Path, PathBuf};
 

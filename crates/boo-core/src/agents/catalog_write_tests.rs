@@ -293,5 +293,7 @@ fn folders_for_new_files() {
     assert_eq!(agent_dir(Scope::Global, root, Some(boo)), Some(boo.join("agents")));
     assert_eq!(shared_with(Path::new("/p/.claude/agents/a.md")), Some("Claude Code"));
     assert_eq!(shared_with(Path::new("/p/.opencode/agent/a.md")), Some("OpenCode"));
+    assert_eq!(shared_with(Path::new("/h/.config/opencode/agents/a.md")), Some("OpenCode"));
+    assert_eq!(shared_with(Path::new("/p/.github/agents/a.agent.md")), Some("GitHub Copilot"));
     assert_eq!(shared_with(Path::new("/p/.boo/agents/a.md")), None);
 }
