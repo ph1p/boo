@@ -282,7 +282,9 @@ fn agent_files_of_other_tools_can_join() {
     assert_eq!(form.filtered().into_iter().map(|one| one.name).collect::<Vec<_>>(), ["scout"]);
 
     form.scope = Some(Scope::Project);
-    let hides = std::path::Path::new(".boo/agents/coder.md").display().to_string();
-    let problem = form.problem("coder").unwrap();
-    assert!(problem.starts_with(&hides) && problem.contains("hides ~"), "{problem}");
+    // With the separators of the system the test runs on.
+    let native = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>().display().to_string();
+    let by = native(&[".boo", "agents", "coder.md"]);
+    let hidden = native(&["~", ".claude", "agents", "coder.md"]);
+    assert_eq!(form.problem("coder"), Some(format!("{by} hides {hidden}")));
 }

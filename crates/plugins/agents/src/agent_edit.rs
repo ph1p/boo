@@ -209,10 +209,16 @@ impl AgentEditWindow {
 
 /// `path` for the editors' caption: relative to the project, else with `~`.
 pub(crate) fn shown_path(path: &Path, root: Option<&Path>, home: Option<&str>) -> String {
-    if let Some(rel) = root.and_then(|root| path.strip_prefix(root).ok()) {
-        return rel.display().to_string();
-    }
-    boo_core::agents::handoff::abbreviating_with_tilde(&path.display().to_string(), home)
+    let home = home.filter(|home| !home.is_empty());
+    let short = if let Some(rel) = root.and_then(|root| path.strip_prefix(root).ok()) {
+        rel.to_path_buf()
+    } else if let Some(rel) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        Path::new("~").join(rel)
+    } else {
+        path.to_path_buf()
+    };
+    // Collected anew: a path joined from "a/b" mixes both separators on Windows.
+    short.components().collect::<PathBuf>().display().to_string()
 }
 
 /// The terminal's folder: its local cwd, else its workspace folder.
