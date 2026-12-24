@@ -238,7 +238,8 @@ impl AgentRuntime {
             },
         };
         let label = self.agents.inbox.items.get(&target).map(|item| handoff::label(item, host)).unwrap_or_default();
-        let composed = handoff::compose(text, &source, message.str("cwd").filter(|cwd| !cwd.is_empty()));
+        let cwd = message.str("cwd").filter(|cwd| !cwd.is_empty());
+        let composed = handoff::compose(text, &source, cwd, host.state.settings.redact_secrets());
         if !self.agents.inbox.jump(target, host) {
             return error_reply("no coding agent to send to");
         }

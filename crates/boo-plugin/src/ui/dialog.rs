@@ -23,6 +23,20 @@ pub const BUTTON_MIN_WIDTH: f32 = 80.0;
 /// The height a dialog window opens at, before it fits its content.
 const WINDOW_START_HEIGHT: f32 = 180.0;
 
+/// The tallest a dialog gets, and the share of the screen it may take when
+/// that is less. Past it the fields scroll; head and footer stay in view.
+const MAX_HEIGHT: f32 = 800.0;
+const SCREEN_SHARE: f32 = 0.8;
+
+/// The fields keep this much height on the smallest screens.
+const MIN_BODY_HEIGHT: f32 = 120.0;
+
+/// A message scrolls past this height.
+const MESSAGE_HEIGHT: f32 = 240.0;
+
+/// Room for a field's focus halo above and below the fields.
+const HALO_ROOM: f32 = Space::XS;
+
 /// The side of a colour [`swatch`].
 pub const SWATCH: f32 = Size::CONTROL_SM;
 
@@ -120,16 +134,20 @@ pub fn scrim(theme: &Theme) -> Color32 {
 ///   shadow; content inset [`Space::XXL`] (bottom [`Space::XL`]).
 /// - **Head.** A [`BADGE`] symbol on a tinted square (accent, or error for
 ///   destructive actions), then the title in [`Type::Headline`] and an
-///   optional message in [`Type::Body`] and [`Theme::text_secondary`].
+///   optional message in [`Type::Body`] and [`Theme::muted`]: the message is
+///   there to be read, and [`Theme::text_secondary`] is too faint for that.
 ///   Titles are sentence case questions or verbs ("Close workspace?").
 /// - **Fields.** Under the head, [`Space::XL`] apart from it. Each starts
 ///   with a [`label`] [`Space::XS`] above it; fields are [`Space::LG`]
-///   apart. Text input is a [`text_field`] or a [`text_area`].
+///   apart. Text input is a [`text_field`] or a [`text_area`]; text to read
+///   or copy (a URL, command output) sits in a [`well`].
 /// - **Footer.** [`Space::XXL`] below, right-aligned: Cancel
 ///   ([`Button::secondary`]) then the default action rightmost, accented
 ///   ([`Button::primary`]) or red when destructive. An alternate action
 ///   ("Don't Save") sits on the left. All [`ButtonSize::Lg`], at least
 ///   [`BUTTON_MIN_WIDTH`]. The default label is a verb ("Close", "Start").
+/// - **Height.** At most [`MAX_HEIGHT`] and [`SCREEN_SHARE`] of the screen;
+///   the fields scroll past that.
 /// - **Keys.** Return runs the default action while it is enabled; Escape
 ///   and a click outside cancel.
 #[must_use = "call `show` or `ask` to draw the dialog"]
@@ -144,6 +162,7 @@ pub struct Dialog<'a> {
     alternate: Option<&'a str>,
     cancel: Option<&'a str>,
     width: f32,
+    in_window: bool,
 }
 
 impl<'a> Dialog<'a> {
@@ -159,6 +178,7 @@ impl<'a> Dialog<'a> {
             alternate: None,
             cancel: Some("Cancel"),
             width: DIALOG_WIDTH,
+            in_window: false,
         }
     }
 
@@ -211,6 +231,13 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// Draws a sheet inside the window that asks instead of a window of its
+    /// own, for one that floats above others or hides when it loses the focus.
+    pub fn in_window(mut self, in_window: bool) -> Self {
+        self.in_window = in_window;
+        self
+    }
+
     /// The content width (default [`DIALOG_WIDTH`]).
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
@@ -254,7 +281,8 @@ impl<'a> Dialog<'a> {
         );
         let used = ui
             .scope_builder(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)), |ui| {
-                self.contents(ui, &theme, body, &mut input);
+                let screen = ctx.input(|i| i.viewport().monitor_size).map(|size| size.y);
+                self.contents(ui, &theme, max_height(screen) - (inner.top() - full.top()), body, &mut input);
                 ui.min_rect().bottom()
             })
             .inner;
@@ -279,7 +307,7 @@ impl<'a> Dialog<'a> {
     /// (tests) as an in-frame sheet over a scrim.
     #[allow(clippy::type_complexity)]
     fn draw(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
-        if ctx.embed_viewports() {
+        if self.in_window || ctx.embed_viewports() {
             return self.draw_sheet(ctx, body);
         }
         let chrome = crate::window::NativeChrome::current();
@@ -328,17 +356,20 @@ impl<'a> Dialog<'a> {
     fn draw_sheet(self, ctx: &egui::Context, body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>) -> Outcome {
         let theme = Theme::of(ctx);
         let mut input = Input { enter: enter_pressed(ctx), ..Input::default() };
-        let modal = sheet(ctx, self.id, |ui| self.contents(ui, &theme, body, &mut input));
+        let height = max_height(Some(ctx.content_rect().height())) - Space::XXL;
+        let modal = sheet(ctx, self.id, |ui| self.contents(ui, &theme, height, body, &mut input));
         input.dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(Key::Escape));
         decide(self.enabled, input)
     }
 
-    /// The head, `body` and the footer, `self.width` wide.
+    /// The head, `body` and the footer, `self.width` wide and, with the inset
+    /// under the footer, at most `height` tall.
     #[allow(clippy::type_complexity)]
     fn contents(
         &self,
         ui: &mut Ui,
         theme: &Theme,
+        height: f32,
         body: Option<Box<dyn FnOnce(&mut Ui, &Theme) + '_>>,
         input: &mut Input,
     ) {
@@ -359,15 +390,33 @@ impl<'a> Dialog<'a> {
                 ui.add(egui::Label::new(Type::Headline.rich(self.title).color(theme.text)).wrap());
                 if let Some(message) = self.message {
                     ui.add_space(Space::XS);
-                    ui.add(egui::Label::new(Type::Body.rich(message).color(theme.text_secondary)).wrap());
+                    egui::ScrollArea::vertical()
+                        .id_salt((self.id, "message"))
+                        .max_height(MESSAGE_HEIGHT)
+                        .min_scrolled_height(MESSAGE_HEIGHT)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(Type::Body.rich(message).color(theme.muted)).wrap());
+                        });
                 }
             });
         });
         // Even insets: XXL on every edge, XL between a body and the buttons.
         if let Some(body) = body {
-            ui.add_space(Space::XL);
-            body(ui, theme);
-            ui.add_space(Space::XL);
+            // The scroll area clips at its edge, so the fields keep room for
+            // their focus halo inside it, taken from the gaps around it.
+            let gap = Space::XL - HALO_ROOM;
+            ui.add_space(gap);
+            let rest = gap + ButtonSize::Lg.height() + Space::XXL;
+            let room = (height - ui.min_rect().height() - rest).max(MIN_BODY_HEIGHT);
+            egui::ScrollArea::vertical().id_salt((self.id, "body")).max_height(room).min_scrolled_height(room).show(
+                ui,
+                |ui| {
+                    ui.add_space(HALO_ROOM);
+                    body(ui, theme);
+                    ui.add_space(HALO_ROOM);
+                },
+            );
+            ui.add_space(gap);
         } else {
             ui.add_space(Space::XXL);
         }
@@ -392,6 +441,11 @@ impl<'a> Dialog<'a> {
     }
 }
 
+/// How tall a dialog may get on a screen `screen` points high.
+fn max_height(screen: Option<f32>) -> f32 {
+    screen.filter(|height| *height > 0.0).map_or(MAX_HEIGHT, |height| (height * SCREEN_SHARE).min(MAX_HEIGHT))
+}
+
 /// The symbol on a rounded, `tint`-washed square, like an app icon.
 fn badge(ui: &mut Ui, icon: Icon, tint: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(BADGE, BADGE), Sense::hover());
@@ -402,9 +456,24 @@ fn badge(ui: &mut Ui, icon: Icon, tint: Color32) {
 
 /// A field label, [`Space::XS`] above its field.
 pub fn label(ui: &mut Ui, theme: &Theme, text: &str) -> Response {
-    let response = ui.label(Type::Caption.rich(text).color(theme.text_secondary));
+    let response = ui.label(Type::Caption.rich(text).color(theme.muted));
     ui.add_space(Space::XS);
     response
+}
+
+/// An inset box, full width, for text to read or copy: a URL, a clipboard
+/// preview, command output. Not for input.
+pub fn well<R>(ui: &mut Ui, theme: &Theme, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(theme.subtle_fill)
+        .stroke(Stroke::new(Size::HAIRLINE, theme.separator))
+        .corner_radius(Radius::corners(Radius::CONTROL))
+        .inner_margin(Space::margin_xy(Space::MD, Space::SM))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
 }
 
 /// A one-line text input, full width and [`Size::CONTROL`] tall. It drops
@@ -426,20 +495,40 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     response
 }
 
-/// A multi-line text input, full width, `rows` lines tall. Return stays the
-/// dialog's (it confirms); Shift+Return types a newline.
+/// A multi-line text input, full width, `rows` lines tall; longer text
+/// scrolls inside it. Return stays the dialog's (it confirms); Shift+Return
+/// types a newline.
 pub fn text_area(ui: &mut Ui, text: &mut String, hint: &str, rows: usize) -> Response {
-    let response = ui.add(
-        egui::TextEdit::multiline(text)
-            .hint_text(Type::Control.rich(hint))
-            .font(Type::Control.font())
-            .margin(Space::margin_xy(Space::MD, Space::SM))
-            .desired_rows(rows)
-            .desired_width(f32::INFINITY)
-            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)),
-    );
-    crate::style::focus_ring(ui, &response);
-    response
+    let font = Type::Control.font();
+    let height = rows as f32 * ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let radius = ui.visuals().widgets.inactive.corner_radius;
+    // The box is drawn here and the field in it is bare, so the text scrolls
+    // while the box stays.
+    let field = egui::Frame::new()
+        .fill(ui.visuals().text_edit_bg_color())
+        .corner_radius(radius)
+        .inner_margin(Space::margin_xy(Space::MD, Space::SM))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("text_area")
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(text)
+                            .hint_text(Type::Control.rich(hint))
+                            .font(font)
+                            .frame(egui::Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_rows(rows)
+                            .desired_width(f32::INFINITY)
+                            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, Key::Enter)),
+                    )
+                })
+                .inner
+        });
+    crate::style::focus_ring_at(ui, &field.inner, field.response.rect, radius);
+    field.inner
 }
 
 /// A colour to pick: a filled dot, ringed when `selected`. `None` is "no
@@ -480,7 +569,7 @@ pub fn swatch(ui: &mut Ui, theme: &Theme, color: Option<Color32>, selected: bool
 mod tests {
     use egui::vec2;
 
-    use super::{decide, scrim, Dialog, Input, Outcome};
+    use super::{decide, max_height, scrim, text_area, Dialog, Input, Outcome, MAX_HEIGHT, SCREEN_SHARE};
     use crate::style::Space;
     use crate::theme::Theme;
 
@@ -510,6 +599,46 @@ mod tests {
         let dark = scrim(&Theme { dark: true, ..Theme::default() }).a();
         let light = scrim(&Theme { dark: false, ..Theme::default() }).a();
         assert!(light < dark && dark <= 100, "light {light}, dark {dark}");
+    }
+
+    /// The window height a dialog with `body` asks for.
+    fn asked_height(body: impl Fn(&mut egui::Ui)) -> f32 {
+        let ctx = crate::style::context();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(320.0, 200.0));
+        let mut height = 0.0;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                Dialog::new("tall", "Tall").show_in(ui, 0.0, |ui, _| body(ui));
+            });
+            output.textures_delta.clear();
+            for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                if let egui::ViewportCommand::InnerSize(size) = command {
+                    height = size.y;
+                }
+            }
+        }
+        height
+    }
+
+    #[test]
+    fn a_tall_dialog_stops_at_the_limit() {
+        let short = asked_height(|ui| ui.add_space(100.0));
+        assert!(short < 300.0, "{short}");
+        let tall = asked_height(|ui| ui.add_space(5000.0));
+        assert!((tall - MAX_HEIGHT).abs() <= 1.0, "{tall}");
+        assert_eq!(max_height(Some(700.0)), 700.0 * SCREEN_SHARE);
+        assert_eq!(max_height(Some(3000.0)), MAX_HEIGHT);
+    }
+
+    #[test]
+    fn long_text_scrolls_inside_its_area() {
+        let area = |text: String| {
+            asked_height(move |ui| {
+                text_area(ui, &mut text.clone(), "", 8);
+            })
+        };
+        assert_eq!(area("one line".into()), area("a line\n".repeat(300)));
     }
 
     /// A window that starts too narrow must grow, or the footer's buttons

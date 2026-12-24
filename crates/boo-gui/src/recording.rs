@@ -134,14 +134,14 @@ impl Recordings {
             })
             .unwrap_or_else(|| ("terminal".into(), String::new()));
         let title = if title.is_empty() { "terminal".to_string() } else { title };
-        let (template, idle) =
-            core.read_settings(|s| (s.recording_file_name_template(), s.recording_idle_time_limit()));
+        let (template, idle, redact) = core
+            .read_settings(|s| (s.recording_file_name_template(), s.recording_idle_time_limit(), s.redact_secrets()));
         let (day, time) = recording::local_stamp(recording::now_unix());
         let cwd = (!cwd.is_empty()).then_some(cwd.as_str());
         let name = recording::file_name(&template, &title, cwd, &day, &time);
         let path = recording::unique_path(&folder(core), &name);
         let size = session.size();
-        let recorder = match Recorder::start(path, size.cols, size.rows, Some(&title), Some(idle)) {
+        let recorder = match Recorder::start(path, size.cols, size.rows, Some(&title), Some(idle), redact) {
             Ok(recorder) => recorder,
             Err(err) => {
                 self.notice = Some(Notice {

@@ -246,6 +246,18 @@ pub struct FailedBlock {
     pub exit_code: i32,
 }
 
+/// A command whose output runs past the top of the view, as
+/// [`Terminal::command_above`] finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandAbove {
+    /// The screen row its prompt starts on.
+    pub prompt_row: usize,
+    pub command: String,
+    /// `None` while it runs, or when the shell did not say.
+    pub exit_code: Option<i32>,
+    pub running: bool,
+}
+
 /// Marks kept at most; the oldest go first.
 const MARKS_MAX: usize = 10_000;
 

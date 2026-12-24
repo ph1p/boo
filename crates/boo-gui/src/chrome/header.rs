@@ -482,7 +482,11 @@ mod branch_snapshots {
                     name: "boo".into(),
                     color: Some([0x4c, 0x8d, 0xf6]),
                     pinned: false,
-                    branch: Some(crate::workspaces::Branch { name: branch.into(), folder: "/tmp".into() }),
+                    branch: Some(crate::workspaces::Branch {
+                        name: branch.into(),
+                        folder: "/tmp".into(),
+                        pull_request: None,
+                    }),
                     panes: 1,
                     tabs: vec![Id::new()],
                     folder: "/tmp".into(),

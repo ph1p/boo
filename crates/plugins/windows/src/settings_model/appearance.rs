@@ -138,6 +138,8 @@ pub(super) const LAYOUT: &[Group] = &[
                 &[("off", "Hidden"), ("folder", "Workspace folder"), ("terminal", "Follow the terminal")],
             )
             .help("Follow the terminal: when the workspace folder is not in a git repository, show the branch of the folder the focused terminal is in."),
+            b("pullRequestStatus", "Pull request of each workspace's branch", true)
+                .help("Shows the branch's pull request and its checks in the workspace list. Asks GitHub with the gh command, every two minutes at most. Needs gh, logged in."),
         ],
     },
     Group {

@@ -49,6 +49,9 @@ fn generated_chrome_is_readable() {
                 contrast(c.text_muted, c.surface_chrome) >= chrome::muted_contrast(level) - 0.05,
                 "{id}: muted contrast"
             );
+            // Dialog text sits on the raised card; the slack is 8-bit rounding.
+            let on_card = contrast(c.text_muted, c.surface_raised);
+            assert!(on_card >= 4.45, "{id}: muted on raised {on_card}");
             assert!(contrast(c.accent, c.surface_chrome) >= 2.95, "{id}: accent on chrome");
             assert!(contrast(c.accent, bg) >= 2.95, "{id}: accent on background");
         }

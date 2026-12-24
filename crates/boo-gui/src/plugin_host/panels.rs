@@ -285,22 +285,16 @@ const NOTES_HEIGHT: f32 = 300.0;
 /// the links clicked; a code block's copy button copies on its own.
 fn notes_box(ui: &mut egui::Ui, theme: &Theme, notes: &str) -> Vec<String> {
     let mut links = Vec::new();
-    egui::Frame::new()
-        .fill(theme.surface)
-        .stroke(Stroke::new(1.0, theme.separator))
-        .corner_radius(boo_plugin::style::Radius::CONTROL)
-        .inner_margin(egui::Margin::symmetric(Space::LG as i8, Space::MD as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical()
-                .id_salt("plugin-confirm-notes")
-                .max_height(NOTES_HEIGHT)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    links = notes_markdown(ui, theme, notes);
-                });
-        });
+    well(ui, theme, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("plugin-confirm-notes")
+            .max_height(NOTES_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                links = notes_markdown(ui, theme, notes);
+            });
+    });
     links
 }
 

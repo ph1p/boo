@@ -3,7 +3,8 @@
 //! platform, Wayland without a portal included.
 //!
 //! The path field filters as you type: everything up to the last separator is
-//! the folder listed, the rest a name prefix.
+//! the folder listed, the rest a name prefix. Up and Down choose a listed
+//! folder, Tab goes into it and Return opens it.
 
 use std::path::{is_separator, Path, PathBuf};
 
@@ -19,6 +20,9 @@ const WIDTH: f32 = 440.0;
 /// The folder list scrolls past this height.
 const LIST_HEIGHT: f32 = 260.0;
 
+/// The text under the title.
+const MESSAGE: &str = "Opens a folder as a new workspace. Up and Down choose one from the list, Tab goes into it.";
+
 /// What the picker decided this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -32,6 +36,12 @@ pub struct FolderPicker {
     /// The input the list was read for, and the list.
     listed: Option<(String, Vec<String>)>,
     focused: bool,
+    /// The listed folder chosen with Up and Down.
+    picked: Option<usize>,
+    /// The choice moved this frame: scroll it into view.
+    scroll: bool,
+    /// The path field, once drawn.
+    field: Option<egui::Id>,
 }
 
 impl FolderPicker {
@@ -42,7 +52,7 @@ impl FolderPicker {
         if !input.ends_with(is_separator) {
             input.push(std::path::MAIN_SEPARATOR);
         }
-        Self { input, home, listed: None, focused: false }
+        Self { input, home, listed: None, focused: false, picked: None, scroll: false, field: None }
     }
 
     /// Draws the picker as a [`Dialog`]; `Some` once the user opens or cancels.
@@ -50,10 +60,12 @@ impl FolderPicker {
         if self.listed.as_ref().is_none_or(|(input, _)| *input != self.input) {
             let (dir, prefix) = split_input(&self.input, self.home.as_deref());
             self.listed = Some((self.input.clone(), subfolders(&dir, &prefix)));
+            self.picked = None;
         }
-        let target = resolve(&self.input, self.home.as_deref());
+        let target = self.target();
         let outcome = Dialog::new("open-folder", "Open Folder")
-            .message("Opens the folder as a new workspace.")
+            .icon(Icon::Folder)
+            .message(MESSAGE)
             .primary("Open")
             .enabled(target.is_some())
             .width(WIDTH)
@@ -65,18 +77,72 @@ impl FolderPicker {
         }
     }
 
+    /// The folder Open takes: the chosen one, else the one the path names.
+    fn target(&self) -> Option<PathBuf> {
+        match self.picked_name() {
+            Some(name) => resolve(&self.dir().join(name).to_string_lossy(), None),
+            None => resolve(&self.input, self.home.as_deref()),
+        }
+    }
+
+    /// The folder listed.
+    fn dir(&self) -> PathBuf {
+        split_input(&self.input, self.home.as_deref()).0
+    }
+
+    fn picked_name(&self) -> Option<&String> {
+        self.listed.as_ref()?.1.get(self.picked?)
+    }
+
+    /// Takes Up, Down and Tab before the path field sees them. Returns the
+    /// folder Tab goes into: the chosen one, else the first.
+    fn keys(&mut self, ui: &egui::Ui, count: usize) -> Option<usize> {
+        let (up, down, tab) = ui.input_mut(|i| {
+            let mut take = |key| i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, key);
+            (take(egui::Key::ArrowUp), take(egui::Key::ArrowDown), take(egui::Key::Tab))
+        });
+        if count == 0 {
+            return None;
+        }
+        if down {
+            self.picked = Some(self.picked.map_or(0, |at| (at + 1).min(count - 1)));
+        }
+        if up {
+            // Up from the first folder goes back to the typed path.
+            self.picked = self.picked.and_then(|at| at.checked_sub(1));
+        }
+        self.scroll = up || down;
+        tab.then(|| self.picked.unwrap_or(0))
+    }
+
     /// The path field and, under it, the folders it lists in an inset well
     /// of fixed height, so the dialog keeps its size while the list narrows.
     fn body(&mut self, ui: &mut egui::Ui, theme: &Theme) {
+        let names = self.listed.as_ref().map(|(_, names)| names.clone()).unwrap_or_default();
+        let typing = self.field.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
+        let entered = if typing { self.keys(ui, names.len()) } else { None };
         let field = ui::text_field(ui, &mut self.input, "Folder path");
+        self.field = Some(field.id);
+        if field.has_focus() {
+            // Without a folder to go into, Tab moves on to the buttons.
+            let filter = egui::EventFilter {
+                tab: !names.is_empty(),
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: false,
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(field.id, filter));
+            if ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::Tab)) {
+                ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Previous));
+            }
+        }
         if !self.focused {
             field.request_focus();
             self.focused = true;
         }
         ui.add_space(Space::MD);
-        let (dir, _) = split_input(&self.input, self.home.as_deref());
-        let names = self.listed.as_ref().map(|(_, names)| names.clone()).unwrap_or_default();
-        let mut descend = None;
+        let (dir, prefix) = split_input(&self.input, self.home.as_deref());
+        let mut descend = entered.map(|at| dir.join(&names[at]));
         let well = egui::Frame::new()
             .fill(theme.subtle_fill)
             .stroke(egui::Stroke::new(Size::HAIRLINE, theme.separator))
@@ -93,23 +159,32 @@ impl FolderPicker {
                                 descend = Some(parent.to_path_buf());
                             }
                         }
-                        for name in &names {
-                            if ui::row(ui, theme, Icon::Folder, name, "", false).clicked() {
+                        for (at, name) in names.iter().enumerate() {
+                            let picked = self.picked == Some(at);
+                            // The fill alone is faint in the well on a light theme.
+                            let ink = if picked { theme.accent } else { theme.muted };
+                            let row = ui::row_colored(ui, theme, Icon::Folder, ink, name, "", picked);
+                            if picked && self.scroll {
+                                row.scroll_to_me(None);
+                            }
+                            if row.clicked() {
                                 descend = Some(dir.join(name));
                             }
                         }
                     });
-                    let note = if names.is_empty() {
-                        Some("No folders here.")
+                    let note = if names.is_empty() && !prefix.is_empty() {
+                        Some(format!("No folder starts with \u{201c}{prefix}\u{201d}."))
+                    } else if names.is_empty() {
+                        Some("No folders here.".to_string())
                     } else if names.len() >= MAX_ENTRIES {
-                        Some("More folders: type to narrow the list.")
+                        Some("More folders: type to narrow the list.".to_string())
                     } else {
                         None
                     };
                     if let Some(note) = note {
                         ui.add_space(Space::SM);
                         ui.vertical_centered(|ui| {
-                            ui.label(Type::Caption.rich(note).color(theme.text_tertiary));
+                            ui.label(Type::Caption.rich(note).color(theme.muted));
                         });
                     }
                 },
@@ -248,12 +323,70 @@ mod tests {
         for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
             let mut picker = FolderPicker::new(&dir.to_string_lossy(), None);
             let shot =
-                Shot { name: &format!("folder-picker-{suffix}"), theme, size: egui::vec2(620.0, 560.0), pointer: None };
+                Shot { name: &format!("folder-picker-{suffix}"), theme, size: egui::vec2(620.0, 680.0), pointer: None };
             let path = shot.render(&model, |ui, _cx| {
                 let _ = picker.show(ui.ctx());
             });
             eprintln!("{}", path.display());
+            let mut picker = FolderPicker::new(&dir.to_string_lossy(), None);
+            let shot = Shot { name: &format!("folder-picker-chosen-{suffix}"), ..shot };
+            shot.render(&model, |ui, _cx| {
+                picker.show(ui.ctx());
+                picker.picked = Some(2);
+            });
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Draws the picker, presses `keys` one after another, and returns what
+    /// it decided and the path it shows.
+    fn press(start: &str, keys: &[egui::Key]) -> (Option<Outcome>, String) {
+        let picker = FolderPicker::new(start, None);
+        let mut harness = egui_kittest::Harness::builder()
+            .allow_missing_glyphs()
+            .with_context_setup(|ctx| {
+                crate::fonts::install_fallbacks(ctx);
+            })
+            .build_ui_state(
+                |ui, (picker, outcome): &mut (FolderPicker, Option<Outcome>)| {
+                    if let Some(decided) = picker.show(ui.ctx()) {
+                        *outcome = Some(decided);
+                    }
+                },
+                (picker, None),
+            );
+        harness.run();
+        for key in keys {
+            harness.key_press(*key);
+            harness.run();
+        }
+        let (picker, outcome) = harness.state();
+        (outcome.clone(), picker.input.clone())
+    }
+
+    #[test]
+    fn arrows_choose_a_folder_and_return_opens_it() {
+        use egui::Key::{ArrowDown, ArrowUp, Enter};
+        let dir = scratch("arrows");
+        let start = dir.to_string_lossy();
+        let opened = |keys: &[egui::Key]| match press(&start, keys).0 {
+            Some(Outcome::Open(path)) => path,
+            other => panic!("{other:?}"),
+        };
+        assert!(opened(&[ArrowDown, ArrowDown, Enter]).ends_with("alps"));
+        assert!(opened(&[ArrowDown, ArrowDown, ArrowDown, ArrowDown, Enter]).ends_with("beta"));
+        // Back above the first folder, Return opens the typed path again.
+        assert_eq!(opened(&[ArrowDown, ArrowUp, Enter]), resolve(&start, None).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tab_goes_into_the_chosen_folder() {
+        use egui::Key::{ArrowDown, Tab};
+        let dir = scratch("tab");
+        let start = dir.to_string_lossy();
+        assert_eq!(press(&start, &[Tab]), (None, with_separator(&dir.join("Alpha"))));
+        assert_eq!(press(&start, &[ArrowDown, ArrowDown, Tab]), (None, with_separator(&dir.join("alps"))));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -8,6 +8,7 @@ use boo_term::{SelectionKind, Side, TermSize};
 use eframe::egui::{self, Event, Key, MouseWheelUnit, PointerButton, Sense, Vec2};
 
 use super::{route, KeyRoute};
+use crate::chrome::dialogs;
 use crate::chrome::input::resolve_key;
 use crate::chrome::Tokens;
 use crate::keys::{encode_key, encode_text, Action};
@@ -37,7 +38,7 @@ pub struct StripTab {
 }
 
 /// A window's input state across frames.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct BodyInput {
     /// Wheel movement not yet sent as whole lines.
     lines: f32,
@@ -45,12 +46,14 @@ pub struct BodyInput {
     /// A selection being dragged; with the cell of a plain single click,
     /// which moves the cursor there when it selects nothing.
     select: Option<Option<CellHit>>,
+    /// A paste into this tab that could run commands, while Boo asks first.
+    paste: Option<(Id, String)>,
 }
 
 /// Draws `title_bar` with `tabs` (or a strip when there are several) and
 /// `view`, the active tab's terminal, filling the viewport `ui` belongs to, and routes its input.
 /// `agent`: the terminal's tab and the core, for the Ask agent pill on a
-/// failed command (a detached pane); `None` shows no pill.
+/// failed command and the question before a risky paste; `None` has neither.
 #[allow(clippy::too_many_arguments)]
 pub fn body(
     ui: &mut egui::Ui,
@@ -89,10 +92,15 @@ pub fn body(
             view.fit(grid_size(inner.width(), inner.height(), style.cell), cell_px);
             paint(&painter, inner, view, style, focused);
             if let Some((tab, core)) = agent {
-                crate::chrome::ask_agent::show(&ctx, inner, tab, view, style, core, tokens);
+                let header = core.read_settings(|s| s.command_header());
+                let covered = crate::chrome::scrollback::show(&ctx, rest, inner, tab, view, style, header, tokens);
+                crate::chrome::ask_agent::show(&ctx, inner, covered, tab, view, style, core, tokens);
             }
-            if focused {
-                events.extend(input(&ctx, view, inner, style, mac, scroll));
+            // The question takes the keyboard and the mouse until answered.
+            if scroll.paste.is_some() {
+                answer_paste(&ctx, view, agent.map(|(tab, _)| tab), mac, scroll);
+            } else if focused {
+                events.extend(input(&ctx, view, agent, inner, style, mac, scroll));
             }
             for action in menu {
                 events.extend(apply_route(&ctx, view, route(Some(action))));
@@ -166,6 +174,7 @@ fn strip_tabs(
 fn input(
     ctx: &egui::Context,
     view: &TabView,
+    agent: Option<(Id, &crate::core::GuiCore)>,
     inner: egui::Rect,
     style: &TermStyle,
     mac: bool,
@@ -242,12 +251,12 @@ fn input(
                 }
                 view.write_input(&encode_text(&text, mods, view.key_mode(mac)));
             }
-            Event::Paste(text) => {
-                if let Some(edit) = view.take_selection_edit(mac) {
-                    view.write_input(&edit);
+            Event::Paste(text) => match agent {
+                Some((tab, core)) if view.paste_runs(&text) && core.read_settings(|s| s.confirm_multiline_paste()) => {
+                    scroll.paste = Some((tab, text));
                 }
-                view.paste_input(&text);
-            }
+                _ => paste(view, &text, mac),
+            },
             Event::MouseWheel { unit, delta, .. } => {
                 scroll.lines += match unit {
                     MouseWheelUnit::Point => delta.y / style.cell.height.max(1.0),
@@ -271,6 +280,29 @@ fn input(
         }
     }
     events
+}
+
+/// Pastes `text` in place of what is selected on the command line.
+fn paste(view: &TabView, text: &str, mac: bool) {
+    if let Some(edit) = view.take_selection_edit(mac) {
+        view.write_input(&edit);
+    }
+    view.paste_input(text);
+}
+
+/// Asks about the paste `scroll` holds, inside the window: the quick terminal
+/// floats above other windows and hides when it loses the focus. Another tab
+/// shown meanwhile drops the paste.
+fn answer_paste(ctx: &egui::Context, view: &TabView, shown: Option<Id>, mac: bool, scroll: &mut BodyInput) {
+    let Some((tab, text)) = scroll.paste.take() else { return };
+    if shown != Some(tab) {
+        return;
+    }
+    match dialogs::answer(dialogs::ask_paste(ctx, &text, true)) {
+        Some(true) => paste(view, &text, mac),
+        Some(false) => {}
+        None => scroll.paste = Some((tab, text)),
+    }
 }
 
 /// Does what a key routed to `route` does, for every route but

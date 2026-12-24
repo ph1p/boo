@@ -56,6 +56,9 @@ fn moved_settings_live_on_their_new_pages() {
     assert!(on(Section::Agents, "agentRecovery"));
     assert!(!on(Section::Terminal, "agentRecovery"));
     assert!(on(Section::General, "secureKeyboardEntry"));
+    assert!(on(Section::General, "confirmMultilinePaste"));
+    assert!(on(Section::General, "redactSecrets"));
+    assert!(on(Section::Terminal, "commandHeader"));
     assert!(on(Section::Layout, "sidebarTabBarPosition"));
     assert!(on(Section::Layout, "sidebarDockColumn"));
     assert!(on(Section::Shortcuts, "digitKeysSelect"));

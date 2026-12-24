@@ -18,6 +18,7 @@ pub mod profile;
 pub mod program_resume;
 pub mod recent;
 pub mod recipe;
+pub mod redact;
 pub mod remote;
 pub mod review;
 pub mod rule_engine;

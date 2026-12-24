@@ -1,11 +1,14 @@
 //! Modal dialogs: close a workspace, discard an editor's changes, move a
-//! workspace's last tab out, allow a clipboard read, and pick a folder.
+//! workspace's last tab out, allow a clipboard read, paste text that could
+//! run commands, and pick a folder.
 //! Every one is the shared sheet ([`Dialog`]), so they read alike.
 
 use std::path::PathBuf;
 
-use boo_plugin::style::{Icon, Radius, Space, Type};
-use boo_plugin::ui::{field_label, text_field, Dialog, Outcome as DialogOutcome};
+use boo_core::agents::State;
+use boo_core::Id;
+use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::ui::{field_label, text_field, well, Dialog, Outcome as DialogOutcome};
 use eframe::egui;
 
 use super::{ChromeAction, Cx, Part, Slot};
@@ -36,7 +39,7 @@ impl Part for ConfirmClose {
             return vec![ChromeAction::CancelClose];
         };
         let title = format!("Close workspace \u{201c}{}\u{201d}?", ws.name);
-        let detail = close_detail(ws.panes, ws.tabs.len());
+        let detail = close_detail(ws.panes, ws.tabs.len(), &running_in(cx, &ws.tabs));
         let outcome = Dialog::alert("close-workspace", &title)
             .icon(Icon::LayoutGrid)
             .message(&detail)
@@ -51,9 +54,41 @@ impl Part for ConfirmClose {
     }
 }
 
-/// The close confirmation's message: what closes with the workspace.
-fn close_detail(panes: usize, tabs: usize) -> String {
-    format!("{} and {} close with it.", plural(panes, "pane"), plural(tabs, "tab"))
+/// The close confirmation's message: what closes with the workspace, and
+/// which programs still run in it.
+fn close_detail(panes: usize, tabs: usize, running: &[String]) -> String {
+    let closes = format!("{} and {} close with it.", plural(panes, "pane"), plural(tabs, "tab"));
+    if running.is_empty() {
+        return closes;
+    }
+    let mut names = running.iter().take(RUNNING_NAMES).cloned().collect::<Vec<_>>().join(", ");
+    if running.len() > RUNNING_NAMES {
+        names.push_str(&format!(" and {} more", running.len() - RUNNING_NAMES));
+    }
+    format!("{closes}\n\nStill running: {names}.")
+}
+
+/// How many running programs the close confirmation names.
+const RUNNING_NAMES: usize = 4;
+
+/// The agents at work and the commands still running in `tabs`. Commands are
+/// known only in shells with shell integration.
+fn running_in(cx: &Cx, tabs: &[Id]) -> Vec<String> {
+    let agents = || cx.model.agents.iter().filter(|agent| tabs.contains(&agent.tab));
+    let working = agents().filter(|agent| matches!(agent.state, State::Working | State::NeedsInput));
+    let mut names: Vec<String> = working.map(|agent| agent.name.clone()).collect();
+    cx.core.handler().with_state(|state| {
+        // An agent's tab is named by its agent, at work or not.
+        for tab in tabs.iter().filter(|tab| !agents().any(|agent| agent.tab == **tab)) {
+            let Some(at) = state.locate_tab(*tab) else { continue };
+            let Some(pane) = state.windows[at.window].workspaces[at.workspace].panes().get(&at.pane) else { continue };
+            let tab = &pane.tabs()[at.tab_index].state;
+            if tab.is_command_running && !tab.foreground_process.is_empty() {
+                names.push(tab.foreground_process.clone());
+            }
+        }
+    });
+    names
 }
 
 /// Asks before a drop moves a workspace's last tab into another one,
@@ -82,7 +117,7 @@ impl Part for ConfirmTabMove {
         let title = format!("Move last tab out of \u{201c}{name}\u{201d}?");
         let outcome = Dialog::alert("move-last-tab", &title)
             .icon(Icon::ArrowUpRight)
-            .message("This is the only tab in that workspace. Moving it will close the workspace.")
+            .message("This is the only tab in that workspace, so the workspace closes. The tab and its program keep running.")
             .primary("Move & Close Workspace")
             .ask(ui.ctx());
         match outcome {
@@ -121,19 +156,11 @@ impl Part for ConfirmClipboardRead {
             .primary("Allow")
             .cancel(Some("Deny"))
             .show(ui.ctx(), |ui, theme| {
-                egui::Frame::new()
-                    .fill(theme.subtle_fill)
-                    .corner_radius(Radius::corners(Radius::CONTROL))
-                    .inner_margin(Space::margin_xy(Space::MD, Space::SM))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let color = if text.as_deref().is_some_and(|text| !text.is_empty()) {
-                            theme.text
-                        } else {
-                            theme.text_tertiary
-                        };
-                        ui.add(egui::Label::new(Type::MonoBody.rich(preview).color(color)).wrap());
-                    });
+                well(ui, theme, |ui| {
+                    let filled = text.as_deref().is_some_and(|text| !text.is_empty());
+                    let color = if filled { theme.text } else { theme.muted };
+                    ui.add(egui::Label::new(Type::MonoBody.rich(preview).color(color)).wrap());
+                });
             });
         match outcome {
             DialogOutcome::Open => Vec::new(),
@@ -141,6 +168,61 @@ impl Part for ConfirmClipboardRead {
             DialogOutcome::Alternate | DialogOutcome::Cancel => vec![ChromeAction::AnswerClipboardRead(*tab, false)],
         }
     }
+}
+
+/// Asks before a paste whose line breaks the program would take as Return,
+/// so no command runs unread.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ConfirmPaste;
+
+impl Part for ConfirmPaste {
+    fn id(&self) -> &'static str {
+        "confirm-paste"
+    }
+
+    fn slot(&self, _cx: &Cx) -> Slot {
+        Slot::Overlay
+    }
+
+    fn modal(&self, cx: &Cx) -> bool {
+        cx.model.confirm_paste.is_some()
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, _rect: egui::Rect, cx: &Cx, _plugins: &mut PluginHost) -> Vec<ChromeAction> {
+        let Some((_, text)) = cx.model.confirm_paste.as_ref() else { return Vec::new() };
+        answer(ask_paste(ui.ctx(), text, false)).map(ChromeAction::AnswerPaste).into_iter().collect()
+    }
+}
+
+/// A yes or no dialog's answer; `None` while it is open.
+pub(crate) fn answer(outcome: DialogOutcome) -> Option<bool> {
+    match outcome {
+        DialogOutcome::Open => None,
+        DialogOutcome::Confirm => Some(true),
+        DialogOutcome::Alternate | DialogOutcome::Cancel => Some(false),
+    }
+}
+
+/// The paste question, showing `text`. `in_window`: a sheet inside the
+/// window that asks, for one that floats above other windows.
+pub(crate) fn ask_paste(ctx: &egui::Context, text: &str, in_window: bool) -> DialogOutcome {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    Dialog::alert("confirm-paste", "Paste text with line breaks?")
+        .icon(Icon::Clipboard)
+        .message(&paste_detail(text.lines().count()))
+        .primary("Paste")
+        .in_window(in_window)
+        .show(ctx, |ui, theme| {
+            well(ui, theme, |ui| {
+                let preview = clipboard_preview(Some(&text));
+                ui.add(egui::Label::new(Type::MonoBody.rich(preview).color(theme.text)).wrap());
+            });
+        })
+}
+
+fn paste_detail(lines: usize) -> String {
+    let what = if lines == 1 { "The line".to_string() } else { format!("Each of the {lines} lines") };
+    format!("{what} can run as a command as soon as it lands: this program reads a line break as Return.")
 }
 
 /// Asks before Boo installs Boo Server on an SSH host that lacks it, saying
@@ -194,7 +276,7 @@ fn remote_install_detail(host: &str) -> String {
 
 /// The lines of the clipboard the read dialog shows: at most
 /// [`PREVIEW_LINES`] lines of [`PREVIEW_CHARS`] characters, an ellipsis
-/// where it cuts.
+/// where it cuts and the number of lines left out.
 fn clipboard_preview(text: Option<&str>) -> String {
     let Some(text) = text.filter(|text| !text.is_empty()) else { return "The clipboard is empty.".into() };
     let mut lines: Vec<String> = text
@@ -205,8 +287,9 @@ fn clipboard_preview(text: Option<&str>) -> String {
             None => line.to_string(),
         })
         .collect();
-    if text.lines().count() > PREVIEW_LINES {
-        lines.push("\u{2026}".into());
+    let more = text.lines().count().saturating_sub(PREVIEW_LINES);
+    if more > 0 {
+        lines.push(format!("\u{2026} {}", plural(more, "more line")));
     }
     lines.join("\n")
 }
@@ -397,7 +480,9 @@ fn plural(count: usize, noun: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_preview, close_detail, plural, remote_install_detail, Prompted, SaveRecipePrompt};
+    use super::{
+        clipboard_preview, close_detail, paste_detail, plural, remote_install_detail, Prompted, SaveRecipePrompt,
+    };
     use boo_plugin::ui::{Dialog, Outcome as DialogOutcome};
     use eframe::egui;
     use egui_kittest::Harness;
@@ -469,7 +554,13 @@ mod tests {
         let long = "x".repeat(130);
         assert_eq!(clipboard_preview(Some(&long)), format!("{}\u{2026}", "x".repeat(120)));
         let many = (1..=10).map(|n| n.to_string()).collect::<Vec<_>>().join("\n");
-        assert_eq!(clipboard_preview(Some(&many)), "1\n2\n3\n4\n5\n6\n7\n8\n\u{2026}");
+        assert_eq!(clipboard_preview(Some(&many)), "1\n2\n3\n4\n5\n6\n7\n8\n\u{2026} 2 more lines");
+    }
+
+    #[test]
+    fn the_paste_question_counts_the_lines() {
+        assert!(paste_detail(1).starts_with("The line can run"));
+        assert!(paste_detail(3).starts_with("Each of the 3 lines can run"));
     }
 
     #[test]
@@ -482,7 +573,14 @@ mod tests {
 
     #[test]
     fn close_detail_counts_what_closes() {
-        assert_eq!(close_detail(1, 3), "1 pane and 3 tabs close with it.");
+        assert_eq!(close_detail(1, 3, &[]), "1 pane and 3 tabs close with it.");
+    }
+
+    #[test]
+    fn close_detail_names_what_still_runs() {
+        let running = |count: usize| (1..=count).map(|n| format!("p{n}")).collect::<Vec<_>>();
+        assert!(close_detail(1, 1, &running(2)).ends_with("\n\nStill running: p1, p2."));
+        assert!(close_detail(1, 1, &running(6)).ends_with("Still running: p1, p2, p3, p4 and 2 more."));
     }
 
     #[test]
@@ -507,6 +605,58 @@ mod tests {
                 shot.render(&model, |ui, _cx| {
                     let mut name = String::from("boo");
                     SaveRecipePrompt::draw(ui.ctx(), &mut name, true, taken);
+                });
+            }
+        }
+    }
+
+    /// Pictures of the confirmations: the `BOO_SNAPSHOT_DIR` run of
+    /// [`super::super::snapshot`].
+    #[test]
+    #[ignore = "renders with wgpu; run with --ignored"]
+    fn dialog_snapshots() {
+        use super::super::snapshot::{self, Shot};
+        use super::super::Part;
+        use crate::workspaces::{AgentRow, WorkspaceInfo};
+        let blank = || {
+            let mut model = snapshot::model();
+            model.confirm_close = None;
+            model
+        };
+        let mut close = blank();
+        let ws = WorkspaceInfo::of(&crate::actions::new_workspace("/tmp"), None);
+        close.confirm_close = Some(ws.id);
+        close.agents = vec![AgentRow {
+            tab: ws.tabs[0],
+            handle: "t1".into(),
+            name: "fix login redirect".into(),
+            state: boo_core::agents::State::Working,
+            attention: false,
+            detail: String::new(),
+        }]
+        .into();
+        close.workspaces = vec![ws];
+        let mut clipboard = blank();
+        let text = (1..=12).map(|n| format!("line {n} of the clipboard")).collect::<Vec<_>>().join("\n");
+        clipboard.clipboard_read = Some((boo_core::Id::new(), Some(text)));
+        let mut paste = blank();
+        paste.confirm_paste = Some((boo_core::Id::new(), "cd /srv/app\ngit pull\nmake install\n".into()));
+        let mut install = blank();
+        install.remote_install = Some("web".into());
+        let mut parts: [(&str, _, Box<dyn Part>); 4] = [
+            ("close", close, Box::new(super::ConfirmClose)),
+            ("clipboard", clipboard, Box::new(super::ConfirmClipboardRead)),
+            ("paste", paste, Box::new(super::ConfirmPaste)),
+            ("remote-install", install, Box::new(super::ConfirmRemoteInstall)),
+        ];
+        let mut plugins = crate::plugin_host::PluginHost::new(boo_plugin::Registry::new());
+        for (name, model, part) in &mut parts {
+            for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+                let name = format!("dialog-{name}-{suffix}");
+                let shot = Shot { name: &name, theme, size: egui::vec2(560.0, 460.0), pointer: None };
+                shot.render(model, |ui, cx| {
+                    let rect = ui.max_rect();
+                    let _ = part.show(ui, rect, cx, &mut plugins);
                 });
             }
         }

@@ -1,6 +1,7 @@
 //! Session recording: a terminal's raw output saved as an asciicast v2
 //! file (`*.cast`) that the recording player and `asciinema play` read.
 
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use boo_core::redact::Redactor;
 use serde_json::{Map, Value};
 
 /// The `recordingFileNameTemplate` default.
@@ -222,6 +224,15 @@ pub fn now_unix() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// `text`, with its secrets masked when `redact` is on.
+fn clean(text: &str, redact: bool) -> Cow<'_, str> {
+    if redact {
+        boo_core::redact::redact(text)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 enum Msg {
     Output(Vec<u8>, Instant),
     Resize(u16, u16, Instant),
@@ -237,31 +248,40 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Creates `path` (and its folder) and writes the header.
+    /// Creates `path` (and its folder) and writes the header. `redact` masks
+    /// the secrets in the title, the output and the markers.
     pub fn start(
         path: PathBuf,
         cols: u16,
         rows: u16,
         title: Option<&str>,
         idle_time_limit: Option<f64>,
+        redact: bool,
     ) -> io::Result<Recorder> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut file = BufWriter::new(File::create(&path)?);
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        file.write_all(header(cols, rows, now_unix().max(0) as u64, title, &shell, idle_time_limit).as_bytes())?;
+        let title = title.map(|title| clean(title, redact));
+        let header = header(cols, rows, now_unix().max(0) as u64, title.as_deref(), &shell, idle_time_limit);
+        file.write_all(header.as_bytes())?;
         file.flush()?;
         let start = Instant::now();
         let (tx, rx) = mpsc::channel::<Msg>();
         let writer = thread::Builder::new().name("boo-recorder".into()).spawn(move || {
             let mut carry = Utf8Carry::default();
+            let mut redactor = redact.then(Redactor::default);
             let mut grid = (cols, rows);
             let elapsed = |at: Instant| at.saturating_duration_since(start).as_secs_f64();
             for msg in rx {
                 let line = match msg {
                     Msg::Output(bytes, at) => {
                         let text = carry.decode(&bytes);
+                        let text = match &mut redactor {
+                            Some(redactor) => redactor.push(&text),
+                            None => text,
+                        };
                         if text.is_empty() {
                             continue;
                         }
@@ -274,13 +294,16 @@ impl Recorder {
                         grid = (c, r);
                         resize_event(elapsed(at), c, r)
                     }
-                    Msg::Marker(label, at) => marker_event(elapsed(at), &label),
+                    Msg::Marker(label, at) => marker_event(elapsed(at), &clean(&label, redact)),
                 };
                 let _ = file.write_all(line.as_bytes());
                 // Keep the file playable while recording.
                 let _ = file.flush();
             }
-            let rest = carry.flush();
+            let mut rest = carry.flush();
+            if let Some(redactor) = &mut redactor {
+                rest = redactor.push(&rest) + &redactor.flush();
+            }
             if !rest.is_empty() {
                 let _ = file.write_all(output_event(elapsed(Instant::now()), &rest).as_bytes());
             }
@@ -420,10 +443,28 @@ mod tests {
     }
 
     #[test]
+    fn recorder_masks_secrets_when_asked() {
+        let dir = std::env::temp_dir().join(format!("boo-rec-redact-{}", std::process::id()));
+        for redact in [true, false] {
+            let title = Some("API_KEY=abcdefgh");
+            let rec = Recorder::start(unique_path(&dir, "t"), 80, 24, title, None, redact).unwrap();
+            for c in "API_KEY=abcdefgh\r\n".chars() {
+                rec.output(c.to_string().as_bytes());
+            }
+            rec.marker("API_KEY=abcdefgh");
+            rec.output(b"API_KEY=abcdefgh");
+            let text = fs::read_to_string(rec.finish()).unwrap();
+            assert_eq!(text.contains("********"), redact, "{text}");
+            assert_eq!(text.contains("abcdefgh"), !redact, "{text}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn recorder_writes_a_playable_file() {
         let dir = std::env::temp_dir().join(format!("boo-rec-{}", std::process::id()));
         let path = unique_path(&dir, "test");
-        let rec = Recorder::start(path.clone(), 80, 24, Some("t"), None).unwrap();
+        let rec = Recorder::start(path.clone(), 80, 24, Some("t"), None, true).unwrap();
         let sink = rec.sink();
         sink.output("hé".as_bytes());
         sink.resize(80, 24);

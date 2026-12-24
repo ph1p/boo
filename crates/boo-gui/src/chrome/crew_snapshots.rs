@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use boo_plugin::serde_json::json;
 use boo_plugin::{NativeFrame, Plugin, PluginContext, RecordingHost, TerminalContext, Window};
+use boo_plugin_agents::agent_edit::{self, AgentEditWindow};
 use boo_plugin_agents::crew_edit::{CrewEditWindow, Target};
 use boo_plugin_agents::state::Agents;
 use boo_plugin_agents::AgentsPlugin;
@@ -98,6 +99,34 @@ fn crew_window() {
     form("new", |_| Target::New, false);
     form("edit", |root| Target::File(root.join(".boo/crews/app.md")), true);
     form("copy", |root| Target::Copy(root.join(".boo/crews/docs.md")), true);
+}
+
+/// The agent editor on a file with a prompt far longer than its field.
+#[test]
+#[ignore = "needs a GPU adapter; run with --ignored"]
+fn agent_window() {
+    let root = project("agent", true);
+    let path = root.join(".boo/agents/long.md");
+    let prompt = "Check every card against the design system.\n".repeat(200);
+    std::fs::write(&path, format!("---\ndescription: Reviews the work.\n---\n{prompt}")).unwrap();
+    for (theme_name, suffix) in THEMES {
+        let theme = snapshot::theme(theme_name).0.plugin.clone();
+        let terminal = terminal(&root);
+        let mut host = host(&root);
+        let shared = Agents::shared();
+        shared.borrow_mut().agent_edit = Some(agent_edit::Target::File(path.clone()));
+        let mut window = AgentEditWindow::new(shared);
+        window.opened(&mut PluginContext::new("agents", &terminal, &theme, &mut host));
+        let size = window.native().unwrap().size;
+        let shot = Shot { name: &format!("crew-agent-{suffix}"), theme: theme_name, size: size.into(), pointer: None };
+        let picture = shot.render(&snapshot::model(), |ui, _| {
+            let mut open = true;
+            let mut cx = PluginContext::new("agents", &terminal, &theme, &mut host);
+            window.show_native(ui, NativeFrame::default(), &mut open, &mut cx);
+        });
+        eprintln!("{}", picture.display());
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

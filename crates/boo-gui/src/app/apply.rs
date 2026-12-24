@@ -172,6 +172,21 @@ impl BooApp {
                     self.core.answer_clipboard_read(asked, text);
                 }
             }
+            ChromeAction::Paste(text) => {
+                let Some(tab) = self.model.focused_tab() else { return };
+                let ask = self.model.paste_runs(tab, &text) && self.core.read_settings(|s| s.confirm_multiline_paste());
+                if ask {
+                    self.model.confirm_paste = Some((tab, text));
+                } else {
+                    self.model.paste_into(tab, &text);
+                }
+            }
+            ChromeAction::AnswerPaste(paste) => {
+                // The tab that was asked about, wherever the focus is now.
+                if let Some((tab, text)) = self.model.confirm_paste.take().filter(|_| paste) {
+                    self.model.paste_into(tab, &text);
+                }
+            }
             ChromeAction::AnswerRemoteInstall(host, install) => {
                 if self.model.remote_install.take_if(|asked| *asked == host).is_some() && install {
                     let reply = self.core.control("remote_install", serde_json::json!({ "host": host }));

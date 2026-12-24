@@ -133,6 +133,10 @@ pub fn workspace_items(
         let duplicate = ChromeAction::OpenWorkspace(ws.folder.clone().into());
         menu.add(MenuItem::new("", "Duplicate").icon(Icon::Copy), Choice::Do(duplicate));
     }
+    if let Some(pr) = ws.pull_request() {
+        let open = MenuItem::new("", format!("Open Pull Request #{}", pr.number)).icon(pr.icon());
+        menu.add(open, Choice::Do(ChromeAction::OpenLink(pr.url.clone())));
+    }
     menu.separator();
     let last = workspaces.len().saturating_sub(1);
     menu.add(

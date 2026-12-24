@@ -1,5 +1,5 @@
 ---
-description: How Boo protects what you type and the files it keeps. Secure Keyboard Entry, clipboard access, owner-only sockets and session files, and the limits of Remote Control.
+description: How Boo protects what you type and the files it keeps. Secure Keyboard Entry, clipboard access, multi-line pastes, masked secrets, owner-only sockets and session files, and the limits of Remote Control.
 ---
 
 # Security
@@ -64,7 +64,29 @@ Other platforms have no secure input.
 
 Programs in the terminal can write to the clipboard with OSC 52. When a program, local or remote, asks to read the clipboard, Boo shows what the clipboard holds and asks you first. Allow (Return) hands the program the text. Deny (Escape) answers with an empty clipboard. Without a Boo window to ask in, every read is denied.
 
-Boo does not ask before a paste. Text with line breaks runs at a shell prompt as soon as it lands, so check what you paste.
+Text with line breaks runs at a shell prompt as soon as it lands. So when a program has not turned on bracketed paste, Boo shows the text and asks before it pastes more than one line. **Ask before a paste runs** in Settings › General turns this off.
+
+Shells and agents that turn on bracketed paste get the text without a question: they hold it until you press Return. Scripts sent from Compose Script, dropped files and text typed by `boo` or an agent are not asked about either.
+
+## Secrets
+
+Boo replaces each character of a secret with `*` in text that leaves the terminal:
+
+- session recordings
+- screens and agent messages sent to [Remote Control](/remote-control)
+- output handed to an agent, from **Send to Agent** or the **Ask agent** pill
+
+It knows common token formats (such as GitHub, AWS, Slack and Stripe), private key blocks, passwords in URLs, authorization headers, and values after names like `password=` or `api_key:`. Turn it off with **Hide secrets Boo passes on** in Settings › General.
+
+:::warning
+This is a safety net, not a guarantee. A secret in a format Boo does not know stays readable. So can one that a program draws in pieces, or, in Remote Control, one that wraps onto the next row. Check a recording before you share it.
+:::
+
+Your own screen, the scrollback, the command history and what agents read through the socket are not changed.
+
+## Pull Requests
+
+Boo asks GitHub for the pull request of a workspace's branch with your own `gh` command and its login. Boo itself never sees the token. **Pull request of each workspace's branch** in Settings › Layout turns this off.
 
 ## macOS Permissions
 

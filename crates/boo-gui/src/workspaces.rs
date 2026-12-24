@@ -13,6 +13,9 @@ use eframe::egui::{pos2, Rect};
 use serde_json::Value;
 
 pub mod branch;
+pub mod pull_request;
+
+use pull_request::PullRequest;
 
 /// What the workspace bar shows of one workspace.
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +40,8 @@ pub struct WorkspaceInfo {
 pub struct Branch {
     pub name: String,
     pub folder: String,
+    /// Its pull request, when known (setting `pullRequestStatus`).
+    pub pull_request: Option<PullRequest>,
 }
 
 impl Branch {
@@ -57,7 +62,7 @@ impl Branch {
         folders
             .into_iter()
             .flatten()
-            .find_map(|folder| Some(Self { name: git.git_branch(folder)?, folder: folder.into() }))
+            .find_map(|folder| Some(Self { name: git.git_branch(folder)?, folder: folder.into(), pull_request: None }))
     }
 }
 
@@ -65,7 +70,7 @@ impl Branch {
 #[cfg(test)]
 impl From<&str> for Branch {
     fn from(name: &str) -> Self {
-        Self { name: name.into(), folder: String::new() }
+        Self { name: name.into(), folder: String::new(), pull_request: None }
     }
 }
 
@@ -81,6 +86,11 @@ impl WorkspaceInfo {
             tabs: ws.panes().values().flat_map(|pane| pane.tabs().iter().map(|tab| tab.id)).collect(),
             folder: ws.folder_path.clone(),
         }
+    }
+
+    /// The pull request of its branch.
+    pub fn pull_request(&self) -> Option<&PullRequest> {
+        self.branch.as_ref()?.pull_request.as_ref()
     }
 
     /// The branch's name, for display.
@@ -297,7 +307,7 @@ mod tests {
         ws.pane_mut(active).unwrap().update_working_directory(0, repo_s);
         let mut git = branch::lookup().unwrap();
         let mut of = |ws: &Workspace, mode| Branch::of(ws, mode, &mut git);
-        let feat_x = |folder: &str| Some(Branch { name: "feat/x".into(), folder: folder.into() });
+        let feat_x = |folder: &str| Some(Branch { name: "feat/x".into(), folder: folder.into(), pull_request: None });
         assert_eq!(of(&ws, WorkspaceBranch::Terminal), feat_x(repo_s));
         // The workspace folder alone, which has none.
         assert_eq!(of(&ws, WorkspaceBranch::Folder), None);

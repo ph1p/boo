@@ -361,6 +361,31 @@ fn failed_blocks_from_osc_133() {
     t.feed(b"\x1b]133;B\x07sleep\r\n\x1b]133;C\x07");
     assert_eq!(t.failed_block_at(4), None);
 }
+
+#[test]
+fn commands_above_the_view_and_failed_rows() {
+    let mut t = term();
+    t.feed(b"\x1b]2;BOO_CMD:cmd_end;0\x07$ ");
+    boo_round(&mut t, "ls", "a\r\nb\r\n");
+    t.feed(b"make\r\n\x1b]2;BOO_CMD:cmd_start;make\x07x\r\ny\r\n\x1b]2;BOO_CMD:cmd_end;2\x07$ ");
+    // Enter on an empty prompt reports the code again, but nothing ran.
+    t.feed(b"\r\n\x1b]2;BOO_CMD:cmd_end;2\x07$ ");
+    t.feed(b"top\r\n\x1b]2;BOO_CMD:cmd_start;top\x07z\r\n");
+    // Rows: 0 "$ ls", 1 "a", 2 "b", 3 "$ make", 4 "x", 5 "y", 6 "$ ", 7 "$ top", 8 "z".
+    assert_eq!(t.failed_rows(), vec![3]);
+    let above = |row| t.command_above(row).map(|c| (c.prompt_row, c.command, c.exit_code, c.running));
+    for row in [0, 3, 6, 7] {
+        assert_eq!(above(row), None, "row {row}");
+    }
+    for row in [1, 2] {
+        assert_eq!(above(row), Some((0, "ls".into(), Some(0), false)), "row {row}");
+    }
+    assert_eq!(above(5), Some((3, "make".into(), Some(2), false)));
+    assert_eq!(above(8), Some((7, "top".into(), None, true)));
+    t.feed(b"\x1b[?1049h");
+    assert!(t.failed_rows().is_empty() && t.command_above(5).is_none());
+}
+
 #[test]
 fn last_output_from_osc_133_split_across_feeds() {
     let mut t = Terminal::new(TermSize::new(20, 10), 100);

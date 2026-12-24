@@ -46,6 +46,7 @@ pub mod path_drop;
 #[cfg(test)]
 mod picker_snapshots;
 pub mod quick_switcher;
+pub mod scrollback;
 #[cfg(all(test, feature = "windows"))]
 mod settings_snapshots;
 pub mod sidebar;
@@ -146,6 +147,11 @@ pub enum ChromeAction {
     CancelDiscard,
     /// The user allowed (`true`) or denied the clipboard read of a tab.
     AnswerClipboardRead(Id, bool),
+    /// Paste this text into the focused terminal; asks first when it could
+    /// run commands (`confirmMultilinePaste`).
+    Paste(String),
+    /// The user confirmed (`true`) or cancelled the paste Boo asked about.
+    AnswerPaste(bool),
     /// The user agreed (`true`) or not to install Boo Server on an SSH host.
     AnswerRemoteInstall(String, bool),
     FocusPane(Id),
@@ -206,6 +212,8 @@ impl ChromeAction {
                 | ChromeAction::CancelClose
                 | ChromeAction::CancelDiscard
                 | ChromeAction::AnswerClipboardRead(..)
+                | ChromeAction::Paste(_)
+                | ChromeAction::AnswerPaste(_)
                 | ChromeAction::ModeText(..)
                 | ChromeAction::EndMode
                 | ChromeAction::CancelTabMove
@@ -338,6 +346,7 @@ impl Chrome {
         parts.push(Box::new(dialogs::ConfirmDiscard));
         parts.push(Box::new(dialogs::ConfirmTabMove));
         parts.push(Box::new(dialogs::ConfirmClipboardRead));
+        parts.push(Box::new(dialogs::ConfirmPaste));
         parts.push(Box::new(dialogs::ConfirmRemoteInstall));
         parts.push(Box::new(dialogs::FolderPickerPart::default()));
         parts.push(Box::new(dialogs::SaveRecipePrompt::default()));

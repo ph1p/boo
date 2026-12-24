@@ -23,6 +23,10 @@ impl<S: SettingsStore> AppSettings<S> {
         resume_agents_immediately / set_resume_agents_immediately = "resumeAgentsImmediately", true;
         continue_interrupted_agents / set_continue_interrupted_agents = "continueInterruptedAgents", false;
         secure_keyboard_entry / set_secure_keyboard_entry = "secureKeyboardEntry", false;
+        confirm_multiline_paste / set_confirm_multiline_paste = "confirmMultilinePaste", true;
+        redact_secrets / set_redact_secrets = "redactSecrets", true;
+        command_header / set_command_header = "commandHeader", true;
+        pull_request_status / set_pull_request_status = "pullRequestStatus", true;
         // macOS: Ctrl+1..9 jump to bookmarks; off leaves Ctrl+digit to Spaces and programs.
         bookmark_digit_shortcuts / set_bookmark_digit_shortcuts = "bookmarkDigitShortcuts", true;
     }

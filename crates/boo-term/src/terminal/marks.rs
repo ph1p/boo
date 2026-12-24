@@ -2,7 +2,12 @@
 
 use std::collections::HashMap;
 
-use super::{FailedBlock, Mark, MarkKind, Terminal, MARKS_MAX};
+use super::{CommandAbove, FailedBlock, Mark, MarkKind, Terminal, MARKS_MAX};
+
+/// The first line of a command's output: the one after the command line.
+fn output_line(output: Mark) -> u64 {
+    output.line + u64::from(output.col > 0)
+}
 
 impl Terminal {
     pub(super) fn prune_marks(&mut self) {
@@ -160,19 +165,80 @@ impl Terminal {
         if code == 0 {
             return None;
         }
+        let command = self.command_of(input, output)?;
+        let start = (output_line(output), 0);
+        let output = self.before(end).map(|stop| self.text_between(start, stop)).unwrap_or_default();
+        Some(FailedBlock { prompt_row: self.mark_row(prompt.line)?, command, output, exit_code: code })
+    }
+
+    /// The command that printed from `output` on, on one line: as the shell
+    /// reported it, else as it stands on the screen after `input`.
+    fn command_of(&self, input: Option<Mark>, output: Mark) -> Option<String> {
         let reported = self.commands.iter().rev().find(|(line, _)| *line == output.line).map(|(_, c)| c.clone());
         let command = match reported {
             Some(command) => command,
             None => self.text_between((input?.line, input?.col), self.before(output)?),
         };
         let command = command.split_whitespace().collect::<Vec<_>>().join(" ");
-        if command.is_empty() {
+        (!command.is_empty()).then_some(command)
+    }
+
+    /// Screen rows where the prompt of a failed command starts, top to
+    /// bottom. Empty on the alternate screen.
+    pub fn failed_rows(&self) -> Vec<usize> {
+        let mut rows = Vec::new();
+        if self.alt_screen() {
+            return rows;
+        }
+        let (mut prompt, mut ran) = (None, false);
+        for mark in &self.marks {
+            match mark.kind {
+                MarkKind::Prompt => (prompt, ran) = (Some(mark.line), false),
+                MarkKind::Input => {}
+                MarkKind::Output => ran = true,
+                MarkKind::End(code) => {
+                    let failed = ran && code.is_some_and(|code| code != 0);
+                    rows.extend(prompt.take().filter(|_| failed).and_then(|line| self.mark_row(line)));
+                    ran = false;
+                }
+            }
+        }
+        rows
+    }
+
+    /// The command whose output holds screen row `row` while the command
+    /// itself is above it. `None` on the alternate screen, and when its
+    /// prompt has left the history.
+    pub fn command_above(&self, row: usize) -> Option<CommandAbove> {
+        if self.alt_screen() {
             return None;
         }
-        // Output starts on the line after the command line.
-        let start = if output.col > 0 { (output.line + 1, 0) } else { (output.line, 0) };
-        let output = self.before(end).map(|stop| self.text_between(start, stop)).unwrap_or_default();
-        Some(FailedBlock { prompt_row: self.mark_row(prompt.line)?, command, output, exit_code: code })
+        let line = self.dropped + row as u64;
+        let (mut prompt, mut input, mut output) = (None::<Mark>, None::<Mark>, None::<Mark>);
+        let mut ended = None;
+        for mark in &self.marks {
+            match mark.kind {
+                MarkKind::Prompt if mark.line > line => break,
+                MarkKind::Prompt => (prompt, input, output) = (Some(*mark), None, None),
+                MarkKind::Input => input = Some(*mark),
+                MarkKind::Output => output = Some(*mark),
+                MarkKind::End(code) => {
+                    // An end at column 0 shares its line with the next prompt.
+                    if mark.line > line || (mark.line == line && mark.col > 0) {
+                        ended = Some(code);
+                        break;
+                    }
+                    (prompt, input, output) = (None, None, None);
+                }
+            }
+        }
+        let output = output.filter(|output| output_line(*output) <= line)?;
+        Some(CommandAbove {
+            prompt_row: self.mark_row(prompt?.line).filter(|&prompt| prompt < row)?,
+            command: self.command_of(input, output)?,
+            exit_code: ended.flatten(),
+            running: ended.is_none(),
+        })
     }
 
     /// The cell just before `mark`: the end of the line above at column 0.

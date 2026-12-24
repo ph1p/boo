@@ -20,8 +20,8 @@ pub use session::{
     paste_bytes, ControlEvent, ControlSink, Milestone, MilestoneSink, OutputTap, Session, Tap, TapEvent, VirtualFeed,
 };
 pub use terminal::{
-    CellView, Clipboard, Color, CursorShape, CursorStyle, FailedBlock, Flags, KeyMods, Modes, PromptEdit, Rgb,
-    SelectionKind, Side, TermEvent, TermKey, Terminal, WIDE_SPACER,
+    CellView, Clipboard, Color, CommandAbove, CursorShape, CursorStyle, FailedBlock, Flags, KeyMods, Modes, PromptEdit,
+    Rgb, SelectionKind, Side, TermEvent, TermKey, Terminal, WIDE_SPACER,
 };
 
 /// Terminal grid size in cells.

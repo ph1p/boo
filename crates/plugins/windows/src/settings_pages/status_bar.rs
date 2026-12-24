@@ -376,7 +376,7 @@ fn item_list(
         );
         let mut on = shown;
         let switch = Rect::from_center_size(pos2(rect.right() - Space::SM - 20.0, mid), vec2(40.0, 24.0));
-        if ui.put(switch, Switch::new(&mut on)).changed() {
+        if ui.put(switch, Switch::new(&mut on).label(&item.name)).changed() {
             let mut toggled = layout.clone();
             toggled.set_hidden(&item.key, !on);
             *next = Some(toggled);

@@ -2,6 +2,8 @@
 //! the last command, composed as a fenced block for the agent's prompt.
 //! Pasting it and bringing the agent's tab forward is the app's part.
 
+use std::borrow::Cow;
+
 use super::inbox::{AgentInbox, Item};
 use super::AgentHost;
 use crate::path::last_path_component;
@@ -56,7 +58,10 @@ pub fn fix_request(composed: &str) -> String {
 }
 
 /// The block pasted into the agent: a one-line header and the text fenced.
-pub fn compose(text: &str, source: &Source, cwd: Option<&str>) -> String {
+/// `redact` masks the secrets in both.
+pub fn compose(text: &str, source: &Source, cwd: Option<&str>, redact: bool) -> String {
+    let clean = |text| if redact { crate::redact::redact(text) } else { Cow::Borrowed(text) };
+    let text = &*clean(text);
     let mut body = text;
     let mut truncated = false;
     let count = text.chars().count();
@@ -78,7 +83,7 @@ pub fn compose(text: &str, source: &Source, cwd: Option<&str>) -> String {
                 Some(code) => format!(" (exit code {code})"),
                 None => " (still running)".to_string(),
             };
-            format!("Output of `{first_line}`{status}{place}:")
+            format!("Output of `{}`{status}{place}:", clean(first_line))
         }
     };
     if truncated {
@@ -212,15 +217,15 @@ mod tests {
     fn compose_headers_and_fences() {
         let source = Source::Output { command: "pnpm test\n--watch".into(), exit_code: Some(1) };
         assert_eq!(
-            compose("boom", &source, Some("/tmp/app")),
+            compose("boom", &source, Some("/tmp/app"), true),
             "Output of `pnpm test` (exit code 1) in /tmp/app:\n```\nboom\n```\n"
         );
         let source = Source::Output { command: "make".into(), exit_code: Some(0) };
-        assert_eq!(compose("ok", &source, None), "Output of `make`:\n```\nok\n```\n");
+        assert_eq!(compose("ok", &source, None, true), "Output of `make`:\n```\nok\n```\n");
         let source = Source::Output { command: "dev".into(), exit_code: None };
-        assert!(compose("x", &source, None).starts_with("Output of `dev` (still running):"));
+        assert!(compose("x", &source, None, true).starts_with("Output of `dev` (still running):"));
         assert_eq!(
-            compose("use ```js``` here", &Source::Selection, None),
+            compose("use ```js``` here", &Source::Selection, None, true),
             "From my terminal:\n````\nuse ```js``` here\n````\n",
             "fence outlasts backticks in the text"
         );
@@ -230,9 +235,17 @@ mod tests {
     }
 
     #[test]
+    fn compose_masks_secrets_when_asked() {
+        let source = Source::Output { command: "API_KEY=abcdefgh make".into(), exit_code: Some(1) };
+        let masked = compose("API_KEY=abcdefgh", &source, None, true);
+        assert_eq!(masked, "Output of `API_KEY=******** make` (exit code 1):\n```\nAPI_KEY=********\n```\n");
+        assert!(!compose("API_KEY=abcdefgh", &source, None, false).contains('*'));
+    }
+
+    #[test]
     fn compose_keeps_the_end_of_long_output() {
         let long = (1..=20_000).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-        let message = compose(&long, &Source::Selection, None);
+        let message = compose(&long, &Source::Selection, None, true);
         assert!(message.starts_with("From my terminal: (end only, it was longer)\n```\nline "));
         assert!(message.ends_with("line 20000\n```\n"));
         assert!(message.chars().count() < MAX_CHARACTERS + 200);

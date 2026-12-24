@@ -5,8 +5,8 @@
 
 use boo_ipc::Message;
 use boo_plugin::serde_json::{json, Value};
-use boo_plugin::style::Icon;
-use boo_plugin::ui::{Dialog, Outcome};
+use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::ui::{well, Dialog, Outcome};
 use boo_plugin::{Command, Host, Manifest, MenuItem, Plugin, PluginContext, StatusItem, Tone, Window};
 use eframe::egui;
 
@@ -31,13 +31,15 @@ fn url_of(reply: &Message) -> Option<String> {
     running.then(|| reply.get("url").and_then(Value::as_str).unwrap_or_default().to_string())
 }
 
-/// The alert's text for `url`.
-pub fn warning(url: &str) -> String {
+/// The alert's text above the URL.
+const REACH: &str = "Open this URL in a browser on any device in your network:";
+
+/// The alert's text under the URL.
+pub fn warning() -> String {
     format!(
-        "Open this URL on any device in your network:\n\n{url}\n\nThe link contains a session token \u{2014} anyone \
-         with it can control this terminal. The connection is plain HTTP: use it only on a network you trust, since \
-         anyone on it can read the token and the terminal contents.\n\nThe server stops after {IDLE_MINUTES} minutes \
-         without use."
+        "Anyone with this link can control this terminal: it contains the session token. The connection is plain \
+         HTTP, so anyone on the network can read the token and the terminal. Use it only on a network you \
+         trust.\n\nThe server stops after {IDLE_MINUTES} minutes without use."
     )
 }
 
@@ -106,7 +108,7 @@ impl Plugin for RemoteControlPlugin {
     }
 }
 
-/// "Remote Control Server Running": the URL, the warning, Copy URL and OK.
+/// "Remote Control Server Running": the URL, the warning, Copy URL and Done.
 #[derive(Default)]
 pub struct UrlWindow {
     url: String,
@@ -130,14 +132,20 @@ impl Window for UrlWindow {
     }
 
     fn show(&mut self, ctx: &egui::Context, open: &mut bool, cx: &mut PluginContext) {
-        let warning = warning(&self.url);
         let outcome = Dialog::alert("remote.url", self.title())
             .icon(Icon::Globe)
-            .message(&warning)
+            .message(REACH)
             .primary("Copy URL")
-            .cancel(Some("OK"))
+            .cancel(Some("Done"))
             .width(WIDTH)
-            .ask(ctx);
+            .show(ctx, |ui, theme| {
+                well(ui, theme, |ui| {
+                    let url = Type::MonoBody.rich(&self.url).color(theme.text);
+                    ui.add(egui::Label::new(url).wrap().selectable(true));
+                });
+                ui.add_space(Space::LG);
+                ui.add(egui::Label::new(Type::Control.rich(warning()).color(theme.muted)).wrap());
+            });
         match outcome {
             Outcome::Confirm => {
                 cx.host.copy(&self.url);
@@ -160,9 +168,9 @@ mod tests {
     }
 
     #[test]
-    fn warning_names_the_url_and_the_idle_stop() {
-        let text = warning("http://10.0.0.2:8899/#ab");
-        assert!(text.contains("\n\nhttp://10.0.0.2:8899/#ab\n\n"));
+    fn warning_names_the_token_and_the_idle_stop() {
+        let text = warning();
+        assert!(text.contains("session token"));
         assert!(text.ends_with("The server stops after 30 minutes without use."));
     }
 
@@ -200,7 +208,7 @@ mod tests {
                 running(&mut host, "http://192.168.1.20:8899/#3f9a0c1d2e4b5a6978c0d1e2f3a4b5c6");
                 let mut opened = false;
                 let shot =
-                    Shot { name: &format!("{name}-{suffix}"), theme, size: egui::vec2(560.0, 420.0), pointer: None };
+                    Shot { name: &format!("{name}-{suffix}"), theme, size: egui::vec2(560.0, 480.0), pointer: None };
                 let path = shot.render(&model, |ui, _cx| {
                     let theme = Theme::of(ui.ctx());
                     let mut frame = boo_plugin::registry::Frame { terminal: &terminal, theme: &theme, host: &mut host };

@@ -11,7 +11,7 @@ use boo_core::Id;
 use boo_ipc::Message;
 use boo_plugin::registry::Frame;
 use boo_plugin::style::{Icon, Space};
-use boo_plugin::ui::{text_field, Dialog, Outcome as DialogOutcome};
+use boo_plugin::ui::{text_field, well, Dialog, Outcome as DialogOutcome};
 use boo_plugin::{Command, Host, Manifest, PluginEvent, Registry, StatusItem, TerminalContext, Theme};
 use eframe::egui::{self, pos2, vec2, Stroke};
 use serde_json::Value;

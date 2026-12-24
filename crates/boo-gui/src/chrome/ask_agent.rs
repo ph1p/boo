@@ -35,10 +35,13 @@ struct Shown {
 }
 
 /// Shows the pill over terminal `tab` drawn in `inner` when the pointer is
-/// on a failed block, and hands the block off on a click.
+/// on a failed block, and hands the block off on a click. `covered`: the
+/// command header is on the first row.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ctx: &egui::Context,
     inner: Rect,
+    covered: bool,
     tab: Id,
     view: &TabView,
     style: &TermStyle,
@@ -74,7 +77,7 @@ pub fn show(
     };
     let font = Type::CaptionStrong.font();
     let text_width = ctx.fonts_mut(|f| f.layout_no_wrap(LABEL.into(), font.clone(), Color32::WHITE).size().x);
-    let rect = pill_rect(inner, style.cell.height, view_row, text_width);
+    let rect = pill_rect(inner, style.cell.height, view_row.max(if covered { 1.0 } else { 0.0 }), text_width);
     ctx.data_mut(|d| d.insert_temp(id, Shown { prompt_row: block.prompt_row, rect }));
     let background = color(style.palette.background());
     let clicked = egui::Area::new(id)
@@ -174,6 +177,7 @@ fn open_menu(ctx: &egui::Context, core: &GuiCore, tab: Id, block: &FailedBlock) 
         args["text"].as_str().unwrap_or_default(),
         &handoff::Source::Output { command: block.command.clone(), exit_code: Some(block.exit_code) },
         None,
+        core.read_settings(|s| s.redact_secrets()),
     );
     ctx.data_mut(|d| {
         d.insert_temp(menu_owner(tab), Pending { args, fix_request: handoff::fix_request(&composed) });

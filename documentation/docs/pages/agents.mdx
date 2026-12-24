@@ -143,7 +143,7 @@ The diff is colored and unified. **Refresh** reloads it and **Wrap lines** wraps
 
 ## Sending Context to an Agent
 
-**Pane → Send to Agent** (⌘⌥↩ on macOS, Ctrl+Shift+Alt+Enter elsewhere) sends the selection, or else the last command's output, to the prompt of the nearest coding agent. A toast confirms "Sent to …". With nothing selected and no finished command, it says "Nothing to send: select text or run a command first". Last-command output needs shell integration.
+**Pane → Send to Agent** (⌘⌥↩ on macOS, Ctrl+Shift+Alt+Enter elsewhere) sends the selection, or else the last command's output, to the prompt of the nearest coding agent. A toast confirms "Sent to …". With nothing selected and no finished command, it says "Nothing to send: select text or run a command first". Last-command output needs shell integration. Boo masks [secrets](/security#secrets) in the text first.
 
 When a command fails, its block shows an **Ask agent** pill. It offers the open agents and **Fix with New Claude Code Agent**. Turn the pill off with **Offer an agent when a command fails** in Settings.
 

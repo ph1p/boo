@@ -55,7 +55,7 @@ mod split_stack;
 mod viewer;
 pub use cards::{card, error_card, loading, notice, ERROR_FILL_ALPHA, ERROR_STROKE_ALPHA};
 pub use dialog::{
-    card_frame, decide, enter_pressed, label as field_label, scrim, sheet, swatch, text_area, text_field, Dialog,
+    card_frame, decide, enter_pressed, label as field_label, scrim, sheet, swatch, text_area, text_field, well, Dialog,
     Input as DialogInput, Outcome, ALERT_WIDTH, BADGE, BUTTON_MIN_WIDTH, DIALOG_WIDTH, SWATCH,
 };
 pub use empty_state::{EmptyResponse, EmptyState, EMPTY_STATE_MAX_WIDTH};

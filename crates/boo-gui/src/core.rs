@@ -340,8 +340,14 @@ impl GuiCore {
             let mode = state.settings.workspace_branch();
             // One cache lock for every workspace; none at all with branches off.
             let mut git = (mode != WorkspaceBranch::Off).then(crate::workspaces::branch::lookup).flatten();
+            let pull_requests = state.settings.pull_request_status();
             let info = |ws| {
-                let branch = git.as_mut().and_then(|git| crate::workspaces::Branch::of(ws, mode, git));
+                let mut branch = git.as_mut().and_then(|git| crate::workspaces::Branch::of(ws, mode, git));
+                if let Some(branch) = branch.as_mut().filter(|_| pull_requests) {
+                    let shared = Arc::clone(&self.shared);
+                    branch.pull_request =
+                        crate::workspaces::pull_request::lookup(&branch.folder, &branch.name, move || shared.wake());
+                }
                 WorkspaceInfo::of(ws, branch)
             };
             Snapshot {

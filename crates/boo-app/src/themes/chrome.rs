@@ -126,6 +126,9 @@ pub struct ChromeColors {
     pub contrast: ChromeContrast,
 }
 
+/// The least contrast of muted text on the raised card (WCAG AA for body text).
+const RAISED_CONTRAST: f64 = 4.5;
+
 impl ChromeColors {
     /// Generates the chrome of a terminal palette, as Swift's `GeneratedChrome`.
     pub fn generate(
@@ -158,14 +161,15 @@ impl ChromeColors {
         let text = ensure_contrast(Color::from_rgb8(foreground), &[surface], 7.0, dark);
 
         // Muted text: walk from the text toward the surface while the contrast
-        // target still holds, so it carries the theme's own tint.
+        // targets still hold, so it carries the theme's own tint. Dialogs put
+        // it on the raised card, where it gets less contrast than on the chrome.
         let text_lab = OkLab::from_color(text);
         let target = muted_contrast(level);
         let (mut lo, mut hi) = (0.0, 1.0);
         for _ in 0..14 {
             let mid = (lo + hi) / 2.0;
             let candidate = text_lab.mixed(&surface_lab, mid).to_color();
-            if contrast(candidate, surface) >= target {
+            if contrast(candidate, surface) >= target && contrast(candidate, raised) >= RAISED_CONTRAST {
                 lo = mid;
             } else {
                 hi = mid;

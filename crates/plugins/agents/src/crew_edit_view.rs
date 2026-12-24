@@ -8,7 +8,7 @@ use boo_plugin::style::{Button, ButtonSize, Icon, Radius, Select, Size, Space, T
 use boo_plugin::ui::{field_label, text_area, text_field};
 use boo_plugin::{PluginContext, Theme};
 
-use super::{about, Candidate, Form, Member, NEW_HINT};
+use super::{about, brief, Candidate, Form, Member, NEW_HINT};
 use crate::agent_edit;
 use crate::widgets::{badge, person_row, Person};
 
@@ -140,13 +140,14 @@ fn team(ui: &mut Ui, theme: &Theme, form: &mut Form, ask: &mut Option<agent_edit
                     let agent = form.agent(name);
                     let problem = form.problem(name);
                     let detail = agent.map(about).unwrap_or_default();
+                    let hover = problem.clone().unwrap_or_else(|| brief(&detail));
                     let mark = agent.and_then(|agent| agent.agent.as_deref()).unwrap_or_default();
                     let person = Person {
                         mark: Some(mark),
                         name,
                         detail: problem.as_deref().unwrap_or(&detail),
                         detail_color: if problem.is_some() { theme.warning } else { theme.text_secondary },
-                        hover: problem.as_deref().unwrap_or(&detail),
+                        hover: &hover,
                     };
                     person_row(ui, theme, &person, false, |ui, _| {
                         controls(ui, theme, &member, lead, &mut act);

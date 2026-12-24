@@ -130,6 +130,9 @@ With shell integration (OSC 133), Boo knows where each prompt, command and outpu
 - **Pane → Copy Last Output** (**Cmd+Opt+C**) copies the output of the last command.
 - When a command fails, an **Ask agent** button can appear next to it. It sends the failure to an agent. **Settings → Notifications → Offer an agent when a command fails** turns it on or off.
 
+- While you scroll back through a long output, the command that printed it stays at the top of the pane, with its exit code if it failed. Click it to go to its start. **Settings → Terminal → Keep the command visible while scrolling** turns it on or off.
+- A track at the right edge shows where you are in the scrollback. A red mark is a failed command: click it to go there.
+
 ## Compose Script
 
 **Edit → Compose Script** (**Cmd+Shift+E**, **Ctrl+Shift+I** elsewhere) opens a multiline editor at the bottom of the terminal. Write or paste a script. **Cmd+Return** (**Ctrl+Return** elsewhere) sends it as one paste plus Enter, so the shell runs it as one command. **Esc** closes the editor. The draft stays with the tab until you send it.
@@ -162,7 +165,7 @@ Boo records a terminal as an [asciicast](https://docs.asciinema.org/manual/ascii
 - **Add Recording Marker** (**Cmd+Opt+M**) marks a moment.
 - **Open Recording…** plays a recording in a player tab.
 
-**Settings → Recordings** sets the folder, the file name, how far long pauses are shortened, whether the recording pane is highlighted and what happens when a recording stops. It also lists your recordings, with **Play**, **Reveal**, **Copy Path**, **Rename…** and **Delete…**.
+**Settings → Recordings** sets the folder, the file name, how far long pauses are shortened, whether the recording pane is highlighted and what happens when a recording stops. Secrets such as tokens and passwords are masked in new recordings; see [Security](/security#secrets) for the limits. The page also lists your recordings, with **Play**, **Reveal**, **Copy Path**, **Rename…** and **Delete…**.
 
 ## File Tree
 
@@ -179,6 +182,8 @@ The **Files (Remote)** sidebar browses files over SSH and Mosh, and inside conta
 ## Git
 
 The **Git** sidebar shows changed files. Its commands stage and unstage everything, commit, fetch, pull, push, stash and pop the stash. The branch in the status bar opens a branch picker with recent, local and remote branches, where you can also create a branch.
+
+When the [GitHub CLI](https://cli.github.com) `gh` is installed and logged in, a workspace in the sidebar shows the pull request of its branch. The icon is green when the checks passed, orange while they run, and red when one failed or changes were requested. Click it to open the pull request, or choose **Open Pull Request** in the workspace's menu. Boo asks at most every two minutes and never for `main` or `master`. **Settings → Layout → Pull request of each workspace's branch** turns it off.
 
 ## Themes
 

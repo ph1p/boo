@@ -30,6 +30,7 @@ use super::workspace_strip::metrics::{FILL_INK, SLIDE_SECS};
 use super::workspace_strip::Slide;
 use super::{ChromeAction, Cx};
 use crate::workspaces::attention_counts;
+use crate::workspaces::pull_request::Tone;
 
 /// The widest the rows get: a wide pane centres them at this width.
 const LIST_MAX: f32 = 420.0;
@@ -545,9 +546,39 @@ impl WorkspaceSection {
             let id = egui::Id::unique(("boo.workspaces.status", ws.id));
             agent_status::paint(ui.ctx(), painter, id, slot.center(), Status::from_state(state), None, tokens);
         }
-        let right = slot.left() - Space::XS;
+        let mut right = slot.left() - Space::XS;
+        let renaming = self.renaming.as_ref().is_some_and(|r| r.is(&Target::Workspace(ws.id)));
 
-        if self.renaming.as_ref().is_some_and(|r| r.is(&Target::Workspace(ws.id))) {
+        // The branch's pull request; a click opens it.
+        let mut on_pull_request = false;
+        if let Some(pr) = ws.pull_request().filter(|_| !renaming) {
+            let spot = Rect::from_min_max(pos2(right - Size::CLOSE, rect.top()), pos2(right, rect.bottom()));
+            right = spot.left() - Space::XS;
+            let id = egui::Id::unique(("boo.workspaces.pull_request", ws.id));
+            let link = ui.interact(spot.intersect(clip), id, Sense::CLICK);
+            on_pull_request = link.hovered();
+            let color = match pr.tone() {
+                Tone::Bad => tokens.error,
+                Tone::Waiting => tokens.warning,
+                Tone::Good => tokens.success,
+                Tone::Quiet if on_pull_request => tokens.text,
+                Tone::Quiet => tokens.text_muted,
+            };
+            paint_icon(painter, spot.center(), pr.icon(), IconSize::INLINE, color);
+            if link.clicked() {
+                actions.push(ChromeAction::OpenLink(pr.url.clone()));
+            }
+            if self.drag.is_none() {
+                link.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(Type::Body.rich(format!(
+                    "#{} {}\n{}",
+                    pr.number,
+                    pr.title,
+                    pr.status()
+                )));
+            }
+        }
+
+        if renaming {
             let field =
                 Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())).shrink2(vec2(0.0, Space::XS));
             inline_rename::show(&mut self.renaming, ui, field, Type::Control, actions);
@@ -591,7 +622,7 @@ impl WorkspaceSection {
             }
         }
 
-        if close_hovered {
+        if close_hovered || on_pull_request {
             return;
         }
         let response =
@@ -826,6 +857,7 @@ mod snapshots {
 
     use super::super::snapshot::{self, Shot};
     use super::*;
+    use crate::workspaces::pull_request::{self, Checks, PullRequest, Review};
     use crate::workspaces::{AgentRow, WorkspaceInfo};
 
     fn workspace(name: &str, color: Option<[u8; 3]>, branch: Option<&str>, pinned: bool) -> WorkspaceInfo {
@@ -876,6 +908,17 @@ mod snapshots {
             for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
                 let mut model = snapshot::model();
                 model.workspaces = roster.clone();
+                let pulls = [(1, Checks::Failed), (6, Checks::Passed)];
+                for (i, checks) in pulls {
+                    model.workspaces[i].branch.as_mut().unwrap().pull_request = Some(PullRequest {
+                        number: 42,
+                        title: "Sign in with a passkey".into(),
+                        url: "https://github.com/acme/api/pull/42".into(),
+                        state: pull_request::State::Open,
+                        checks,
+                        review: Review::Open,
+                    });
+                }
                 model.active = Some(active);
                 let states = [(1, State::Working), (2, State::NeedsInput), (5, State::Error), (4, State::Done)];
                 model.agents = states

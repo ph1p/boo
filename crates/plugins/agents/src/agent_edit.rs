@@ -21,8 +21,8 @@ use crate::state::Shared;
 pub const NEW_TITLE: &str = "New Agent";
 pub const EDIT_TITLE: &str = "Edit Agent";
 const WIDTH: f32 = 440.0;
-const OPEN_HEIGHT: f32 = 660.0;
-const PROMPT_ROWS: usize = 8;
+const OPEN_HEIGHT: f32 = 640.0;
+const PROMPT_ROWS: usize = 10;
 const NAME_NUDGE: &str = "Name the agent.";
 
 /// The file the agent editor opens next.
@@ -337,16 +337,26 @@ impl Window for AgentEditWindow {
             field_label(ui, theme, "Description");
             text_field(ui, &mut form.description, "What it does, for the lead");
             ui.add_space(Space::LG);
-            field_label(ui, theme, "Agent");
-            let options = form.harness_options();
-            ui.add(Select::new("agents.agent_edit.harness", &mut form.harness).options(options).width(width));
+            let gap = Space::LG;
+            let half = (width - gap) / 2.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.vertical(|ui| {
+                    ui.set_width(half);
+                    field_label(ui, theme, "Agent");
+                    let options = form.harness_options();
+                    ui.add(Select::new("agents.agent_edit.harness", &mut form.harness).options(options).width(half));
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(half);
+                    field_label(ui, theme, "Model (optional)");
+                    text_field(ui, &mut form.model, "The agent's default");
+                });
+            });
             if let Some(warning) = form.harness_warning() {
                 ui.add_space(Space::SM);
                 ui.label(Type::Caption.rich(warning).color(theme.warning));
             }
-            ui.add_space(Space::LG);
-            field_label(ui, theme, "Model (optional)");
-            text_field(ui, &mut form.model, "The agent's default");
             ui.add_space(Space::LG);
             field_label(ui, theme, "May edit (optional)");
             text_field(ui, &mut form.writes, "e.g. src/**, docs/**");

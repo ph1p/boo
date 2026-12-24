@@ -288,3 +288,10 @@ fn agent_files_of_other_tools_can_join() {
     let hidden = native(&["~", ".claude", "agents", "coder.md"]);
     assert_eq!(form.problem("coder"), Some(format!("{by} hides {hidden}")));
 }
+
+#[test]
+fn a_tooltip_cuts_a_long_description() {
+    assert_eq!(brief("Reviews diffs."), "Reviews diffs.");
+    let long = brief(&"\u{fc}ber ".repeat(500));
+    assert!(long.chars().count() <= HOVER_CHARS + 1 && long.ends_with('\u{2026}'), "{long}");
+}

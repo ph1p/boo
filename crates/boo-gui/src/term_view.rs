@@ -184,6 +184,12 @@ impl TabView {
         self.modes().bracketed_paste
     }
 
+    /// Whether pasting `text` could run commands at once: it has line breaks
+    /// and the program would read them as Return.
+    pub fn paste_runs(&self, text: &str) -> bool {
+        text.contains(['\n', '\r']) && !self.bracketed_paste()
+    }
+
     /// The wheel moves the cursor instead of history: a full-screen program with
     /// alternate scroll on (less, vim) gets arrow keys.
     pub fn wheel_sends_arrows(&self) -> bool {

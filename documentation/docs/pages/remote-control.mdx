@@ -70,6 +70,7 @@ check -> reject: no
 
 - Every command request must carry the token. Boo compares it in constant time.
 - The page can only read state and screens, send text and keys, and answer or jump to agents. It cannot run other socket commands.
+- Boo masks secrets it recognises, such as tokens and passwords, in the screens it sends. See [Secrets](/security#secrets) for the limits.
 - At most 32 devices can be connected at once. A request body may be up to 64 KiB.
 - The address in the URL is the IPv4 address of `en0`. Without one, Boo uses your first non-loopback IPv4 address.
 

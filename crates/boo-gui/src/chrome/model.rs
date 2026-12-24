@@ -55,6 +55,8 @@ pub struct Model {
     /// A program asked to read the clipboard (OSC 52): its tab, and the
     /// clipboard text it gets if the user allows it (`None`: no text).
     pub clipboard_read: Option<(Id, Option<String>)>,
+    /// A paste into this tab that could run commands, while Boo asks first.
+    pub confirm_paste: Option<(Id, String)>,
     /// An SSH host that lacks Boo Server, while Boo asks to install it.
     pub remote_install: Option<String>,
     /// Shortcuts and key encoding follow macOS conventions.
@@ -102,6 +104,7 @@ impl Model {
             quitting: false,
             confirm_tab_move: None,
             clipboard_read: None,
+            confirm_paste: None,
             remote_install: None,
             mac: cfg!(target_os = "macos"),
             broadcast: Vec::new(),
@@ -129,15 +132,34 @@ impl Model {
         self.each_typed(|view| view.paste_input(text));
     }
 
-    fn each_typed(&self, input: impl Fn(&TabView)) {
-        let Some(tab) = self.focused_tab() else { return };
-        let Some(view) = self.views.get(&tab) else { return };
-        input(view);
-        for target in boo_core::broadcast::Broadcast::targets(&self.broadcast, tab) {
-            if let Some(view) = self.views.get(&target) {
-                input(view);
+    /// Whether pasting `text` into `tab` could run commands at once, there
+    /// or in a terminal Broadcast Input sends it to.
+    pub fn paste_runs(&self, tab: Id, text: &str) -> bool {
+        self.typed_views(tab).iter().any(|view| view.paste_runs(text))
+    }
+
+    /// Pastes `text` into `tab` and where Broadcast Input sends it, in place
+    /// of what is selected on the command line.
+    pub fn paste_into(&self, tab: Id, text: &str) {
+        if let Some(view) = self.views.get(&tab) {
+            if let Some(edit) = view.take_selection_edit(self.mac) {
+                view.write_input(&edit);
             }
         }
+        self.typed_views(tab).iter().for_each(|view| view.paste_input(text));
+    }
+
+    fn each_typed(&self, input: impl Fn(&TabView)) {
+        let Some(tab) = self.focused_tab() else { return };
+        self.typed_views(tab).into_iter().for_each(input);
+    }
+
+    /// The terminal of `tab`, then every one that gets what is typed there
+    /// too. Empty when `tab` has no terminal.
+    fn typed_views(&self, tab: Id) -> Vec<&TabView> {
+        let Some(view) = self.views.get(&tab) else { return Vec::new() };
+        let targets = boo_core::broadcast::Broadcast::targets(&self.broadcast, tab);
+        std::iter::once(view).chain(targets.into_iter().filter_map(|target| self.views.get(&target))).collect()
     }
 
     /// The folder for a new tab or split: where the focused shell is now.

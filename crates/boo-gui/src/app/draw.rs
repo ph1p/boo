@@ -428,9 +428,23 @@ impl BooApp {
                         if let Some(mode) = self.mode.as_ref().filter(|mode| mode.tab() == tab) {
                             mode.paint(&painter, inner, pane_style.cell, view, &self.tokens);
                         }
+                        // Search and quick select point at rows; none may be covered.
+                        let header = !self.mode.as_ref().is_some_and(|mode| mode.tab() == tab)
+                            && self.core.read_settings(|s| s.command_header());
+                        let covered = crate::chrome::scrollback::show(
+                            ui.ctx(),
+                            term_body,
+                            inner,
+                            tab,
+                            view,
+                            pane_style,
+                            header,
+                            &self.tokens,
+                        );
                         crate::chrome::ask_agent::show(
                             ui.ctx(),
                             inner,
+                            covered,
                             tab,
                             view,
                             pane_style,

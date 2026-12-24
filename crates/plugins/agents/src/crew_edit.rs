@@ -24,9 +24,11 @@ mod view;
 pub const NEW_TITLE: &str = "New Crew";
 pub const EDIT_TITLE: &str = "Edit Crew";
 const WIDTH: f32 = 480.0;
-const OPEN_HEIGHT: f32 = 760.0;
+const OPEN_HEIGHT: f32 = 680.0;
 /// The form scrolls past this height.
-const BODY_HEIGHT: f32 = 560.0;
+const BODY_HEIGHT: f32 = 480.0;
+/// A tooltip cuts an agent's description after this many characters.
+const HOVER_CHARS: usize = 240;
 
 /// The crew the crew editor opens next.
 #[derive(Clone, Debug, PartialEq)]
@@ -323,7 +325,7 @@ impl Form {
                 name: agent.name.clone(),
                 detail: about(agent),
                 source: if owner(&agent.path).is_some() { source(agent) } else { "" },
-                hover: format!("{}\n{}", about(agent), self.shown(&agent.path)),
+                hover: format!("{}\n{}", brief(&about(agent)), self.shown(&agent.path)),
                 mark: agent.harness().unwrap_or_default().to_string(),
                 new: None,
             })
@@ -455,6 +457,14 @@ fn about(agent: &AgentDef) -> String {
     let harness = agent.harness().unwrap_or("The lead's agent");
     let model = agent.run_model().map(|model| format!(" \u{b7} {model}")).unwrap_or_default();
     format!("{harness}{model} \u{b7} {}", source(agent))
+}
+
+/// `text` for a tooltip: some agent files describe themselves over pages.
+fn brief(text: &str) -> String {
+    match text.char_indices().nth(HOVER_CHARS) {
+        Some((end, _)) => format!("{}\u{2026}", text[..end].trim_end()),
+        None => text.to_string(),
+    }
 }
 
 /// The folder an agent file comes from, as a short badge.

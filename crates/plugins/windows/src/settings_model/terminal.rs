@@ -11,6 +11,8 @@ pub(super) const TERMINAL: &[Group] = &[
                 &[(0, "Block"), (1, "Beam"), (2, "Underline"), (3, "Outline")],
             ),
             b("cursorBlink", "Blinking terminal cursor", true),
+            b("commandHeader", "Keep the command visible while scrolling", true)
+                .help("While you read back through a long output, the command that printed it stays at the top. Click it to go to its start."),
             file("terminalShader", "Shader", "None").help("A shader file applied to the terminal. Empty is none."),
         ],
     },

@@ -36,8 +36,14 @@ pub(super) const GENERAL: &[Group] = &[
     },
     Group {
         title: "Privacy",
-        fields: &[b("secureKeyboardEntry", "Secure Keyboard Entry", false)
-            .help("Stops other apps from reading what you type in Boo, for passwords.")],
+        fields: &[
+            b("secureKeyboardEntry", "Secure Keyboard Entry", false)
+                .help("Stops other apps from reading what you type in Boo, for passwords."),
+            b("confirmMultilinePaste", "Ask before a paste runs", true)
+                .help("Asks when the text has line breaks and the program would run them as Return."),
+            b("redactSecrets", "Hide secrets Boo passes on", true)
+                .help("Masks keys and tokens in recordings, in Remote Control and in text sent to an agent."),
+        ],
     },
     Group {
         title: "Closing",

@@ -101,7 +101,15 @@ impl InputRouter {
         match event {
             Event::Key { .. } | Event::Text(_) | Event::Paste(_) if gate.typing => Vec::new(),
             Event::MouseWheel { .. } | Event::PointerButton { .. } | Event::PointerMoved(_) if gate.modal => Vec::new(),
-            Event::MouseWheel { .. } if over_window(ctx.input(|i| i.pointer.latest_pos())) => Vec::new(),
+            Event::MouseWheel { .. }
+                if over_window(ctx.input(|i| i.pointer.latest_pos()))
+                    && !ctx
+                        .input(|i| i.pointer.latest_pos())
+                        .and_then(|p| ctx.layer_id_at(p))
+                        .is_some_and(|layer| super::scrollback::passes_wheel(ctx, layer)) =>
+            {
+                Vec::new()
+            }
             Event::PointerButton { pos, pressed: true, .. } if over_window(Some(pos)) => Vec::new(),
             // Escape lets go of a dragged border where it was before.
             Event::Key { key: egui::Key::Escape, pressed: true, .. } if self.dragging_divider() => {
@@ -132,15 +140,7 @@ impl InputRouter {
                 }
                 Vec::new()
             }
-            Event::Paste(text) => {
-                if let Some(view) = model.focused_view() {
-                    if let Some(edit) = view.take_selection_edit(model.mac) {
-                        view.write_input(&edit);
-                    }
-                    model.paste_typed(&text);
-                }
-                Vec::new()
-            }
+            Event::Paste(text) => vec![ChromeAction::Paste(text)],
             Event::MouseWheel { unit, delta, modifiers, .. } => {
                 let end = cx.mode.is_some_and(|mode| mode.ends_on_wheel());
                 let pos = ctx.input(|i| i.pointer.latest_pos());

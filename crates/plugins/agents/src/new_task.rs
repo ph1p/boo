@@ -195,8 +195,10 @@ impl Window for NewTaskWindow {
                 .primary("OK")
                 .cancel(None)
                 .ask_in(ui, top);
+            // Back to the form with what was typed, to fix it and try again.
             if outcome != Outcome::Open {
-                *open = false;
+                form.error = None;
+                form.focus = true;
             }
             return;
         }
@@ -333,6 +335,33 @@ mod tests {
         form.prompt = " add a filter ".into();
         assert!(form.start_pressed());
         assert_eq!(form.args(), json!({"cwd": "/r", "crew": "app", "prompt": "add a filter"}));
+    }
+
+    #[test]
+    fn a_failed_start_goes_back_to_the_filled_form() {
+        let mut window = NewTaskWindow::new(Agents::shared());
+        window.form.prompt = "fix the login redirect".into();
+        window.form.error = Some("no such folder".into());
+        let terminal = TerminalContext::local("/r");
+        let theme = Theme::default();
+        let mut host = RecordingHost::new();
+        let mut cx = PluginContext::new(crate::ID, &terminal, &theme, &mut host);
+        let mut open = true;
+        let ctx = boo_plugin::style::context();
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = egui::RawInput { events: vec![enter], ..Default::default() };
+        ctx.run_ui(input, |ui| window.show_native(ui, NativeFrame::default(), &mut open, &mut cx))
+            .textures_delta
+            .clear();
+        assert!(open, "the window stays");
+        assert_eq!(window.form.error, None);
+        assert_eq!(window.form.prompt, "fix the login redirect");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! most once per interval; [`fetch`] runs git and transcript reads off the UI
 //! thread; the window modules are thin egui views over both.
 
-mod agent_edit;
+pub mod agent_edit;
 pub mod crew_edit;
 pub mod fetch;
 mod marks;

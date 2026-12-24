@@ -4,7 +4,8 @@ impl GuiCore {
     /// The window-only `remote_control` command: `action` is `start`, `stop`,
     /// `toggle` or `status` (the default). Replies `running` and, while it
     /// runs, the `url` a client opens. Remote clients run the allow-listed
-    /// control commands through the handler, as the socket does.
+    /// control commands through the handler, as the socket does; secrets in
+    /// the replies are masked while `redactSecrets` is on.
     pub(super) fn remote_control(&self, message: &Message) -> Message {
         let mut remote = lock(&self.remote);
         if remote.as_ref().is_some_and(|r| !r.is_running()) {
@@ -29,7 +30,10 @@ impl GuiCore {
             let handler = self.handler.clone();
             let shared = self.shared.clone();
             let dispatch: boo_app::remote_control::Dispatch = Arc::new(move |cmd: &str, message: &Message| {
-                let reply = handler.control(cmd, message);
+                let mut reply = handler.control(cmd, message);
+                if handler.with_state(|state| state.settings.redact_secrets()) {
+                    reply.values_mut().for_each(boo_core::redact::redact_json);
+                }
                 shared.wake();
                 reply
             });

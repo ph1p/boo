@@ -18,8 +18,8 @@ use boo_core::pane::WorkspaceColor;
 use boo_core::workspace::WorkspaceGroup;
 use boo_core::Id;
 use boo_plugin::menu::MenuItem;
-use boo_plugin::style::{Icon, Radius, Space, Type};
-use boo_plugin::ui::{field_label, form, text_field, Dialog, Outcome};
+use boo_plugin::style::{Icon, Space, Type};
+use boo_plugin::ui::{field_label, form, text_field, well, Dialog, Outcome};
 use eframe::egui;
 
 use super::workspace_menu::{Choice, Menu};
@@ -220,8 +220,11 @@ impl Part for TmuxDialogs {
                             .horizontal(|ui| {
                                 let changed = form::switch(ui, &mut on, &choice.name).changed();
                                 ui.add_space(Space::SM);
-                                ui.label(Type::Body.rich(&choice.name).color(theme.text));
-                                changed
+                                let name = Type::Body.rich(&choice.name).color(theme.text);
+                                let name = egui::Label::new(name).truncate().sense(egui::Sense::click());
+                                let clicked = ui.add(name).clicked();
+                                on ^= clicked;
+                                changed || clicked
                             })
                             .inner;
                         if changed {
@@ -344,31 +347,47 @@ fn kill(ctx: &egui::Context, session: &SessionView) -> Option<SessionOp> {
     }
 }
 
-/// What a command printed, in a monospace box; any button closes it.
+/// What a command printed, in a monospace box. Copy keeps it open.
 fn output(ctx: &egui::Context, command: &str, text: &str, error: bool) -> Option<SessionOp> {
     let outcome = Dialog::alert("tmux-output", command)
         .icon(if error { Icon::TriangleAlert } else { Icon::SquareTerminal })
         .primary("OK")
+        .alternate("Copy")
         .cancel(None)
         .show(ctx, |ui, theme| {
-            egui::Frame::new()
-                .fill(theme.subtle_fill)
-                .corner_radius(Radius::corners(Radius::CONTROL))
-                .inner_margin(Space::margin_xy(Space::MD, Space::SM))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-                        let color = if error { theme.error } else { theme.text };
-                        ui.label(Type::MonoBody.rich(text).color(color));
-                    });
+            well(ui, theme, |ui| {
+                egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
+                    let color = if error { theme.error } else { theme.text };
+                    ui.label(Type::MonoBody.rich(text).color(color));
                 });
+            });
         });
+    if outcome == Outcome::Alternate {
+        ctx.copy_text(text.to_string());
+        return None;
+    }
     (outcome != Outcome::Open).then_some(SessionOp::Dismiss)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pictures of a command's output: the `BOO_SNAPSHOT_DIR` run of
+    /// [`super::super::snapshot`].
+    #[test]
+    #[ignore = "renders with wgpu; run with --ignored"]
+    fn output_snapshots() {
+        use super::super::snapshot::{self, Shot};
+        let text = "0: work (attached)\n1: api, 3 windows\n2: logs, 1 window";
+        for (theme, suffix) in [("Boo Dark", "dark"), ("Boo Light", "light")] {
+            let name = format!("dialog-tmux-output-{suffix}");
+            let shot = Shot { name: &name, theme, size: egui::vec2(560.0, 360.0), pointer: None };
+            shot.render(&snapshot::model(), |ui, _cx| {
+                let _ = output(ui.ctx(), "list-sessions", text, false);
+            });
+        }
+    }
 
     fn session(gateway: Id, windows: &[Id]) -> SessionView {
         SessionView {
