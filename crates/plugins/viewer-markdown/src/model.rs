@@ -1,5 +1,6 @@
 //! Markdown parsed into a flat list of blocks the view can lay out.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use boo_plugin_viewer_editor::{highlight, language_named, Span as Syntax};
@@ -77,6 +78,21 @@ impl Block {
 /// Plain text of `spans`.
 pub fn plain(spans: &[Span]) -> String {
     spans.iter().map(|s| s.text.as_str()).collect()
+}
+
+/// The text runs `block` is drawn as, in drawing order: one per paragraph,
+/// code block or table cell.
+pub fn runs(block: &Block) -> Vec<Cow<'_, str>> {
+    match block {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) | Block::Item { spans, .. } | Block::Quote(spans) => {
+            vec![plain(spans).into()]
+        }
+        Block::Code { text, .. } => vec![text.into()],
+        Block::Table { header, rows } => {
+            header.iter().chain(rows.iter().flatten()).map(|cell| plain(cell).into()).collect()
+        }
+        Block::Image { .. } | Block::Rule => Vec::new(),
+    }
 }
 
 /// GitHub-style heading anchor: lower case, spaces to dashes, punctuation dropped.

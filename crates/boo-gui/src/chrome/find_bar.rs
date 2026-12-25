@@ -3,7 +3,7 @@
 
 use boo_core::content::ContentType;
 use boo_core::pane::Tab;
-use boo_plugin::style::{field_box, Button, ButtonSize, Icon, Space, Type};
+use boo_plugin::style::{field_box, select_all, Button, ButtonSize, Icon, Space, Type};
 use boo_plugin::theme::Theme;
 use eframe::egui::{self, Key};
 
@@ -32,7 +32,7 @@ struct State {
 pub const BROWSER_FIND: &str = "browser.find";
 /// The editor viewer's find command; the tab id follows.
 pub const EDITOR_FIND_PREFIX: &str = "editor.find:";
-/// The Markdown viewer's find command (in Edit mode); the tab id follows.
+/// The Markdown viewer's find command; the tab id follows.
 pub const MARKDOWN_FIND_PREFIX: &str = "markdown.find:";
 
 /// The focused tab, while it shows a viewer and not a terminal.
@@ -44,9 +44,9 @@ pub fn focused_viewer(model: &crate::chrome::Model) -> Option<&Tab> {
 }
 
 /// The command Find runs instead of this bar while a viewer with its own find
-/// has focus: find in page in a browser, the find bar of an editor or of
-/// Markdown's Edit mode. The Edit menu owns Cmd+F, so the viewer never sees
-/// the key itself.
+/// has focus: find in page in a browser, the find bar of an editor or a
+/// Markdown tab. The Edit menu owns Cmd+F, so the viewer never sees the key
+/// itself.
 pub fn viewer_find(model: &crate::chrome::Model) -> Option<String> {
     let tab = focused_viewer(model)?;
     match tab.content_type() {
@@ -123,17 +123,10 @@ impl Part for FindBar {
                             .id(field_id)
                             .hint_text(Type::Control.rich("Find").color(theme.text_tertiary))
                             .text_color_opt(bar.missing.then_some(miss));
-                        let (field, _) = field_box(ui, FIELD_WIDTH, 0.0, edit);
+                        let (field, _) = field_box(ui, FIELD_WIDTH, None, 0.0, edit);
                         if bar.focus {
                             field.request_focus();
-                            // Select the text, so typing replaces it.
-                            let mut state = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
-                            let all = egui::text::CCursorRange::two(
-                                egui::text::CCursor::new(0),
-                                egui::text::CCursor::new(bar.text.chars().count()),
-                            );
-                            state.cursor.set_char_range(Some(all));
-                            state.store(ui.ctx(), field_id);
+                            select_all(ui.ctx(), field_id, &bar.text);
                             bar.focus = false;
                         }
                         bar.typing = field.has_focus();

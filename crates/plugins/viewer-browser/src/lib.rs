@@ -414,9 +414,9 @@ impl BrowserTab {
             // address, so typing replaces it.
             if std::mem::take(&mut self.focus_bar) {
                 response.request_focus();
-                select_all(ui.ctx(), bar_id, &self.input);
+                boo_plugin::style::select_all(ui.ctx(), bar_id, &self.input);
             } else if response.gained_focus() {
-                select_all(ui.ctx(), bar_id, &self.input);
+                boo_plugin::style::select_all(ui.ctx(), bar_id, &self.input);
             }
             if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 self.navigate(ui, tab, cx);
@@ -615,16 +615,6 @@ fn url_label(url: &str) -> String {
     }
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty()).unwrap_or(url).to_string()
-}
-
-/// Selects all of `text` in the text field `id`.
-fn select_all(ctx: &egui::Context, id: egui::Id, text: &str) {
-    if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
-        let all =
-            egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-        state.cursor.set_char_range(Some(all));
-        state.store(ctx, id);
-    }
 }
 
 /// The icon in front of an address: a lock for https, a page for a file.

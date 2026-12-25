@@ -1,12 +1,16 @@
 //! Markdown preview content viewer. Its Edit mode is the code editor, and
 //! the preview follows the edits before they are saved.
 
+mod find;
 mod model;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use boo_plugin::egui::text::CCursor;
+use boo_plugin::egui::text_selection::LabelSelectionState;
 use boo_plugin::egui::{self, Align, ColorImage, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
 use boo_plugin::poll::{waker, Task};
 use boo_plugin::style::{paint_icon, Button, ButtonSize, Icon, IconSize, Radius, Segmented, Space, Type, UiExt};
@@ -14,14 +18,15 @@ use boo_plugin::ui::Edge;
 use boo_plugin::{ui as kit, ContentState, ContentType, ContentViewer, Id, PluginContext, Registry, Theme};
 use boo_plugin_viewer_editor::{syntax_color, EditorTab, Span as Syntax};
 
+use find::RunAt;
 pub use model::{local_path, parse, plain, resolve_link, slug, Block, Cell, Link, Marker, Row, Span, Style};
 
 const WATCH_INTERVAL: Duration = Duration::from_millis(1500);
 /// Command prefix of a confirmed reload in Edit mode; the tab id follows.
 const RELOAD_PREFIX: &str = "markdown.reload:";
-/// Command prefix that opens the find bar of a tab in Edit mode; the tab id
-/// follows. The app sends it for Find (Cmd+F): the menu owns the key. The
-/// preview has no find, so it does nothing there.
+/// Command prefix that opens the find bar of a tab, the one of the preview or
+/// of Edit mode; the tab id follows. The app sends it for Find (Cmd+F): the
+/// menu owns the key.
 pub const FIND_PREFIX: &str = "markdown.find:";
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 2048;
@@ -104,9 +109,11 @@ impl ContentViewer for MarkdownViewer {
 
     fn run_command(&mut self, id: &str, _cx: &mut PluginContext) -> bool {
         if let Some(tab) = id.strip_prefix(FIND_PREFIX).and_then(|t| t.parse::<Id>().ok()) {
-            let source = self.tabs.get_mut(&tab).filter(|t| t.shows_source);
-            if let Some(editor) = source.and_then(|t| t.editor.as_mut()) {
-                editor.open_find(false);
+            if let Some(entry) = self.tabs.get_mut(&tab) {
+                match entry.editor.as_mut().filter(|_| entry.shows_source) {
+                    Some(editor) => editor.open_find(false),
+                    None => entry.find.open(),
+                }
             }
             return true;
         }
@@ -182,6 +189,8 @@ struct MarkdownTab {
     /// The editor text version the preview was parsed from; `None` while the
     /// preview shows the file as read from disk.
     synced: Option<u64>,
+    /// Find in the preview; Edit mode has the editor's own.
+    find: find::Find,
 }
 
 /// What a click in the document asked for.
@@ -198,8 +207,8 @@ pub enum Action {
 /// once and kept in egui's memory. Returns the clicks to act on.
 pub fn show_notes(ui: &mut Ui, theme: &Theme, source: &str) -> Vec<Action> {
     let id = egui::Id::unique(("boo-markdown-notes", source));
-    let blocks = ui.ctx().memory_mut(|m| m.data.get_temp::<std::sync::Arc<Vec<Block>>>(id)).unwrap_or_else(|| {
-        let blocks = std::sync::Arc::new(parse(source));
+    let blocks = ui.ctx().memory_mut(|m| m.data.get_temp::<Arc<Vec<Block>>>(id)).unwrap_or_else(|| {
+        let blocks = Arc::new(parse(source));
         ui.ctx().memory_mut(|m| m.data.insert_temp(id, blocks.clone()));
         blocks
     });
@@ -211,6 +220,8 @@ pub fn show_notes(ui: &mut Ui, theme: &Theme, source: &str) -> Vec<Action> {
         goto_anchor: &mut goto_anchor,
         actions: &mut actions,
         compact: true,
+        find: None,
+        found: None,
     };
     ui.push_id(id, |ui| {
         for (index, block) in blocks.iter().enumerate() {
@@ -238,12 +249,23 @@ impl MarkdownTab {
             scrolled_at: None,
             editor: None,
             synced: None,
+            find: find::Find::default(),
         }
     }
 
     fn start_load(&mut self, ctx: &egui::Context) {
         let path = self.path.clone();
         self.loading = Some(Task::spawn(Some(waker(ctx)), move || load(&path)));
+    }
+
+    /// Shows `doc`, parsed from the editor text version `synced` or from disk.
+    fn set_doc(&mut self, doc: Loaded, synced: Option<u64>) {
+        self.doc = Some(doc);
+        self.synced = synced;
+        self.find.invalidate();
+        self.error = None;
+        // Pictures may have changed with the text; decode them again.
+        self.pictures.clear();
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -254,11 +276,7 @@ impl MarkdownTab {
             self.loading = None;
             match result {
                 Ok(doc) => {
-                    self.doc = Some(doc);
-                    self.synced = None;
-                    self.error = None;
-                    // Pictures may have changed with the text; decode them again.
-                    self.pictures.clear();
+                    self.set_doc(doc, None);
                 }
                 Err(error) => self.error = Some(error),
             }
@@ -334,6 +352,10 @@ impl MarkdownTab {
             return;
         };
 
+        if self.find.open {
+            self.find.bar(ui, &theme, &doc.blocks);
+        }
+
         let mut area = egui::ScrollArea::vertical().id_salt(("boo-markdown", tab.0)).auto_shrink([false, false]);
         if let Some(y) = self.restore_scroll.take() {
             area = area.vertical_scroll_offset(y);
@@ -347,6 +369,8 @@ impl MarkdownTab {
                 goto_anchor: &mut self.goto_anchor,
                 actions: &mut actions,
                 compact: false,
+                find: self.find.open.then_some(&self.find),
+                found: None,
             };
             let output = area.show(ui, |ui| {
                 let width = ui.available_width().min(CONTENT_MAX_WIDTH);
@@ -366,6 +390,7 @@ impl MarkdownTab {
             });
             output.state.clamped_offset().y
         };
+        self.find.reveal = false;
         self.note_scroll(offset);
         for action in actions {
             match action {
@@ -393,10 +418,7 @@ impl MarkdownTab {
         }
         let Some(source) = editor.text() else { return };
         let modified = self.doc.as_ref().and_then(|d| d.modified);
-        self.doc = Some(Loaded { blocks: parse(&source), modified });
-        self.error = None;
-        self.pictures.clear();
-        self.synced = Some(version);
+        self.set_doc(Loaded { blocks: parse(&source), modified }, Some(version));
     }
 
     fn toolbar(&mut self, ui: &mut Ui, theme: &Theme, cx: &mut PluginContext) {
@@ -427,6 +449,10 @@ struct View<'a> {
     actions: &'a mut Vec<Action>,
     /// Dialog-sized: smaller headings without rules, no local images.
     compact: bool,
+    /// The open find, whose matches are marked.
+    find: Option<&'a find::Find>,
+    /// Where the match to scroll to was drawn.
+    found: Option<egui::Rect>,
 }
 
 impl View<'_> {
@@ -448,7 +474,7 @@ impl View<'_> {
                     _ => Space::MD,
                 };
                 ui.add_space(above);
-                let response = self.spans(ui, spans, role, theme.foreground);
+                let response = self.spans(ui, (index, 0), spans, role, theme.foreground);
                 if *level <= 2 && !self.compact {
                     ui.add_space(Space::XXS);
                     ui.separator();
@@ -460,7 +486,7 @@ impl View<'_> {
                 ui.add_space(Space::XS);
             }
             Block::Paragraph(spans) => {
-                self.spans(ui, spans, Type::Control, theme.foreground);
+                self.spans(ui, (index, 0), spans, Type::Control, theme.foreground);
                 ui.add_space(Space::MD);
             }
             Block::Item { depth, marker, spans } => {
@@ -490,6 +516,7 @@ impl View<'_> {
                         let done = matches!(marker, Marker::Task(true));
                         self.spans(
                             ui,
+                            (index, 0),
                             spans,
                             Type::Control,
                             if done { theme.text_secondary } else { theme.foreground },
@@ -501,7 +528,7 @@ impl View<'_> {
             Block::Quote(spans) => {
                 let response = ui.horizontal_top(|ui| {
                     ui.add_space(Space::XL);
-                    ui.vertical(|ui| self.spans(ui, spans, Type::Control, theme.text_secondary));
+                    ui.vertical(|ui| self.spans(ui, (index, 0), spans, Type::Control, theme.text_secondary));
                 });
                 ui.add_space(Space::MD);
                 quote_bar(ui, response.response.rect, joined, theme);
@@ -532,18 +559,21 @@ impl View<'_> {
                     egui::Grid::new(("table-grid", index)).striped(true).spacing([Space::XL, Space::SM]).show(
                         ui,
                         |ui| {
-                            for cell in header {
-                                self.cell(ui, cell, Type::ControlStrong, theme.foreground);
+                            for (part, cell) in header.iter().enumerate() {
+                                self.cell(ui, (index, part), cell, Type::ControlStrong, theme.foreground);
                             }
                             ui.end_row();
+                            let mut part = header.len();
                             for row in rows {
                                 for cell in row {
-                                    self.cell(ui, cell, Type::Control, theme.foreground);
+                                    self.cell(ui, (index, part), cell, Type::Control, theme.foreground);
+                                    part += 1;
                                 }
                                 ui.end_row();
                             }
                         },
                     );
+                    reveal_x(ui, self.found);
                 });
                 ui.add_space(Space::MD);
             }
@@ -553,10 +583,9 @@ impl View<'_> {
                 ui.add_space(Space::XS);
             }
         }
+        reveal_y(ui, self.found.take());
     }
 
-    /// Lays out a run of styled text in `role`; links report clicks as
-    /// actions. Bold spans take the role's semibold weight.
     /// A code block: its language and a copy button over the highlighted text.
     fn code(&mut self, ui: &mut Ui, index: usize, lang: &str, text: &str, syntax: &[Syntax]) {
         let theme = self.theme;
@@ -574,9 +603,12 @@ impl View<'_> {
                     }
                     response
                 };
+                let mut job = code_job(text, syntax, theme);
+                let target = self.find.and_then(|f| f.mark(&mut job, (index, 0), 0, theme));
                 let code = |ui: &mut Ui| {
                     egui::ScrollArea::horizontal().id_salt(("code", index)).show(ui, |ui| {
-                        ui.add(egui::Label::new(code_job(text, syntax, theme)).selectable(true).extend());
+                        self.found = label(ui, egui::Label::new(job).selectable(true).extend(), target);
+                        reveal_x(ui, self.found);
                     });
                 };
                 if lang.is_empty() {
@@ -607,23 +639,27 @@ impl View<'_> {
             });
     }
 
-    fn spans(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) -> egui::Response {
-        ui.horizontal_wrapped(|ui| self.span_widgets(ui, spans, role, color)).response
+    /// Lays out a run of styled text in `role`; links report clicks as
+    /// actions. Bold spans take the role's semibold weight.
+    fn spans(&mut self, ui: &mut Ui, at: RunAt, spans: &[Span], role: Type, color: egui::Color32) -> egui::Response {
+        ui.horizontal_wrapped(|ui| self.span_widgets(ui, at, spans, role, color)).response
     }
 
     /// A table cell: one unwrapped line. A grid lays a cell out at its last
     /// measured column width, which starts near zero, so wrapped text would
     /// break after every word and keep the column that narrow.
-    fn cell(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) {
+    fn cell(&mut self, ui: &mut Ui, at: RunAt, spans: &[Span], role: Type, color: egui::Color32) {
         ui.scope(|ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            ui.horizontal(|ui| self.span_widgets(ui, spans, role, color));
+            ui.horizontal(|ui| self.span_widgets(ui, at, spans, role, color));
         });
     }
 
     /// The widgets for `spans`, side by side in `ui`.
-    fn span_widgets(&mut self, ui: &mut Ui, spans: &[Span], role: Type, color: egui::Color32) {
+    fn span_widgets(&mut self, ui: &mut Ui, at: RunAt, spans: &[Span], role: Type, color: egui::Color32) {
         let theme = self.theme;
+        let find = self.find.filter(|f| f.hits(at));
+        let mut base = 0;
         ui.spacing_mut().item_spacing.x = 0.0;
         for span in spans {
             let role = if span.style.bold { strong(role) } else { role };
@@ -637,16 +673,32 @@ impl View<'_> {
             if span.style.code {
                 text = text.code().font(code_font(role));
             }
+            if span.link.is_some() {
+                text = text.color(theme.accent);
+            }
+            let mut text = egui::WidgetText::from(text);
+            let mut target = None;
+            if let Some(find) = find {
+                let job = text.into_layout_job(ui.style(), egui::FontSelection::Default, ui.text_valign());
+                let mut job = Arc::unwrap_or_clone(job);
+                target = find.mark(&mut job, at, base, theme);
+                text = job.into();
+            }
+            base += span.text.len();
             match &span.link {
                 Some(href) => {
-                    let response = ui.add(egui::Link::new(text.color(theme.accent)));
+                    let response = ui.add(egui::Link::new(text));
+                    if target.is_some() {
+                        self.found = Some(response.rect);
+                    }
                     if response.clicked() {
                         self.actions.push(Action::Link(href.clone()));
                     }
                     response.on_hover_text(href);
                 }
                 None => {
-                    ui.add(egui::Label::new(text).selectable(true));
+                    let found = label(ui, egui::Label::new(text).selectable(true), target);
+                    self.found = self.found.or(found);
                 }
             }
         }
@@ -689,6 +741,36 @@ impl View<'_> {
     }
 }
 
+/// Adds a selectable `label`. Returns where its char `target` was drawn.
+fn label(ui: &mut Ui, label: egui::Label, target: Option<usize>) -> Option<egui::Rect> {
+    let Some(target) = target else {
+        ui.add(label);
+        return None;
+    };
+    // Laid out here instead of by `ui.add`, for the place of the char.
+    let (pos, galley, response) = label.layout_in_ui(ui);
+    let found = galley.pos_from_cursor(CCursor::new(target)).translate(pos.to_vec2());
+    let color = ui.visuals().text_color();
+    LabelSelectionState::label_text_selection(ui, &response, pos, galley, color, Stroke::NONE);
+    Some(found)
+}
+
+/// Scrolls the horizontal area `ui` is in to `found`, unless it is in view.
+/// A scroll area drops the target of the axis it does not scroll, so the
+/// preview scrolls to it on its own, see [`reveal_y`].
+fn reveal_x(ui: &Ui, found: Option<egui::Rect>) {
+    if let Some(rect) = found.filter(|r| r.left() < ui.clip_rect().left() || r.right() > ui.clip_rect().right()) {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+    }
+}
+
+/// Scrolls the preview to `found`, unless it is in view.
+fn reveal_y(ui: &Ui, found: Option<egui::Rect>) {
+    if let Some(rect) = found.filter(|r| r.top() < ui.clip_rect().top() || r.bottom() > ui.clip_rect().bottom()) {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+    }
+}
+
 /// `text` in the mono font, coloured by its `syntax` ranges the way the editor
 /// colours them.
 fn code_job(text: &str, syntax: &[Syntax], theme: &Theme) -> egui::text::LayoutJob {
@@ -718,4 +800,58 @@ fn code_job(text: &str, syntax: &[Syntax], theme: &Theme) -> egui::text::LayoutJ
 fn quote_bar(ui: &Ui, rect: egui::Rect, joined: bool, theme: &Theme) {
     let bottom = if joined { ui.cursor().top() } else { rect.bottom() };
     ui.painter().vline(rect.left() + 3.0, rect.top()..=bottom, Stroke::new(3.0, theme.border));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boo_plugin::{RecordingHost, TerminalContext};
+
+    /// Draws one frame of `tab` in a small window, after `events`.
+    fn frame(ctx: &egui::Context, tab: &mut MarkdownTab, id: Id, events: Vec<egui::Event>) {
+        let (terminal, theme, mut host) = (TerminalContext::default(), Theme::default(), RecordingHost::new());
+        let mut cx = PluginContext::new("markdown", &terminal, &theme, &mut host);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 400.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        // The textures are not painted here.
+        ctx.run_ui(input, |ui| tab.show(ui, id, &mut cx)).textures_delta.clear();
+    }
+
+    fn press(key: egui::Key) -> Vec<egui::Event> {
+        let modifiers = egui::Modifiers::NONE;
+        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]
+    }
+
+    #[test]
+    fn find_scrolls_the_preview_to_the_match_and_closes_on_escape() {
+        let filler = "text\n\n".repeat(80);
+        let code = "line\n".repeat(80);
+        let source = format!("{filler}a [needle](x) b\n\n{filler}```\n{code}needle\n{code}```\n\n{filler}| a |\n|---|\n| needle |\n\n{filler}");
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        boo_plugin::style::install_fonts(&mut fonts);
+        ctx.set_fonts(fonts);
+        let id = Id::new();
+        let mut tab = MarkdownTab::new(PathBuf::from("/nonexistent/a.md"), false, 0.0);
+        tab.doc = Some(Loaded { blocks: parse(&source), modified: None });
+        frame(&ctx, &mut tab, id, Vec::new());
+        tab.find.open();
+        frame(&ctx, &mut tab, id, Vec::new());
+        frame(&ctx, &mut tab, id, vec![egui::Event::Text("needle".into())]);
+        let settle = |tab: &mut MarkdownTab| (0..60).for_each(|_| frame(&ctx, tab, id, Vec::new()));
+        settle(&mut tab);
+        let link = tab.scroll;
+        assert!(link > 400.0, "scrolled to the link: {link}");
+        frame(&ctx, &mut tab, id, press(egui::Key::Enter));
+        settle(&mut tab);
+        // Past the filler and the code lines above the match, not at the top
+        // of the code block.
+        assert!(tab.scroll > link * 2.0 + 400.0, "scrolled into the code: {} after {link}", tab.scroll);
+        let in_code = tab.scroll;
+        frame(&ctx, &mut tab, id, press(egui::Key::Enter));
+        settle(&mut tab);
+        assert!(tab.scroll > in_code + 1000.0, "scrolled to the table: {} after {in_code}", tab.scroll);
+        frame(&ctx, &mut tab, id, press(egui::Key::Escape));
+        assert!(!tab.find.open);
+    }
 }

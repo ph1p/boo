@@ -1,4 +1,4 @@
-use boo_plugin::style::{field_box, Size};
+use boo_plugin::style::{field_box, select_all, Size};
 
 use super::*;
 
@@ -105,15 +105,10 @@ impl EditorTab {
                 .hint_text(Type::Control.rich("Find").color(theme.text_tertiary))
                 .text_color_opt(miss.then_some(theme.red));
             let toggles_width = 4.0 * TOGGLE + 3.0 * TOGGLE_GAP;
-            let (response, strip) = field_box(ui, field_width, toggles_width, edit);
+            let (response, strip) = field_box(ui, field_width, None, toggles_width, edit);
             if self.find.focus_query {
                 response.request_focus();
-                // Select the seeded text, so typing replaces it.
-                let mut state = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
-                let all =
-                    egui::text::CCursorRange::two(CCursor::new(0), CCursor::new(self.find.query.text.chars().count()));
-                state.cursor.set_char_range(Some(all));
-                state.store(ui.ctx(), field_id);
+                select_all(ui.ctx(), field_id, &self.find.query.text);
                 self.find.focus_query = false;
             }
             if response.changed() {
@@ -195,7 +190,7 @@ impl EditorTab {
                 let hint = if self.find.query.regex { "Replace ($1 for a group)" } else { "Replace" };
                 let edit = egui::TextEdit::singleline(&mut self.find.replacement)
                     .hint_text(Type::Control.rich(hint).color(theme.text_tertiary));
-                let (response, _) = field_box(ui, field_width, 0.0, edit);
+                let (response, _) = field_box(ui, field_width, None, 0.0, edit);
                 ui.add_space(Space::SM);
                 if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     replace_one = true;
