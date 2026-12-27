@@ -8,6 +8,7 @@ use crate::themes::{self, Theme};
 use boo_core::agents::Boards;
 use boo_core::closed::{self, ClosedItems};
 use boo_core::content::ContentType;
+use boo_core::path::beside;
 use boo_core::profile::{Profile, ProfileFile};
 use boo_core::recent::RecentWorkspaces;
 use boo_core::remote::RemoteSessionType;
@@ -25,10 +26,15 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod reports;
 mod workspace_settings;
+
+/// A replacement shell that ends this soon after its tab opened is held back
+/// for [`RESTART_HOLD`], so a shell that cannot start does not respawn nonstop.
+const RESTART_WINDOW: Duration = Duration::from_secs(2);
+const RESTART_HOLD: Duration = Duration::from_secs(5);
 
 /// One window: its workspaces (sidebar order) and which one shows.
 #[derive(Clone, Debug, Default)]
@@ -62,6 +68,16 @@ impl Window {
     /// Index of the workspace holding pane `id`.
     pub fn workspace_containing_pane(&self, id: Id) -> Option<usize> {
         self.workspaces.iter().position(|workspace| workspace.pane(id).is_some())
+    }
+
+    /// Takes out workspace `index`, not the only one. When it was shown, a
+    /// neighbour is.
+    fn remove_workspace(&mut self, index: usize) -> Workspace {
+        let removed = self.workspaces.remove(index);
+        let last = self.workspaces.len().saturating_sub(1);
+        self.active_workspace =
+            self.active_workspace.map(|active| if active > index { active - 1 } else { active.min(last) });
+        removed
     }
 }
 
@@ -111,6 +127,13 @@ pub struct AppState {
     /// Hash of the session bytes last read or written, so an autosave skips
     /// a session that has not changed.
     saved_hash: Option<u64>,
+    /// The workspaces in the session file as last read or written, with a
+    /// label for the log: one missing from the next save is a removal.
+    saved_workspaces: HashMap<Id, String>,
+    /// This run already kept the session from before its first removal.
+    backed_up: bool,
+    /// When a tab that replaced an exited shell may start its terminal.
+    replacements: HashMap<Id, Instant>,
     /// The command each tab runs now, and since when (shell integration reports).
     commands: HashMap<Id, (String, Instant)>,
     /// The last shell-integration command starts and ends, for frontends
@@ -162,6 +185,9 @@ impl AppState {
             session_file,
             writable: false,
             saved_hash: None,
+            saved_workspaces: HashMap::new(),
+            backed_up: false,
+            replacements: HashMap::new(),
             commands: HashMap::new(),
             command_log: std::collections::VecDeque::new(),
             command_seq: 0,
@@ -189,13 +215,84 @@ impl AppState {
         crate::program_resume::set_mode(state.settings.program_resume());
         state.load_profiles_and_rules();
         match session::load(&state.session_file) {
-            Ok(snapshot) => state.restore(&snapshot, &|path| Path::new(path).exists()),
-            Err(_) => state.ensure_window(),
+            Ok(snapshot) => {
+                state.restore(&snapshot, &|path| Path::new(path).exists());
+                state.note_skipped(&snapshot);
+            }
+            Err(error) => {
+                state.set_unreadable_aside(&error);
+                state.ensure_window();
+            }
         }
         if let Some(value) = fs::read(state.recent_file()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
             state.recent = RecentWorkspaces::from_value(&value);
         }
         state
+    }
+
+    /// Logs the saved workspaces that were not restored (their folder is
+    /// gone) and counts them as saved, so the next save keeps a backup.
+    fn note_skipped(&mut self, snapshot: &SessionSnapshot) {
+        let restored = self.workspace_labels();
+        for window in snapshot.all_windows() {
+            for saved in &window.workspaces {
+                let label = workspace_label(saved.custom_name.as_deref(), &saved.folder_path, saved.id);
+                if !restored.contains_key(&saved.id) {
+                    self.log(&format!("not restored, folder missing: {label}"));
+                }
+                self.saved_workspaces.insert(saved.id, label);
+            }
+        }
+    }
+
+    /// Renames a session file that exists but cannot be read to
+    /// `session.json.unreadable`: the next save would overwrite it.
+    fn set_unreadable_aside(&mut self, error: &session::LoadError) {
+        if matches!(error, session::LoadError::Io(error) if error.kind() == io::ErrorKind::NotFound) {
+            return;
+        }
+        eprintln!("boo: {error}");
+        self.log(&error.to_string());
+        if !self.writable {
+            return;
+        }
+        if let Err(error) = fs::rename(&self.session_file, beside(&self.session_file, ".unreadable")) {
+            eprintln!("boo: could not set the unreadable session aside: {error}");
+        }
+    }
+
+    /// Writes to `boo.log` even while debug logging is off; nothing when read-only.
+    fn log(&self, message: &str) {
+        if self.writable {
+            boo_core::log::write_always("session", message);
+        }
+    }
+
+    /// The workspaces a save keeps, each with its log label.
+    fn workspace_labels(&self) -> HashMap<Id, String> {
+        self.windows
+            .iter()
+            .flat_map(|window| &window.workspaces)
+            .filter(|ws| ws.tmux_window_id.is_none())
+            .map(|ws| (ws.id, workspace_label(ws.custom_name.as_deref(), &ws.folder_path, ws.id)))
+            .collect()
+    }
+
+    /// The log labels of the workspaces gone since the last save.
+    fn removed_since_save(&self, current: &HashMap<Id, String>) -> Vec<String> {
+        let gone = self.saved_workspaces.iter().filter(|(id, _)| !current.contains_key(id));
+        gone.map(|(_, label)| label.clone()).collect()
+    }
+
+    /// Keeps the session file as `session.json.bak`, once in a run.
+    fn back_up(&mut self) {
+        if self.backed_up {
+            return;
+        }
+        match fs::copy(&self.session_file, beside(&self.session_file, ".bak")) {
+            Ok(_) => self.backed_up = true,
+            Err(error) => eprintln!("boo: could not back up the session: {error}"),
+        }
     }
 
     /// Whether changes are saved to disk.
@@ -434,7 +531,16 @@ impl AppState {
         let hash = hash_bytes(&data);
         let changed = self.saved_hash != Some(hash);
         if always || changed {
+            let current = self.workspace_labels();
+            let removed = self.removed_since_save(&current);
+            if !removed.is_empty() {
+                self.back_up();
+            }
             session::save_bytes(&data, &self.session_file)?;
+            for label in removed {
+                self.log(&format!("workspace removed: {label}"));
+            }
+            self.saved_workspaces = current;
             self.saved_hash = Some(hash);
         }
         self.save_recent()?;
@@ -442,7 +548,7 @@ impl AppState {
     }
 
     /// Writes Open Recent when writable and changed since it was last written.
-    pub fn save_recent(&mut self) -> io::Result<()> {
+    fn save_recent(&mut self) -> io::Result<()> {
         if !self.writable || !self.recent.take_changed() {
             return Ok(());
         }
@@ -451,6 +557,21 @@ impl AppState {
             fs::create_dir_all(parent)?;
         }
         fs::write(self.recent_file(), bytes)
+    }
+
+    /// Writes Open Recent now, so a crash keeps it; a no-op when read-only.
+    pub fn save_recent_now(&mut self) {
+        if let Err(error) = self.save_recent() {
+            eprintln!("boo: could not save Open Recent: {error}");
+        }
+    }
+
+    /// Takes workspace `index` out of `window` and its group (see
+    /// [`Window::remove_workspace`]).
+    pub(crate) fn remove_workspace(&mut self, window: usize, index: usize) -> Workspace {
+        let removed = self.windows[window].remove_workspace(index);
+        self.settings.remove_workspaces_from_groups(&[removed.id.to_string()]);
+        removed
     }
 
     /// Removes the window `id` with its workspaces (their tabs close when
@@ -527,7 +648,8 @@ impl AppState {
 
     /// Closes the tab `id`. Its pane closes with its last tab, and the
     /// workspace with its last pane; a window's only tab is replaced by a
-    /// fresh one in the workspace folder. False when no window holds it.
+    /// fresh one in the workspace folder. A workspace closed this way goes to
+    /// Open Recent and leaves its group. False when no window holds it.
     pub fn close_tab(&mut self, id: Id) -> bool {
         let Some(location) = self.locate_tab(id) else { return false };
         let window = &mut self.windows[location.window];
@@ -541,22 +663,51 @@ impl AppState {
         } else if workspace.can_close_pane(location.pane) {
             workspace.close_pane(location.pane, true);
         } else if count > 1 {
-            window.workspaces.remove(location.workspace);
-            window.active_workspace = window.active_workspace.map(|active| {
-                if active > location.workspace {
-                    active - 1
-                } else {
-                    active.min(window.workspaces.len() - 1)
-                }
-            });
+            let closed = self.remove_workspace(location.window, location.workspace);
+            self.recent.record(&closed);
+            self.save_recent_now();
         } else {
-            let folder = workspace.folder_path.clone();
-            if let Some(pane) = workspace.pane_mut(location.pane) {
-                pane.add_tab(&folder, None);
-                pane.remove_tab(location.tab_index);
-            }
+            self.replace_tab(location);
         }
         true
+    }
+
+    /// Closes the tab `id` whose shell ended by itself. As
+    /// [`close_tab`](Self::close_tab), but a workspace never goes with its
+    /// last shell (at logout every shell ends): it gets a fresh tab. A tmux
+    /// window does go, as its panes are the server's.
+    pub fn shell_exited(&mut self, id: Id) -> bool {
+        let now = Instant::now();
+        let ready = self.replacements.remove(&id);
+        let Some(location) = self.locate_tab(id) else { return false };
+        let workspace = &self.windows[location.window].workspaces[location.workspace];
+        let tabs = workspace.pane(location.pane).map_or(0, |pane| pane.tabs().len());
+        if tabs > 1 || workspace.can_close_pane(location.pane) || workspace.tmux_window_id.is_some() {
+            return self.close_tab(id);
+        }
+        if let Some(fresh) = self.replace_tab(location) {
+            let quick = ready.is_some_and(|ready| now < ready + RESTART_WINDOW);
+            self.replacements.insert(fresh, if quick { now + RESTART_HOLD } else { now });
+        }
+        true
+    }
+
+    /// Puts a fresh terminal tab in the workspace folder in place of the tab
+    /// at `location`; its id.
+    fn replace_tab(&mut self, location: TabLocation) -> Option<Id> {
+        let workspace = &mut self.windows[location.window].workspaces[location.workspace];
+        let folder = workspace.folder_path.clone();
+        let pane = workspace.pane_mut(location.pane)?;
+        let fresh = pane.add_tab(&folder, None);
+        let id = pane.tabs()[fresh].id;
+        pane.remove_tab(location.tab_index);
+        Some(id)
+    }
+
+    /// Whether the terminal of tab `id` has to wait: its shell keeps ending
+    /// right after it starts.
+    pub(crate) fn is_held_back(&self, id: Id) -> bool {
+        self.replacements.get(&id).is_some_and(|ready| Instant::now() < *ready)
     }
 
     /// Whether the tab is on screen: its pane's active tab, in the workspace
@@ -647,6 +798,14 @@ pub fn environment_label(session: Option<&RemoteSessionType>) -> String {
 /// Whether a tab shows a terminal.
 pub fn is_terminal(kind: ContentType) -> bool {
     kind == ContentType::Terminal
+}
+
+/// How the log names a workspace.
+fn workspace_label(name: Option<&str>, folder: &str, id: Id) -> String {
+    match name {
+        Some(name) => format!("\"{name}\" in {folder} ({id})"),
+        None => format!("{folder} ({id})"),
+    }
 }
 
 /// Settings from `~/.boo/settings.json`. Writable: every change is mirrored

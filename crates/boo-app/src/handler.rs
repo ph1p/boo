@@ -120,6 +120,8 @@ pub struct AppHandler {
     events: Events,
     sweeping: AtomicBool,
     ticking: AtomicBool,
+    /// Read and cleared under the core lock, so no autosave follows a stop.
+    autosaving: AtomicBool,
     observer: OnceLock<Observer>,
 }
 
@@ -141,6 +143,7 @@ impl AppHandler {
             events: Events::new(),
             sweeping: AtomicBool::new(false),
             ticking: AtomicBool::new(false),
+            autosaving: AtomicBool::new(false),
             observer: OnceLock::new(),
         })
     }
@@ -272,6 +275,44 @@ impl AppHandler {
         });
     }
 
+    /// Writes a changed session every `interval`, until [`Self::stop_autosave`]
+    /// or the handler is dropped. On its own thread: a hidden window draws no
+    /// frames, but agents and socket commands still change the model.
+    pub fn start_autosave(self: &Arc<Self>, interval: Duration) {
+        if self.autosaving.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak: Weak<Self> = Arc::downgrade(self);
+        thread::spawn(move || {
+            let mut failed = false;
+            loop {
+                thread::sleep(interval);
+                let Some(handler) = weak.upgrade() else { return };
+                let core = &mut *handler.core();
+                if !handler.autosaving.load(Ordering::SeqCst) {
+                    return;
+                }
+                match core.state.save_if_changed() {
+                    Ok(_) => failed = false,
+                    // Once per outage, not every interval.
+                    Err(error) if !failed => {
+                        failed = true;
+                        eprintln!("boo: cannot save the session: {error}");
+                        boo_core::log::write_always("session", &format!("cannot save the session: {error}"));
+                    }
+                    Err(_) => {}
+                }
+            }
+        });
+    }
+
+    /// Ends autosaving: a shutdown closes terminals, and that must not reach
+    /// the session file after the last save.
+    pub fn stop_autosave(&self) {
+        let _core = self.core();
+        self.autosaving.store(false, Ordering::SeqCst);
+    }
+
     /// Runs `f` on the agents.
     pub fn with_agents<T>(&self, f: impl FnOnce(&AgentRuntime) -> T) -> T {
         f(&self.core().agents)
@@ -280,11 +321,6 @@ impl AppHandler {
     /// Writes the session when the state is writable.
     pub fn save(&self) -> std::io::Result<bool> {
         self.core().state.save()
-    }
-
-    /// Writes the session when writable and changed since it was last written.
-    pub fn save_if_changed(&self) -> std::io::Result<bool> {
-        self.core().state.save_if_changed()
     }
 
     /// Runs `f` on the model, the frontend and the events, then settles as a

@@ -102,7 +102,7 @@ impl GuiCore {
                     state.closed.push(item);
                 }
                 state.recent.record(&ws);
-                save_recent(state);
+                state.save_recent_now();
             }
             // A closed workspace leaves its group.
             state.settings.remove_workspaces_from_groups(&[member]);
@@ -178,7 +178,7 @@ impl GuiCore {
     pub fn reopen_recent(&self, place: usize) -> bool {
         let tab = self.handler.update(|state, _, events| {
             let entry = state.recent.take(place)?;
-            save_recent(state);
+            state.save_recent_now();
             let mut ws = entry.reopen(&|path| std::path::Path::new(path).exists())?;
             if state.windows.iter().flat_map(|w| &w.workspaces).any(|open| open.id == ws.id) {
                 ws.id = Id::new();
@@ -205,7 +205,7 @@ impl GuiCore {
     pub fn clear_recent(&self) {
         self.handler.with_state(|state| {
             state.recent.clear();
-            save_recent(state);
+            state.save_recent_now();
         });
         self.shared.wake();
     }
@@ -236,7 +236,7 @@ fn reopen_item(
             ws.id = Id::new();
         }
         state.recent.forget(&ws.folder_path);
-        save_recent(state);
+        state.save_recent_now();
         let id = ws.id;
         let tab = ws.pane(ws.active_pane_id()).and_then(|pane| pane.active_tab_id());
         if let Some(place) = state.windows.iter().position(|w| w.id == *window) {
@@ -282,13 +282,6 @@ pub(super) fn shows(state: &ContentState, target: &str) -> bool {
     match state {
         ContentState::Browser(b) => b.url == target,
         other => other.file_path().as_deref() == Some(target),
-    }
-}
-
-/// Writes Open Recent now, so a crash keeps it; a no-op without `--save`.
-pub(super) fn save_recent(state: &mut AppState) {
-    if let Err(error) = state.save_recent() {
-        eprintln!("boo: could not save Open Recent: {error}");
     }
 }
 

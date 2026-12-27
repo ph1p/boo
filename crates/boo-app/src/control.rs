@@ -186,7 +186,11 @@ pub fn sync_terminals(state: &mut AppState, frontend: &mut dyn Frontend) {
             for pane in workspace.panes().values() {
                 for tab in pane.tabs() {
                     live.insert(tab.id);
-                    if shown && tab.content_type() == ContentType::Terminal && !frontend.has_terminal(tab.id) {
+                    if shown
+                        && tab.content_type() == ContentType::Terminal
+                        && !frontend.has_terminal(tab.id)
+                        && !state.is_held_back(tab.id)
+                    {
                         start.push((tab.id, pane.id, tab.working_directory().to_string()));
                     }
                 }

@@ -341,3 +341,110 @@ fn boards_come_back_on_the_new_tab_ids() {
     assert_eq!(pending[0]["cards"][0]["member"], json!(tabs[1]));
     assert_eq!(again.boards, Some(pending));
 }
+
+fn two_workspaces() -> (AppState, Id, Id) {
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let first = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let second = Workspace::new(&folder, SidebarWorkspaceState::default());
+    let (id, tab) = (first.id, first.pane(first.active_pane_id()).unwrap().tabs()[0].id);
+    state.windows = vec![Window::new(vec![first, second], Some(1))];
+    (state, id, tab)
+}
+
+/// A shell that ends by itself never takes its workspace along: at logout
+/// every shell ends before the last save.
+#[test]
+fn an_exited_last_shell_keeps_its_workspace() {
+    let (mut state, id, tab) = two_workspaces();
+    let group = state.settings.create_workspace_group("Tools", &[id.to_string()]);
+    assert!(state.shell_exited(tab));
+    let kept = &state.windows[0].workspaces[0];
+    assert_eq!((state.windows[0].workspaces.len(), kept.id, kept.total_tab_count()), (2, id, 1));
+    assert_eq!(state.windows[0].active_workspace, Some(1));
+    assert!(state.locate_tab(tab).is_none(), "the tab is a fresh one");
+    assert!(state.recent.is_empty());
+    assert_eq!(state.settings.workspace_group_for_member(&id.to_string()).map(|g| g.id), group);
+    assert!(!state.shell_exited(tab), "it is gone");
+}
+
+/// A replacement whose shell ends at once waits before it starts another.
+#[test]
+fn a_shell_that_keeps_ending_is_held_back() {
+    let (mut state, _, tab) = two_workspaces();
+    let only_tab = |state: &AppState| {
+        let ws = &state.windows[0].workspaces[0];
+        ws.pane(ws.active_pane_id()).unwrap().tabs()[0].id
+    };
+    state.shell_exited(tab);
+    let second = only_tab(&state);
+    assert!(!state.is_held_back(second));
+    state.shell_exited(second);
+    let third = only_tab(&state);
+    assert!(state.is_held_back(third));
+
+    state.windows[0].active_workspace = Some(0);
+    let mut frontend = crate::frontend::HeadlessFrontend::new();
+    crate::control::sync_terminals(&mut state, &mut frontend);
+    assert!(!crate::frontend::Frontend::has_terminal(&frontend, third));
+    state.replacements.insert(third, Instant::now());
+    crate::control::sync_terminals(&mut state, &mut frontend);
+    assert!(crate::frontend::Frontend::has_terminal(&frontend, third));
+}
+
+/// Closing the last tab closes the workspace, which Open Recent keeps.
+#[test]
+fn a_closed_last_tab_puts_the_workspace_in_open_recent() {
+    let (mut state, id, tab) = two_workspaces();
+    state.settings.create_workspace_group("Tools", &[id.to_string()]);
+    assert!(state.close_tab(tab));
+    assert_eq!(state.windows[0].workspaces.len(), 1);
+    assert_eq!(state.windows[0].active_workspace, Some(0));
+    assert_eq!(state.recent.len(), 1);
+    assert!(state.settings.workspace_group_for_member(&id.to_string()).is_none());
+}
+
+/// The first removal of a run keeps the session file from before it.
+#[test]
+fn a_removed_workspace_leaves_a_session_backup() {
+    let dir = std::env::temp_dir().join(format!("boo-backup-{}", Id::new()));
+    let (mut state, id, tab) = two_workspaces();
+    state.session_file = dir.join("session.json");
+    state.writable = true;
+    let backup = dir.join("session.json.bak");
+    state.save().unwrap();
+    assert!(!backup.exists());
+
+    state.close_tab(tab);
+    state.save_if_changed().unwrap();
+    let kept = |path: &Path| session::load(path).unwrap().all_windows()[0].workspaces.iter().any(|ws| ws.id == id);
+    assert!(kept(&backup));
+    assert!(!kept(&state.session_file));
+
+    // A later removal does not replace it.
+    state.windows[0].workspaces = vec![Workspace::new("/", SidebarWorkspaceState::default())];
+    state.save().unwrap();
+    assert!(kept(&backup));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A session that cannot be read is set aside, not overwritten; a read-only
+/// run leaves it alone.
+#[test]
+fn an_unreadable_session_is_set_aside() {
+    let dir = std::env::temp_dir().join(format!("boo-unreadable-{}", Id::new()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("session.json");
+    std::fs::write(&file, "{").unwrap();
+    let aside = dir.join("session.json.unreadable");
+    let mut options = LoadOptions { save: false, session_file: Some(file.clone()) };
+    AppState::load(BooPaths::new(dir.clone()), &options);
+    assert!(file.exists() && !aside.exists());
+
+    options.save = true;
+    let mut state = AppState::load(BooPaths::new(dir.clone()), &options);
+    state.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{");
+    assert!(session::load(&file).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}

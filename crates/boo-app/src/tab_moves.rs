@@ -93,21 +93,16 @@ impl AppState {
     /// was shown, the window shows `to`, where the tab went, if that is in
     /// the same window; else a neighbour.
     fn close_emptied(&mut self, (window, index): (usize, usize), to: (usize, usize)) {
-        let Some(w) = self.windows.get_mut(window) else { return };
+        let Some(w) = self.windows.get(window) else { return };
         let emptied = w.workspaces.get(index).is_some_and(|ws| ws.total_tab_count() == 0);
         if !emptied || w.workspaces.len() < 2 {
             return;
         }
-        w.workspaces.remove(index);
-        let shift = |i: usize| if i > index { i - 1 } else { i };
-        let last = w.workspaces.len() - 1;
-        w.active_workspace = w.active_workspace.map(|active| {
-            if active == index && to.0 == window {
-                shift(to.1)
-            } else {
-                shift(active).min(last)
-            }
-        });
+        let follows = w.active_workspace == Some(index) && to.0 == window;
+        self.remove_workspace(window, index);
+        if follows {
+            self.windows[window].active_workspace = Some(if to.1 > index { to.1 - 1 } else { to.1 });
+        }
     }
 
     /// Moves `tab` to the end of the focused pane of workspace `workspace`

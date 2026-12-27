@@ -303,7 +303,7 @@ impl AgentRuntime {
                     if state.tab_ids() == [tab] && frontend.last_tab_exited(tab) {
                         continue;
                     }
-                    state.close_tab(tab);
+                    state.shell_exited(tab);
                 }
             }
         }

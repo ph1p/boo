@@ -10,6 +10,13 @@ pub fn boo_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     Some(Path::new(&home).join(".boo"))
 }
 
+/// `path` with `suffix` after its file name: `boo.log` and `.1` give `boo.log.1`.
+pub fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 /// A path separator: `/`, and on Windows also `\`.
 fn is_separator(c: char) -> bool {
     c == '/' || (cfg!(windows) && c == '\\')

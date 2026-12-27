@@ -1,5 +1,6 @@
 //! Boo's debug log: `~/.boo/logs/boo.log`, written only while the
-//! `debugLogging` setting is on. One line per entry: UTC time, thread, area,
+//! `debugLogging` setting is on, except for the rare entries of
+//! `write_always` (a workspace removed, a session that cannot be read). One line per entry: UTC time, thread, area,
 //! message. The file rolls over to `boo.log.1` past `MAX_BYTES`.
 //!
 //! Log with `boo_core::debug_log!("area", "format {}", args)`. The arguments
@@ -7,10 +8,11 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::path::beside;
 use crate::sync::lock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -80,9 +82,22 @@ pub fn since_start() -> u128 {
 /// Appends one entry. Prefer `debug_log!`, which skips the formatting while
 /// logging is off.
 pub fn write(area: &str, message: &str) {
-    if !enabled() {
-        return;
+    if enabled() {
+        append(area, message);
     }
+}
+
+/// Appends one entry even while logging is off, straight to the file. Only
+/// for rare events that explain lost data afterwards.
+pub fn write_always(area: &str, message: &str) {
+    append(area, message);
+    // Dropping the file flushes it; the next entry opens it again.
+    if let Some(sink) = lock(&SINK).as_mut() {
+        sink.file = None;
+    }
+}
+
+fn append(area: &str, message: &str) {
     let thread = std::thread::current();
     let line = format!("{} [{}] {area}: {message}\n", timestamp(SystemTime::now()), thread.name().unwrap_or("-"));
     let mut guard = lock(&SINK);
@@ -113,16 +128,9 @@ impl Sink {
 
     fn roll(&mut self) {
         self.file = None;
-        let _ = std::fs::rename(&self.path, rolled(&self.path));
+        let _ = std::fs::rename(&self.path, beside(&self.path, ".1"));
         self.open();
     }
-}
-
-/// `boo.log` gives `boo.log.1`.
-fn rolled(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
-    name.push(".1");
-    path.with_file_name(name)
 }
 
 /// `2026-12-15T09:41:07.123Z`.
@@ -146,6 +154,7 @@ macro_rules! debug_log {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::time::Duration;
 
     #[test]
@@ -157,6 +166,6 @@ mod tests {
 
     #[test]
     fn the_rolled_file_keeps_the_name() {
-        assert_eq!(rolled(Path::new("/h/.boo/logs/boo.log")), Path::new("/h/.boo/logs/boo.log.1"));
+        assert_eq!(beside(Path::new("/h/.boo/logs/boo.log"), ".1"), Path::new("/h/.boo/logs/boo.log.1"));
     }
 }

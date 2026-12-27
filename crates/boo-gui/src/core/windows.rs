@@ -57,7 +57,7 @@ impl GuiCore {
                 for ws in workspaces.iter().flatten() {
                     state.recent.record(ws);
                 }
-                super::workspace_ops::save_recent(state);
+                state.save_recent_now();
             }
             closed
         });
@@ -174,36 +174,18 @@ impl GuiCore {
     /// Reads terminal reports into the model; true when something changed.
     pub fn tick(&self) -> bool {
         Self::apply_retention(&self.handler);
-        let changed = self.handler.tick();
-        self.autosave();
-        changed
+        self.handler.tick()
     }
 
-    /// How often [`Self::autosave`] looks for changes to write.
-    const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-
-    /// Writes the session when it changed, at most every few seconds: the
-    /// save at quit does not run when the app ends any other way.
-    fn autosave(&self) {
-        if !self.save {
-            return;
-        }
-        {
-            let mut last = lock(&self.autosaved);
-            if last.elapsed() < Self::AUTOSAVE_INTERVAL {
-                return;
-            }
-            *last = std::time::Instant::now();
-        }
-        if let Err(error) = self.handler.save_if_changed() {
-            eprintln!("boo-gui: cannot save the session: {error}");
-        }
-    }
+    /// How often a changed session is written: the save at quit does not run
+    /// when the app ends any other way.
+    pub(super) const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
     /// Writes the session now unless saving is off. For an exit that never
     /// returns from the event loop (macOS ends the process right after
     /// `applicationWillTerminate`), where [`Self::shutdown`] does not run.
     pub fn save_session(&self) {
+        self.handler.stop_autosave();
         if self.save {
             if let Err(error) = self.handler.save() {
                 eprintln!("boo-gui: cannot save the session: {error}");
@@ -214,6 +196,7 @@ impl GuiCore {
     /// Stops serving the socket and saves unless saving is off (a dev build
     /// without `--save`, or `--no-save`).
     pub fn shutdown(&self) -> std::io::Result<()> {
+        self.handler.stop_autosave();
         boo_app::tmux::detach_all();
         self.handler.with_frontend(|_, frontend| frontend.discard_retired());
         if let Some(mut server) = lock(&self.server).take() {
