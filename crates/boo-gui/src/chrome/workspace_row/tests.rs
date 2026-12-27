@@ -122,7 +122,7 @@ fn fuzzy_matches_a_subsequence_ignoring_case() {
     assert!(!fuzzy("oob", "boo"));
 }
 
-fn ws(name: &str, branch: Option<&str>) -> WorkspaceInfo {
+pub(super) fn ws(name: &str, branch: Option<&str>) -> WorkspaceInfo {
     WorkspaceInfo {
         id: Id::new(),
         name: name.into(),

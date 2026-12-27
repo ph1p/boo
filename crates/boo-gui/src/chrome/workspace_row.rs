@@ -16,6 +16,10 @@
 //! the strip deals it in as the newest recent: the oldest recent collapses
 //! out, then the recents slide in from the left one after another.
 //!
+//! A tab dragged from a pane drops onto a pill to move there; resting on the
+//! pill shows its workspace, and resting on a head or "N more" opens its
+//! popover, whose rows work the same way ([`spring`]).
+//!
 //! When the strip is too narrow, [`fit`] gives way in a fixed order: recents
 //! from the oldest (never the active one), then groups without the active
 //! workspace move into "N more", then
@@ -49,12 +53,15 @@ use super::{ChromeAction, Cx, Tokens};
 use crate::keys::Action;
 use crate::workspaces::WorkspaceInfo;
 
+#[cfg(all(test, feature = "tab-drag"))]
+mod drag_tests;
 mod dragging;
 mod fit;
 mod overflow;
 mod paint;
 mod parts;
 mod show;
+mod spring;
 #[cfg(test)]
 mod tests;
 
@@ -66,6 +73,7 @@ use paint::{
 };
 use parts::head_chevron;
 pub use parts::{search_field, search_field_width, search_hint, search_key};
+use spring::{Spring, Sprung};
 
 /// Height of a pill, a group head, "N more", the jump button and "+".
 pub const HEIGHT: f32 = Size::CONTROL;
@@ -182,6 +190,8 @@ struct Popover {
     focus: bool,
     /// A group member dragged within its list, which keeps it open.
     drag: Option<PopDrag>,
+    /// Set when a dragged tab opened it.
+    sprung: Option<Sprung>,
 }
 
 /// A drag in progress: a workspace pill (and its zone) or a group head, and
@@ -314,6 +324,8 @@ pub struct Row {
     group_pop: Option<GroupPop>,
     /// A workspace dragged out of a popover, which closed when it lifted.
     pop_drag: Option<PopDrag>,
+    /// The head or "N more" a dragged tab rests on.
+    spring: Option<super::drag::Dwell<Spring>>,
     /// The room a drag, here or from another window, opens.
     gap: Gap,
 }
@@ -354,6 +366,8 @@ struct GroupPop {
     opened: f64,
     /// A member dragged within the list, which keeps it open.
     drag: Option<PopDrag>,
+    /// Set when a dragged tab opened it.
+    sprung: Option<Sprung>,
 }
 
 /// A workspace dragged out of a popover row: its zone in the strip and

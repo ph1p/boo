@@ -448,6 +448,7 @@ impl Row {
         key_hints::register_action(&ctx, plus, Action::OpenFolder, model.mac, key_hints::Place::Bottom);
         occupied.push(plus);
 
+        self.spring(&frame, more, now);
         match more {
             Some(button) => {
                 let groups: Vec<(&str, Vec<usize>)> =

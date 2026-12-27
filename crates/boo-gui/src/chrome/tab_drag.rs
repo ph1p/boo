@@ -6,10 +6,12 @@
 //! insertion line, an "into" fill or a pane's split preview) and the ghost,
 //! and on release answers with the move.
 //!
-//! Workspaces are targets too: the sidebar rows and the strip's pills
-//! publish themselves ([`publish_workspace`]). Dropping a tab on one moves
-//! it to that workspace; resting on one for [`drag::HOVER_SWITCH_SECS`]
-//! shows it, so the tab can land in its panes. A drop into a strip glides
+//! Workspaces are targets too: the sidebar rows, the title bar strip's
+//! pills and its popovers' rows publish themselves ([`publish_workspace`]).
+//! Dropping a tab on one moves it to that workspace; resting on one for
+//! [`drag::HOVER_SWITCH_SECS`] shows it, so the tab can land in its panes.
+//! The switch may lay the list out anew, so that workspace stays the target
+//! until the pointer moves on ([`Targets::held`]). A drop into a strip glides
 //! the ghost into the tab's new place. Resting on a tab's middle arms a
 //! group drop ([`group`]); a drop outside every Boo window tears the tab off
 //! into a new one ([`tear_off`]). A drop over nothing else, or Escape,
@@ -53,12 +55,18 @@ fn state_id(ctx: &egui::Context) -> egui::Id {
 struct Targets {
     /// Tab strips the bars drew this frame.
     drawn: Vec<Drawn>,
-    /// Workspace rows and pills drawn this frame: index and rect.
-    workspaces: Vec<(usize, egui::Rect)>,
+    /// Workspace rows and pills drawn this frame, the topmost last: index
+    /// and rect. No index marks a popover that covers what is under it.
+    workspaces: Vec<(Option<usize>, egui::Rect)>,
     /// Where the last frame's drop would land, for the bars' slide.
     landing: Option<DropTarget>,
     /// The workspace the pointer rests on.
     dwell: Option<Dwell<usize>>,
+    /// The workspace resting on it just showed, and where the pointer was.
+    held: Option<(usize, egui::Pos2)>,
+    /// The dragged tab once it was seen to be a panel: a switch leaves its
+    /// workspace, where that can be looked up.
+    panel: Option<Id>,
     /// The tab middle the pointer rests on, arming a group drop.
     rest: Option<group::Rest>,
     /// The dragged tab's length along its strip, as last drawn: every strip
@@ -104,13 +112,54 @@ pub fn track(response: &egui::Response, pane: Id, index: usize, tab: Id, face: F
 /// on it moves there; resting on it shows that workspace.
 pub fn publish_workspace(ctx: &egui::Context, index: usize, rect: egui::Rect) {
     if is_dragging(ctx) {
-        with(ctx, |targets| targets.workspaces.push((index, rect)));
+        with(ctx, |targets| targets.workspaces.push((Some(index), rect)));
     }
 }
 
-/// [`publish_workspace`] for the workspace strip's pills.
-pub fn publish_pill(ctx: &egui::Context, index: usize, rect: egui::Rect) {
-    publish_workspace(ctx, index, rect);
+/// Reports a popover: a tab over it aims at nothing under it. Publish its
+/// rows after it.
+pub fn publish_cover(ctx: &egui::Context, rect: egui::Rect) {
+    if is_dragging(ctx) {
+        with(ctx, |targets| targets.workspaces.push((None, rect)));
+    }
+}
+
+/// Where a tab is being dragged (not while it slides back).
+pub fn pointer(ctx: &egui::Context) -> Option<egui::Pos2> {
+    controller().dragging(ctx)?;
+    ctx.pointer_latest_pos()
+}
+
+/// Whether the dragged tab still rests where it switched workspaces.
+pub fn held(ctx: &egui::Context) -> bool {
+    let held = with(ctx, |targets| targets.held);
+    pointer(ctx).is_some_and(|pointer| still_held(held, pointer).is_some())
+}
+
+/// `held` until the pointer moves away from where it switched.
+fn still_held(held: Option<(usize, egui::Pos2)>, pointer: egui::Pos2) -> Option<(usize, egui::Pos2)> {
+    held.filter(|(_, at)| at.distance(pointer) <= Space::SM)
+}
+
+/// What a tab at `pointer` aims at among the published `workspaces`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Over {
+    Workspace(usize, egui::Rect),
+    /// A popover, between its rows.
+    Cover,
+    Nothing,
+}
+
+fn over(workspaces: &[(Option<usize>, egui::Rect)], held: Option<usize>, pointer: egui::Pos2) -> Over {
+    if let Some(index) = held {
+        let shown = workspaces.iter().rev().find(|(i, _)| *i == Some(index));
+        return Over::Workspace(index, shown.map_or(egui::Rect::NOTHING, |(_, rect)| *rect));
+    }
+    match workspaces.iter().rev().find(|(_, rect)| rect.contains(pointer)) {
+        Some(&(Some(index), rect)) => Over::Workspace(index, rect),
+        Some((None, _)) => Over::Cover,
+        None => Over::Nothing,
+    }
 }
 
 pub fn to_core(rect: egui::Rect) -> Rect {
@@ -354,7 +403,14 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     let holds = |index: usize| cx.model.workspaces.get(index).is_none_or(|ws| ws.tabs.contains(&dragged.tab));
 
     // A workspace row or pill under the pointer comes first.
-    let over_workspace = targets.workspaces.iter().find(|(_, rect)| rect.contains(pointer)).copied();
+    let mut held = still_held(targets.held, pointer);
+    let over = over(&targets.workspaces, held.map(|(index, _)| index), pointer);
+    let over_workspace = match over {
+        Over::Workspace(index, rect) => Some((index, rect)),
+        Over::Cover | Over::Nothing => None,
+    };
+    // Nothing under a workspace target or a popover takes the tab.
+    let free = over == Over::Nothing;
     let gap = targets.drawn.iter().find(|drawn| drawn.pane == dragged.pane).and_then(|drawn| drawn.gap);
     let views: Vec<(Id, Rect)> = targets.drawn.iter().map(|drawn| (drawn.pane, drawn.view)).collect();
     let stacks: Vec<Id> = targets.drawn.iter().filter(|drawn| drawn.cards).map(|drawn| drawn.pane).collect();
@@ -371,6 +427,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         group: false,
     };
     let panel = panel_of(cx, dragged.tab);
+    let is_panel = panel.is_some() || targets.panel == Some(dragged.tab);
     // A plugin's main panel can go back into the sidebar's switcher (the
     // column's main card or the sidebar's edge band); any panel into the
     // aside across from it. Both beat the panes' edge splits under them.
@@ -378,18 +435,14 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         .as_deref()
         .filter(|id| *id != boo_core::sidebar_layout::WORKSPACES)
         .map(|id| super::sidebar_edges::Mover::of(id, true));
-    let tuck =
-        mover.filter(|_| over_workspace.is_none()).and_then(|mover| super::sidebar_edges::target(&ctx, mover, pointer));
-    let (target, rest) = if over_workspace.is_some() || tuck.is_some() {
-        (None, None)
-    } else {
-        group::resolve(&ctx, query, targets.rest, swap, now)
-    };
+    let tuck = mover.filter(|_| free).and_then(|mover| super::sidebar_edges::target(&ctx, mover, pointer));
+    let (target, rest) =
+        if !free || tuck.is_some() { (None, None) } else { group::resolve(&ctx, query, targets.rest, swap, now) };
     // Terminals and panels do not share a pane: a drop into the other kind
     // slides back (a split beside it is fine).
     let target = target.filter(|target| {
         let panels = cx.model.ws.pane(target.pane).is_some_and(boo_core::pane::Pane::is_panel_pane);
-        fits(target.zone, panels, panel.is_some())
+        fits(target.zone, panels, is_panel)
     });
     // Cards take a panel between them: they do not group, and a slot next
     // to the card's own place leaves the stack as it is.
@@ -406,14 +459,14 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
 
     // A panel tab over the sidebar column lands there as an island; a
     // terminal has no place there and slides back.
-    let island = if over_workspace.is_none() && target.is_none() && tuck.is_none() {
+    let island = if free && target.is_none() && tuck.is_none() {
         panel.clone().zip(super::sidebar_column::drop_slot(&ctx, pointer))
     } else {
         None
     };
 
     // The workspace list over the title bar goes back to being its switcher.
-    let titlebar = if over_workspace.is_none() && target.is_none() && island.is_none() {
+    let titlebar = if free && target.is_none() && island.is_none() {
         panel
             .as_deref()
             .filter(|id| *id == boo_core::sidebar_layout::WORKSPACES)
@@ -425,10 +478,9 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     };
 
     // Dropped outside every window and every target: a window of its own.
-    let torn =
-        (over_workspace.is_none() && target.is_none() && tuck.is_none() && island.is_none() && titlebar.is_none())
-            .then(|| tear_off::frame(&ctx, cx, dragged.tab, pointer))
-            .flatten();
+    let torn = (free && target.is_none() && tuck.is_none() && island.is_none() && titlebar.is_none())
+        .then(|| tear_off::frame(&ctx, cx, dragged.tab, pointer))
+        .flatten();
 
     let Some(ghost) = ghost else {
         // Released.
@@ -460,7 +512,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     // Still dragging: show where it lands and keep resolving.
     ctx.set_cursor_icon(CursorIcon::Grabbing);
     let painter = ctx.layer_painter(LayerId::new(Order::Foreground, state_id(&ctx)));
-    if let Some((_, rect)) = over_workspace.filter(|(index, _)| !holds(*index)) {
+    if let Some((_, rect)) = over_workspace.filter(|(index, rect)| rect.is_positive() && !holds(*index)) {
         painter.rect_filled(rect, Radius::CONTROL, cx.tokens.theme.accent_selection_fill);
     }
     let fade = group::fade(&ctx, target.is_some_and(|target| matches!(target.zone, DropZone::Group(_))));
@@ -503,6 +555,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     if let Some(index) = dwell.filter(|_| due).map(|d| d.key) {
         if cx.model.active != Some(index) {
             actions.push(ChromeAction::Switch(index));
+            held = Some((index, pointer));
         }
     }
     if dwell.is_some_and(|d| !d.fired) {
@@ -511,6 +564,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     with(&ctx, |next| {
         next.landing = target;
         next.dwell = dwell;
+        next.held = held;
+        next.panel = is_panel.then_some(dragged.tab);
         next.rest = rest;
         next.gap = gap;
     });
@@ -788,6 +843,31 @@ mod tests {
         let d = dragged();
         assert_eq!(workspace_drop(&d, 2, false).map(op), Some(TabOp::MoveToWorkspace { tab: d.tab, workspace: 2 }));
         assert!(workspace_drop(&d, 2, true).is_none());
+    }
+
+    #[test]
+    fn a_popover_covers_the_workspaces_under_it() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let (pill, row) = (rect(0.0, 0.0, 100.0, 24.0), rect(5.0, 30.0, 90.0, 24.0));
+        let published = [(Some(1), pill), (None, rect(0.0, 10.0, 100.0, 90.0)), (Some(2), row)];
+        assert_eq!(over(&published, None, pos2(10.0, 5.0)), Over::Workspace(1, pill));
+        assert_eq!(over(&published, None, pos2(10.0, 15.0)), Over::Cover, "the pill is hidden there");
+        assert_eq!(over(&published, None, pos2(10.0, 40.0)), Over::Workspace(2, row));
+        assert_eq!(over(&published, None, pos2(200.0, 40.0)), Over::Nothing);
+    }
+
+    #[test]
+    fn a_workspace_stays_the_target_after_its_switch_until_the_pointer_moves() {
+        let at = pos2(50.0, 10.0);
+        let held = Some((1, at));
+        assert_eq!(still_held(held, at + vec2(2.0, 0.0)), held);
+        assert_eq!(still_held(held, at + vec2(Space::SM + 1.0, 0.0)), None);
+        // The strip moved: another pill is under the pointer now.
+        let pill = |x: f32| egui::Rect::from_min_size(pos2(x, 0.0), vec2(80.0, 24.0));
+        let published = [(Some(1), pill(200.0)), (Some(2), pill(10.0))];
+        assert_eq!(over(&published, Some(1), at), Over::Workspace(1, pill(200.0)));
+        assert_eq!(over(&published, None, at), Over::Workspace(2, pill(10.0)));
+        assert_eq!(over(&[], Some(1), at), Over::Workspace(1, egui::Rect::NOTHING));
     }
 
     #[test]

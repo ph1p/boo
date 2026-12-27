@@ -64,6 +64,8 @@ struct Picked {
     target: Option<usize>,
     /// The group list's title row clicked: it closes the list.
     title: bool,
+    /// The rows as far as they show, for a tab dropped on one.
+    rows: Vec<(usize, Rect)>,
 }
 
 /// A drag within a popover list after this frame.
@@ -128,7 +130,12 @@ impl Row {
             return;
         };
         let Some((g, head)) = self.group_head(frame, &pop.group) else { return };
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        // One a dragged tab opened leaves Esc to the drag.
+        let close = match pop.sprung {
+            Some(sprung) => !sprung.stays(frame.active, head, spring::tab_drag::pointer(ctx)),
+            None => ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)),
+        };
+        if close {
             self.group_fade(frame, members, now);
             return;
         }
@@ -140,6 +147,10 @@ impl Row {
         let reveal = now - pop.opened < f64::from(POP_IN);
         let dragging = pop.drag.map(|drag| drag.index);
         let (area, picked) = Self::group_area(frame, members, g, head, t, true, reveal, dragging);
+        spring::publish_popover(ctx, area, &picked.rows);
+        if let Some(sprung) = pop.sprung.as_mut() {
+            sprung.area = area;
+        }
         if let Some((index, from)) = picked.lifted {
             self.pop_drag = Some(PopDrag { index, zone: Zone::Tray(g), from });
             return;
@@ -291,14 +302,15 @@ impl Row {
         let sections = overflow_sections(workspaces, &frame.statuses, hidden, in_strip, groups, &pop.query);
         let rows: Vec<usize> = sections.iter().flat_map(|s| s.rows.iter().copied()).collect();
 
-        let (up, down, enter, escape) = ctx.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                i.consume_key(Modifiers::NONE, Key::Enter),
-                i.consume_key(Modifiers::NONE, Key::Escape),
-            )
-        });
+        // One a dragged tab opened leaves the keyboard alone, Esc to the drag.
+        let sprung = pop.sprung;
+        if sprung.is_some_and(|sprung| !sprung.stays(frame.active, button, spring::tab_drag::pointer(ctx))) {
+            fade(now);
+            return;
+        }
+        let pressed = |key| sprung.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let (up, down) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown));
+        let (enter, escape) = (pressed(Key::Enter), pressed(Key::Escape));
         if escape {
             fade(now);
             return;
@@ -309,7 +321,9 @@ impl Row {
         if up {
             pop.selected = pop.selected.saturating_sub(1);
         }
-        pop.selected = pop.selected.min(rows.len().saturating_sub(1));
+        if sprung.is_none() {
+            pop.selected = pop.selected.min(rows.len().saturating_sub(1));
+        }
         let entered = if enter { rows.get(pop.selected).copied() } else { None };
 
         let t = if Motion::reduced(ctx) { 1.0 } else { Motion::ease_out((now - pop.opened) as f32 / POP_IN) };
@@ -319,6 +333,10 @@ impl Row {
         // The selection stays in view: on opening and on every arrow key.
         let reveal = up || down || now - pop.opened < f64::from(POP_IN);
         let (area, picked) = Self::overflow_area(frame, button, &sections, &mut pop, t, true, reveal);
+        spring::publish_popover(ctx, area, &picked.rows);
+        if let Some(sprung) = pop.sprung.as_mut() {
+            sprung.area = area;
+        }
         remember_open(ctx, "overflow", (pop.query.clone(), pop.selected));
         let zone = |index: usize| frame.group_of[index].map_or(Zone::Recent, Zone::Tray);
         if let Some((index, from)) = picked.lifted {
@@ -471,6 +489,7 @@ impl Row {
             ui.scroll_to_rect(outer, None);
         }
         let rect = outer.shrink2(vec2(Space::SM, 0.0));
+        picked.rows.push((index, rect.intersect(ui.clip_rect())));
         let id = egui::Id::unique(("boo.header.workspace_overflow.row", ws.id));
         // A pinned workspace stays put, as its pill does.
         let sense = if ws.pinned { Sense::click() } else { Sense::click_and_drag() };

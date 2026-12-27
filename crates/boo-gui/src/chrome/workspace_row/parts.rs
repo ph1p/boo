@@ -110,6 +110,7 @@ impl Row {
             let action = Action::SwitchWorkspace(digit);
             key_hints::register_action(ctx, slot.intersect(frame.clip), action, model.mac, key_hints::Place::Bottom);
         }
+        spring::tab_drag::publish_workspace(ctx, index, draw.intersect(frame.clip));
         self.pills.push(Placed { index, rect: slot });
         occupied.push(slot);
     }
@@ -184,8 +185,12 @@ impl Row {
                 self.renaming = Some(Rename::group(&group.id, &group.name));
                 self.group_pop = None;
             } else if response.clicked() {
-                self.group_pop =
-                    (!popped).then(|| GroupPop { group: group.id.clone(), opened: ctx.input(|i| i.time), drag: None });
+                self.group_pop = (!popped).then(|| GroupPop {
+                    group: group.id.clone(),
+                    opened: ctx.input(|i| i.time),
+                    drag: None,
+                    sprung: None,
+                });
             }
         }
         group_menu(&response, group);
