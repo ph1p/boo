@@ -186,17 +186,6 @@ fn next_generation() -> u64 {
     GENERATIONS.fetch_add(1, Ordering::Relaxed)
 }
 
-/// How far [`Terminal::row_generations`] is behind the grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Stale {
-    /// Not at all.
-    No,
-    /// By the rows the grid recorded as damaged.
-    Damaged,
-    /// By every row.
-    All,
-}
-
 /// A terminal emulator: screen, scrollback, title, cwd and pending events.
 pub struct Terminal {
     grid: Grid,
@@ -205,10 +194,10 @@ pub struct Terminal {
     /// Bumped whenever what the view shows may have changed.
     generation: u64,
     /// Per viewport row, the [`Terminal::generation`] it last changed in.
-    /// Behind the grid while `stale` says so.
+    /// Behind the grid while `stale`; empty when every row changed.
     row_generations: Vec<u64>,
-    /// What changed since the rows were last read off the grid.
-    stale: Stale,
+    /// Whether anything changed since the rows were last read off the grid.
+    stale: bool,
     osc: OscScanner,
     events: Vec<TermEvent>,
     /// OSC 7501 records.
@@ -278,14 +267,12 @@ const MARKS_MAX: usize = 10_000;
 impl Terminal {
     /// `scrollback` is the number of history lines kept above the screen.
     pub fn new(size: TermSize, scrollback: usize) -> Self {
-        let grid = Grid::new(size, scrollback);
-        let generation = next_generation();
         Terminal {
-            row_generations: vec![generation; grid.rows()],
-            stale: Stale::All,
-            grid,
+            grid: Grid::new(size, scrollback),
             id: next_generation(),
-            generation,
+            generation: next_generation(),
+            row_generations: Vec::new(),
+            stale: true,
             osc: OscScanner::default(),
             events: Vec::new(),
             program_status: ProgramStatusStore::default(),
@@ -465,27 +452,26 @@ impl Terminal {
     /// that waits until someone draws them.
     fn touch(&mut self) {
         self.generation = next_generation();
-        self.stale = self.stale.max(Stale::Damaged);
+        self.stale = true;
     }
 
     /// Every row changed: the selection moved, which damage does not track,
     /// or the grid has a new size.
     fn touch_all(&mut self) {
         self.touch();
-        self.stale = Stale::All;
+        self.row_generations.clear();
     }
 
     /// Moves what the grid recorded as damaged since the last call into
     /// [`Terminal::row_generations`].
     fn sync_damage(&mut self) {
-        let stale = std::mem::replace(&mut self.stale, Stale::No);
-        if stale == Stale::No {
+        if !std::mem::take(&mut self.stale) {
             return;
         }
         let generation = self.generation;
+        // Fills it when empty: every row changed.
         self.row_generations.resize(self.grid.rows(), generation);
         match self.grid.take_damage() {
-            _ if stale == Stale::All => self.row_generations.fill(generation),
             Damage::Full => self.row_generations.fill(generation),
             Damage::Rows(rows) => {
                 for row in rows {
