@@ -175,6 +175,30 @@ fn closing_a_window_keeps_the_key_window_and_never_the_last() {
     assert_eq!(state.windows.len(), 1);
 }
 
+#[test]
+fn closing_a_window_takes_its_workspaces_out_of_their_groups() {
+    let mut state = AppState::new(BooPaths::new(std::env::temp_dir()));
+    let folder = std::env::temp_dir().to_string_lossy().into_owned();
+    let window = |count: usize| {
+        let list = (0..count).map(|_| Workspace::new(&folder, SidebarWorkspaceState::default())).collect();
+        Window::new(list, Some(0))
+    };
+    state.windows = vec![window(2), window(2)];
+    let ids = |window: &Window| window.workspaces.iter().map(|ws| ws.id.to_string()).collect::<Vec<_>>();
+    let (kept, closed) = (ids(&state.windows[0]), ids(&state.windows[1]));
+    let mixed = WorkspaceGroup::new("mixed", vec![kept[0].clone(), kept[1].clone(), closed[0].clone()]);
+    let gone = WorkspaceGroup::new("gone", vec![closed[1].clone()]);
+    state.settings.set_workspace_groups(&[mixed, gone]);
+
+    assert!(state.close_window(state.windows[1].id));
+    let groups = state.settings.workspace_groups();
+    assert_eq!(groups.len(), 1, "a group left empty goes");
+    assert_eq!((groups[0].name.as_str(), &groups[0].members), ("mixed", &kept));
+
+    assert!(!state.close_window(state.windows[0].id));
+    assert_eq!(state.settings.workspace_groups()[0].members, kept, "the last window stays, grouped");
+}
+
 /// During a remote session the reported folder (OSC 7 or a prompt title) is
 /// the remote one; the local folder stays where the shell left it.
 #[test]

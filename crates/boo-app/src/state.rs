@@ -574,15 +574,17 @@ impl AppState {
         removed
     }
 
-    /// Removes the window `id` with its workspaces (their tabs close when
-    /// the caller settles). The last
-    /// window stays: closing it quits the app instead. True when removed.
+    /// Removes the window `id` with its workspaces, which leave their groups
+    /// (their tabs close when the caller settles). The last window stays:
+    /// closing it quits the app instead. True when removed.
     pub fn close_window(&mut self, id: Id) -> bool {
         let Some(index) = self.window_index(id) else { return false };
         if self.windows.len() <= 1 {
             return false;
         }
-        self.windows.remove(index);
+        let removed = self.windows.remove(index);
+        let members: Vec<String> = removed.workspaces.iter().map(|ws| ws.id.to_string()).collect();
+        self.settings.remove_workspaces_from_groups(&members);
         if self.active_window > index || self.active_window >= self.windows.len() {
             self.active_window = self.active_window.saturating_sub(1);
         }
