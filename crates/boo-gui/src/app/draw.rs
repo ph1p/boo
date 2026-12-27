@@ -240,7 +240,7 @@ impl BooApp {
                         let cx =
                             Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
                         self.pane_workspaces.show_card(ui, &card, &cx, &mut actions);
-                        heads.push((*index, *tab, head));
+                        heads.push((*index, head));
                         continue;
                     }
                     let (head, refresh) = self.plugins.draw_panel_card(ui, *rect, &self.core, panel, *tab);
@@ -248,7 +248,7 @@ impl BooApp {
                     if head.clicked() {
                         actions.push(ChromeAction::SelectTab { pane: pane_id, index: *index });
                     }
-                    heads.push((*index, *tab, head));
+                    heads.push((*index, head));
                 }
                 if let Some(style) = &style {
                     for rect in &rects {
@@ -290,17 +290,12 @@ impl BooApp {
                     use crate::chrome::{tab_bar, tab_drag};
                     let cx =
                         Cx { model: &self.model, tokens: &self.tokens, core: &self.core, discard: discard.clone() };
-                    for (index, tab, head) in &heads {
-                        tab_drag::track(head, pane_id, *index, *tab, tab_bar::face(pane, *index, &cx));
+                    for (index, head) in &heads {
+                        tab_drag::track(head, pane, *index, tab_bar::face(pane, *index, &cx));
                     }
                     // A dragged panel lands between the cards; anything else
                     // only splits off the pane.
-                    let ws = &self.model.ws;
-                    let panel = tab_drag::dragged_tab(&ctx)
-                        .and_then(|tab| ws.find_tab(tab))
-                        .and_then(|(pane, index)| ws.pane(pane)?.tabs().get(index)?.state.content_state.panel())
-                        .is_some();
-                    if panel {
+                    if tab_drag::drags_panel(&ctx) {
                         let slots = cards.iter().map(|(index, ..)| *index).zip(rects.iter().copied()).collect();
                         tab_drag::record_cards(&ctx, pane, frame, slots);
                     } else {

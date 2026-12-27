@@ -9,6 +9,9 @@ use std::cell::RefCell;
 
 use egui_kittest::Harness;
 
+use boo_core::content::{ContentState, PluginViewContentState};
+use boo_core::workspace::{SidebarWorkspaceState, Workspace};
+
 use super::*;
 use crate::chrome::tab_bar::Face;
 use crate::chrome::tab_ops::TabOp;
@@ -19,6 +22,9 @@ const SIZE: egui::Vec2 = vec2(640.0, 420.0);
 /// Where the dragged tab's own strip shows it.
 const TAB: Rect = Rect { min: pos2(40.0, 380.0), max: pos2(140.0, 404.0) };
 
+/// The sidebar column, for a panel to land in.
+const COLUMN: Rect = Rect { min: pos2(440.0, 200.0), max: pos2(620.0, 360.0) };
+
 /// The strip and one draggable tab; a switch shows that workspace.
 struct Scene {
     row: Row,
@@ -26,6 +32,8 @@ struct Scene {
     tokens: Tokens,
     core: GuiCore,
     actions: Vec<ChromeAction>,
+    /// What the next switch shows in place of the tab's workspace.
+    next: Option<Workspace>,
 }
 
 impl Scene {
@@ -47,27 +55,31 @@ impl Scene {
         let group = WorkspaceGroup::new("frontend", members);
         core.write_settings(|s| s.set_workspace_groups(&[group]));
         let (_, tokens) = snapshot::theme("Boo Dark");
-        RefCell::new(Scene { row: Row::default(), model, tokens, core, actions: Vec::new() })
+        RefCell::new(Scene { row: Row::default(), model, tokens, core, actions: Vec::new(), next: None })
     }
 
     fn draw(&mut self, ui: &mut egui::Ui) {
-        let Scene { row, model, tokens, core, actions } = self;
+        let Scene { row, model, tokens, core, actions, next } = self;
         let cx = Cx { model, tokens, core, discard: None };
-        let (pane, tab) = {
-            let pane = model.ws.panes().values().next().expect("a pane");
-            (pane.id, pane.tabs()[0].id)
-        };
         let mut frame = Vec::new();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE.x, 40.0));
         row.show(ui, rect, 80.0..SIZE.x - 8.0, &cx, &mut Vec::new(), &mut frame);
-        let response = ui.interact(TAB, egui::Id::unique("test tab"), Sense::click_and_drag());
-        let icon = Icon::SquareTerminal;
-        let face = Face { label: "zsh".into(), icon, favicon: None, state: None, badge: None, accent: None };
-        tab_drag::track(&response, pane, 0, tab, face);
+        crate::chrome::sidebar_column::publish(ui.ctx(), COLUMN, &[], 0);
+        let pane = model.ws.panes().values().next().expect("a pane");
+        // Another workspace does not draw the tab.
+        if model.workspaces[0].tabs.contains(&pane.tabs()[0].id) {
+            let response = ui.interact(TAB, egui::Id::unique("test tab"), Sense::click_and_drag());
+            let icon = Icon::SquareTerminal;
+            let face = Face { label: "zsh".into(), icon, favicon: None, state: None, badge: None, accent: None };
+            tab_drag::track(&response, pane, 0, face);
+        }
         frame.extend(tab_drag::finish(ui, &cx));
         for action in &frame {
             if let ChromeAction::Switch(index) = action {
-                self.model.active = Some(*index);
+                model.active = Some(*index);
+                if let Some(ws) = next.take() {
+                    model.ws = ws;
+                }
             }
         }
         actions.extend(frame);
@@ -190,4 +202,32 @@ fn a_tab_resting_on_more_reaches_the_hidden_ones() {
     assert_eq!(scene.borrow().moves().len(), 1, "{:?}", scene.borrow().actions);
     harness.run_steps(4);
     assert!(scene.borrow().row.popover.is_none(), "it closed with the drop");
+}
+
+#[test]
+#[ignore = "starts a core; run with --ignored"]
+fn a_panel_lands_in_the_sidebar_after_a_switch() {
+    let scene = Scene::new();
+    let tab = {
+        let mut scene = scene.borrow_mut();
+        let pane = scene.model.ws.panes().values().next().expect("a pane").id;
+        let tab = scene.model.ws.pane_mut(pane).expect("the pane").tab_mut(0).expect("a tab");
+        tab.state.content_state = ContentState::PluginView(PluginViewContentState::panel("git", "Git", ""));
+        let id = tab.id;
+        scene.next = Some(Workspace::new("/tmp", SidebarWorkspaceState::default()));
+        id
+    };
+    let mut harness = harness(&scene);
+    let at = pill(&scene, 1);
+    move_to(&mut harness, at);
+    harness.run_steps(2 * REST);
+    assert_eq!(scene.borrow().switches(), [1]);
+    assert!(scene.borrow().model.ws.find_tab(tab).is_none(), "its workspace is no longer shown");
+    button(&mut harness, COLUMN.center(), false);
+    let scene = scene.borrow();
+    let pinned = scene
+        .actions
+        .iter()
+        .any(|a| matches!(a, ChromeAction::PinIsland { tab: t, island, .. } if *t == tab && island == "git"));
+    assert!(pinned, "{:?}", scene.actions);
 }

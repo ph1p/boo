@@ -17,6 +17,7 @@
 //! into a new one ([`tear_off`]). A drop over nothing else, or Escape,
 //! cancels and the tab slides back.
 
+use boo_core::pane::Pane;
 use boo_core::tab_drop::{DropQuery, DropTarget, DropZone, PaneGeometry, TabSlot};
 use boo_core::{Id, PaneDirection, Rect};
 use boo_plugin::style::{Radius, Size, Space};
@@ -36,6 +37,9 @@ pub struct Dragged {
     pub tab: Id,
     pub pane: Id,
     pub index: usize,
+    /// The panel the tab shows, when it is a panel tab. Kept here because a
+    /// switch under the drag leaves the workspace where it can be looked up.
+    pub panel: Option<String>,
     pub face: Face,
 }
 
@@ -64,9 +68,6 @@ struct Targets {
     dwell: Option<Dwell<usize>>,
     /// The workspace resting on it just showed, and where the pointer was.
     held: Option<(usize, egui::Pos2)>,
-    /// The dragged tab once it was seen to be a panel: a switch leaves its
-    /// workspace, where that can be looked up.
-    panel: Option<Id>,
     /// The tab middle the pointer rests on, arming a group drop.
     rest: Option<group::Rest>,
     /// The dragged tab's length along its strip, as last drawn: every strip
@@ -90,6 +91,11 @@ pub fn dragged_tab(ctx: &egui::Context) -> Option<Id> {
     controller().dragged(ctx).map(|dragged| dragged.tab)
 }
 
+/// Whether the tab being dragged shows a panel.
+pub fn drags_panel(ctx: &egui::Context) -> bool {
+    controller().dragged(ctx).is_some_and(|dragged| dragged.panel.is_some())
+}
+
 /// Reports where a strip shows `tab` this frame. The dragged tab's ghost
 /// slides back there on a cancel, or glides there after a drop moved it.
 pub fn home(ctx: &egui::Context, tab: Id, rect: egui::Rect) {
@@ -101,11 +107,14 @@ pub fn home(ctx: &egui::Context, tab: Id, rect: egui::Rect) {
 /// The widest a dragged tab's ghost gets.
 const PREVIEW_WIDTH: f32 = 200.0;
 
-/// Arms a drag of a tab from its response (pressed this frame).
-pub fn track(response: &egui::Response, pane: Id, index: usize, tab: Id, face: Face) {
+/// Arms a drag of tab `index` of `pane` from its response (pressed this frame).
+pub fn track(response: &egui::Response, pane: &Pane, index: usize, face: Face) {
+    let Some(tab) = pane.tabs().get(index) else { return };
+    let panel = tab.state.content_state.panel().map(str::to_string);
+    let dragged = Dragged { tab: tab.id, pane: pane.id, index, panel, face };
     // A tab as wide as its pane (a panel's header) drags a small pill.
     let preview = egui::vec2(PREVIEW_WIDTH, response.rect.height());
-    controller().arm_preview(response, Dragged { tab, pane, index, face }, preview);
+    controller().arm_preview(response, dragged, preview);
 }
 
 /// Reports a workspace target (a sidebar row, a strip pill): a tab dropped
@@ -426,13 +435,11 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         // Armed or not, [`group::resolve`] decides.
         group: false,
     };
-    let panel = panel_of(cx, dragged.tab);
-    let is_panel = panel.is_some() || targets.panel == Some(dragged.tab);
+    let panel = dragged.panel.as_deref();
     // A plugin's main panel can go back into the sidebar's switcher (the
     // column's main card or the sidebar's edge band); any panel into the
     // aside across from it. Both beat the panes' edge splits under them.
     let mover = panel
-        .as_deref()
         .filter(|id| *id != boo_core::sidebar_layout::WORKSPACES)
         .map(|id| super::sidebar_edges::Mover::of(id, true));
     let tuck = mover.filter(|_| free).and_then(|mover| super::sidebar_edges::target(&ctx, mover, pointer));
@@ -441,8 +448,8 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     // Terminals and panels do not share a pane: a drop into the other kind
     // slides back (a split beside it is fine).
     let target = target.filter(|target| {
-        let panels = cx.model.ws.pane(target.pane).is_some_and(boo_core::pane::Pane::is_panel_pane);
-        fits(target.zone, panels, is_panel)
+        let panels = cx.model.ws.pane(target.pane).is_some_and(Pane::is_panel_pane);
+        fits(target.zone, panels, panel.is_some())
     });
     // Cards take a panel between them: they do not group, and a slot next
     // to the card's own place leaves the stack as it is.
@@ -460,7 +467,7 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     // A panel tab over the sidebar column lands there as an island; a
     // terminal has no place there and slides back.
     let island = if free && target.is_none() && tuck.is_none() {
-        panel.clone().zip(super::sidebar_column::drop_slot(&ctx, pointer))
+        panel.zip(super::sidebar_column::drop_slot(&ctx, pointer))
     } else {
         None
     };
@@ -468,7 +475,6 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
     // The workspace list over the title bar goes back to being its switcher.
     let titlebar = if free && target.is_none() && island.is_none() {
         panel
-            .as_deref()
             .filter(|id| *id == boo_core::sidebar_layout::WORKSPACES)
             .and_then(|_| cx.model.regions.iter().find(|(part, _)| *part == super::islands::part::HEADER))
             .map(|(_, rect)| *rect)
@@ -492,9 +498,13 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
                 control.land(&ctx);
             }
         } else if let Some(to) = tuck {
-            actions.push(ChromeAction::TuckPanel { tab: dragged.tab, panel: panel.unwrap_or_default(), to });
+            actions.push(ChromeAction::TuckPanel {
+                tab: dragged.tab,
+                panel: panel.unwrap_or_default().to_string(),
+                to,
+            });
         } else if let Some((island, slot)) = island {
-            actions.push(ChromeAction::PinIsland { tab: dragged.tab, island, slot });
+            actions.push(ChromeAction::PinIsland { tab: dragged.tab, island: island.to_string(), slot });
         } else if titlebar.is_some() {
             cx.core.write_settings(|s| s.set_workspaces_slot(boo_core::settings::WorkspacesSlot::Titlebar));
             actions.push(ChromeAction::MovedTab(dragged.tab));
@@ -565,7 +575,6 @@ pub fn finish(ui: &egui::Ui, cx: &Cx) -> Vec<ChromeAction> {
         next.landing = target;
         next.dwell = dwell;
         next.held = held;
-        next.panel = is_panel.then_some(dragged.tab);
         next.rest = rest;
         next.gap = gap;
     });
@@ -624,20 +633,6 @@ fn stack_line(cards: &[egui::Rect], slots: &[TabSlot], index: usize) -> Option<e
     };
     let x = first.x_range().shrink(Space::SM);
     Some(egui::Rect::from_x_y_ranges(x, y - half..=y + half))
-}
-
-/// The sidebar panel `tab` shows, when it is a panel tab.
-fn panel_of(cx: &Cx, tab: Id) -> Option<String> {
-    cx.model
-        .ws
-        .panes()
-        .values()
-        .flat_map(|pane| pane.tabs())
-        .find(|t| t.id == tab)?
-        .state
-        .content_state
-        .panel()
-        .map(str::to_string)
 }
 
 /// One tab's length along a strip: the dragged tab's as drawn (`dragged`),
@@ -801,6 +796,7 @@ mod tests {
             tab: Id::new(),
             pane: Id::new(),
             index: 1,
+            panel: None,
             face: Face {
                 label: "zsh".into(),
                 icon: boo_plugin::style::Icon::SquareTerminal,

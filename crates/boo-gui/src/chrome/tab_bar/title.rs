@@ -36,7 +36,7 @@ pub(crate) fn show(ui: &mut egui::Ui, bar: egui::Rect, pane: &Pane, focused: boo
     }
     #[cfg(feature = "tab-drag")]
     {
-        crate::chrome::tab_drag::track(&response, pane.id, 0, tab.id, face);
+        crate::chrome::tab_drag::track(&response, pane, 0, face);
         crate::chrome::drag::grab_on_hover(&response);
     }
     if response.secondary_clicked() {
