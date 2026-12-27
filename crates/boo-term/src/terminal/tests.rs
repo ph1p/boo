@@ -688,3 +688,53 @@ fn prompt_marks_follow_a_reflow() {
     assert_eq!(t.click_to_move(row - 1, 4, false), moves(-5));
     assert_eq!(t.click_to_move(row, 0, false), moves(-3));
 }
+
+/// The rows of `t` that changed since `before` was read.
+fn changed_rows(t: &mut Terminal, before: &[u64]) -> Vec<usize> {
+    let now = t.row_generations();
+    (0..now.len()).filter(|&row| before.get(row) != Some(&now[row])).collect()
+}
+
+#[test]
+fn one_read_sees_the_rows_of_every_feed_since_the_last() {
+    let mut t = Terminal::new(TermSize::new(20, 6), 100);
+    t.feed(b"start");
+    let before = t.row_generations().to_vec();
+    assert_eq!(changed_rows(&mut t, &before), Vec::<usize>::new());
+    let generation = t.generation();
+    t.feed(b"\x1b[3;1Hthree");
+    t.feed(b"\x1b[5;1Hfive");
+    assert!(t.generation() > generation);
+    // The text is right before anyone reads the changed rows.
+    assert_eq!(row_text(&t, 2), "three");
+    let changed = changed_rows(&mut t, &before);
+    assert!(changed.contains(&2) && changed.contains(&4), "{changed:?}");
+    assert!(!changed.contains(&5), "{changed:?}");
+    assert_eq!(row_text(&t, 2), "three");
+    assert_eq!(row_text(&t, 4), "five");
+}
+
+#[test]
+fn a_resize_there_and_back_and_a_selection_change_every_row() {
+    let mut t = Terminal::new(TermSize::new(20, 6), 100);
+    t.feed(b"start");
+    let before = t.row_generations().to_vec();
+    t.resize(TermSize::new(30, 8));
+    t.resize(TermSize::new(20, 6));
+    assert_eq!(changed_rows(&mut t, &before).len(), 6);
+    let before = t.row_generations().to_vec();
+    t.start_selection(SelectionKind::Simple, 0, 0, Side::Left);
+    t.feed(b"x");
+    assert_eq!(changed_rows(&mut t, &before).len(), 6);
+    t.resize(TermSize::new(20, 9));
+    assert_eq!(t.row_generations().len(), 9);
+}
+
+#[test]
+fn the_cursor_style_is_the_one_of_the_last_feed() {
+    let mut t = term();
+    t.feed(b"\x1b[6 q");
+    assert_eq!(t.cursor_style().map(|style| style.shape), Some(CursorShape::Beam));
+    t.feed(b"\x1b[4 q");
+    assert_eq!(t.cursor_style().map(|style| style.shape), Some(CursorShape::Underline));
+}

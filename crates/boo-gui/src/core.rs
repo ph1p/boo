@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use boo_app::integration::Integration;
 use boo_app::pty::Waker;
@@ -26,12 +27,14 @@ use serde_json::Value;
 use crate::workspaces::{self, parse_agent_rows, AgentRow, CloseRefusal, WorkspaceInfo};
 
 mod frontend;
+mod pace;
 mod tabs;
 #[cfg(test)]
 mod tests;
 mod windows;
 mod workspace_ops;
 
+use pace::Pacer;
 use tabs::list_shortcuts;
 pub use tabs::TerminalShell;
 use workspace_ops::shows;
@@ -62,10 +65,17 @@ impl Options {
     }
 }
 
+/// Asks for a frame after the given delay.
+type Repaint = Arc<dyn Fn(Duration) + Send + Sync>;
+
 /// State the window and the core's threads share.
 struct Shared {
-    /// Redraws the window; unset until the window exists.
-    repaint: Mutex<Option<Waker>>,
+    /// Redraws the window after a delay; unset until the window exists.
+    repaint: Mutex<Option<Repaint>>,
+    /// Spreads out the redraws programs cause.
+    pacer: Mutex<Pacer>,
+    /// No Boo window has the keyboard.
+    away: AtomicBool,
     /// The panes' area, for directional focus and `get_layout` frames.
     container: Mutex<Size>,
     /// The grid new shells start with: the focused pane's last size.
@@ -79,9 +89,22 @@ struct Shared {
 }
 
 impl Shared {
+    /// Redraws at once: the user did something.
     fn wake(&self) {
+        self.repaint_after(Duration::ZERO);
+    }
+
+    /// Redraws for terminal output or a model change, which can come far
+    /// faster than anyone can see: at most [`pace::FOCUSED`] apart.
+    fn wake_paced(&self) {
+        let interval = if self.away.load(Ordering::Relaxed) { pace::AWAY } else { pace::FOCUSED };
+        let delay = lock(&self.pacer).delay(Instant::now(), interval);
+        self.repaint_after(delay);
+    }
+
+    fn repaint_after(&self, delay: Duration) {
         if let Some(repaint) = lock(&self.repaint).as_ref() {
-            repaint();
+            repaint(delay);
         }
     }
 }
@@ -194,6 +217,8 @@ impl GuiCore {
         }
         let shared = Arc::new(Shared {
             repaint: Mutex::new(None),
+            pacer: Mutex::default(),
+            away: AtomicBool::new(false),
             container: Mutex::new(Size::new(1000.0, 1000.0)),
             grid: Mutex::new(TermSize::default()),
             clipboard: Mutex::new(Vec::new()),
@@ -201,7 +226,7 @@ impl GuiCore {
             quit: AtomicBool::new(false),
         });
         let wake_shared = Arc::clone(&shared);
-        let waker: Waker = Arc::new(move || wake_shared.wake());
+        let waker: Waker = Arc::new(move || wake_shared.wake_paced());
         let load = LoadOptions { save: options.save, session_file: options.session.clone() };
         // Only the unix daemon setup below changes it.
         #[cfg_attr(not(unix), allow(unused_mut))]
@@ -243,7 +268,7 @@ impl GuiCore {
             sync_integration(integration.clone(), handler.with_state(|s| s.settings.agents_enabled()));
         }
         let observer_shared = Arc::clone(&shared);
-        handler.observe(move || observer_shared.wake());
+        handler.observe(move || observer_shared.wake_paced());
         let (server, socket_error) =
             match Server::start(&socket, Arc::clone(&handler) as Arc<dyn Handler>, Config::default()) {
                 Ok(server) => {
@@ -262,7 +287,7 @@ impl GuiCore {
             shared,
             socket,
             save: options.save,
-            autosaved: Mutex::new(std::time::Instant::now()),
+            autosaved: Mutex::new(Instant::now()),
             agents: Mutex::default(),
             remote: Mutex::new(None),
             socket_error,
@@ -279,9 +304,15 @@ impl GuiCore {
         &self.socket
     }
 
-    /// Redraws the window after terminal output and model changes.
-    pub fn set_repaint(&self, repaint: impl Fn() + Send + Sync + 'static) {
+    /// Redraws the window after terminal output and model changes, once the
+    /// delay it is given has passed.
+    pub fn set_repaint(&self, repaint: impl Fn(Duration) + Send + Sync + 'static) {
         *lock(&self.shared.repaint) = Some(Arc::new(repaint));
+    }
+
+    /// Whether no Boo window has the keyboard: output then redraws less often.
+    pub fn set_away(&self, away: bool) {
+        self.shared.away.store(away, Ordering::Relaxed);
     }
 
     /// The panes' area in points.

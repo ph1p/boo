@@ -163,7 +163,7 @@ impl BooApp {
         crate::native::clicks::install(&cc.egui_ctx);
         let fallback_fonts = crate::fonts::start_fallbacks(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
-        core.set_repaint(move || ctx.request_repaint());
+        core.set_repaint(move |delay| ctx.request_repaint_after(delay));
         // The settings font fields list every family; scan them early.
         crate::fonts::warm_system_families();
         let plugins = PluginHost::new(crate::plugins::registry(&core));

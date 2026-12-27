@@ -10,6 +10,8 @@
 //! a halo that pulses twice when the state starts, a check and a cross.
 //! Reduce Motion stops the spin and the halo.
 
+use std::time::Duration;
+
 use boo_core::agents::State;
 use boo_plugin::style::Motion;
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Shape, Stroke};
@@ -21,6 +23,11 @@ use crate::workspaces::{AgentRow, WorkspaceInfo};
 pub const BOX: f32 = 16.0;
 /// One turn of the running ring, in seconds.
 const SPIN: f32 = 0.9;
+/// How often the running ring moves. Each step draws the whole window, for
+/// as long as an agent works, so it is no smoother than it has to be.
+const SPIN_STEP: Duration = Duration::from_millis(50);
+/// The same in a window without the keyboard.
+const SPIN_STEP_AWAY: Duration = Duration::from_millis(100);
 /// One halo pulse; it runs twice.
 const HALO: f32 = 0.9;
 const HALO_PULSES: f32 = 2.0;
@@ -196,7 +203,8 @@ pub(crate) fn paint_spinner(painter: &egui::Painter, center: Pos2, radius: f32, 
         .collect();
     painter.add(Shape::line(points, arc));
     if !reduced {
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        let step = if ctx.input(|i| i.focused) { SPIN_STEP } else { SPIN_STEP_AWAY };
+        ctx.request_repaint_after(step);
     }
 }
 

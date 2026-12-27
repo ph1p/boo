@@ -13,8 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// How often the monitor looks.
+/// How often the monitor looks while servers and terminals come and go.
 const POLL: Duration = Duration::from_secs(2);
+/// The longest it waits once nothing changes. A scan runs `ps` and `lsof` on
+/// macOS, about 0.1 s of CPU time.
+const POLL_MAX: Duration = Duration::from_secs(8);
 /// The monitor stops when nobody asked for this long.
 const IDLE: Duration = Duration::from_secs(6);
 /// The chip names this many ports before it only counts them.
@@ -294,7 +297,19 @@ impl PortMonitor {
     }
 }
 
+/// The wait after a scan: [`POLL`] after a change, else twice the last wait
+/// up to [`POLL_MAX`].
+fn next_wait(last: Duration, changed: bool) -> Duration {
+    if changed {
+        POLL
+    } else {
+        (last * 2).min(POLL_MAX)
+    }
+}
+
 fn poll(shared: &Shared) {
+    let mut wait = POLL;
+    let mut scanned = Vec::new();
     loop {
         let roots = shared.roots.lock().unwrap().clone();
         let found = scan(&roots);
@@ -309,7 +324,16 @@ fn poll(shared: &Shared) {
                 ctx.request_repaint();
             }
         }
-        std::thread::sleep(POLL);
+        wait = next_wait(wait, changed || roots != scanned);
+        scanned = roots;
+        // In short steps, so a new terminal is not left waiting.
+        let start = Instant::now();
+        while start.elapsed() < wait {
+            std::thread::sleep(POLL.min(wait - start.elapsed().min(wait)));
+            if *shared.roots.lock().unwrap() != scanned {
+                break;
+            }
+        }
         let idle = shared.asked.lock().unwrap().is_none_or(|at| at.elapsed() > IDLE);
         // The last answer stays, so the chip does not blink out until the
         // next scan.
@@ -326,6 +350,16 @@ mod tests {
 
     fn server(port: u16, pid: i32) -> PortServer {
         PortServer { port, pid, process: "node".into(), shell: 1 }
+    }
+
+    #[test]
+    fn scans_slow_down_until_something_changes() {
+        let waits: Vec<u64> = std::iter::successors(Some(POLL), |&last| Some(next_wait(last, false)))
+            .take(4)
+            .map(|wait| wait.as_secs())
+            .collect();
+        assert_eq!(waits, [2, 4, 8, 8]);
+        assert_eq!(next_wait(POLL_MAX, true), POLL);
     }
 
     #[test]

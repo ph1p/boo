@@ -60,7 +60,7 @@ impl Bench {
 
     /// One frame: egui's pass drawing the terminal, then tessellation, as
     /// eframe does before handing the meshes to the GPU.
-    fn frame(&self, term: &Terminal) -> Duration {
+    fn frame(&self, term: &mut Terminal) -> Duration {
         let start = Instant::now();
         let mut output = self.ctx.run_ui(input(self.rect), |ui| {
             paint_terminal(ui.painter(), self.rect, term, &self.style, true);
@@ -177,7 +177,7 @@ fn resize_storm_bench() {
     let cell = bench.style.cell;
     let width = |i: usize| 800.0 + 600.0 * ((i as f32 * 0.35).sin() * 0.5 + 0.5);
     let grid = |w: f32| crate::layout::grid_size(w, 600.0, cell);
-    let frame = |bench: &Bench, term: &Terminal, w: f32| {
+    let frame = |bench: &Bench, term: &mut Terminal, w: f32| {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 600.0));
         let start = Instant::now();
         let mut output = bench.ctx.run_ui(input(rect), |ui| {
@@ -202,7 +202,7 @@ fn resize_storm_bench() {
                 term.resize(grid(w));
             }
             let resize = start.elapsed();
-            times.push(resize + frame(&bench, &term, w));
+            times.push(resize + frame(&bench, &mut term, w));
         }
         let storm: Duration = times[..STORM].iter().sum::<Duration>() / STORM as u32;
         let worst = times.iter().max().copied().unwrap_or_default();

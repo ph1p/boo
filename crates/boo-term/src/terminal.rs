@@ -186,6 +186,17 @@ fn next_generation() -> u64 {
     GENERATIONS.fetch_add(1, Ordering::Relaxed)
 }
 
+/// How far [`Terminal::row_generations`] is behind the grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Stale {
+    /// Not at all.
+    No,
+    /// By the rows the grid recorded as damaged.
+    Damaged,
+    /// By every row.
+    All,
+}
+
 /// A terminal emulator: screen, scrollback, title, cwd and pending events.
 pub struct Terminal {
     grid: Grid,
@@ -194,7 +205,10 @@ pub struct Terminal {
     /// Bumped whenever what the view shows may have changed.
     generation: u64,
     /// Per viewport row, the [`Terminal::generation`] it last changed in.
+    /// Behind the grid while `stale` says so.
     row_generations: Vec<u64>,
+    /// What changed since the rows were last read off the grid.
+    stale: Stale,
     osc: OscScanner,
     events: Vec<TermEvent>,
     /// OSC 7501 records.
@@ -268,6 +282,7 @@ impl Terminal {
         let generation = next_generation();
         Terminal {
             row_generations: vec![generation; grid.rows()],
+            stale: Stale::All,
             grid,
             id: next_generation(),
             generation,
@@ -349,7 +364,7 @@ impl Terminal {
             }
         }
         self.collect_events();
-        self.sync_damage();
+        self.touch();
     }
 
     fn alt_screen(&self) -> bool {
@@ -421,7 +436,7 @@ impl Terminal {
         if let Some(places) = places {
             self.remap_marks(places);
         }
-        self.sync_damage();
+        self.touch_all();
     }
 
     /// Unique among the terminals of this process: a key for caches of what
@@ -440,17 +455,37 @@ impl Terminal {
     /// Per viewport row, the [`Terminal::generation`] it last changed in: a
     /// row whose value is unchanged since it was drawn still looks the same.
     /// The cursor is not part of it; it moves on its own.
-    pub fn row_generations(&self) -> &[u64] {
+    pub fn row_generations(&mut self) -> &[u64] {
+        self.sync_damage();
         &self.row_generations
+    }
+
+    /// What the view shows may have changed. Only notes it: copying the
+    /// changed rows off the grid costs far more than parsing the output, so
+    /// that waits until someone draws them.
+    fn touch(&mut self) {
+        self.generation = next_generation();
+        self.stale = self.stale.max(Stale::Damaged);
+    }
+
+    /// Every row changed: the selection moved, which damage does not track,
+    /// or the grid has a new size.
+    fn touch_all(&mut self) {
+        self.touch();
+        self.stale = Stale::All;
     }
 
     /// Moves what the grid recorded as damaged since the last call into
     /// [`Terminal::row_generations`].
     fn sync_damage(&mut self) {
-        let generation = next_generation();
-        self.generation = generation;
+        let stale = std::mem::replace(&mut self.stale, Stale::No);
+        if stale == Stale::No {
+            return;
+        }
+        let generation = self.generation;
         self.row_generations.resize(self.grid.rows(), generation);
         match self.grid.take_damage() {
+            _ if stale == Stale::All => self.row_generations.fill(generation),
             Damage::Full => self.row_generations.fill(generation),
             Damage::Rows(rows) => {
                 for row in rows {
@@ -460,13 +495,6 @@ impl Terminal {
                 }
             }
         }
-    }
-
-    /// Every row changed: the selection moved, which damage does not track.
-    fn touch_all(&mut self) {
-        self.sync_damage();
-        let generation = self.generation;
-        self.row_generations.fill(generation);
     }
 
     pub fn size(&self) -> TermSize {
@@ -511,7 +539,8 @@ impl Terminal {
     }
 
     /// The cursor the program picked (DECSCUSR); `None` when it picked none.
-    pub fn cursor_style(&self) -> Option<CursorStyle> {
+    pub fn cursor_style(&mut self) -> Option<CursorStyle> {
+        self.sync_damage();
         self.grid.cursor_style()
     }
 

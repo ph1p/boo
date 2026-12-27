@@ -107,7 +107,7 @@ impl Terminal {
     pub fn scroll_lines(&mut self, delta: i32) {
         self.grid.scroll(delta);
         self.collect_events();
-        self.sync_damage();
+        self.touch();
     }
 
     /// Scrolls by whole screens: positive pages go up into history.
@@ -121,7 +121,7 @@ impl Terminal {
         if self.display_offset() != 0 {
             self.grid.scroll_bottom();
             self.collect_events();
-            self.sync_damage();
+            self.touch();
         }
     }
 

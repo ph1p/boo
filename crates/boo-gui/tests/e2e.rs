@@ -195,7 +195,7 @@ fn socket_changes_repaint_the_window() {
     let app = App::start();
     let repaints = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&repaints);
-    app.core.set_repaint(move || {
+    app.core.set_repaint(move |_| {
         counter.fetch_add(1, Ordering::SeqCst);
     });
     let before = repaints.load(Ordering::SeqCst);

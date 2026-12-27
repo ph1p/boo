@@ -284,7 +284,7 @@ pub fn paint(painter: &Painter, rect: egui::Rect, view: &TabView, style: &TermSt
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     // Before the lock: output read while we draw wakes the next frame.
     view.session.drawn();
-    paint_terminal(&painter, rect, &lock(&view.session.terminal()), style, focused);
+    paint_terminal(&painter, rect, &mut lock(&view.session.terminal()), style, focused);
 }
 
 /// Draws why a tab has no terminal into `rect`.
@@ -318,7 +318,7 @@ impl Grid {
 /// Draws the grid from the rows built in earlier frames: only rows the
 /// terminal changed since ([`Terminal::row_generations`]) are styled and
 /// built again, so an unchanged screen costs one copy of its shapes.
-fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &Terminal, style: &TermStyle, focused: bool) {
+fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &mut Terminal, style: &TermStyle, focused: bool) {
     let palette = style.palette.with_overrides(|index| term.color_override(index));
     let background = palette.background();
     if style.background_alpha >= 1.0 {
@@ -338,7 +338,7 @@ fn paint_terminal(painter: &Painter, rect: egui::Rect, term: &Terminal, style: &
     let tick = *tick;
     let screen = screens.entry((painter.ctx().viewport_id(), term.id())).or_default();
     screen.used = tick;
-    let generations = term.row_generations();
+    let generations = term.row_generations().to_vec();
     if screen.key != key || screen.rows.len() != generations.len() {
         screen.key = key;
         screen.rows.clear();
@@ -490,7 +490,14 @@ fn setting_shape(style: CursorStyle) -> CursorShape {
     }
 }
 
-fn paint_cursor(painter: &Painter, term: &Terminal, grid: Grid, palette: &Palette, style: &TermStyle, focused: bool) {
+fn paint_cursor(
+    painter: &Painter,
+    term: &mut Terminal,
+    grid: Grid,
+    palette: &Palette,
+    style: &TermStyle,
+    focused: bool,
+) {
     if !term.modes().show_cursor {
         return;
     }
