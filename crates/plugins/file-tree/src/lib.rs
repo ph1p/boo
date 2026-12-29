@@ -17,6 +17,7 @@ pub mod layout;
 pub mod model;
 pub mod nav;
 pub mod open;
+pub mod transfer;
 mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -34,6 +35,7 @@ use crate::filter::{IndexEntry, Match};
 use crate::git::GitStatusMap;
 use crate::model::{BrowseState, Tree};
 use crate::open::{EditorPatterns, OpenAction, OpenSettings, BUILT_IN_EDITOR_PATTERNS};
+use crate::transfer::{Outcome, Transfer};
 
 pub const ID: &str = "file-tree-local";
 
@@ -92,6 +94,12 @@ const FORWARD: &str = "file-tree-local.forward";
 const TOGGLE_HIDDEN: &str = "file-tree-local.toggleHidden";
 const REFRESH: &str = "file-tree-local.refresh";
 const COLLAPSE_ALL: &str = "file-tree-local.collapseAll";
+/// Run by the host when the user says yes to the plugin's dialog. Not a
+/// palette command.
+const CONFIRMED: &str = "file-tree-local.confirmed";
+
+/// How long a copy or move runs before the panel says so.
+const SLOW_TRANSFER: Duration = Duration::from_millis(500);
 
 /// Trees kept for roots recently shown.
 const MAX_TREES: usize = 10;
@@ -109,6 +117,7 @@ pub fn register(registry: &mut Registry) {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Select(String),
+    Deselect,
     Toggle(String),
     Expand(String),
     Collapse(String),
@@ -136,9 +145,12 @@ pub enum Action {
     },
     StartRename(String),
     Duplicate(String),
+    /// Asks before deleting; [`CONFIRMED`] deletes.
     AskDelete(String),
-    ConfirmDelete,
-    CancelDelete,
+    /// Copies or moves files into a folder; asks before replacing any.
+    Transfer(Transfer),
+    /// Copies the files on the clipboard into this folder.
+    PasteFiles(String),
     CommitEdit,
     CancelEdit,
     Back,
@@ -184,6 +196,23 @@ pub struct InlineEdit {
 pub struct Notice {
     pub text: String,
     pub error: bool,
+}
+
+/// What a dialog asks about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pending {
+    Delete(String),
+    /// The transfer and the names it may replace.
+    Replace(Transfer, Vec<String>),
+}
+
+/// A copy or move on its way.
+struct Running {
+    /// The tree it was asked for in.
+    root: String,
+    moves: bool,
+    started: Instant,
+    task: Task<Outcome>,
 }
 
 type Listings = Vec<(String, fetch::Fetched)>;
@@ -321,7 +350,9 @@ pub struct FileTreePlugin {
     git: Option<Poller<Option<GitStatusMap>>>,
     filter: FilterState,
     edit: Option<InlineEdit>,
-    confirm_delete: Option<String>,
+    /// What the open dialog does on yes.
+    pending: Option<Pending>,
+    transfers: Vec<Running>,
     trash: Option<(String, Task<Result<(), String>>)>,
     notice: Option<Notice>,
     selected: Option<String>,
@@ -405,6 +436,17 @@ impl FileTreePlugin {
                 self.trash = None;
                 self.refresh_all();
             }
+        }
+        let mut finished = Vec::new();
+        self.transfers.retain_mut(|t| match t.task.take() {
+            Some(outcome) => {
+                finished.push((std::mem::take(&mut t.root), t.moves, outcome));
+                false
+            }
+            None => true,
+        });
+        for (root, moves, outcome) in finished {
+            self.transferred(&root, moves, outcome);
         }
     }
 
@@ -601,6 +643,10 @@ impl Plugin for FileTreePlugin {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
+        if id == CONFIRMED {
+            self.confirmed(cx);
+            return true;
+        }
         let action = match id {
             UP => Action::Up,
             BACK => Action::Back,

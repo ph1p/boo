@@ -4,9 +4,9 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use egui::{pos2, Align2, Color32, Painter, Rect, Stroke};
+use egui::{pos2, vec2, Align2, Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Stroke, StrokeKind, Ui};
 
-use crate::style::{paint_icon, paint_icon_rotated, Icon, IconSize, Size, Space, Type, UserFont};
+use crate::style::{paint_icon, paint_icon_rotated, Icon, IconSize, Radius, Size, Space, Type, UserFont};
 use crate::Theme;
 
 /// One level of nesting.
@@ -48,6 +48,62 @@ pub fn paint_guides(painter: &Painter, theme: &Theme, rect: Rect, depth: usize) 
         let x = indent_x(rect, level) + CHEVRON / 2.0;
         painter.vline(x, rect.y_range(), Stroke::new(HAIRLINE, theme.separator));
     }
+}
+
+/// The folder a drop on line `line` of a tree with `len` lines goes in: the
+/// folder there, or the one that holds the item there. Gives its line and the
+/// last line inside it; `None` for the root.
+pub fn drop_folder(
+    len: usize,
+    line: usize,
+    depth: impl Fn(usize) -> usize,
+    is_folder: impl Fn(usize) -> bool,
+) -> Option<(usize, usize)> {
+    if line >= len {
+        return None;
+    }
+    let folder =
+        if is_folder(line) { line } else { (0..line).rev().find(|&i| is_folder(i) && depth(i) < depth(line))? };
+    let inside = (folder + 1..len).take_while(|&i| depth(i) > depth(folder)).count();
+    Some((folder, folder + inside))
+}
+
+/// Marks `rect` as the folder a drag would drop into.
+pub fn paint_drop_target(ui: &Ui, theme: &Theme, rect: Rect) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, Radius::CONTROL, theme.focus_ring.gamma_multiply(0.12));
+    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(HAIRLINE, theme.focus_ring), StrokeKind::Inside);
+}
+
+/// The dragged item's icon and name beside the pointer.
+pub fn paint_drag_ghost(ctx: &Context, theme: &Theme, name: &str, icon: Icon, tint: Color32) {
+    let Some(pointer) = ctx.input(|i| i.pointer.latest_pos().filter(|_| i.pointer.any_down())) else { return };
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("boo.tree.ghost")));
+    let galley = painter.layout_no_wrap(name.to_string(), UserFont::sidebar(ctx), theme.text);
+    let width = Space::SM + IconSize::STANDARD + Space::ICON_GAP + galley.size().x + Space::MD;
+    // Beside the pointer, not under it, so what lies below stays the target.
+    let rect = Rect::from_min_size(pointer + vec2(Space::LG, Space::XS), vec2(width, ROW));
+    painter.rect_filled(rect, Radius::CONTROL, theme.floating);
+    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(HAIRLINE, theme.border), StrokeKind::Inside);
+    let icon_center = pos2(rect.left() + Space::SM + IconSize::STANDARD / 2.0, rect.center().y);
+    paint_icon(&painter, icon_center, icon, IconSize::STANDARD, tint);
+    let text =
+        pos2(icon_center.x + IconSize::STANDARD / 2.0 + Space::ICON_GAP, rect.center().y - galley.size().y / 2.0);
+    painter.galley(text, galley, theme.text);
+}
+
+/// Scrolls the tree while a drag waits at the top or bottom edge of `clip`.
+pub fn autoscroll(ui: &Ui, clip: Rect, pos: Pos2) {
+    let speed = if pos.y < clip.top() + ROW {
+        1.0
+    } else if pos.y > clip.bottom() - ROW {
+        -1.0
+    } else {
+        return;
+    };
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    ui.scroll_with_delta(vec2(0.0, speed * ROW * 12.0 * dt));
+    ui.ctx().request_repaint();
 }
 
 pub fn paint_row(painter: &Painter, theme: &Theme, rect: Rect, look: &RowLook) {

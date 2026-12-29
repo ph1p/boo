@@ -18,10 +18,12 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use boo_core::remote::RemoteSessionType;
+use boo_plugin::menu::ActionMenu;
 use boo_plugin::poll::{self, Waker};
 use boo_plugin::style::Icon;
 use boo_plugin::{
-    egui, ui, Command, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, SettingField, Task, TerminalContext,
+    dnd, egui, ui, Command, Confirm, Id, Manifest, Plugin, PluginContext, PluginEvent, Registry, SettingField, Task,
+    TerminalContext,
 };
 
 use model::{BrowseState, Entry, RetryPolicy};
@@ -31,6 +33,8 @@ pub const ID: &str = "file-tree-remote";
 /// The explorer shares its settings with the local file tree, like Swift.
 const SETTINGS: &str = "file-tree-local";
 const REFRESH: &str = "file-tree-remote.refresh";
+/// Yes in the dialog the plugin asked last; not offered in the palette.
+const CONFIRMED: &str = "file-tree-remote.confirmed";
 /// Its own settings; the rest it reads from the local file tree.
 const OWN_SETTINGS: &[SettingField] =
     &[SettingField::bool(boo_core::remote::DETECT_SETTING, "Detect remote sessions", true)
@@ -94,11 +98,37 @@ impl Tree {
 enum Outcome {
     Home { target: String, home: Option<String> },
     Listed { key: String, dirs: Vec<String>, output: Option<String>, full: bool },
-    Op { key: String, label: &'static str, output: Option<String>, duplicated: Option<String> },
+    Op { place: Place, label: &'static str, output: Option<String>, then: Then },
     Fetched { result: Result<String, String>, external: bool },
     Downloaded(Result<Vec<String>, String>),
-    Existing { key: String, sources: Vec<String>, dest: String, output: Option<String> },
-    Uploaded { key: String, label: String, result: Result<(), String> },
+    Existing { place: Place, sources: Vec<String>, dest: String, output: Option<String> },
+    Uploaded { key: String, label: String, dest: String, result: Result<(), String> },
+}
+
+/// The tree and connection a job works for.
+#[derive(Clone)]
+struct Place {
+    key: String,
+    session: RemoteSessionType,
+}
+
+/// What follows a file operation that worked.
+enum Then {
+    Nothing,
+    /// Select the copy of this item.
+    SelectCopyOf(String),
+    /// The item is at a new path now. When the name was taken, ask to replace.
+    Moved {
+        from: String,
+        to: String,
+    },
+}
+
+/// What the open dialog's yes does.
+enum Pending {
+    Delete { place: Place, path: String },
+    Upload { place: Place, sources: Vec<String>, dest: String },
+    Replace { place: Place, from: String, to: String },
 }
 
 /// The focused terminal's remote folder, as of this frame.
@@ -109,6 +139,12 @@ struct Here {
     cwd: String,
     root: String,
     key: String,
+}
+
+impl Here {
+    fn place(&self) -> Place {
+        Place { key: self.key.clone(), session: self.session.clone() }
+    }
 }
 
 #[derive(Default)]
@@ -125,6 +161,7 @@ pub struct RemoteExplorer {
     waker: Option<Waker>,
     toast: Option<Toast>,
     prompt: Option<Prompt>,
+    pending: Option<Pending>,
     selected: Option<String>,
 }
 
@@ -179,15 +216,17 @@ impl RemoteExplorer {
     /// Where the header's New file/New folder create: the selected folder,
     /// the selected file's folder, else the root.
     fn create_dir(&self, here: &Here) -> String {
-        let Some(selected) = self.selected.as_deref() else { return here.root.clone() };
-        let Some(tree) = self.trees.get(&here.key) else { return here.root.clone() };
-        let parent = model::parent(selected);
-        let Some(Some(entries)) = tree.listings.get(&parent) else { return here.root.clone() };
-        match entries.iter().find(|e| e.path == selected) {
-            Some(entry) if entry.is_dir => selected.to_string(),
-            Some(_) => parent,
+        match self.selected.as_deref().and_then(|path| self.entry(&here.key, path)) {
+            Some(entry) if entry.is_dir => entry.path.clone(),
+            Some(entry) => model::parent(&entry.path),
             None => here.root.clone(),
         }
+    }
+
+    /// The listed item at `path`.
+    fn entry(&self, key: &str, path: &str) -> Option<&Entry> {
+        let entries = self.trees.get(key)?.listings.get(&model::parent(path))?.as_ref()?;
+        entries.iter().find(|e| e.path == path)
     }
 
     fn browse_state(&mut self, here: &Here) -> &mut BrowseState {
@@ -238,6 +277,7 @@ impl RemoteExplorer {
     fn apply(&mut self, intent: Intent, here: &Here, cx: &mut PluginContext) {
         match intent {
             Intent::Select(path) => self.selected = Some(path),
+            Intent::Deselect => self.selected = None,
             Intent::Toggle(path) => {
                 let Some(tree) = self.trees.get_mut(&here.key) else { return };
                 if !tree.expanded.remove(&path) {
@@ -263,6 +303,19 @@ impl RemoteExplorer {
             Intent::Reference(path) => cx.host.send_text(&format!("@{path} ")),
             Intent::Download(path) => self.download(here, vec![path]),
             Intent::Upload { sources, dest } => self.start_upload(here, sources, dest),
+            Intent::PasteFiles(dest) => {
+                let sources = cx.host.clipboard_files();
+                if sources.is_empty() {
+                    self.show_toast("No copied files to paste", false);
+                } else {
+                    self.start_upload(here, sources, dest);
+                }
+            }
+            Intent::Move { path, dest } => {
+                let to = model::child_path(&dest, &model::last_component(&path));
+                let script = model::move_script(&path, &to);
+                self.operation(here.place(), "Move", script, Then::Moved { from: path, to });
+            }
             Intent::StartRename(path) => {
                 let name = model::last_component(&path);
                 self.prompt = Some(Prompt::new(PromptKind::Rename { path }, name));
@@ -270,8 +323,11 @@ impl RemoteExplorer {
             Intent::StartCreate { parent, dir } => {
                 self.prompt = Some(Prompt::new(PromptKind::Create { parent, dir }, ""));
             }
-            Intent::StartDelete(path) => self.prompt = Some(Prompt::new(PromptKind::Delete { path }, "")),
-            Intent::Duplicate(path) => self.operation(here, "Duplicate", model::duplicate_script(&path), Some(path)),
+            Intent::AskDelete(path) => self.ask_delete(here, path, cx),
+            Intent::Duplicate(path) => {
+                let script = model::duplicate_script(&path);
+                self.operation(here.place(), "Duplicate", script, Then::SelectCopyOf(path));
+            }
             Intent::SubmitPrompt => self.submit(here),
             Intent::CancelPrompt => self.prompt = None,
             Intent::Refresh => self.mark_stale(&here.key),
@@ -305,6 +361,31 @@ impl RemoteExplorer {
         }
     }
 
+    fn ask_delete(&mut self, here: &Here, path: String, cx: &mut PluginContext) {
+        let folder = self.entry(&here.key, &path).is_some_and(|e| e.is_dir);
+        let host = here.session.display_name();
+        cx.host.confirm(Confirm::delete(&model::last_component(&path), folder, Some(host), CONFIRMED));
+        self.pending = Some(Pending::Delete { place: here.place(), path });
+    }
+
+    /// Yes in the dialog the plugin asked last.
+    fn confirmed(&mut self) {
+        match self.pending.take() {
+            Some(Pending::Delete { place, path }) => {
+                if self.selected.as_deref() == Some(path.as_str()) {
+                    self.selected = None;
+                }
+                self.operation(place, "Delete", model::delete_script(&[path]), Then::Nothing);
+            }
+            Some(Pending::Upload { place, sources, dest }) => self.upload(place, sources, dest),
+            Some(Pending::Replace { place, from, to }) => {
+                let script = model::replace_script(&from, &to);
+                self.operation(place, "Move", script, Then::Moved { from, to });
+            }
+            None => {}
+        }
+    }
+
     /// Terminal editor for text with `terminalEditor`, else a local copy.
     fn open(&mut self, here: &Here, path: &str, external: bool, cx: &mut PluginContext) {
         let mode = setting_str(cx, "textOpenMode", "editor");
@@ -331,7 +412,7 @@ impl RemoteExplorer {
                 };
                 if name != model::last_component(&path) {
                     let to = model::child_path(&model::parent(&path), &name);
-                    self.operation(here, "Rename", model::move_script(&path, &to), None);
+                    self.operation(here.place(), "Rename", model::move_script(&path, &to), Then::Nothing);
                 }
             }
             PromptKind::Create { parent, dir } => {
@@ -346,16 +427,7 @@ impl RemoteExplorer {
                     }
                 }
                 let label = if is_dir { "New Folder" } else { "New File" };
-                self.operation(here, label, model::create_script(&parent, &relative, is_dir), None);
-            }
-            PromptKind::Delete { path } => {
-                if self.selected.as_deref() == Some(path.as_str()) {
-                    self.selected = None;
-                }
-                self.operation(here, "Delete", model::delete_script(&[path]), None);
-            }
-            PromptKind::Replace { sources, dest, .. } => {
-                self.upload(here.key.clone(), here.session.clone(), sources, dest);
+                self.operation(here.place(), label, model::create_script(&parent, &relative, is_dir), Then::Nothing);
             }
         }
     }
@@ -413,35 +485,49 @@ impl RemoteExplorer {
             view::connecting(ui, theme, &here.session, tree.since.elapsed());
             return;
         }
-        let (dragging, dropped) = ui.ctx().input(|i| {
-            let dropped: Vec<String> =
-                i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect();
-            (!i.raw.hovered_files.is_empty() || !dropped.is_empty(), dropped)
-        });
         let tree_view = TreeView {
             listings: &tree.listings,
             expanded: &tree.expanded,
             pending: &tree.pending,
             show_hidden: setting_bool(cx, "showHiddenFiles", false),
             selected: self.selected.as_deref(),
-            dragging_files: dragging,
+            target: &here.target,
         };
-        let mut drop_target = None;
         let top = ui.min_rect().top();
-        view::tree(ui, theme, &tree_view, &here.root, out, &mut drop_target);
+        let before = out.len();
+        let placed = view::tree(ui, theme, &tree_view, &here.root, out);
         // Space under the rows, so a drop there lands in the root. It fills
         // what is left of the viewport only, so a long tree does not scroll
         // on into blank space.
         let height = (ui.clip_rect().bottom() - ui.cursor().top()).max(24.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+        // The space holds the keyboard focus for the whole tree.
+        let space = ui.interact(rect, ui.make_persistent_id("boo.remote-explorer.space"), egui::Sense::click());
+        if space.secondary_clicked() {
+            view::root_menu(ui, &here.root);
+        }
+        if let Some(intent) = ActionMenu::<Intent>::take(ui.ctx(), view::root_menu_owner()) {
+            out.push(intent);
+        }
+        // A folder opened or a click on nothing: the next paste goes there.
+        // Other clicks hand over to the terminal or a new tab.
+        if space.clicked() {
+            out.push(Intent::Deselect);
+            space.request_focus();
+        } else if out[before..].iter().any(|i| matches!(i, Intent::Toggle(_))) {
+            space.request_focus();
+        } else if space.clicked_elsewhere() && space.has_focus() {
+            space.surrender_focus();
+        }
+        if space.has_focus() {
+            let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(space.id, filter));
+            if self.prompt.is_none() && dnd::paste_requested(ui.ctx()) {
+                out.push(Intent::PasteFiles(self.create_dir(here)));
+            }
+        }
         let panel = egui::Rect::from_min_max(egui::pos2(rect.left(), top), rect.max);
-        let pointer_in = ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| panel.contains(p));
-        if dragging && pointer_in && drop_target.is_none() {
-            ui.painter().rect_stroke(panel, 4.0, egui::Stroke::new(1.0, theme.accent), egui::StrokeKind::Inside);
-        }
-        if !dropped.is_empty() && pointer_in {
-            out.push(Intent::Upload { sources: dropped, dest: drop_target.unwrap_or_else(|| here.root.clone()) });
-        }
+        view::drops(ui, theme, &here.target, &here.root, panel, &placed, out);
     }
 }
 
@@ -474,6 +560,7 @@ impl Plugin for RemoteExplorer {
         self.trees.clear();
         self.shown.clear();
         self.prompt = None;
+        self.pending = None;
     }
 
     fn on_event(&mut self, event: &PluginEvent, _cx: &mut PluginContext) {
@@ -543,6 +630,10 @@ impl Plugin for RemoteExplorer {
     }
 
     fn run_command(&mut self, id: &str, cx: &mut PluginContext) -> bool {
+        if id == CONFIRMED {
+            self.confirmed();
+            return true;
+        }
         if id != REFRESH {
             return false;
         }

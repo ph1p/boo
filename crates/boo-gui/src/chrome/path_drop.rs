@@ -11,17 +11,30 @@ use eframe::egui;
 use super::panes::PaneArea;
 use super::{ChromeAction, Model};
 
+/// Tells the panels about files dragged in from another app. Call before the
+/// window is drawn. winit gives no pointer position for them, so the OS is
+/// asked.
+pub fn begin(ctx: &egui::Context) {
+    let (hovering, paths) = ctx.input(|i| (!i.raw.hovered_files.is_empty(), os_paths(&i.raw.dropped_files)));
+    let incoming = (hovering || !paths.is_empty()).then(|| {
+        // The pointer moves without events while the drag hovers.
+        ctx.request_repaint();
+        let pos = crate::native::pointer::in_viewport(ctx).or_else(|| ctx.input(|i| i.pointer.latest_pos()));
+        dnd::Incoming { paths, pos }
+    });
+    dnd::set_incoming(ctx, incoming);
+}
+
 /// Highlights the target pane of a path drag and delivers the drop. Call
 /// after the window is drawn; returns the pane to focus after a drop.
 pub fn update(ctx: &egui::Context, model: &Model) -> Option<ChromeAction> {
-    let (hovering, dropped) = ctx.input(|i| (!i.raw.hovered_files.is_empty(), os_paths(&i.raw.dropped_files)));
-    if hovering || !dropped.is_empty() {
-        return os_files(ctx, model, &dropped);
+    if let Some(files) = dnd::incoming(ctx) {
+        return os_files(ctx, model, &files);
     }
     let paths = dnd::payload(ctx)?;
     let (pos, released) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
     let pos = pos?;
-    if ctx.layer_id_at(pos).is_some_and(|layer| layer.order != egui::Order::Background) {
+    if dnd::covered(ctx, pos) {
         return None;
     }
     let area = model.area_at(pos)?;
@@ -30,28 +43,26 @@ pub fn update(ctx: &egui::Context, model: &Model) -> Option<ChromeAction> {
         dnd::cancel(ctx);
         return action;
     }
-    ring(ctx, area);
-    ctx.set_cursor_icon(egui::CursorIcon::Copy);
+    if ring(ctx, model, area) {
+        ctx.set_cursor_icon(egui::CursorIcon::Copy);
+    }
     None
 }
 
-/// Files dragged in from another app: winit gives no pointer position for
-/// them, so the OS is asked; without an answer the focused pane takes them.
-fn os_files(ctx: &egui::Context, model: &Model, dropped: &[String]) -> Option<ChromeAction> {
-    let pos = crate::native::pointer::in_viewport(ctx).or_else(|| ctx.input(|i| i.pointer.latest_pos()));
-    if pos.is_some_and(|pos| ctx.layer_id_at(pos).is_some_and(|layer| layer.order != egui::Order::Background)) {
+/// Files dragged in from another app; without a pointer position the focused
+/// pane takes them.
+fn os_files(ctx: &egui::Context, model: &Model, files: &dnd::Incoming) -> Option<ChromeAction> {
+    if files.pos.is_some_and(|pos| dnd::covered(ctx, pos)) {
         return None;
     }
-    let area = match pos {
+    let area = match files.pos {
         Some(pos) => model.area_at(pos)?,
         None => model.focused_area()?,
     };
-    if !dropped.is_empty() {
-        return deliver(model, area, dropped);
+    if !files.paths.is_empty() {
+        return deliver(model, area, &files.paths);
     }
-    ring(ctx, area);
-    // The pointer moves without events while the drag hovers.
-    ctx.request_repaint();
+    ring(ctx, model, area);
     None
 }
 
@@ -62,7 +73,11 @@ fn deliver(model: &Model, area: PaneArea, paths: &[String]) -> Option<ChromeActi
     Some(ChromeAction::FocusPane(area.pane))
 }
 
-fn ring(ctx: &egui::Context, area: PaneArea) {
+/// Rings `area` when it shows a terminal; false when it would take no paths.
+fn ring(ctx: &egui::Context, model: &Model, area: PaneArea) -> bool {
+    if model.pane_view(area.pane).is_none() {
+        return false;
+    }
     let theme = Theme::of(ctx);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("boo.path_drop")));
     painter.rect_stroke(
@@ -71,6 +86,7 @@ fn ring(ctx: &egui::Context, area: PaneArea) {
         egui::Stroke::new(Size::ACTIVE_RING, theme.focus_ring),
         egui::StrokeKind::Inside,
     );
+    true
 }
 
 /// The paths of files dropped from another app.

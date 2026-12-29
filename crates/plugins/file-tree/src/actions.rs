@@ -1,3 +1,6 @@
+use boo_plugin::style::Icon;
+use boo_plugin::Confirm;
+
 use super::*;
 
 impl FileTreePlugin {
@@ -9,6 +12,7 @@ impl FileTreePlugin {
         let terminal_navigation = cx.setting_string(NAVIGATION_MODE, "browse") == "terminal";
         match action {
             Action::Select(path) => self.selected = Some(path),
+            Action::Deselect => self.selected = None,
             Action::Toggle(path) => self.tree(&root).toggle(&path),
             Action::Expand(path) => self.tree(&root).expand(&path),
             Action::Collapse(path) => self.tree(&root).collapse(&path),
@@ -60,13 +64,14 @@ impl FileTreePlugin {
                 }
                 Err(e) => self.error(format!("Could not duplicate: {e}")),
             },
-            Action::AskDelete(path) => self.confirm_delete = Some(path),
-            Action::CancelDelete => self.confirm_delete = None,
-            Action::ConfirmDelete => {
-                if let Some(path) = self.confirm_delete.take() {
-                    let job = path.clone();
-                    let task = Task::spawn(self.waker.clone(), move || fetch::trash(&job));
-                    self.trash = Some((path, task));
+            Action::AskDelete(path) => self.ask_delete(path, cx),
+            Action::Transfer(transfer) => self.transfer(transfer, cx),
+            Action::PasteFiles(dest) => {
+                let sources = cx.host.clipboard_files();
+                if sources.is_empty() {
+                    self.notice = Some(Notice { text: "No copied files to paste".into(), error: false });
+                } else {
+                    self.transfer(Transfer { sources, dest, moves: false }, cx);
                 }
             }
             Action::Back => self.browse_state(terminal).go_back(&cwd),
@@ -106,6 +111,78 @@ impl FileTreePlugin {
             }
             Action::ClearFilter => self.filter.clear(),
             Action::DismissNotice => self.notice = None,
+        }
+    }
+
+    fn ask_delete(&mut self, path: String, cx: &mut PluginContext) {
+        let name = model::file_name(&path);
+        let folder = fetch::is_folder(&path);
+        let confirm = if fetch::has_trash() {
+            let what = if folder { "The folder and everything in it move" } else { "The file moves" };
+            Confirm::new(format!("Move \u{201C}{name}\u{201D} to the Trash?"), "Move to Trash", CONFIRMED)
+                .message(format!("{what} to the Trash. You can restore it from there."))
+                .icon(Icon::Trash)
+                .destructive()
+        } else {
+            Confirm::delete(name, folder, None, CONFIRMED)
+        };
+        self.pending = Some(Pending::Delete(path));
+        cx.host.confirm(confirm);
+    }
+
+    fn transfer(&mut self, mut transfer: Transfer, cx: &mut PluginContext) {
+        self.notice = None;
+        let taken = match transfer.check() {
+            Ok(taken) => taken,
+            Err(e) => return self.error(e),
+        };
+        if taken.is_empty() {
+            return self.start_transfer(transfer, Vec::new(), cx);
+        }
+        cx.host.confirm(Confirm::replace(&taken, model::file_name(&transfer.dest), CONFIRMED));
+        self.pending = Some(Pending::Replace(transfer, taken));
+    }
+
+    fn start_transfer(&mut self, transfer: Transfer, replace: Vec<String>, cx: &PluginContext) {
+        if transfer.sources.is_empty() {
+            return;
+        }
+        let moves = transfer.moves;
+        let task = Task::spawn(self.waker.clone(), move || transfer.run(&replace));
+        self.transfers.push(Running { root: self.root(cx.terminal), moves, started: Instant::now(), task });
+    }
+
+    /// Shows what a finished copy or move did.
+    pub(crate) fn transferred(&mut self, root: &str, moves: bool, outcome: Outcome) {
+        if moves {
+            for tree in self.trees.values_mut() {
+                for (old, new) in &outcome.done {
+                    tree.renamed(old, new);
+                }
+            }
+        }
+        if let Some((_, new)) = outcome.done.last() {
+            self.tree(root).reveal(new);
+            self.selected = Some(new.clone());
+            self.scroll_to = Some(new.clone());
+        }
+        if let Some(e) = outcome.error {
+            let verb = if moves { "move" } else { "copy" };
+            self.error(format!("Could not {verb} {e}"));
+        }
+        self.refresh_all();
+    }
+
+    /// Yes in the dialog the plugin asked last.
+    pub(crate) fn confirmed(&mut self, cx: &PluginContext) {
+        match self.pending.take() {
+            Some(Pending::Delete(path)) => {
+                let job = path.clone();
+                let task = Task::spawn(self.waker.clone(), move || fetch::trash(&job));
+                self.trash = Some((path, task));
+            }
+            Some(Pending::Replace(transfer, names)) => self.start_transfer(transfer, names, cx),
+            None => {}
         }
     }
 

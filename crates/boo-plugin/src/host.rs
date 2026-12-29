@@ -139,6 +139,12 @@ pub trait Host {
         None
     }
 
+    /// The files copied in the system's file manager, as paths; empty when
+    /// the clipboard holds none, or the host cannot read it.
+    fn clipboard_files(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// What "Send to Agent" and "Append Selection to Note" take from
     /// terminal `tab`: its selection, else the last command's output.
     /// `None` when there is neither, or the host has no terminals.
@@ -258,6 +264,8 @@ pub struct RecordingHost {
     pub picked: Option<std::path::PathBuf>,
     /// What `capture` returns, for any tab.
     pub captured: Option<Capture>,
+    /// What `clipboard_files` returns.
+    pub clipboard_files: Vec<String>,
 }
 
 impl RecordingHost {
@@ -348,6 +356,10 @@ impl Host for RecordingHost {
 
     fn capture(&self, _tab: Id) -> Option<Capture> {
         self.captured.clone()
+    }
+
+    fn clipboard_files(&self) -> Vec<String> {
+        self.clipboard_files.clone()
     }
 }
 
@@ -447,6 +459,39 @@ impl Confirm {
             alternate: None,
             cancel: String::new(),
         }
+    }
+
+    /// Asks before `name` is deleted for good; `host` is where it is, when
+    /// not on this computer.
+    pub fn delete(name: &str, folder: bool, host: Option<&str>, command: impl Into<String>) -> Self {
+        let what = if folder { "The folder and everything in it are" } else { "The file is" };
+        let from = host.map(|host| format!(" from {host}")).unwrap_or_default();
+        Self::new(format!("Delete \u{201C}{name}\u{201D}?"), "Delete", command)
+            .message(format!("{what} deleted{from} for good. This can't be undone."))
+            .icon(crate::style::Icon::Trash)
+            .destructive()
+    }
+
+    /// Asks before `names` in the folder named `folder` are replaced.
+    pub fn replace(names: &[String], folder: &str, command: impl Into<String>) -> Self {
+        const SHOWN: usize = 5;
+        let (title, message) = match names {
+            [name] => (
+                format!("Replace \u{201C}{name}\u{201D}?"),
+                format!("\u{201C}{folder}\u{201D} already has an item with this name. Replacing it can't be undone."),
+            ),
+            many => {
+                let mut list = many.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+                if many.len() > SHOWN {
+                    list.push_str(&format!(" and {} more", many.len() - SHOWN));
+                }
+                (
+                    format!("Replace {} items?", many.len()),
+                    format!("\u{201C}{folder}\u{201D} already has {list}. Replacing them can't be undone."),
+                )
+            }
+        };
+        Self::new(title, "Replace", command).message(message).destructive()
     }
 
     /// Markdown shown under the message, in a box that scrolls.

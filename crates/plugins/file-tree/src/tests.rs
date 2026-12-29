@@ -176,8 +176,52 @@ fn delete_asks_first() {
     let mut plugin = FileTreePlugin::default();
     let terminal = TerminalContext::local("/r");
     let mut host = RecordingHost::default();
-    run(&mut plugin, &terminal, &mut host, vec![Action::AskDelete("/r/x".into()), Action::CancelDelete]);
-    assert!(plugin.confirm_delete.is_none() && plugin.trash.is_none());
+    run(&mut plugin, &terminal, &mut host, vec![Action::AskDelete("/r/x".into())]);
+    assert_eq!(host.calls, ["confirm file-tree-local.confirmed"]);
+    assert_eq!(plugin.pending, Some(Pending::Delete("/r/x".into())));
+    assert!(plugin.trash.is_none(), "nothing is deleted before the answer");
+}
+
+/// Draws nothing, but waits for the copies and moves in flight.
+fn finish_transfers(plugin: &mut FileTreePlugin) {
+    let start = Instant::now();
+    while !plugin.transfers.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(10), "the transfer never finished");
+        std::thread::sleep(Duration::from_millis(5));
+        plugin.drain();
+    }
+}
+
+#[test]
+fn pasted_files_are_copied_and_a_clash_asks() {
+    let dir = fetch::tests::temp_dir("paste");
+    let (from, root) = (format!("{dir}/from"), format!("{dir}/root"));
+    std::fs::create_dir(&from).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(format!("{from}/f"), "one").unwrap();
+    let mut plugin = FileTreePlugin::default();
+    let terminal = TerminalContext::local(&root);
+    let mut host = RecordingHost::default();
+    run(&mut plugin, &terminal, &mut host, vec![Action::PasteFiles(root.clone())]);
+    assert!(plugin.notice.is_some() && plugin.transfers.is_empty(), "an empty clipboard");
+
+    host.clipboard_files = vec![format!("{from}/f")];
+    run(&mut plugin, &terminal, &mut host, vec![Action::PasteFiles(root.clone())]);
+    finish_transfers(&mut plugin);
+    assert_eq!(std::fs::read_to_string(format!("{root}/f")).unwrap(), "one");
+    assert_eq!(plugin.selected, Some(format!("{root}/f")));
+    assert!(host.calls.is_empty());
+
+    std::fs::write(format!("{from}/f"), "two").unwrap();
+    run(&mut plugin, &terminal, &mut host, vec![Action::PasteFiles(root.clone())]);
+    assert_eq!(host.calls, ["confirm file-tree-local.confirmed"]);
+    assert!(plugin.transfers.is_empty(), "waits for the answer");
+    let theme = Theme::default();
+    let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+    assert!(plugin.run_command(CONFIRMED, &mut cx));
+    finish_transfers(&mut plugin);
+    assert_eq!(std::fs::read_to_string(format!("{root}/f")).unwrap(), "two");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

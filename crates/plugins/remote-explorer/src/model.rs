@@ -210,13 +210,55 @@ pub fn operation_script(body: &str) -> String {
     format!("err=$( {{ {body} ; }} 2>&1 >/dev/null ) || printf '\\035FAIL%s' \"$err\"; exit 0")
 }
 
+/// What [`move_script`] and [`create_script`] print when the name is taken;
+/// [`failure`] reads it as [`OpError::NameTaken`].
+pub const NAME_TAKEN: &str = "boo:name-taken";
+
+/// Why a file operation failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpError {
+    NameTaken,
+    Failed(String),
+}
+
+impl std::fmt::Display for OpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NameTaken => "An item with that name already exists",
+            Self::Failed(message) => message,
+        })
+    }
+}
+
 pub fn move_script(from: &str, to: &str) -> String {
     let dest = shell_esc_path(to);
     operation_script(&format!(
-        "if [ -e {dest} ] || [ -L {dest} ]; then echo 'An item with that name already exists' >&2; false; else mv -- \
+        "if [ -e {dest} ] || [ -L {dest} ]; then echo '{NAME_TAKEN}' >&2; false; else mv -- \
          {} {dest}; fi",
         shell_esc_path(from)
     ))
+}
+
+/// Moves `from` over the existing `to`. The old item steps aside first and
+/// comes back when the move fails.
+pub fn replace_script(from: &str, to: &str) -> String {
+    let (from, dest) = (shell_esc_path(from), shell_esc_path(to));
+    let aside = shell_esc_path(&child_path(&parent(to), ".boo-replaced-"));
+    operation_script(&format!(
+        "old={aside}$$ && [ ! -e \"$old\" ] && mv -- {dest} \"$old\" && if mv -- {from} {dest}; then rm -rf -- \"$old\"; \
+         else mv -- \"$old\" {dest}; false; fi"
+    ))
+}
+
+/// Whether dragging `path` onto the folder `dir` moves anything: not into
+/// the folder it is in, and not into itself.
+pub fn can_move(path: &str, dir: &str) -> bool {
+    parent(path) != dir && !is_within(dir, path)
+}
+
+/// Whether `path` is `folder` or lies below it.
+pub fn is_within(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || folder.ends_with('/'))
 }
 
 /// Creates `relative` (`a/b/c.txt` makes the missing folders) in `parent`.
@@ -225,7 +267,7 @@ pub fn create_script(parent: &str, relative: &str, is_dir: bool) -> String {
     let make =
         if is_dir { format!("mkdir -p -- {n}") } else { format!("mkdir -p -- \"$(dirname -- {n})\" && : > {n}") };
     operation_script(&format!(
-        "cd {} && if [ -e {n} ] || [ -L {n} ]; then echo 'An item with that name already exists' >&2; false; else \
+        "cd {} && if [ -e {n} ] || [ -L {n} ]; then echo '{NAME_TAKEN}' >&2; false; else \
          {make}; fi",
         shell_esc_path(parent)
     ))
@@ -308,11 +350,18 @@ pub fn parse_listing(output: &str, paths: &[String]) -> Vec<Option<Vec<Entry>>> 
         .collect()
 }
 
-/// The message of a failed operation, `None` when it succeeded.
-pub fn failure_message(output: &str) -> Option<String> {
+/// Why an operation failed, `None` when it succeeded.
+pub fn failure(output: &str) -> Option<OpError> {
     let at = output.find(FAILURE_MARKER)?;
     let detail = output[at + FAILURE_MARKER.len()..].trim();
-    Some(if detail.is_empty() { "Remote command failed".into() } else { detail.chars().take(200).collect() })
+    if detail.contains(NAME_TAKEN) {
+        return Some(OpError::NameTaken);
+    }
+    Some(OpError::Failed(if detail.is_empty() {
+        "Remote command failed".into()
+    } else {
+        detail.chars().take(200).collect()
+    }))
 }
 
 /// The name a script reported after [`NAME_MARKER`].
@@ -680,9 +729,10 @@ mod tests {
 
     #[test]
     fn operation_results() {
-        assert_eq!(failure_message("ok"), None);
-        assert_eq!(failure_message("\u{1D}FAIL mv: denied\n").as_deref(), Some("mv: denied"));
-        assert_eq!(failure_message("\u{1D}FAIL").as_deref(), Some("Remote command failed"));
+        assert_eq!(failure("ok"), None);
+        assert_eq!(failure("\u{1D}FAIL mv: denied\n"), Some(OpError::Failed("mv: denied".into())));
+        assert_eq!(failure(&format!("\u{1D}FAILrc noise\n{NAME_TAKEN}\n")), Some(OpError::NameTaken));
+        assert_eq!(failure("\u{1D}FAIL"), Some(OpError::Failed("Remote command failed".into())));
         assert_eq!(reported_name("\u{1E}a copy.txt\n").as_deref(), Some("a copy.txt"));
         assert_eq!(reported_name("nothing"), None);
         assert_eq!(parse_home("/home/u\n").as_deref(), Some("/home/u"));
@@ -694,7 +744,7 @@ mod tests {
     fn operation_scripts() {
         assert_eq!(
             move_script("/a", "/b c"),
-            "err=$( { if [ -e '/b c' ] || [ -L '/b c' ]; then echo 'An item with that name already exists' >&2; \
+            "err=$( { if [ -e '/b c' ] || [ -L '/b c' ]; then echo 'boo:name-taken' >&2; \
              false; else mv -- /a '/b c'; fi ; } 2>&1 >/dev/null ) || printf '\\035FAIL%s' \"$err\"; exit 0"
         );
         let create = create_script("/d", "x/y.txt", false);

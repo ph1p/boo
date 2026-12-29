@@ -45,6 +45,11 @@ impl Host for GuiHost<'_> {
         self.ctx.copy_text(text.to_string());
     }
 
+    fn clipboard_files(&self) -> Vec<String> {
+        let files = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list());
+        files.unwrap_or_default().into_iter().map(|path| path.to_string_lossy().into_owned()).collect()
+    }
+
     fn open_tab(&mut self, kind: ContentType, target: &str) {
         self.requests.refresh = true;
         self.core.open_tab(kind, target);

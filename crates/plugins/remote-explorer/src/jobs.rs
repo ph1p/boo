@@ -1,4 +1,6 @@
 use super::*;
+use boo_core::path::last_path_component;
+use model::OpError;
 
 impl RemoteExplorer {
     pub(super) fn spawn(&mut self, job: impl FnOnce() -> Outcome + Send + 'static) {
@@ -47,13 +49,10 @@ impl RemoteExplorer {
         });
     }
 
-    pub(super) fn operation(&mut self, here: &Here, label: &'static str, script: String, duplicate_of: Option<String>) {
-        let (session, key) = (here.session.clone(), here.key.clone());
+    pub(super) fn operation(&mut self, place: Place, label: &'static str, script: String, then: Then) {
         self.spawn(move || {
-            let output = transport::run_script(&session, &script);
-            let duplicated =
-                duplicate_of.filter(|_| output.as_deref().is_some_and(|o| model::failure_message(o).is_none()));
-            Outcome::Op { key, label, output, duplicated }
+            let output = transport::run_script(&place.session, &script);
+            Outcome::Op { place, label, output, then }
         });
     }
 
@@ -111,20 +110,21 @@ impl RemoteExplorer {
             self.show_toast("Upload isn't supported for this session", true);
             return;
         }
-        let (session, key) = (here.session.clone(), here.key.clone());
+        let place = here.place();
         let names: Vec<String> = sources.iter().map(|s| model::last_component(s)).collect();
         self.spawn(move || {
-            let output = transport::run_script(&session, &model::existing_names_script(&names, &dest));
-            Outcome::Existing { key, sources, dest, output }
+            let output = transport::run_script(&place.session, &model::existing_names_script(&names, &dest));
+            Outcome::Existing { place, sources, dest, output }
         });
     }
 
-    pub(super) fn upload(&mut self, key: String, session: RemoteSessionType, sources: Vec<String>, dest: String) {
-        self.show_toast("Uploading…", false);
+    pub(super) fn upload(&mut self, place: Place, sources: Vec<String>, dest: String) {
+        // It stays until the result takes its place.
+        self.show_toast_for("Uploading…", false, transfer::TRANSFER_TIMEOUT);
         let label = plural(sources.len(), &model::last_component(&sources[0]), "{n} items");
         self.spawn(move || {
-            let result = transfer::upload(&session, &sources, &dest);
-            Outcome::Uploaded { key, label, result }
+            let result = transfer::upload(&place.session, &sources, &dest);
+            Outcome::Uploaded { key: place.key, label, dest, result }
         });
     }
 
@@ -177,19 +177,23 @@ impl RemoteExplorer {
                     None => {}
                 }
             }
-            Outcome::Op { key, label, output, duplicated } => {
-                match output.as_deref() {
-                    None => self.show_toast("Remote host unreachable", true),
-                    Some(out) => match model::failure_message(out) {
-                        Some(message) => self.show_toast(format!("{label} failed: {message}"), true),
-                        None => {
-                            if let (Some(source), Some(name)) = (duplicated, model::reported_name(out)) {
-                                self.selected = Some(model::child_path(&model::parent(&source), &name));
-                            }
+            Outcome::Op { place, label, output, then } => {
+                self.mark_stale(&place.key);
+                let Some(output) = output else {
+                    self.show_toast("Remote host unreachable", true);
+                    return;
+                };
+                match (model::failure(&output), then) {
+                    (Some(OpError::NameTaken), Then::Moved { from, to }) => self.ask_replace(place, from, to, cx),
+                    (Some(e), _) => self.show_toast(format!("{label} failed: {e}"), true),
+                    (None, Then::Nothing) => {}
+                    (None, Then::SelectCopyOf(source)) => {
+                        if let Some(name) = model::reported_name(&output) {
+                            self.selected = Some(model::child_path(&model::parent(&source), &name));
                         }
-                    },
+                    }
+                    (None, Then::Moved { from, to }) => self.moved(&place.key, &from, to),
                 }
-                self.mark_stale(&key);
             }
             Outcome::Fetched { result, external } => match result {
                 Ok(local) if external => cx.host.open_external(&local),
@@ -206,27 +210,60 @@ impl RemoteExplorer {
                 }
                 Err(e) => self.show_toast(format!("Download failed: {e}"), true),
             },
-            Outcome::Existing { key, sources, dest, output } => {
+            Outcome::Existing { place, sources, dest, output } => {
                 let Some(output) = output else {
                     self.show_toast("Remote host unreachable", true);
                     return;
                 };
                 let existing = model::parse_names(&output);
                 if existing.is_empty() {
-                    if let Some(session) = self.trees.get(&key).map(|t| t.session.clone()) {
-                        self.upload(key, session, sources, dest);
-                    }
+                    self.upload(place, sources, dest);
                 } else {
-                    self.prompt = Some(Prompt::new(PromptKind::Replace { sources, dest, existing }, ""));
+                    cx.host.confirm(Confirm::replace(&existing, last_path_component(&dest), CONFIRMED));
+                    self.pending = Some(Pending::Upload { place, sources, dest });
                 }
             }
-            Outcome::Uploaded { key, label, result } => {
+            Outcome::Uploaded { key, label, dest, result } => {
                 match result {
-                    Ok(()) => self.show_toast(format!("Uploaded {label}"), false),
+                    Ok(()) => {
+                        self.show_toast(format!("Uploaded {label}"), false);
+                        self.open_folder(&key, dest);
+                    }
                     Err(e) => self.show_toast(format!("Upload failed: {e}"), true),
                 }
                 self.mark_stale(&key);
             }
+        }
+    }
+
+    fn ask_replace(&mut self, place: Place, from: String, to: String, cx: &mut PluginContext) {
+        let name = model::last_component(&to);
+        if model::is_within(&from, &to) {
+            self.show_toast(format!("\u{201C}{name}\u{201D} is inside the folder it would replace"), true);
+            return;
+        }
+        cx.host.confirm(Confirm::replace(&[name], last_path_component(&model::parent(&to)), CONFIRMED));
+        self.pending = Some(Pending::Replace { place, from, to });
+    }
+
+    /// Follows an item from `from` to `to`: its open folders stay open, and
+    /// it is selected.
+    fn moved(&mut self, key: &str, from: &str, to: String) {
+        if let Some(tree) = self.trees.get_mut(key) {
+            tree.expanded = std::mem::take(&mut tree.expanded)
+                .into_iter()
+                .map(|dir| if model::is_within(&dir, from) { format!("{to}{}", &dir[from.len()..]) } else { dir })
+                .collect();
+            tree.listings.retain(|dir, _| !model::is_within(dir, from) && !model::is_within(dir, &to));
+        }
+        self.open_folder(key, model::parent(&to));
+        self.selected = Some(to);
+    }
+
+    /// Opens `dir` so what just arrived in it shows after the next refresh.
+    fn open_folder(&mut self, key: &str, dir: String) {
+        if let Some(tree) = self.trees.get_mut(key) {
+            tree.expanded.insert(dir);
         }
     }
 
@@ -238,11 +275,10 @@ impl RemoteExplorer {
 
     pub(super) fn show_toast(&mut self, text: impl Into<String>, error: bool) {
         let seconds = if error { TOAST_SECONDS * 2 } else { TOAST_SECONDS };
-        self.toast = Some(Toast {
-            text: text.into(),
-            error,
-            reveal: Vec::new(),
-            until: Instant::now() + Duration::from_secs(seconds),
-        });
+        self.show_toast_for(text, error, Duration::from_secs(seconds));
+    }
+
+    fn show_toast_for(&mut self, text: impl Into<String>, error: bool, time: Duration) {
+        self.toast = Some(Toast { text: text.into(), error, reveal: Vec::new(), until: Instant::now() + time });
     }
 }

@@ -2,6 +2,8 @@
 //! and the folder headers that stick to the top while their contents
 //! scroll. Pure, so both are unit-tested.
 
+use boo_plugin::tree_row;
+
 use crate::model::{Row, RowKind};
 
 /// One line of the display list.
@@ -131,6 +133,19 @@ pub fn reveal_offset(levels: &[(usize, bool)], row: f32, index: usize, max: usiz
         .unwrap_or_else(|| index.saturating_sub(max) as f32 * row)
 }
 
+/// [`tree_row::drop_folder`] for this tree's lines.
+pub fn drop_folder(rows: &[Row], lines: &[Line], line: usize) -> Option<(usize, usize)> {
+    let depth = |i: usize| match lines[i] {
+        Line::Row(r) => rows[r].depth,
+        Line::Edit { depth } => depth,
+    };
+    let is_folder = |i: usize| match lines[i] {
+        Line::Row(r) => matches!(&rows[r].kind, RowKind::Node(entry) if entry.is_dir),
+        Line::Edit { .. } => false,
+    };
+    tree_row::drop_folder(lines.len(), line, depth, is_folder)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +182,19 @@ mod tests {
         let rename = lines(&rows, Some(EditSpot::Rename("/p/a/c.rs")));
         assert_eq!(rename[4], Line::Edit { depth: 1 });
         assert_eq!(rename.len(), rows.len());
+    }
+
+    #[test]
+    fn a_drop_goes_to_the_folder_under_it() {
+        let rows = rows();
+        let lines = lines(&rows, None);
+        let at = |line| drop_folder(&rows, &lines, line);
+        assert_eq!(at(0), Some((0, 4)));
+        assert_eq!(at(1), Some((1, 3)));
+        assert_eq!(at(3), Some((1, 3)));
+        assert_eq!(at(4), Some((0, 4)), "a file: the folder that holds it");
+        assert_eq!(at(6), Some((5, 6)), "an empty folder's note");
+        assert_eq!(at(7), None, "a file in the root");
     }
 
     #[test]

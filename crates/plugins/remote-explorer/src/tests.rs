@@ -130,11 +130,12 @@ fn listing_and_op_results_settle_into_the_tree() {
     let names: Vec<&str> = tree.listings["/srv"].as_ref().unwrap().iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["app", "b.txt"]);
 
+    let place = Place { key: "box:/srv".into(), session: terminal.remote.clone().unwrap() };
     let op = |output: Option<&str>| Outcome::Op {
-        key: "box:/srv".into(),
+        place: place.clone(),
         label: "Rename",
         output: output.map(str::to_string),
-        duplicated: Some("/srv/b.txt".into()),
+        then: Then::SelectCopyOf("/srv/b.txt".into()),
     };
     plugin.settle(op(Some("\u{1D}FAILmv: denied")), &mut cx);
     assert_eq!(plugin.toast.as_ref().unwrap().text, "Rename failed: mv: denied");
@@ -164,24 +165,73 @@ fn failed_first_listing_and_home_resolution() {
 }
 
 #[test]
-fn replace_prompt_when_names_exist() {
+fn an_upload_over_existing_names_asks_first() {
     let mut plugin = RemoteExplorer::default();
     let terminal = ssh_terminal("/srv");
     let theme = Theme::default();
     let mut host = RecordingHost::new();
     let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
-    let existing = Outcome::Existing {
-        key: "box:/srv".into(),
+    let place = here(&mut plugin, &terminal).place();
+    let existing = |output: Option<&str>| Outcome::Existing {
+        place: place.clone(),
         sources: vec!["/tmp/a.txt".into()],
         dest: "/srv".into(),
-        output: Some("a.txt\n".into()),
+        output: output.map(str::to_string),
     };
-    plugin.settle(existing, &mut cx);
-    let prompt = plugin.prompt.as_ref().unwrap();
-    assert_eq!(prompt.title(), "\u{201C}a.txt\u{201D} already exists on the remote host. Replace it?");
-    let unreachable = Outcome::Existing { key: "box:/srv".into(), sources: vec![], dest: "/srv".into(), output: None };
-    plugin.settle(unreachable, &mut cx);
+    plugin.settle(existing(None), &mut cx);
     assert_eq!(plugin.toast.as_ref().unwrap().text, "Remote host unreachable");
+    assert!(plugin.pending.is_none());
+    plugin.settle(existing(Some("a.txt\n")), &mut cx);
+    assert!(matches!(&plugin.pending, Some(Pending::Upload { dest, .. }) if dest == "/srv"));
+    assert!(plugin.jobs.is_empty(), "nothing is sent before the yes");
+    assert_eq!(host.calls, ["confirm file-tree-remote.confirmed"]);
+}
+
+#[test]
+fn delete_asks_first_and_paste_needs_files() {
+    let mut plugin = RemoteExplorer::default();
+    let terminal = ssh_terminal("/srv");
+    let theme = Theme::default();
+    let mut host = RecordingHost::new();
+    let h = here(&mut plugin, &terminal);
+    let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+    plugin.apply(Intent::AskDelete("/srv/a.txt".into()), &h, &mut cx);
+    assert!(plugin.jobs.is_empty());
+    assert!(matches!(&plugin.pending, Some(Pending::Delete { path, .. }) if path == "/srv/a.txt"));
+    plugin.apply(Intent::PasteFiles("/srv".into()), &h, &mut cx);
+    assert_eq!(plugin.toast.as_ref().unwrap().text, "No copied files to paste");
+    assert!(plugin.jobs.is_empty());
+    assert_eq!(host.calls_to("confirm"), ["confirm file-tree-remote.confirmed"]);
+}
+
+#[test]
+fn a_move_keeps_folders_open_and_asks_when_the_name_is_taken() {
+    let mut plugin = RemoteExplorer::default();
+    let terminal = ssh_terminal("/srv");
+    let theme = Theme::default();
+    let mut host = RecordingHost::new();
+    let mut cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+    let place = here(&mut plugin, &terminal).place();
+    let mut tree = Tree::new(place.session.clone());
+    tree.expanded = ["/srv/a", "/srv/a/b", "/srv/ab"].map(String::from).into();
+    plugin.trees.insert(place.key.clone(), tree);
+    let moved = |from: &str, to: &str, output: &str| Outcome::Op {
+        place: place.clone(),
+        label: "Move",
+        output: Some(output.into()),
+        then: Then::Moved { from: from.into(), to: to.into() },
+    };
+    plugin.settle(moved("/srv/a", "/srv/c/a", ""), &mut cx);
+    let open: Vec<&str> = plugin.trees[&place.key].expanded.iter().map(String::as_str).collect();
+    assert_eq!(open, ["/srv/ab", "/srv/c", "/srv/c/a", "/srv/c/a/b"]);
+    assert_eq!(plugin.selected.as_deref(), Some("/srv/c/a"));
+
+    let taken = format!("\u{1D}FAIL{}", model::NAME_TAKEN);
+    plugin.settle(moved("/srv/a/a", "/srv/a", &taken), &mut cx);
+    assert!(plugin.pending.is_none(), "it would delete the item itself");
+    plugin.settle(moved("/srv/x", "/srv/c/x", &taken), &mut cx);
+    assert!(matches!(&plugin.pending, Some(Pending::Replace { to, .. }) if to == "/srv/c/x"));
+    assert_eq!(host.calls, ["confirm file-tree-remote.confirmed"]);
 }
 
 #[test]
@@ -253,4 +303,138 @@ fn the_local_folder_is_not_listed_before_the_remote_one_is_known() {
     // Just after ssh starts: the tab still reports the local folder.
     let terminal = TerminalContext { remote_cwd: None, ..ssh_terminal("/Users/me/dev") };
     assert_eq!(here(&mut plugin, &terminal).root, "~");
+}
+
+/// Runs a script the way the host's shell does.
+#[cfg(unix)]
+fn sh(script: &str) -> String {
+    let out = boo_core::process::command("sh").arg("-c").arg(script).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_swaps_the_item_and_a_failed_move_brings_it_back() {
+    let dir = std::env::temp_dir().join(format!("boo it's a move {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("into/x")).unwrap();
+    std::fs::write(dir.join("into/x/old"), "old").unwrap();
+    std::fs::write(dir.join("x"), "new").unwrap();
+    let path = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
+
+    let refused = sh(&model::move_script(&path("x"), &path("into/x")));
+    assert_eq!(model::failure(&refused), Some(model::OpError::NameTaken));
+    let failed = sh(&model::replace_script(&path("missing"), &path("into/x")));
+    assert!(model::failure(&failed).is_some());
+    assert!(dir.join("into/x/old").exists(), "the old item is back");
+    assert_eq!(model::failure(&sh(&model::replace_script(&path("x"), &path("into/x")))), None);
+    assert_eq!(std::fs::read_to_string(dir.join("into/x")).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(dir.join("into")).unwrap().count(), 1, "nothing is left behind");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_row_moves_only_to_another_folder() {
+    assert!(model::can_move("/r/a/x", "/r"));
+    assert!(model::can_move("/r/a", "/r/ab"));
+    assert!(model::can_move("/r/a", "/"));
+    assert!(!model::can_move("/a", "/"), "already there");
+    assert!(!model::can_move("/r/a", "/r/a"), "itself");
+    assert!(!model::can_move("/r/a", "/r/a/b"), "below itself");
+}
+
+/// Draws one frame of a listed `/srv` with `app/` and `b.txt`; returns what
+/// the user asked for.
+fn frame(
+    ctx: &egui::Context,
+    plugin: &mut RemoteExplorer,
+    incoming: Option<dnd::Incoming>,
+    events: Vec<egui::Event>,
+) -> Vec<Intent> {
+    let terminal = ssh_terminal("/srv");
+    let theme = Theme::default();
+    let mut host = RecordingHost::new();
+    let cx = PluginContext::new(ID, &terminal, &theme, &mut host);
+    let h = here(plugin, &terminal);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 400.0))),
+        events,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    ctx.run_ui(input, |ui| {
+        dnd::set_incoming(ui.ctx(), incoming.clone());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        plugin.draw(ui, &h, &cx, &mut out);
+    })
+    .textures_delta
+    .clear();
+    out
+}
+
+fn listed() -> RemoteExplorer {
+    let mut plugin = RemoteExplorer::default();
+    let mut tree = Tree::new(ssh_terminal("/srv").remote.unwrap());
+    let dirs = ["/srv".to_string()];
+    let listing = model::parse_listing("\u{1E}\napp/\nb.txt\n", &dirs).remove(0);
+    tree.listings.insert("/srv".into(), listing);
+    tree.status = Status::Ready;
+    plugin.trees.insert("box:/srv".into(), tree);
+    plugin
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+#[test]
+fn files_from_another_app_upload_into_the_folder_under_the_pointer() {
+    use boo_plugin::tree_row::ROW;
+    let ctx = boo_plugin::style::context();
+    let mut plugin = listed();
+    frame(&ctx, &mut plugin, None, vec![]);
+    let mut drop = |y: f32, paths: &[&str]| {
+        let paths = paths.iter().map(|p| p.to_string()).collect();
+        let incoming = dnd::Incoming { paths, pos: Some(egui::pos2(50.0, y)) };
+        frame(&ctx, &mut plugin, Some(incoming), vec![])
+    };
+    let upload = |dest: &str| vec![Intent::Upload { sources: vec!["/tmp/x".into()], dest: dest.into() }];
+    assert_eq!(drop(ROW * 0.8, &[]), [], "still hovering");
+    assert_eq!(drop(ROW * 0.8, &["/tmp/x"]), upload("/srv/app"));
+    assert_eq!(drop(ROW * 1.8, &["/tmp/x"]), upload("/srv"));
+    assert_eq!(drop(ROW * 6.0, &["/tmp/x"]), upload("/srv"));
+}
+
+#[test]
+fn a_dragged_row_moves_into_another_folder() {
+    use boo_plugin::tree_row::ROW;
+    let ctx = boo_plugin::style::context();
+    let mut plugin = listed();
+    let (file, app) = (egui::pos2(50.0, ROW * 1.8), egui::pos2(50.0, ROW * 0.8));
+    let mut step = |events| frame(&ctx, &mut plugin, None, events);
+    step(vec![]);
+    step(vec![egui::Event::PointerMoved(file)]);
+    step(vec![press(file, true)]);
+    step(vec![egui::Event::PointerMoved(app)]);
+    assert_eq!(boo_plugin::dnd::payload(&ctx), None, "a terminal must not take the remote path for a local file");
+    let out = step(vec![press(app, false)]);
+    assert_eq!(out, [Intent::Move { path: "/srv/b.txt".into(), dest: "/srv/app".into() }]);
+    assert_eq!(step(vec![]), []);
+}
+
+#[test]
+fn a_paste_goes_to_the_opened_folder_once_the_tree_has_the_focus() {
+    use boo_plugin::tree_row::ROW;
+    let ctx = boo_plugin::style::context();
+    let mut plugin = listed();
+    let paste = || vec![egui::Event::Paste("x".into())];
+    frame(&ctx, &mut plugin, None, vec![]);
+    assert_eq!(frame(&ctx, &mut plugin, None, paste()), [], "without focus it is the terminal's");
+    let app = egui::pos2(50.0, ROW * 0.8);
+    frame(&ctx, &mut plugin, None, vec![egui::Event::PointerMoved(app)]);
+    frame(&ctx, &mut plugin, None, vec![press(app, true)]);
+    let out = frame(&ctx, &mut plugin, None, vec![press(app, false)]);
+    assert_eq!(out, [Intent::Select("/srv/app".into()), Intent::Toggle("/srv/app".into())]);
+    plugin.selected = Some("/srv/app".into());
+    assert_eq!(frame(&ctx, &mut plugin, None, paste()), [Intent::PasteFiles("/srv/app".into())]);
 }

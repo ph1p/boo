@@ -160,6 +160,11 @@ pub fn is_dir(path: &str) -> bool {
     Path::new(path).is_dir()
 }
 
+/// Whether `path` is a folder itself, not a link to one.
+pub fn is_folder(path: &str) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
 /// The user's home folder, `""` when unknown.
 pub fn home_dir() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()
@@ -217,8 +222,13 @@ pub fn duplicate(path: &str) -> Result<String, String> {
     Ok(dest)
 }
 
-fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Copies a file or a whole folder to the new path `to`. Symlinks stay links.
+pub(crate) fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
+    #[cfg(unix)]
+    if meta.file_type().is_symlink() {
+        return std::os::unix::fs::symlink(fs::read_link(from)?, to);
+    }
     if meta.is_dir() {
         fs::create_dir(to)?;
         for item in fs::read_dir(from)? {

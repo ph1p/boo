@@ -329,6 +329,7 @@ impl BooApp {
         if self.closing {
             return;
         }
+        crate::chrome::path_drop::begin(&ctx);
         self.draw(ui, style);
         if let Some(action) = crate::chrome::path_drop::update(&ctx, &self.model) {
             self.apply(&ctx, action);

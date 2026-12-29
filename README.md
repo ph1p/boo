@@ -46,7 +46,7 @@ Boo checks GitHub Releases for updates (**Boo → Check for Updates...**, on Win
 - **Agents**: one inbox for Claude Code, Codex, OpenCode, Copilot, pi and Hermes, approve or deny from the sidebar, change review with comments sent back to the agent, timeline and cost, crash recovery, the `boo` CLI and an MCP server ([docs](https://ph1p.github.io/boo/agents))
 - **Workspaces, panes and tabs**: folders as workspaces, splits in any direction, floating and detached panes, multiple windows, session and scrollback restore ([docs](https://ph1p.github.io/boo/windows-and-splits))
 - **Tabs beyond the terminal**: browser, code editor, image, PDF, markdown, video and recording viewers ([docs](https://ph1p.github.io/boo/multi-content-tabs))
-- **File explorer**: live file tree with git status, for local folders and for SSH, Mosh, container and VM shells ([docs](https://ph1p.github.io/boo/remote-sessions))
+- **File explorer**: live file tree with git status, for local folders and for SSH, Mosh, container and VM shells; drop or paste files into either ([docs](https://ph1p.github.io/boo/remote-sessions))
 - **Sidebar plugins**: Git, Docker, Kubernetes, SSH hosts, notes, snippets, bookmarks, tasks, system info. Each one is a Cargo feature ([docs](https://ph1p.github.io/boo/plugins))
 - **Terminal tools**: command palette, go to anything, quick terminal, quick select, copy mode, command blocks, broadcast input, session recording ([docs](https://ph1p.github.io/boo/features))
 - **Themes**: curated themes plus the Ghostty theme gallery, a theme editor, iTerm2 and Ghostty theme import ([docs](https://ph1p.github.io/boo/theming))

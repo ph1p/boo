@@ -17,7 +17,10 @@ use boo_plugin::egui::{
 };
 use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{paint_icon, Icon, IconSize, Motion, Radius, Space, Type, UserFont};
-use boo_plugin::tree_row::{content_x, paint_guides, paint_note, paint_row, RowLook, HAIRLINE, LEFT, ROW};
+use boo_plugin::tree_row::{
+    autoscroll, content_x, paint_drag_ghost, paint_drop_target, paint_guides, paint_note, paint_row, RowLook, HAIRLINE,
+    LEFT, ROW,
+};
 use boo_plugin::{dnd, ui as widgets, PluginContext, Theme};
 
 use crate::filter::Match;
@@ -25,7 +28,8 @@ use crate::git::GitStatus;
 use crate::layout::{self, EditSpot, Line};
 use crate::model::{self, Entry, Listing, Row, RowKind};
 use crate::nav::{self, NavRow, Step};
-use crate::{fetch, icons, Action, EditKind, FileTreePlugin, ViewSettings};
+use crate::transfer::Transfer;
+use crate::{fetch, icons, Action, EditKind, FileTreePlugin, ViewSettings, SLOW_TRANSFER};
 
 /// Folder headers that stick at most.
 const MAX_STICKY: usize = 5;
@@ -97,9 +101,10 @@ fn node_menu(entry: &Entry, root: &str, terminal_navigation: bool) -> ActionMenu
     menu.separator();
     let dir = if entry.is_dir { path.clone() } else { model::parent(&path) };
     menu.add(item("New File\u{2026}", Icon::FilePlus), Action::StartCreate { dir: dir.clone(), folder: false });
-    menu.add(item("New Folder\u{2026}", Icon::FolderPlus), Action::StartCreate { dir, folder: true });
+    menu.add(item("New Folder\u{2026}", Icon::FolderPlus), Action::StartCreate { dir: dir.clone(), folder: true });
     menu.add(item("Rename\u{2026}", Icon::Pencil), Action::StartRename(path.clone()));
     menu.action("Duplicate", Action::Duplicate(path.clone()));
+    menu.add(item("Paste", Icon::Clipboard).shortcut("Primary+V"), Action::PasteFiles(dir));
     menu.separator();
     let delete = if fetch::has_trash() { "Move to Trash" } else { "Delete\u{2026}" };
     menu.add(item(delete, Icon::Trash).destructive(), Action::AskDelete(path));
@@ -112,6 +117,7 @@ fn root_menu(root: &str) -> ActionMenu<Action> {
     let mut menu = ActionMenu::new();
     menu.add(item("New File\u{2026}", Icon::FilePlus), Action::StartCreate { dir: root.clone(), folder: false });
     menu.add(item("New Folder\u{2026}", Icon::FolderPlus), Action::StartCreate { dir: root.clone(), folder: true });
+    menu.add(item("Paste", Icon::Clipboard).shortcut("Primary+V"), Action::PasteFiles(root.clone()));
     menu.separator();
     menu.add(item("Paste Path to Terminal", Icon::SquareTerminal), Action::PastePath(root.clone()));
     menu.add(item("Copy Path", Icon::Copy), Action::CopyPath(root.clone()));
@@ -193,10 +199,11 @@ impl FileTreePlugin {
             self.filter_bar(ui, settings, &mut actions);
         }
         self.notices(ui, theme, &mut actions);
+        let tree_id = ui.make_persistent_id("boo.file-tree.rows");
         if self.filter.active() {
             self.filter_results(ui, theme, &root, &mut actions);
         } else {
-            self.tree_view(ui, cx, settings, &root, &mut actions);
+            self.tree_view(ui, cx, settings, &root, tree_id, &mut actions);
         }
         // The empty space below the rows takes the folder-level menu. It
         // fills what is left of the viewport only, so a long tree does not
@@ -213,6 +220,11 @@ impl FileTreePlugin {
             let (_, background) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
             if background.secondary_clicked() {
                 root_menu(&root).show(ui.ctx(), menu_owner());
+            }
+            // A click on nothing selects the folder itself, so a paste goes there.
+            if background.clicked() && !self.filter.active() {
+                actions.push(Action::Deselect);
+                background.ctx.memory_mut(|m| m.request_focus(tree_id));
             }
         }
         drag_ghost(ui.ctx(), theme);
@@ -292,17 +304,13 @@ impl FileTreePlugin {
     }
 
     fn notices(&self, ui: &mut Ui, theme: &Theme, actions: &mut Vec<Action>) {
-        if let Some(path) = &self.confirm_delete {
-            ui.horizontal_wrapped(|ui| {
-                let verb = if fetch::has_trash() { "Move to Trash" } else { "Delete permanently" };
-                widgets::error(ui, theme, &format!("{verb} \u{201C}{}\u{201D}?", model::file_name(path)));
-                if ui.small_button(verb).clicked() {
-                    actions.push(Action::ConfirmDelete);
-                }
-                if ui.small_button("Cancel").clicked() {
-                    actions.push(Action::CancelDelete);
-                }
-            });
+        if let Some(first) = self.transfers.first() {
+            let elapsed = first.started.elapsed();
+            if elapsed < SLOW_TRANSFER {
+                ui.ctx().request_repaint_after(SLOW_TRANSFER - elapsed);
+            } else {
+                widgets::empty(ui, theme, if first.moves { "Moving\u{2026}" } else { "Copying\u{2026}" });
+            }
         }
         if let Some(notice) = &self.notice {
             ui.horizontal_wrapped(|ui| {
@@ -324,6 +332,7 @@ impl FileTreePlugin {
             widgets::empty(ui, theme, text);
             return;
         }
+        let mut over = dnd::over(ui.ctx(), ui.clip_rect());
         for m in &self.filter.results {
             let response = result_row(ui, theme, m);
             if response.clicked() {
@@ -336,6 +345,11 @@ impl FileTreePlugin {
             }
             if response.drag_started() {
                 dnd::start(ui.ctx(), vec![model::join(root, &m.entry.rel)]);
+            }
+            if let Some(over) = over.take_if(|over| response.rect.contains(over.pos)) {
+                let path = model::join(root, &m.entry.rel);
+                let dir = if m.entry.is_dir { path } else { model::parent(&path) };
+                drop_into(ui, theme, root, &dir, response.rect, over, actions);
             }
         }
     }
@@ -361,6 +375,7 @@ impl FileTreePlugin {
         cx: &PluginContext,
         settings: &ViewSettings,
         root: &str,
+        tree_id: egui::Id,
         actions: &mut Vec<Action>,
     ) {
         let theme = cx.theme;
@@ -369,6 +384,7 @@ impl FileTreePlugin {
             widgets::error(ui, theme, "This folder cannot be read.");
             return;
         }
+        let tree_loading = tree.any_loading();
         let rows = self.cached_rows(root, settings.show_hidden);
         let spot = self.edit.as_ref().map(|e| match e.kind {
             EditKind::Rename => EditSpot::Rename(e.path.as_deref().unwrap_or_default()),
@@ -378,7 +394,6 @@ impl FileTreePlugin {
         let lines = layout::lines(&rows, spot);
 
         let ctx = ui.ctx().clone();
-        let tree_id = ui.make_persistent_id("boo.file-tree.rows");
         let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), lines.len() as f32 * ROW), Sense::hover());
         let list_response = ui.interact(list, tree_id, Sense::click());
         if list_response.clicked() {
@@ -416,12 +431,18 @@ impl FileTreePlugin {
                 } else {
                     ui.scroll_to_rect(line_rect(i), None);
                 }
+            } else if tree_loading {
+                // A new item shows once its folder is read again.
+                self.scroll_to = Some(target);
             }
         }
 
         if focused && self.edit.is_none() {
             let page = ((clip.height() / ROW) as isize - 1).max(1);
             self.keyboard(ui, &rows, &lines, page, actions);
+            if dnd::paste_requested(&ctx) {
+                actions.push(Action::PasteFiles(create_dir(self.selected.as_deref(), root)));
+            }
         }
 
         let painter = ui.painter().clone();
@@ -536,6 +557,32 @@ impl FileTreePlugin {
             if let Some(y) = bottom {
                 painter.hline(list.x_range(), y, Stroke::new(HAIRLINE, theme.separator));
             }
+        }
+
+        if let Some(over) = dnd::over(&ctx, clip) {
+            autoscroll(ui, clip, over.pos);
+            let sticky = headers.iter().rev().find_map(|s| {
+                let top = list.top() + s.y;
+                (top..top + ROW).contains(&over.pos.y).then_some(s.index)
+            });
+            let line = sticky.or_else(|| {
+                let i = ((over.pos.y - list.top()) / ROW).floor();
+                (i >= 0.0 && (i as usize) < lines.len()).then_some(i as usize)
+            });
+            let target = line.and_then(|i| layout::drop_folder(&rows, &lines, i));
+            let (dir, rect) = match &target {
+                Some((folder, last)) => {
+                    let Line::Row(r) = lines[*folder] else { return };
+                    let Some(entry) = node(&rows[r]) else { return };
+                    // Pinned, the folder starts at its header.
+                    let pinned = headers.iter().find(|s| s.index == *folder).map(|s| list.top() + s.y);
+                    let top = pinned.unwrap_or_else(|| line_rect(*folder).top());
+                    let bottom = line_rect(*last).bottom().max(top + ROW);
+                    (entry.path.as_str(), Rect::from_x_y_ranges(list.x_range(), top..=bottom))
+                }
+                None => (root, clip),
+            };
+            drop_into(ui, theme, root, dir, rect.intersect(clip), over, actions);
         }
 
         if focus_tree {
@@ -766,31 +813,56 @@ fn result_row(ui: &mut Ui, theme: &Theme, m: &Match) -> Response {
 }
 
 /// The dragged file's icon and name beside the pointer, while a drag from
-/// the tree is on its way to a terminal.
+/// the tree is on its way to a folder or a terminal.
 fn drag_ghost(ctx: &egui::Context, theme: &Theme) {
     let Some(paths) = dnd::payload(ctx) else { return };
-    let Some(pointer) = ctx.input(|i| i.pointer.latest_pos().filter(|_| i.pointer.any_down())) else { return };
     let name = match paths.as_slice() {
         [one] => model::file_name(one).to_string(),
         many => format!("{} items", many.len()),
     };
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("boo.file-tree.ghost")));
-    let galley = painter.layout_no_wrap(name, UserFont::sidebar(ctx), theme.text);
-    let width = Space::SM + IconSize::STANDARD + Space::ICON_GAP + galley.size().x + Space::MD;
-    // Beside the pointer, not under it, so the pane below stays the target.
-    let rect = Rect::from_min_size(pointer + vec2(Space::LG, Space::XS), vec2(width, ROW));
-    painter.rect_filled(rect, Radius::CONTROL, theme.floating);
-    painter.rect_stroke(rect, Radius::CONTROL, Stroke::new(HAIRLINE, theme.border), StrokeKind::Inside);
     let is_dir = paths.len() == 1 && fetch::is_dir(&paths[0]);
     let family = icons::family(model::file_name(&paths[0]), is_dir);
-    let icon_center = pos2(rect.left() + Space::SM + IconSize::STANDARD / 2.0, rect.center().y);
-    paint_icon(&painter, icon_center, icons::icon(family, false), IconSize::STANDARD, icons::tint(family, theme));
-    let text =
-        pos2(icon_center.x + IconSize::STANDARD / 2.0 + Space::ICON_GAP, rect.center().y - galley.size().y / 2.0);
-    painter.galley(text, galley, theme.text);
+    paint_drag_ghost(ctx, theme, &name, icons::icon(family, false), icons::tint(family, theme));
 }
 
 /// Ties a row's look to the entry it borrows its name from.
 fn row_look<F: for<'a> Fn(&'a Entry, &Row) -> RowLook<'a>>(f: F) -> F {
     f
+}
+
+/// Rings `rect`, the folder `dir` a path drag is over, and asks for the copy
+/// (files from another app) or move (this tree's own) once let go.
+fn drop_into(ui: &Ui, theme: &Theme, root: &str, dir: &str, rect: Rect, over: dnd::Over, actions: &mut Vec<Action>) {
+    let moves = !over.external;
+    if moves && !over.paths.iter().all(|path| can_move(path, dir, root)) {
+        return;
+    }
+    if over.released {
+        actions.push(Action::Transfer(Transfer { sources: over.paths, dest: dir.to_string(), moves }));
+    } else {
+        paint_drop_target(ui, theme, rect);
+    }
+}
+
+/// Whether dragging `path` onto the folder `dir` moves anything: only items
+/// of this tree, and not into the folder they are in or into themselves.
+fn can_move(path: &str, dir: &str, root: &str) -> bool {
+    model::relative_path(path, root).is_some_and(|rel| !rel.is_empty())
+        && model::parent(path) != dir
+        && model::relative_path(dir, path).is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drag_moves_only_within_the_tree_and_to_another_folder() {
+        assert!(can_move("/r/a/x", "/r", "/r"));
+        assert!(can_move("/r/x", "/r/a", "/r"));
+        assert!(!can_move("/r/x", "/r", "/r"), "already there");
+        assert!(!can_move("/r/a", "/r/a", "/r"), "itself");
+        assert!(!can_move("/r/a", "/r/a/b", "/r"), "below itself");
+        assert!(!can_move("/other/x", "/r", "/r"), "another tree");
+    }
 }

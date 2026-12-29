@@ -154,6 +154,7 @@ impl eframe::App for BooApp {
         if self.closing {
             return;
         }
+        crate::chrome::path_drop::begin(&ctx);
         self.draw(ui, &style);
         for action in self.windows.show(&ctx, &self.core, &self.tokens, &style, self.model.mac) {
             match action {

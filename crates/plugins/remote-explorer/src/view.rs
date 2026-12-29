@@ -5,18 +5,21 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use boo_core::remote::RemoteSessionType;
-use boo_plugin::egui::{self, vec2, Color32, Key, RichText, Sense, Stroke, StrokeKind, Ui};
-use boo_plugin::menu::ActionMenu;
+use boo_plugin::egui::{self, vec2, Color32, DragAndDrop, Key, Pos2, Rect, RichText, Sense, Ui};
+use boo_plugin::menu::{ActionMenu, MenuItem};
 use boo_plugin::style::{Button, ButtonSize, Icon, Motion, Radius, Space, Type};
-use boo_plugin::tree_row::{paint_guides, paint_note, paint_row, RowLook, HAIRLINE, ROW};
-use boo_plugin::{file_icons, ui, Theme};
+use boo_plugin::tree_row::{
+    self, autoscroll, paint_drag_ghost, paint_drop_target, paint_guides, paint_note, paint_row, RowLook, ROW,
+};
+use boo_plugin::{dnd, file_icons, ui, Theme};
 
-use crate::model::Entry;
+use crate::model::{self, Entry};
 
 /// Something the user asked for this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
     Select(String),
+    Deselect,
     Toggle(String),
     Open(String),
     OpenExternal(String),
@@ -32,12 +35,20 @@ pub enum Intent {
         sources: Vec<String>,
         dest: String,
     },
+    /// Uploads the files on the clipboard into this folder.
+    PasteFiles(String),
+    /// Moves an item into another folder on the host.
+    Move {
+        path: String,
+        dest: String,
+    },
     StartRename(String),
     StartCreate {
         parent: String,
         dir: bool,
     },
-    StartDelete(String),
+    /// Asks before deleting.
+    AskDelete(String),
     Duplicate(String),
     SubmitPrompt,
     CancelPrompt,
@@ -67,8 +78,6 @@ pub struct Toast {
 pub enum PromptKind {
     Rename { path: String },
     Create { parent: String, dir: bool },
-    Delete { path: String },
-    Replace { sources: Vec<String>, dest: String, existing: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,43 +92,25 @@ impl Prompt {
         Self { kind, text: text.into(), focus: true }
     }
 
-    /// The question; for [`PromptKind::Replace`] Swift's alert text.
-    pub fn title(&self) -> String {
+    fn title(&self) -> &'static str {
         match &self.kind {
-            PromptKind::Rename { .. } => "Rename".into(),
-            PromptKind::Create { dir: true, .. } => "New Folder".into(),
-            PromptKind::Create { dir: false, .. } => "New File".into(),
-            PromptKind::Delete { path } => {
-                format!("Delete \u{201C}{}\u{201D} on the remote host?", crate::model::last_component(path))
-            }
-            PromptKind::Replace { existing, .. } if existing.len() == 1 => {
-                format!("\u{201C}{}\u{201D} already exists on the remote host. Replace it?", existing[0])
-            }
-            PromptKind::Replace { existing, .. } => {
-                format!("{} items already exist on the remote host. Replace them?", existing.len())
-            }
+            PromptKind::Rename { .. } => "Rename",
+            PromptKind::Create { dir: true, .. } => "New Folder",
+            PromptKind::Create { dir: false, .. } => "New File",
         }
     }
 
     fn detail(&self) -> &'static str {
         match self.kind {
-            PromptKind::Delete { .. } => "This can't be undone.",
-            PromptKind::Replace { .. } => "Replacing overwrites the remote copies. This can't be undone.",
             PromptKind::Create { .. } => "A path like a/b/c.txt creates the folders too.",
             PromptKind::Rename { .. } => "",
         }
-    }
-
-    fn has_text(&self) -> bool {
-        matches!(self.kind, PromptKind::Rename { .. } | PromptKind::Create { .. })
     }
 
     fn button(&self) -> &'static str {
         match self.kind {
             PromptKind::Rename { .. } => "Rename",
             PromptKind::Create { .. } => "Create",
-            PromptKind::Delete { .. } => "Delete",
-            PromptKind::Replace { .. } => "Replace",
         }
     }
 }
@@ -131,32 +122,89 @@ pub struct TreeView<'a> {
     pub pending: &'a HashSet<String>,
     pub show_hidden: bool,
     pub selected: Option<&'a str>,
-    /// Files are being dragged over the window.
-    pub dragging_files: bool,
+    /// The host the tree is on.
+    pub target: &'a str,
+}
+
+/// A row being dragged. Its own type, so nothing takes the remote path for a
+/// local file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DraggedRow {
+    target: String,
+    path: String,
+    is_dir: bool,
+}
+
+/// Where a line of the tree was drawn.
+pub struct Placed<'a> {
+    top: f32,
+    depth: usize,
+    /// The folder's path; `None` for a file or a note.
+    folder: Option<&'a str>,
+}
+
+/// The folder a drag at height `y` is over and the span of its lines: the
+/// folder itself or the one a file is in. `None` for the root.
+fn drop_folder<'a>(placed: &[Placed<'a>], y: f32) -> Option<(&'a str, f32, f32)> {
+    let hit = placed.iter().position(|p| (p.top..p.top + ROW).contains(&y))?;
+    let (depth, is_folder) = (|i: usize| placed[i].depth, |i: usize| placed[i].folder.is_some());
+    let (at, last) = tree_row::drop_folder(placed.len(), hit, depth, is_folder)?;
+    Some((placed[at].folder?, placed[at].top, placed[last].top + ROW))
 }
 
 /// The rows under `dir`, folders expanded recursively, drawn like the local
-/// file tree. `drop_target` gets the folder under the pointer while files
-/// are dragged in.
-pub fn tree(
-    ui: &mut Ui,
-    theme: &Theme,
-    view: &TreeView,
-    dir: &str,
-    out: &mut Vec<Intent>,
-    drop_target: &mut Option<String>,
-) {
+/// file tree. Returns where each line is, for [`drops`].
+pub fn tree<'a>(ui: &mut Ui, theme: &Theme, view: &TreeView<'a>, dir: &str, out: &mut Vec<Intent>) -> Vec<Placed<'a>> {
+    let mut placed = Vec::new();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let tree_id = ui.make_persistent_id("boo.remote-explorer.rows");
         let rows = Rows { theme, view, tree_id };
-        rows.list(ui, dir, 0, out, drop_target);
+        rows.list(ui, dir, 0, out, &mut placed);
     });
+    placed
+}
+
+/// Takes what is dragged over `panel`: local files upload, a row of this
+/// tree moves.
+pub fn drops(ui: &Ui, theme: &Theme, target: &str, root: &str, panel: Rect, placed: &[Placed], out: &mut Vec<Intent>) {
+    let ctx = ui.ctx();
+    let panel = panel.intersect(ui.clip_rect());
+    let folder_at = |pos: Pos2| match drop_folder(placed, pos.y) {
+        Some((path, top, bottom)) => (path, Rect::from_x_y_ranges(panel.x_range(), top..=bottom).intersect(panel)),
+        None => (root, panel),
+    };
+    if let Some(over) = dnd::over(ctx, panel) {
+        autoscroll(ui, panel, over.pos);
+        let (dest, rect) = folder_at(over.pos);
+        if over.released {
+            out.push(Intent::Upload { sources: over.paths, dest: dest.to_string() });
+        } else {
+            paint_drop_target(ui, theme, rect);
+        }
+        return;
+    }
+    let Some(row) = DragAndDrop::payload::<DraggedRow>(ctx) else { return };
+    let family = file_icons::family(&model::last_component(&row.path), row.is_dir);
+    let (icon, tint) = (file_icons::icon(family, false), file_icons::tint(family, theme));
+    paint_drag_ghost(ctx, theme, &model::last_component(&row.path), icon, tint);
+    let Some((row, pos, released)) = dnd::over_payload::<DraggedRow>(ctx, panel) else { return };
+    autoscroll(ui, panel, pos);
+    let (dest, rect) = folder_at(pos);
+    if row.target != target || !model::can_move(&row.path, dest) {
+        return;
+    }
+    if released {
+        out.push(Intent::Move { path: row.path.clone(), dest: dest.to_string() });
+    } else {
+        paint_drop_target(ui, theme, rect);
+    }
 }
 
 /// A placeholder line inside an open folder.
-fn note(ui: &mut Ui, theme: &Theme, depth: usize, text: &str, color: Color32) {
+fn note(ui: &mut Ui, theme: &Theme, depth: usize, text: &str, color: Color32, placed: &mut Vec<Placed>) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    placed.push(Placed { top: rect.top(), depth, folder: None });
     if ui.is_rect_visible(rect) {
         paint_guides(ui.painter(), theme, rect, depth);
         paint_note(ui.painter(), rect, depth, text, color);
@@ -164,29 +212,29 @@ fn note(ui: &mut Ui, theme: &Theme, depth: usize, text: &str, color: Color32) {
 }
 
 /// What every row of one frame's tree draws from.
-struct Rows<'a> {
-    theme: &'a Theme,
-    view: &'a TreeView<'a>,
+struct Rows<'r, 'a> {
+    theme: &'r Theme,
+    view: &'r TreeView<'a>,
     tree_id: egui::Id,
 }
 
-impl Rows<'_> {
-    fn list(&self, ui: &mut Ui, dir: &str, depth: usize, out: &mut Vec<Intent>, drop_target: &mut Option<String>) {
+impl<'a> Rows<'_, 'a> {
+    fn list(&self, ui: &mut Ui, dir: &str, depth: usize, out: &mut Vec<Intent>, placed: &mut Vec<Placed<'a>>) {
         let (theme, view) = (self.theme, self.view);
         match view.listings.get(dir) {
-            None => note(ui, theme, depth, "Loading\u{2026}", theme.text_tertiary),
-            Some(None) => note(ui, theme, depth, "Cannot be read", theme.error),
+            None => note(ui, theme, depth, "Loading\u{2026}", theme.text_tertiary, placed),
+            Some(None) => note(ui, theme, depth, "Cannot be read", theme.error, placed),
             Some(Some(entries)) => {
-                let visible: Vec<&Entry> = entries.iter().filter(|e| view.show_hidden || !e.is_hidden()).collect();
+                let visible: Vec<&'a Entry> = entries.iter().filter(|e| view.show_hidden || !e.is_hidden()).collect();
                 if visible.is_empty() {
                     if depth == 0 {
                         ui::EmptyState::new(Icon::FolderOpen, "Empty folder").inline().show(ui, theme);
                     } else {
-                        note(ui, theme, depth, "Empty", theme.text_tertiary);
+                        note(ui, theme, depth, "Empty", theme.text_tertiary, placed);
                     }
                 }
                 for entry in visible {
-                    self.entry_row(ui, entry, depth, out, drop_target);
+                    self.entry_row(ui, entry, depth, out, placed);
                 }
             }
         }
@@ -195,26 +243,26 @@ impl Rows<'_> {
     fn entry_row(
         &self,
         ui: &mut Ui,
-        entry: &Entry,
+        entry: &'a Entry,
         depth: usize,
         out: &mut Vec<Intent>,
-        drop_target: &mut Option<String>,
+        placed: &mut Vec<Placed<'a>>,
     ) {
         let (theme, view, tree_id) = (self.theme, self.view, self.tree_id);
         let expanded = entry.is_dir && view.expanded.contains(&entry.path);
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
+        placed.push(Placed { top: rect.top(), depth, folder: entry.is_dir.then_some(entry.path.as_str()) });
         let response = response.on_hover_text_at_pointer(&entry.path);
-        let dropping = entry.is_dir && view.dragging_files && response.contains_pointer();
+        if response.drag_started() {
+            let row = DraggedRow { target: view.target.into(), path: entry.path.clone(), is_dir: entry.is_dir };
+            DragAndDrop::set_payload(ui.ctx(), row);
+        }
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
             if view.selected == Some(entry.path.as_str()) {
                 painter.rect_filled(rect, Radius::CONTROL, theme.tab_active);
             } else if response.hovered() {
                 painter.rect_filled(rect, Radius::CONTROL, theme.row_hover);
-            }
-            if dropping {
-                let ring = Stroke::new(HAIRLINE, theme.accent);
-                painter.rect_stroke(rect, Radius::CONTROL, ring, StrokeKind::Inside);
             }
             let ctx = ui.ctx();
             let chevron = entry.is_dir.then(|| {
@@ -243,9 +291,6 @@ impl Rows<'_> {
             out.push(Intent::Select(entry.path.clone()));
             out.push(if entry.is_dir { Intent::Toggle(entry.path.clone()) } else { Intent::Open(entry.path.clone()) });
         }
-        if dropping {
-            *drop_target = Some(entry.path.clone());
-        }
         let owner = egui::Id::unique(("remote_explorer.entry_menu", &entry.path));
         if response.secondary_clicked() {
             out.push(Intent::Select(entry.path.clone()));
@@ -255,7 +300,7 @@ impl Rows<'_> {
             out.push(intent);
         }
         if expanded {
-            self.list(ui, &entry.path, depth + 1, out, drop_target);
+            self.list(ui, &entry.path, depth + 1, out, placed);
         }
     }
 }
@@ -278,13 +323,37 @@ fn menu(ui: &Ui, entry: &Entry, owner: egui::Id) {
     menu.separator();
     let parent = if entry.is_dir { path.clone() } else { crate::model::parent(path) };
     menu.action("New File…", Intent::StartCreate { parent: parent.clone(), dir: false });
-    menu.action("New Folder…", Intent::StartCreate { parent, dir: true });
+    menu.action("New Folder…", Intent::StartCreate { parent: parent.clone(), dir: true });
     menu.action("Rename…", Intent::StartRename(path.clone()));
     menu.action("Duplicate", Intent::Duplicate(path.clone()));
-    menu.action("Delete…", Intent::StartDelete(path.clone()));
+    menu.add(paste_item(), Intent::PasteFiles(parent));
+    menu.action("Delete…", Intent::AskDelete(path.clone()));
     menu.separator();
     menu.action("Refresh", Intent::Refresh);
     menu.show(ui.ctx(), owner);
+}
+
+fn paste_item() -> MenuItem {
+    MenuItem::new("", "Paste").shortcut("Primary+V")
+}
+
+/// The id the empty space's menu answers to.
+pub fn root_menu_owner() -> egui::Id {
+    egui::Id::unique("remote_explorer.root_menu")
+}
+
+/// The menu of the empty space below the rows, for the folder itself.
+pub fn root_menu(ui: &Ui, root: &str) {
+    let mut menu = ActionMenu::new();
+    menu.action("New File…", Intent::StartCreate { parent: root.into(), dir: false });
+    menu.action("New Folder…", Intent::StartCreate { parent: root.into(), dir: true });
+    menu.add(paste_item(), Intent::PasteFiles(root.into()));
+    menu.separator();
+    menu.action("Copy Path", Intent::Copy(root.into()));
+    menu.action("Paste Path to Terminal", Intent::PastePath(root.into()));
+    menu.separator();
+    menu.action("Refresh", Intent::Refresh);
+    menu.show(ui.ctx(), root_menu_owner());
 }
 
 /// Up, back, forward, the path label and refresh.
@@ -376,24 +445,15 @@ pub fn prompt(ui: &mut Ui, theme: &Theme, prompt: &mut Prompt, out: &mut Vec<Int
         if !detail.is_empty() {
             ui.label(Type::Caption.rich(detail).color(theme.text_secondary));
         }
-        let mut submit = false;
-        if prompt.has_text() {
-            let edit = ui.add(egui::TextEdit::singleline(&mut prompt.text).desired_width(f32::INFINITY));
-            boo_plugin::style::focus_ring(ui, &edit);
-            if prompt.focus {
-                edit.request_focus();
-                prompt.focus = false;
-            }
-            submit = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let edit = ui.add(egui::TextEdit::singleline(&mut prompt.text).desired_width(f32::INFINITY));
+        boo_plugin::style::focus_ring(ui, &edit);
+        if prompt.focus {
+            edit.request_focus();
+            prompt.focus = false;
         }
+        let submit = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         ui.horizontal(|ui| {
-            let danger = matches!(prompt.kind, PromptKind::Delete { .. } | PromptKind::Replace { .. });
-            let confirm = if danger {
-                Button::destructive(prompt.button()).confirming(true)
-            } else {
-                Button::primary(prompt.button())
-            };
-            if ui.add(confirm.size(ButtonSize::Sm)).clicked() || submit {
+            if ui.add(Button::primary(prompt.button()).size(ButtonSize::Sm)).clicked() || submit {
                 out.push(Intent::SubmitPrompt);
             } else if ui.add(Button::secondary("Cancel").size(ButtonSize::Sm)).clicked()
                 || ui.input(|i| i.key_pressed(Key::Escape))
@@ -410,15 +470,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replace_prompt_text_matches_swift() {
-        let one =
-            Prompt::new(PromptKind::Replace { sources: vec![], dest: "/d".into(), existing: vec!["a.txt".into()] }, "");
-        assert_eq!(one.title(), "\u{201C}a.txt\u{201D} already exists on the remote host. Replace it?");
-        let many = Prompt::new(
-            PromptKind::Replace { sources: vec![], dest: "/d".into(), existing: vec!["a".into(), "b".into()] },
-            "",
-        );
-        assert_eq!(many.title(), "2 items already exist on the remote host. Replace them?");
-        assert_eq!(many.detail(), "Replacing overwrites the remote copies. This can't be undone.");
+    fn a_drop_goes_into_the_folder_under_the_pointer() {
+        let line = |i: usize, depth, folder| Placed { top: i as f32 * ROW, depth, folder };
+        // a/ (b/ (note), x), y
+        let placed = [
+            line(0, 0, Some("/r/a")),
+            line(1, 1, Some("/r/a/b")),
+            line(2, 2, None),
+            line(3, 1, None),
+            line(4, 0, None),
+        ];
+        let at = |i: usize| drop_folder(&placed, (i as f32 + 0.5) * ROW);
+        assert_eq!(at(0), Some(("/r/a", 0.0, 4.0 * ROW)));
+        assert_eq!(at(1), Some(("/r/a/b", ROW, 3.0 * ROW)));
+        assert_eq!(at(2), at(1), "a note belongs to its folder");
+        assert_eq!(at(3), at(0), "a file means the folder it is in");
+        assert_eq!(at(4), None, "the root");
+        assert_eq!(at(5), None, "below the rows");
     }
 }
