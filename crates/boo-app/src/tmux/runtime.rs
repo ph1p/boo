@@ -311,24 +311,14 @@ fn find_mut(state: &mut AppState, id: Id) -> Option<&mut Workspace> {
     state.windows[window].workspaces.get_mut(index)
 }
 
-/// Removes workspace `id`, unless it is the last of its window.
+/// Removes workspace `id` and takes it out of its group, unless it is the
+/// last of its window.
 fn remove_workspace(state: &mut AppState, id: Id) -> bool {
     let Some((window, index)) = find(state, id) else { return false };
-    let host = &mut state.windows[window];
-    if host.workspaces.len() < 2 {
+    if state.windows[window].workspaces.len() < 2 {
         return false;
     }
-    host.workspaces.remove(index);
-    host.active_workspace =
-        host.active_workspace.map(
-            |active| {
-                if active > index {
-                    active - 1
-                } else {
-                    active.min(host.workspaces.len() - 1)
-                }
-            },
-        );
+    state.remove_workspace(window, index);
     true
 }
 
@@ -338,7 +328,7 @@ mod tests {
     use crate::frontend::HeadlessFrontend;
     use crate::paths::BooPaths;
     use crate::state::Window;
-    use boo_core::workspace::SidebarWorkspaceState;
+    use boo_core::workspace::{SidebarWorkspaceState, WorkspaceGroup};
     use boo_term::{TermSize, VirtualPty};
 
     struct Nowhere;
@@ -393,6 +383,9 @@ mod tests {
         let shown = &state.windows[0].workspaces[1];
         assert_eq!(shown.tmux_window_id.as_deref(), Some("@1"));
         assert!(shown.pane(shown.active_pane_id()).unwrap().tmux_owned);
+        let ids: Vec<String> = state.windows[0].workspaces.iter().map(|workspace| workspace.id.to_string()).collect();
+        state.settings.set_workspace_groups(&[WorkspaceGroup::new("all", ids.clone())]);
+        let members = |state: &AppState| state.settings.workspace_groups()[0].members.clone();
 
         let rename = HostAction::Rename { window: "@2".into(), name: "logs".into() };
         runtime.apply(&mut state, &mut frontend, &events, &weak, rename);
@@ -402,10 +395,12 @@ mod tests {
         let close = HostAction::CloseWindow { window: "@1".into() };
         runtime.apply(&mut state, &mut frontend, &events, &weak, close);
         assert_eq!(names(&state), [None, Some("logs".into()), None]);
+        assert_eq!(members(&state), [&ids[0], &ids[2], &ids[3]].map(String::clone), "it leaves its group");
         assert_eq!(state.windows[0].active_workspace, Some(1));
 
         runtime.apply(&mut state, &mut frontend, &events, &weak, HostAction::Ended);
         assert_eq!(names(&state), [None, None]);
+        assert_eq!(members(&state), [&ids[0], &ids[3]].map(String::clone));
         assert!(runtime.links.is_empty());
     }
 }
