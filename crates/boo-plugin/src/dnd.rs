@@ -56,7 +56,10 @@ pub fn set_incoming(ctx: &Context, incoming: Option<Incoming>) {
 
 /// The files another app drags over this window, if any.
 pub fn incoming(ctx: &Context) -> Option<Incoming> {
-    ctx.data(|data| data.get_temp(incoming_id(ctx)))
+    // Before `data`: the id locks the context too, and a nested read
+    // deadlocks once another thread waits to write (a repaint request).
+    let id = incoming_id(ctx);
+    ctx.data(|data| data.get_temp(id))
 }
 
 /// Per window: each has its own drag state.
@@ -196,5 +199,34 @@ mod tests {
         assert_eq!(over(&ctx, rect), None);
         set_incoming(&ctx, None);
         assert_eq!(incoming(&ctx), None);
+    }
+
+    /// A nested context lock hangs as soon as another thread queues a write.
+    #[test]
+    fn incoming_does_not_deadlock_with_repaint_requests() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        let ctx = Context::default();
+        let done = Arc::new(AtomicBool::new(false));
+        for _ in 0..2 {
+            let (ctx, done) = (ctx.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    ctx.request_repaint();
+                }
+            });
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..20_000 {
+                incoming(&ctx);
+            }
+            let _ = tx.send(());
+        });
+        // Under the 10 s after which egui's debug locks give up and free the rest.
+        let finished = rx.recv_timeout(Duration::from_secs(5));
+        done.store(true, Ordering::Relaxed);
+        assert!(finished.is_ok(), "incoming deadlocked");
     }
 }
